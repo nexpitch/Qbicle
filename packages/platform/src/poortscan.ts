@@ -33,7 +33,8 @@ import {
 } from '@qbicle/poortscan';
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
-import { many, one, withTransaction } from './db.ts';
+import { many, one, withTransaction, type Queryable } from './db.ts';
+import { ADMIN_MAILBOXES } from './domains.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid, resolveAccess } from './organizations.ts';
 import { hashToken, looksLikeToken, newToken, newVerificationCode } from './tokens.ts';
@@ -311,9 +312,30 @@ function toOpdracht(r: OpdrachtRow, doelen: DoelRow[]): Scanopdracht {
   };
 }
 
-async function geverifieerdeDomeinen(p: Platform, organizationId: string): Promise<string[]> {
-  const rows = await many<{ name: string }>(p.pool, `SELECT name FROM domain WHERE organization_id = $1 AND verified_at IS NOT NULL`, [organizationId]);
+/**
+ * Domeinen die zwaar genoeg bevestigd zijn om als basis voor IP-bewijs te dienen.
+ * Een willekeurig eigen mailadres op het domein is genoeg voor passieve scans, maar
+ * niet voor een poortscan: dan kan elke medewerker met een mailbox het bedrijf laten
+ * scannen (securityreview, docs/security/baseline.md). Daarom alleen DNS-TXT of een
+ * bevestiging via een vaste beheermailbox (admin@, postmaster@, ...).
+ */
+export async function sterkBevestigdeDomeinen(q: Queryable, organizationId: string): Promise<string[]> {
+  const rows = await many<{ name: string }>(
+    q,
+    `SELECT d.name FROM domain d
+      WHERE d.organization_id = $1 AND d.verified_at IS NOT NULL
+        AND (d.verification_method = 'dns-txt'
+             OR EXISTS (SELECT 1 FROM domain_email_challenge c
+                         WHERE c.domain_id = d.id AND c.used_at IS NOT NULL
+                           AND lower(split_part(c.address::text, '@', 1)) = ANY($2::text[])))
+      ORDER BY d.name`,
+    [organizationId, [...ADMIN_MAILBOXES]],
+  );
   return rows.map((r) => r.name);
+}
+
+async function geverifieerdeDomeinen(p: Platform, organizationId: string): Promise<string[]> {
+  return sterkBevestigdeDomeinen(p.pool, organizationId);
 }
 
 async function laadOpdracht(p: Platform, organizationId: string, id: string): Promise<{ o: OpdrachtRow; doelen: DoelRow[] }> {
@@ -579,7 +601,7 @@ export async function controleerBewijs(
       ok: false,
       melding:
         invoer.methode === 'ptr'
-          ? `De reverse-DNS-naam van ${d.adres} ligt niet onder een bevestigd domein, of wijst niet terug naar dit adres. Vraag je provider of hoster de PTR in te stellen op bijvoorbeeld server.${domeinen[0] ?? 'jouwdomein.nl'}.`
+          ? `De reverse-DNS-naam van ${d.adres} ligt niet onder een bevestigd domein, of wijst niet terug naar dit adres. Vraag je provider of hoster de PTR in te stellen op bijvoorbeeld server.${domeinen[0] ?? 'jouwdomein.nl'}. Let op: alleen domeinen die via DNS of een beheermailbox (admin@, postmaster@) bevestigd zijn tellen mee.`
           : 'Geen van de RIPE-contacten van dit bereik ligt op een domein dat je in Qbicle hebt bevestigd.',
     };
   }

@@ -8,6 +8,7 @@ import {
   getSysteem,
   getScanopdracht,
   listScanopdrachten,
+  sterkBevestigdeDomeinen,
   listSystemen,
   getBilling,
   getBillingDetails,
@@ -431,8 +432,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       () => false,
     );
   const domeinVoorbeeld = async (org: string) =>
-    (await one<{ name: string }>(p.pool, `SELECT name FROM domain WHERE organization_id = $1 AND verified_at IS NOT NULL ORDER BY name LIMIT 1`, [org]))?.name ??
-    'jouwdomein.nl';
+    (await sterkBevestigdeDomeinen(p.pool, org))[0] ?? 'jouwdomein.nl';
   app.get('/o/:org/poortscan', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');

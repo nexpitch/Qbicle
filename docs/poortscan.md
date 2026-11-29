@@ -40,7 +40,11 @@ Toestemming van de klant maakt de scan rechtmatig voor wat **van de klant** is. 
 | CDN (Cloudflare, Akamai, ...) | altijd uitsluiten | – |
 | Provider (KPN, Ziggo, ...) | **voorlopig** uitsluiten (beslispunt Erik + jurist) | – |
 
-Een DNS-TXT-record op het eigen domein telt bewust **niet** als bewijs: dat bewijst beheer van het domein, niet van het
+Een domein telt als basis voor `ptr` en `ripe-domein` alleen als het via **DNS-TXT of een beheermailbox** (admin@, postmaster@, ...)
+bevestigd is. Een willekeurig eigen mailadres op het domein is genoeg voor passieve scans, maar niet hier: dan kan elke
+medewerker met een mailbox het bedrijf laten scannen (securityreview, `docs/security/baseline.md`). Zie `sterkBevestigdeDomeinen`.
+
+Een DNS-TXT-record op het eigen domein telt bewust **niet** als bewijs voor een IP-adres: dat bewijst beheer van het domein, niet van het
 IP-adres (iedereen kan elk IP in zijn eigen DNS zetten). Webbestand telt alleen samen met de bevestiging bij hosting/cloud,
 want op gedeelde hosting kan elke klant een bestand plaatsen. `ptr` en `webbestand` worden bij elke run opnieuw
 gecontroleerd; klopt het niet meer, dan vervalt het bewijs en wordt het adres overgeslagen.

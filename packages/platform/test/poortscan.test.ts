@@ -4,6 +4,9 @@ import {
   addDomain,
   bevestigEigenServer,
   bevestigScanadres,
+  confirmEmailVerification,
+  startEmailVerification,
+  sterkBevestigdeDomeinen,
   controleerBewijs,
   createOrganization,
   extractToken,
@@ -191,6 +194,23 @@ describe.skipIf(!hasDb)('poortscan met scanopdracht', () => {
     expect(r.status).toBe('overgeslagen');
     expect(n).toBe(0);
     ib.ptrs.set('81.204.1.10', ['server.bakkerij.nl']);
+  });
+
+  it('domein bevestigd via een willekeurig eigen mailadres telt niet als basis voor IP-bewijs; via beheermailbox wel', async () => {
+    const zwak = await addDomain(p, anna, org, { name: 'bakkerij-shop.nl' });
+    await startEmailVerification(p, anna, org, zwak.id, 'stagiair@bakkerij-shop.nl');
+    await confirmEmailVerification(p, extractToken(p.mailer.last('stagiair@bakkerij-shop.nl')!.text, 'qbd_')!, { userId: null });
+    const sterk = await addDomain(p, anna, org, { name: 'bakkerij-zakelijk.nl' });
+    await startEmailVerification(p, anna, org, sterk.id, 'postmaster@bakkerij-zakelijk.nl');
+    await confirmEmailVerification(p, extractToken(p.mailer.last('postmaster@bakkerij-zakelijk.nl')!.text, 'qbd_')!, { userId: null });
+    expect(await sterkBevestigdeDomeinen(p.pool, org)).toEqual(['bakkerij-zakelijk.nl', 'bakkerij.nl']);
+
+    // PTR onder het zwak bevestigde domein geeft geen bewijs.
+    ib.rdaps.set('81.204.1.20', rdap('X-NET', 'Iets B.V.'));
+    ib.ptrs.set('81.204.1.20', ['server.bakkerij-shop.nl']);
+    ib.namen.set('server.bakkerij-shop.nl', ['81.204.1.20']);
+    const o = await maakScanopdracht(p, anna, org, invoer('81.204.1.20'));
+    expect(o.doelen[0]).toMatchObject({ klaar: false, bewijsMethode: null });
   });
 
   it('vlag uit of ingetrokken: runner scant niet', async () => {

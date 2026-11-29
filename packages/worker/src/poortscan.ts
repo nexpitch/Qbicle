@@ -15,7 +15,7 @@ import {
   type Regel,
   type Verbind,
 } from '@qbicle/poortscan';
-import { many, one, type IpBron } from '@qbicle/platform';
+import { many, one, sterkBevestigdeDomeinen, type IpBron } from '@qbicle/platform';
 
 /**
  * Runner voor poortscans met scanopdracht. Los van de gewone scan-worker, zodat de
@@ -94,7 +94,7 @@ async function bewijsNogGeldig(ctx: PoortscanContext, orgId: string, d: DoelR): 
     return inhoud !== null && webbestandKlopt(inhoud, d.bewijs_code);
   }
   if (d.bewijs_methode === 'ptr') {
-    const domeinen = (await many<{ name: string }>(ctx.pool, `SELECT name FROM domain WHERE organization_id = $1 AND verified_at IS NOT NULL`, [orgId])).map((r) => r.name);
+    const domeinen = await sterkBevestigdeDomeinen(ctx.pool, orgId);
     for (const naam of await ctx.ipbron.ptr(d.adres).catch(() => [])) {
       if (!ptrOnderDomein(naam, domeinen)) continue;
       const terug: string[] = await ctx.ipbron.adressenVan(naam).catch(() => []);
