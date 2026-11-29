@@ -48,6 +48,19 @@ Qbicle heeft één eigen serviceaccount bij Google, op de BV.
   Per klant bewaren we alleen de project-id's.
 - Intrekken bij Google: delegatie verwijderen in de Admin-console, of de rol weghalen in IAM.
 
+**Eigendomscontrole (verplicht, securityreview PR 45):** omdat één serviceaccount voor alle klanten geldt, mag
+klant A nooit het beheerdersadres of project van klant B kunnen invullen (confused deputy). De klantomgeving
+gebruikt daarom altijd `leesWorkspaceVoorOrganisatie` en `leesCloudVoorOrganisatie` (`src/google/eigendom.ts`):
+
+- Workspace: eerst alléén de domeinen lezen; het hoofddomein moet een in Qbicle geverifieerd domein van díe
+  organisatie zijn, anders stopt de ronde vóór er iets anders gelezen, opgeslagen of getoond wordt.
+- Cloud: het project moet het label `qbicle=<code>` hebben. De code is uniek per organisatie
+  (HMAC-SHA256 van de organisatie-id met `QBICLE_KOPPEL_GEHEIM` uit de kluis). Alleen wie het project beheert kan
+  het label zetten. Projecten zonder het juiste label worden niet gelezen.
+
+De opdrachtregel (`npm run google`, `scripts/google-test.sh`) slaat die controle over: daar test je met je eigen
+serviceaccount op je eigen omgeving.
+
 De sleutel van het Qbicle-serviceaccount komt in productie in de kluis (bouwplan stap 2), of we gebruiken
 workload identity zodat er geen sleutelbestand is.
 

@@ -146,7 +146,7 @@ export const KOPPELINGEN: Koppeling[] = [
       'Kies in Qbicle Google Workspace. Je ziet de Client-ID van Qbicle en vier rechten die allemaal eindigen op "readonly".',
       'Log in op admin.google.com als superbeheerder en ga naar Beveiliging → Toegangs- en gegevensbeheer → API-beheer.',
       'Klik op "Domeinbrede delegatie beheren" → "Nieuwe toevoegen". Plak de Client-ID en de vier rechten (kommagescheiden) en klik op Autoriseren.',
-      'Vul in Qbicle het e-mailadres van een beheerder in. Qbicle leest namens dat account, alleen-lezen. Klik op "Controleren".',
+      'Vul in Qbicle het e-mailadres van een beheerder in. Qbicle leest namens dat account, alleen-lezen. Klik op "Controleren". Het hoofddomein van je Google Workspace moet in Qbicle geverifieerd zijn.',
     ],
     intrekkenBijDienst: 'Google Admin-console → Beveiliging → API-beheer → Domeinbrede delegatie beheren → Qbicle → Verwijderen.',
     voorbeeldBevindingen: [
@@ -238,7 +238,8 @@ export const KOPPELINGEN: Koppeling[] = [
       'Kies in Qbicle Google Cloud en kopieer het e-mailadres van het Qbicle-serviceaccount.',
       'Ga in console.cloud.google.com naar IAM en beheer → IAM en kies bovenaan het project (of de hele organisatie).',
       'Klik op "Toegang verlenen", plak het serviceaccount en kies de rol "Security Reviewer". Opslaan.',
-      'Vul in Qbicle de project-id in (of laat leeg voor alle projecten) en klik op "Controleren".',
+      'Zet op het project het label "qbicle" met de code die je in Qbicle ziet (IAM en beheer → Labels). Zo weten we zeker dat het project van jullie is.',
+      'Vul in Qbicle de project-id in (of laat leeg voor alle projecten met dat label) en klik op "Controleren".',
     ],
     intrekkenBijDienst: 'Google Cloud-console → IAM en beheer → IAM → het Qbicle-serviceaccount → Toegang verwijderen.',
     voorbeeldBevindingen: [

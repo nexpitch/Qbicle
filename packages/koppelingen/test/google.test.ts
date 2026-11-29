@@ -14,6 +14,10 @@ import {
   openPoorten,
   TEST_NU,
   testClient,
+  cloudUitdaging,
+  EigendomFout,
+  leesCloudVoorOrganisatie,
+  leesWorkspaceVoorOrganisatie,
   testFetch,
   testSleutelVoorTestmodus,
   VERBODEN_RECHTEN,
@@ -159,5 +163,58 @@ describe('teststand: Google gebruikt de echte beoordeling', () => {
     expect(c.status).toBe('let_op');
     expect(c.verleendeRechten).toContain('roles/storage.objectViewer');
     expect(c.bevindingen[0]!.urgentie).toBe('crit');
+  });
+});
+
+describe('eigendomscontrole (één serviceaccount voor alle klanten)', () => {
+  const GEHEIM = 'test-geheim-dat-lang-genoeg-is-0123456789';
+  const metLabels = (labels: Record<string, string>): Fetch => {
+    const basis = testFetch();
+    const f = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input instanceof Request ? input.url : input));
+      if (url.hostname === 'cloudresourcemanager.googleapis.com' && url.pathname === '/v1/projects/voorbeeld-webshop')
+        return new Response(JSON.stringify({ projectId: 'voorbeeld-webshop', labels }), { status: 200 });
+      if (url.hostname === 'cloudresourcemanager.googleapis.com' && url.pathname === '/v1/projects') {
+        return new Response(JSON.stringify({ projects: [{ projectId: 'voorbeeld-webshop', labels }, { projectId: 'van-iemand-anders', labels: {} }] }), { status: 200 });
+      }
+      return basis(input, init);
+    }) as Fetch;
+    return f;
+  };
+  const client = (f: Fetch, soort: 'workspace' | 'cloud') =>
+    new GoogleClient({ sleutel: testSleutelVoorTestmodus(), scopes: soort === 'workspace' ? WORKSPACE_SCOPES : CLOUD_SCOPES, namens: soort === 'workspace' ? 'eigenaar@voorbeeld.nl' : undefined, fetch: f, nu: () => TEST_NU });
+
+  it('Workspace: alleen als het hoofddomein in Qbicle geverifieerd is voor deze organisatie', async () => {
+    const r = await leesWorkspaceVoorOrganisatie(testClient('workspace'), ['Voorbeeld.nl'], TEST_NU);
+    expect(r.hoofddomein).toBe('voorbeeld.nl');
+    expect(r.gebruikers?.length).toBeGreaterThan(0);
+    // Klant A met alleen een eigen domein krijgt de omgeving van voorbeeld.nl niet te zien.
+    let gelezen = false;
+    const basis = testFetch();
+    const f = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes('/users')) gelezen = true;
+      return basis(input, init);
+    }) as Fetch;
+    await expect(leesWorkspaceVoorOrganisatie(client(f, 'workspace'), ['bedrijf-a.nl', 'voorbeeld-shop.nl'], TEST_NU)).rejects.toThrow(EigendomFout);
+    expect(gelezen).toBe(false);
+  });
+
+  it('Cloud: code is uniek per organisatie en een geldige labelwaarde', () => {
+    const a = cloudUitdaging('org-a', GEHEIM);
+    expect(a).toMatch(/^[a-z][a-z0-9]{19}$/);
+    expect(cloudUitdaging('org-b', GEHEIM)).not.toBe(a);
+    expect(() => cloudUitdaging('org-a', 'kort')).toThrow(/te kort/);
+  });
+
+  it('Cloud: alleen projecten met het label van deze organisatie', async () => {
+    const a = cloudUitdaging('org-a', GEHEIM);
+    const r = await leesCloudVoorOrganisatie(client(metLabels({ qbicle: a }), 'cloud'), ['voorbeeld-webshop'], a);
+    expect(r.projecten.map((p) => p.projectId)).toEqual(['voorbeeld-webshop']);
+    // Klant B vult hetzelfde project in: label hoort bij A, dus geweigerd en niets gelezen.
+    const b = cloudUitdaging('org-b', GEHEIM);
+    await expect(leesCloudVoorOrganisatie(client(metLabels({ qbicle: a }), 'cloud'), ['voorbeeld-webshop'], b)).rejects.toThrow(EigendomFout);
+    // Zonder project-id's: alleen projecten met het juiste label.
+    const z = await leesCloudVoorOrganisatie(client(metLabels({ qbicle: a }), 'cloud'), [], a);
+    expect(z.projecten.map((p) => p.projectId)).toEqual(['voorbeeld-webshop']);
   });
 });
