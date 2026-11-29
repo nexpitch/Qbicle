@@ -1,0 +1,45 @@
+# Eigen regels voor Qbicle: afspraken die in de code moeten blijven gelden.
+# Draait in .github/workflows/security.yml naast de standaardregels van Semgrep.
+rules:
+  - id: qbicle-geen-raw-html
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      raw()/dangerouslySetInnerHTML zet HTML ongefilterd op de pagina (XSS). Alleen toegestaan
+      voor vaste, door ons gegenereerde inhoud (QR-code in de cockpit); voeg dan een nosemgrep-regel met uitleg toe.
+    pattern-either:
+      - pattern: raw(...)
+      - pattern: <$EL dangerouslySetInnerHTML={...} />
+    paths:
+      include: ['apps/**', 'packages/**']
+      exclude: ['**/test/**']
+  - id: qbicle-geen-shell
+    languages: [typescript]
+    severity: ERROR
+    message: Geen child_process in de apps of de scanner (opdrachtinjectie). Gebruik een bibliotheek.
+    pattern-either:
+      - pattern: import $X from 'node:child_process'
+      - pattern: import { $...X } from 'node:child_process'
+      - pattern: import $X from 'child_process'
+      - pattern: import { $...X } from 'child_process'
+    paths:
+      include: ['apps/**', 'packages/**']
+      exclude: ['**/test/**']
+  - id: qbicle-geen-eval
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: Geen eval of new Function.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+    paths:
+      exclude: ['**/test/**']
+  - id: qbicle-scanner-alleen-via-net
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      De scanner en de koppelingen praten alleen via net.ts (safeLookup blokkeert interne adressen, SSRF).
+      Een losse fetch() omzeilt die bescherming.
+    pattern: fetch(...)
+    paths:
+      include: ['packages/scanner/src/checks/**', 'packages/scanner/src/scan.ts', 'packages/worker/src/**']
