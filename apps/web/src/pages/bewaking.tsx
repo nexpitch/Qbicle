@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { BewakingAgent, BewakingOverzicht, BewakingRonde, BewakingSignaal, FeitWaarde } from '@qbicle/platform';
+import type { BewakingAgent, BewakingOverzicht, BewakingRonde, BewakingSignaal, FeitWaarde, NieuwsItem } from '@qbicle/platform';
 import { FormError, Layout, Status, tijd, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -78,6 +78,11 @@ export function BewakingKaart(props: { b: BewakingOverzicht; base: string }) {
       ) : (
         <p class="melding ok">Rustig: niets afwijkends sinds de vorige controle.</p>
       )}
+      {b.nieuws.stand ? (
+        <p class="small">
+          <a href={`${base}/bewaking#nieuws`}>Dreigingsnieuws</a>: {nieuwsZin(b.nieuws.items)}
+        </p>
+      ) : null}
       <ul class="agent-chips" aria-label="Je agents">
         {b.agents.map((a) => (
           <li class={`agent-chip ${a.status}`}>
@@ -99,6 +104,83 @@ export function BewakingKaart(props: { b: BewakingOverzicht; base: string }) {
   );
 }
 
+
+// Dreigingsnieuws ---------------------------------------------------------------------------
+
+const NIEUWS_LABEL = { geraakt: 'Raakt jullie', mogelijk: 'Laat nakijken', niet_geraakt: 'Raakt jullie niet', niet_gezien: 'Niet bij jullie gezien' } as const;
+const NIEUWS_KIND = { geraakt: 'crit', mogelijk: 'warn', niet_geraakt: 'ok', niet_gezien: 'unk' } as const;
+
+/** Eén zin voor bovenaan: het antwoord op "Raakt dit nieuws jou?". */
+export function nieuwsZin(items: NieuwsItem[]): string {
+  const ja = items.filter((i) => i.uitkomst === 'geraakt').length;
+  const misschien = items.filter((i) => i.uitkomst === 'mogelijk').length;
+  if (!items.length) return 'Geen nieuwe actief misbruikte lekken in software die we van buiten herkennen, de afgelopen 30 dagen.';
+  const n = `${items.length} ${items.length === 1 ? 'nieuw lek' : 'nieuwe lekken'} in het nieuws`;
+  if (ja) return `${n}. ${ja === 1 ? 'Eén raakt' : `${ja} raken`} jullie: pak ${ja === 1 ? 'het' : 'ze'} vandaag op.`;
+  if (misschien) return `${n}. Bij ${misschien === 1 ? 'één' : misschien} kunnen we van buiten niet zien of jullie versie kwetsbaar is: laat dat nakijken.`;
+  return `${n}. Geen ervan raakt de software die we bij jullie zien.`;
+}
+
+function NieuwsSectie(props: { b: BewakingOverzicht }) {
+  const { nieuws } = props.b;
+  const relevant = nieuws.items.filter((i) => i.uitkomst === 'geraakt' || i.uitkomst === 'mogelijk');
+  const rest = nieuws.items.filter((i) => i.uitkomst !== 'geraakt' && i.uitkomst !== 'mogelijk');
+  return (
+    <section class="stack" id="nieuws" aria-labelledby="nieuws-kop">
+      <h2 id="nieuws-kop">Raakt dit nieuws jou?</h2>
+      {!nieuws.stand ? (
+        <p class="melding">De dagelijkse controle op nieuwe lekken is nog niet gelukt. Zodra die draait, zie je hier het antwoord.</p>
+      ) : (
+        <p class={`melding ${relevant.some((i) => i.uitkomst === 'geraakt') ? 'crit' : relevant.length ? '' : 'ok'}`}>{nieuwsZin(nieuws.items)}</p>
+      )}
+      {relevant.length ? (
+        <ul class="list">
+          {relevant.map((i) => (
+            <li class="list-item">
+              <span class={`dot lvl-${NIEUWS_KIND[i.uitkomst]}`} aria-hidden="true"></span>
+              <div class="stack-xs">
+                <p>
+                  <strong>{i.productNaam}</strong> · <Status kind={NIEUWS_KIND[i.uitkomst]}>{NIEUWS_LABEL[i.uitkomst]}</Status>
+                </p>
+                <p class="small">{i.assets.filter((a) => a.uitkomst === i.uitkomst).map((a) => `${a.label} (${a.software})`).join(', ')}</p>
+                <details class="small">
+                  <summary>Technisch</summary>
+                  <p class="mono-wrap">
+                    {i.cveId} · {i.naam} · op de CISA-lijst sinds {i.toegevoegd}
+                    {i.epss !== null ? ` · EPSS ${i.epss.toFixed(2)}` : ''}
+                    {i.ransomware ? ' · gebruikt bij gijzelsoftware' : ''}
+                  </p>
+                </details>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {rest.length ? (
+        <details class="small">
+          <summary>Bekijk de {rest.length} lekken die jullie niet raken</summary>
+          <ul class="list">
+            {rest.map((i) => (
+              <li class="list-item">
+                <span class="check" aria-hidden="true">✓</span>
+                <div class="stack-xs">
+                  <p>
+                    {i.productNaam}: {NIEUWS_LABEL[i.uitkomst].toLowerCase()}
+                  </p>
+                  <p class="small mono-wrap">
+                    {i.cveId} · sinds {i.toegevoegd}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p class="small">"Niet bij jullie gezien" is geen garantie: software kan verborgen zijn, of draaien op een plek die wij van buiten niet zien.</p>
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
 // Pagina ----------------------------------------------------------------------------------
 
 function SignaalKaart(props: { s: BewakingSignaal; org: string; magBeoordelen: boolean }) {
@@ -116,9 +198,13 @@ function SignaalKaart(props: { s: BewakingSignaal; org: string; magBeoordelen: b
         <dd>
           <a href={`/o/${props.org}/assets/${s.asset.id}`}>{s.asset.label}</a>
         </dd>
-        <dt>Was</dt>
-        <dd class="mono-wrap">{waarde(s.voor)}</dd>
-        <dt>Nu</dt>
+        {s.voor === null ? null : (
+          <>
+            <dt>Was</dt>
+            <dd class="mono-wrap">{waarde(s.voor)}</dd>
+          </>
+        )}
+        <dt>{s.feit.startsWith('nieuws.') ? 'Gezien' : 'Nu'}</dt>
         <dd class="mono-wrap">{waarde(s.na)}</dd>
         <dt>Gezien</dt>
         <dd>{wanneer(s.createdAt)}</dd>
@@ -234,6 +320,8 @@ export function BewakingPage(props: Ctx & { b: BewakingOverzicht }) {
           b.open.map((s) => <SignaalKaart s={s} org={org.id} magBeoordelen={b.magBeoordelen} />)
         )}
       </section>
+
+      <NieuwsSectie b={b} />
 
       <section class="stack" aria-labelledby="agents-kop">
         <h2 id="agents-kop">Je agents</h2>

@@ -2,7 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { BrevoMailer, createPool, mailerFromEnv, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
-import { createNodeNet, loadOptOut } from '@qbicle/scanner';
+import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
+import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
 import { DEFAULT_PLANNER, planScans } from './planner.ts';
 import { drainQueue, heartbeat, newWorkerId, type WorkerContext } from './worker.ts';
 
@@ -15,7 +16,9 @@ import { drainQueue, heartbeat, newWorkerId, type WorkerContext } from './worker
  *
  * Instellingen (omgeving): QBICLE_SCAN_INTERVAL_DAGEN (7), QBICLE_SCAN_TIMEOUT_MINUTEN (10),
  * QBICLE_WORKER_PAUZE_SECONDEN (60, plannen),
- * QBICLE_WORKER_WACHTRIJ_SECONDEN (3, hoe vaak de wachtrij bekeken wordt), QBICLE_DOH_URL, QBICLE_SCANNER_INFO_URL, QBICLE_OPTOUT_FILE.
+ * QBICLE_WORKER_WACHTRIJ_SECONDEN (3, hoe vaak de wachtrij bekeken wordt), QBICLE_DOH_URL, QBICLE_SCANNER_INFO_URL, QBICLE_OPTOUT_FILE,
+ * QBICLE_NIEUWS_UIT=1 (geen dagelijkse ronde dreigingsnieuws), QBICLE_NVD_API_KEY (sneller NVD ophalen),
+ * QBICLE_CT_UIT=1 (geen openbare certificaatlogboeken in de bewaking).
  */
 const { values } = parseArgs({ options: { eenmalig: { type: 'boolean', default: false } } });
 
@@ -45,6 +48,7 @@ const ctx: WorkerContext = {
   optOut: loadOptOut(process.env.QBICLE_OPTOUT_FILE || undefined),
   mailer,
   appOrigin: process.env.QBICLE_APP_ORIGIN || 'http://localhost:3000',
+  ct: process.env.QBICLE_CT_UIT === '1' ? undefined : (d) => ctVoorDomein(d),
   log: (m) => console.log(`[worker] ${new Date().toISOString()} ${m}`),
 };
 const planner = { ...DEFAULT_PLANNER, intervalDays: num('QBICLE_SCAN_INTERVAL_DAGEN', DEFAULT_PLANNER.intervalDays) };
@@ -60,6 +64,11 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => (stoppin
 async function plan(): Promise<void> {
   const planned = await planScans(pool, planner);
   for (const s of planned) ctx.log!(`Ingepland: ${s.domain} (${s.reason})`);
+}
+
+async function nieuws(): Promise<void> {
+  if (process.env.QBICLE_NIEUWS_UIT === '1' || !(await nieuwsNodig(pool))) return;
+  await runDreigingsnieuws(ctx);
 }
 
 async function work(): Promise<void> {
@@ -88,6 +97,7 @@ try {
     if (Date.now() - lastPlan >= pause * 1000) {
       lastPlan = Date.now();
       await safely('Plannen', plan);
+      await safely('Dreigingsnieuws', nieuws);
     }
     await safely('Wachtrij', work);
     if (values.eenmalig) break;

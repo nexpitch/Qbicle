@@ -8,7 +8,9 @@
  */
 import { serve } from '@hono/node-server';
 import { extractToken, one } from '@qbicle/platform';
-import { drainQueue } from '@qbicle/worker';
+import { drainQueue, runDreigingsnieuws } from '@qbicle/worker';
+import type { CtWaarneming } from '@qbicle/scanner';
+import { NVD_WP } from '../packages/scanner/test/fixtures/nvd-wp.ts';
 import { createTestPlatform } from '../packages/platform/test/support/db.ts';
 import { fakeNet, goodTls, healthyConfig } from '../packages/scanner/test/fake-net.ts';
 import { createWeb } from '../apps/web/src/app.tsx';
@@ -27,9 +29,10 @@ const domain = (await one<{ id: string }>(p.pool,
   `INSERT INTO domain (organization_id, name, verified_at, verification_method, verification_token) VALUES ($1, $2, now(), 'dns-txt', 't') RETURNING id`, [org, D]))!.id;
 
 const cfg = healthyConfig(D);
+let ct: CtWaarneming = { namen: [D, `www.${D}`], uitgevers: ["Let's Encrypt"], recent: [] };
 const ronde = async (dagenGeleden: number) => {
   const s = (await one<{ id: string }>(p.pool, `INSERT INTO scan (domain_id, trigger) VALUES ($1, 'bewaking') RETURNING id`, [domain]))!.id;
-  await drainQueue({ pool: p.pool, net: fakeNet(cfg), workerId: 'demo', timeoutMinutes: 1 });
+  await drainQueue({ pool: p.pool, net: fakeNet(cfg), workerId: 'demo', timeoutMinutes: 1, ct: async () => ct });
   const t = `now() - interval '${dagenGeleden} days'`;
   await p.pool.query(`UPDATE scan SET created_at = ${t}, started_at = ${t}, finished_at = ${t} WHERE id = $1`, [s]);
   await p.pool.query(`UPDATE asset_waarneming SET observed_at = ${t} WHERE scan_id = $1`, [s]);
@@ -42,6 +45,22 @@ cfg.mx = { [D]: [{ exchange: 'mail.snelpost-relay.example', priority: 10 }] };
 cfg.txt![D] = ['v=spf1 include:spf.protection.outlook.com include:servers.mcsv.net -all'];
 cfg.addresses![`www.${D}`] = ['203.0.114.40'];
 cfg.tls![`www.${D}`] = goodTls(`www.${D}`);
+ct = { namen: [D, `bestellen.${D}`, `www.${D}`], uitgevers: ["Let's Encrypt"], recent: [] };
 await ronde(0);
+
+// Dreigingsnieuws: de website draait een kwetsbare WordPress (verzonnen lek, alleen voor de demo).
+const site = await one<{ id: string; scan_id: string }>(p.pool,
+  `SELECT a.id, w.scan_id FROM asset a JOIN asset_waarneming w ON w.asset_id = a.id WHERE a.organization_id = $1 AND a.type = 'website' ORDER BY w.observed_at DESC LIMIT 1`, [org]);
+if (site) await p.pool.query(`UPDATE asset_waarneming SET feiten = feiten || $3::jsonb WHERE asset_id = $1 AND scan_id = $2`,
+  [site.id, site.scan_id, JSON.stringify({ 'web.software': ['WordPress 6.4.2', 'nginx'] })]);
+const vandaag = new Date().toISOString().slice(0, 10);
+await runDreigingsnieuws({ pool: p.pool, net: fakeNet(cfg), workerId: 'demo', timeoutMinutes: 1 }, {
+  kev: async () => ({ vulnerabilities: [
+    { cveID: 'CVE-2026-40001', vendorProject: 'WordPress', product: 'WordPress', vulnerabilityName: 'WordPress Core (demo)', dateAdded: vandaag, knownRansomwareCampaignUse: 'Known' },
+    { cveID: 'CVE-2026-40002', vendorProject: 'Joomla!', product: 'Joomla!', vulnerabilityName: 'Joomla (demo)', dateAdded: vandaag },
+  ] }),
+  nvd: async (c) => (c === 'CVE-2026-40001' ? NVD_WP : null),
+  epss: async (cves) => ({ data: cves.map((c) => ({ cve: c, epss: c === 'CVE-2026-40001' ? '0.93' : '0.02' })) }),
+});
 
 serve({ fetch: web.fetch, port: 3077 }, () => console.log(JSON.stringify({ org, cookie })));

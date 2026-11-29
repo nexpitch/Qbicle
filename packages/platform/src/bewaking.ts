@@ -7,6 +7,7 @@ import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { can } from './roles.ts';
 import { NORMAAL_VENSTER, signalenVoorAsset, sorteerSignalen, waarnemingen, type Ernst, type FeitWaarde, type Feiten } from './bewaking-regels.ts';
+import { dreigingsnieuwsVoor, type Dreigingsnieuws } from './dreigingsnieuws.ts';
 
 export * from './bewaking-regels.ts';
 
@@ -36,10 +37,18 @@ export async function bewaakScan(
   job: { id: string; organizationId: string },
   report: ScanReport,
   assetIds: Map<string, string>,
+  extra: { domeinFeiten?: Feiten } = {},
 ): Promise<BewaakResultaat> {
   const now = new Date(report.finishedAt);
   const res: BewaakResultaat = { waarnemingen: 0, melden: [], info: 0, hersteld: 0 };
   const lijst = waarnemingen(report);
+  // Feiten van buiten de scan (openbare certificaatlogboeken) horen bij het domein.
+  if (extra.domeinFeiten && Object.keys(extra.domeinFeiten).length) {
+    const dom = report.assets.find((a) => a.type === 'domein');
+    const w = dom && lijst.find((x) => x.asset.type === 'domein');
+    if (w) Object.assign(w.feiten, extra.domeinFeiten);
+    else if (dom) lijst.push({ asset: { type: dom.type, value: dom.value }, feiten: { ...extra.domeinFeiten } });
+  }
   const caa = lijst.find((w) => w.asset.type === 'domein')?.feiten['dns.caa'];
 
   for (const w of lijst) {
@@ -150,6 +159,8 @@ export interface BewakingOverzicht {
   magBeoordelen: boolean;
   /** Aantal assets waarvan we al weten wat normaal is (minstens één waarneming). */
   bekendNormaal: number;
+  /** "Raakt dit nieuws jou?": actief misbruikte lekken van de laatste 30 dagen. */
+  nieuws: Dreigingsnieuws;
 }
 
 interface SignaalRow {
@@ -202,7 +213,7 @@ const AGENT_FEITEN: Record<string, string[]> = {
   mail: ['mail.mx', 'mail.spf', 'mail.dmarc', 'mail.dkim', 'dns.dnssec', 'dns.caa'],
   certificaat: ['tls.uitgever', 'tls.certificaat'],
   website: ['web.https', 'web.headers', 'web.software', 'web.hosting', 'web.adressen'],
-  ontdekking: ['dns.websites'],
+  ontdekking: ['dns.websites', 'ct.namen', 'ct.uitgevers'],
 };
 
 export async function getBewaking(p: Platform, userId: string, organizationId: string, opts: { koppelingen?: string[] } = {}): Promise<BewakingOverzicht> {
@@ -269,14 +280,28 @@ export async function bewakingVoor(q: Queryable, organizationId: string, opts: {
   const base = `/o/${organizationId}`;
 
   const ontdekking = rondes.find((r) => r.status === 'klaar');
+  const ct = await one<{ at: Date | null }>(
+    q,
+    `SELECT max(w.observed_at) AS at FROM asset_waarneming w JOIN asset a ON a.id = w.asset_id
+      WHERE a.organization_id = $1 AND a.type = 'domein' AND w.feiten ? 'ct.namen'`,
+    [organizationId],
+  );
+  const nieuws = await dreigingsnieuwsVoor(q, organizationId);
+  const nieuwsActief = Boolean(nieuws.stand && Date.now() - new Date(nieuws.stand).getTime() < 3 * 86400000);
+  const nieuwsOpen = open.filter((s) => s.feit.startsWith('nieuws.')).length;
   const agents: BewakingAgent[] = [
     { key: 'mail', naam: 'Mail en domein', wat: 'Mailservers, SPF, DMARC, DKIM, DNSSEC en CAA: wie mag namens jullie mailen en waar gaat jullie mail heen.', status: actiefAls('mail'), ...stand('mail'), open: openVan('mail'), ritme },
     { key: 'certificaat', naam: 'Certificaten', wat: 'Geldigheid en uitgever van de certificaten. Een onverwachte uitgever kan op overname wijzen.', status: actiefAls('certificaat'), ...stand('certificaat'), open: openVan('certificaat'), ritme },
     { key: 'website', naam: 'Websites en software', wat: 'Server, hosting, https, beveiligingsinstellingen en zichtbare software met updatestatus.', status: actiefAls('website'), ...stand('website'), open: openVan('website'), ritme },
     {
-      key: 'ontdekking', naam: 'Nieuwe websites', wat: 'Ziet of er onder je domein een website bijkomt of verdwijnt.',
-      status: ontdekking ? 'deels' : 'niet_actief', laatst: ontdekking?.at ?? null, controles: ontdekking ? 1 : 0, open: openVan('ontdekking'), ritme,
-      nodig: { tekst: 'Kijkt nu naar het hoofddomein en www. Subdomeinen uit openbare certificaatlogboeken volgen in een volgende versie.' },
+      key: 'nieuws', naam: 'Dreigingsnieuws', wat: 'Komt er een lek in het nieuws dat criminelen al misbruiken, dan kijken we meteen of die software bij jullie draait. Alleen versies vergelijken, nooit uitproberen.',
+      status: nieuwsActief ? 'actief' : 'niet_actief', laatst: nieuws.stand, controles: nieuws.items.length, open: nieuwsOpen, ritme: 'Elke dag, uit de CISA-lijst van actief misbruikte lekken',
+      ...(nieuwsActief ? {} : { nodig: { tekst: 'Start zodra de dagelijkse ophaalronde voor het eerst gelukt is.' } }),
+    },
+    {
+      key: 'ontdekking', naam: 'Nieuwe websites en certificaten', wat: 'Ziet of er onder je domein een website bijkomt of verdwijnt, en of iemand een certificaat aanvroeg voor een naam onder je domein (openbare certificaatlogboeken).',
+      status: ct?.at ? 'actief' : ontdekking ? 'deels' : 'niet_actief', laatst: ct?.at ?? ontdekking?.at ?? null, controles: ontdekking ? (ct?.at ? 2 : 1) : 0, open: openVan('ontdekking'), ritme,
+      ...(ct?.at ? {} : { nodig: { tekst: 'Kijkt nu naar het hoofddomein en www. De certificaatlogboeken lezen we mee vanaf de volgende controle.' } }),
     },
     {
       key: 'aanmeldingen', naam: 'Aanmeldingen en beheer', wat: 'Verdachte aanmeldingen, nieuwe beheerders, doorstuurregels en beleidswijzigingen in Microsoft 365 of Google Workspace.',
@@ -297,7 +322,7 @@ export async function bewakingVoor(q: Queryable, organizationId: string, opts: {
     },
   ];
 
-  return { open, rustig, agents, rondes, magBeoordelen: opts.magBeoordelen ?? false, bekendNormaal: bekend?.n ?? 0 };
+  return { open, rustig, agents, rondes, magBeoordelen: opts.magBeoordelen ?? false, bekendNormaal: bekend?.n ?? 0, nieuws };
 }
 
 export type Oordeel = 'verwacht' | 'niet_herkend';

@@ -9,7 +9,7 @@
  * de versie, zodat oude rapporten niet veranderen.
  */
 
-export const MODEL_VERSION = 'light-2026.11-v0.5';
+export const MODEL_VERSION = 'light-2026.11-v0.6';
 
 /**
  * v0.2, na de eerste testset (22 domeinen, 26-11-2026):
@@ -50,6 +50,14 @@ export const COVERAGE_WARN_PCT = 80;
  *   bibliotheken in de browser zonder updates (web.bibliotheek_einde, lichter);
  * - einde-ondersteuning en laatste versies komen uit een snapshot van endoflife.date.
  */
+
+/**
+ * v0.6, dreigingsnieuws (29-11-2026):
+ * - de KEV-lijst (actief misbruikt) en EPSS (kans op misbruik) worden dagelijks ververst,
+ *   zodat een bestaand lek direct zwaarder weegt zodra criminelen het gaan gebruiken;
+ * - nieuwe trap in de misbruikfactor: EPSS vanaf EPSS_HOOG telt 1,75 (tussen 1,5 en KEV 2,0).
+ */
+export const EPSS_HOOG = 0.5;
 
 /** Bevindingen die samen één probleem zijn: een certificaat dat browsers weigeren. */
 export const CERT_BROKEN_KEYS = new Set([

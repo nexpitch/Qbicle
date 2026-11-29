@@ -27,3 +27,4 @@ export * from './dnshost.ts';
 export * from './domainoverview.ts';
 export * from './dekking.ts';
 export * from './bewaking.ts';
+export * from './dreigingsnieuws.ts';

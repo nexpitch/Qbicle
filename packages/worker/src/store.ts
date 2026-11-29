@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { bewaakScan, many, one, type BewaakResultaat } from '@qbicle/platform';
+import { bewaakScan, many, one, type BewaakResultaat, type Feiten } from '@qbicle/platform';
 import { buildWebProfiles, type ScanReport } from '@qbicle/scanner';
 import type { Finding } from '@qbicle/score';
 
@@ -56,7 +56,12 @@ export function episodeFingerprint(assetId: string, scanFingerprint: string, fir
   return createHash('sha256').update(`${assetId}|${scanFingerprint}|${firstSeen.toISOString()}`).digest('hex').slice(0, 40);
 }
 
-export async function storeScanReport(client: pg.PoolClient, job: ScanJob, report: ScanReport): Promise<StoreResult> {
+export async function storeScanReport(
+  client: pg.PoolClient,
+  job: ScanJob,
+  report: ScanReport,
+  extra: { domeinFeiten?: Feiten } = {},
+): Promise<StoreResult> {
   const now = new Date(report.finishedAt);
 
   const mine = await one<{ id: string }>(
@@ -178,7 +183,7 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
   }
 
   // 4. Bewaking: wat is er anders dan normaal? ----------------------------------------
-  const bewaking = await bewaakScan(client, { id: job.id, organizationId: job.organizationId }, report, assetIds);
+  const bewaking = await bewaakScan(client, { id: job.id, organizationId: job.organizationId }, report, assetIds, extra);
 
   // 5. Score en afronden -----------------------------------------------------------
   const eerdere = await one<{ n: number }>(

@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type pg from 'pg';
-import { many, one, withTransaction, type Mailer, type ScanProgress } from '@qbicle/platform';
+import { ctFeiten, many, one, withTransaction, type Mailer, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
-import { CHECKS, DomainNotFoundError, OptOutError, scanDomain, type CheckResult, type Net, type ScanReport } from '@qbicle/scanner';
+import { CHECKS, DomainNotFoundError, OptOutError, organizationalDomain, scanDomain, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
 import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from './store.ts';
 
 /**
@@ -11,7 +11,7 @@ import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from 
  * draait de passieve scanner en slaat het resultaat op.
  *
  * Scangrenzen: alleen de bestaande scanner (niveau 0 en 1: DNS, één TLS-verbinding,
- * de homepage en security.txt). Geen poortscans, geen kwetsbaarheden uitproberen.
+ * de homepage en security.txt) en openbare certificaatlogboeken. Geen poortscans, geen kwetsbaarheden uitproberen.
  * Actief scannen van een netwerk vraagt een getekende scanopdracht en zit hier
  * bewust niet in. Een domein wordt alleen gescand als het op dat moment nog
  * bevestigd is en niet op de opt-outlijst staat.
@@ -29,6 +29,11 @@ export interface WorkerContext {
   mailer?: Mailer;
   /** Adres van de klantomgeving, voor de link in de mail. */
   appOrigin?: string;
+  /**
+   * Openbare certificaatlogboeken voor de bewaking (nieuwe namen en uitgevers onder het domein).
+   * Zonder deze functie slaan we dat over; null = logboek gaf geen antwoord.
+   */
+  ct?: (domein: string) => Promise<CtWaarneming | null>;
   /** Voor tests: een andere scanner. */
   scan?: typeof scanDomain;
   log?: (msg: string) => void;
@@ -154,8 +159,10 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
       run(job.domainName, { net: ctx.net, maxLevel: job.maxLevel, optOut: ctx.optOut, onCheck: (r) => progress.checkDone(r) }),
       ctx.timeoutMinutes,
     );
+    // Buiten de transactie: een trage of haperende zoekdienst houdt de database niet vast.
+    const ct = ctx.ct ? await ctx.ct(organizationalDomain(job.domainName) ?? job.domainName).catch(() => null) : null;
     await progress.saving();
-    const result = await withTransaction(ctx.pool, (client) => storeScanReport(client, job, report));
+    const result = await withTransaction(ctx.pool, (client) => storeScanReport(client, job, report, { domeinFeiten: ctFeiten(ct) }));
     log(`Scan ${job.domainName} klaar: urgentie ${result.urgency}, ${result.nieuw} nieuw, ${result.opgelost} opgelost.`);
     if (result.eerste) await mailFirstScan(ctx, job, result);
     else if (result.bewaking.melden.length) await mailSignalen(ctx, job, result);
