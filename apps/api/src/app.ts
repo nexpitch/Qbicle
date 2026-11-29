@@ -83,7 +83,7 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
+import { addDomains, beoordeelSignaal, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { KoppelingFout, KOPPELINGEN, teststandVoor } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -160,6 +160,7 @@ const schemas = {
     btwNummer: z.string().max(30).nullish(),
     referentie: z.string().max(100).nullish(),
   }),
+  signaalOordeel: z.object({ oordeel: z.enum(['verwacht', 'niet_herkend']) }),
   testPayment: z.object({ uitkomst: z.enum(['betaald', 'mislukt', 'geannuleerd']) }),
   systeem: z.object({
     naam: z.string().max(120),
@@ -564,6 +565,12 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   v1.delete('/organisaties/:org/systemen/:sys', requireUser, async (c) => {
     await removeSysteem(p, user(c), param(c, 'org'), param(c, 'sys'));
     return c.body(null, 204);
+  });
+
+  // Bewaking: een signaal beoordelen ("Dit klopt" of "Dit herken ik niet") -------------
+  v1.post('/organisaties/:org/bewaking/:signaal', requireUser, async (c) => {
+    const { oordeel } = await body(c, schemas.signaalOordeel);
+    return c.json(await beoordeelSignaal(p, user(c), param(c, 'org'), param(c, 'signaal'), oordeel));
   });
 
   // Koppelingen (testmodus) ---------------------------------------------------------

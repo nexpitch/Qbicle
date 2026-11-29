@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { many, one } from '@qbicle/platform';
+import { bewaakScan, many, one, type BewaakResultaat } from '@qbicle/platform';
 import { buildWebProfiles, type ScanReport } from '@qbicle/scanner';
 import type { Finding } from '@qbicle/score';
 
@@ -39,6 +39,8 @@ export interface StoreResult {
   eerste: boolean;
   /** Aantal acties uit het scoremodel. */
   acties: number;
+  /** Bewaking: waarnemingen en signalen (afwijkingen van normaal). */
+  bewaking: BewaakResultaat;
 }
 
 export class StaleScanError extends Error {
@@ -175,7 +177,10 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
     );
   }
 
-  // 4. Score en afronden -----------------------------------------------------------
+  // 4. Bewaking: wat is er anders dan normaal? ----------------------------------------
+  const bewaking = await bewaakScan(client, { id: job.id, organizationId: job.organizationId }, report, assetIds);
+
+  // 5. Score en afronden -----------------------------------------------------------
   const eerdere = await one<{ n: number }>(
     client,
     "SELECT count(*)::int AS n FROM scan WHERE domain_id = $1 AND status = 'klaar' AND id <> $2",
@@ -196,7 +201,7 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
   );
 
   return { assets: assetIds.size, checks: report.checks.length, nieuw, bijgewerkt, opgelost: toResolve.length, urgency: s.urgency,
-    eerste: (eerdere?.n ?? 0) === 0, acties: s.actionCount };
+    eerste: (eerdere?.n ?? 0) === 0, acties: s.actionCount, bewaking };
 }
 
 async function storeVulns(client: pg.PoolClient, findingId: string, f: Finding): Promise<void> {

@@ -3,6 +3,7 @@ import { createApi, SESSION_COOKIE, type ApiOptions } from '@qbicle/api/src/app.
 import { KoppelingFout, teststandVoor, vindKoppeling } from '@qbicle/koppelingen';
 import {
   authenticate,
+  getBewaking,
   authorize,
   one,
   getSysteem,
@@ -47,6 +48,7 @@ import { Layout } from './layout.tsx';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
+import { BewakingKaart, BewakingPage } from './pages/bewaking.tsx';
 import { AssetPage, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TokenPage } from './pages/aanmelden.tsx';
 import { AbonnementPage, OpzeggenPage, WijzigenPage } from './pages/abonnement-beheer.tsx';
@@ -207,7 +209,19 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       koppelingenSectie(standen, await huidigPakket(ctx.org.id), `/o/${ctx.org.id}`),
       systemenSectie(await listSystemen(p, ctx.s.user.id, ctx.org.id), `/o/${ctx.org.id}`),
     ];
-    return c.html(<DashboardPage user={ctx.user} org={ctx.org} d={d} b={b} demo={demo} extra={extra} gekoppeld={gekoppeld} />);
+    const bewaking = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
+    return c.html(
+      <DashboardPage user={ctx.user} org={ctx.org} d={d} b={b} demo={demo} extra={extra} gekoppeld={gekoppeld}
+        bewaking={<BewakingKaart b={bewaking} base={`/o/${ctx.org.id}`} />} />,
+    );
+  });
+
+  app.get('/o/:org/bewaking', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const gekoppeld = koppelingen.lijst(ctx.org.id).filter((k) => k.status === 'actief' || k.status === 'let_op').map((k) => k.id);
+    const b = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
+    return c.html(<BewakingPage user={ctx.user} org={ctx.org} b={b} />);
   });
 
   app.get('/o/:org/assets', async (c) => {
