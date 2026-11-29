@@ -81,6 +81,7 @@ function loadStatic(): Map<string, StaticFile> {
   const files = new Map<string, StaticFile>();
   const add = (name: string, path: string, type: string) => files.set(name, { body: readFileSync(path), type });
   add('app.css', join(here, 'static/app.css'), 'text/css; charset=utf-8');
+  add('qbicle.css', join(here, 'static/qbicle.css'), 'text/css; charset=utf-8');
   add('app.js', join(here, 'static/app.js'), 'text/javascript; charset=utf-8');
   add('woordmerk.png', join(here, 'static/woordmerk.png'), 'image/png');
   add('icoon.png', join(here, 'static/icoon.png'), 'image/png');

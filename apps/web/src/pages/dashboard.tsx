@@ -23,9 +23,9 @@ import { DomeinScanBlok } from './scan.tsx';
 import { WebProfielSectie } from './webprofiel.tsx';
 
 /**
- * Het klantdashboard (Licht-stijl): eerst één heldere volgende stap, dan vier
- * kerncijfers, de acties in gewone taal, de trend, wat er veranderde, en alle
- * assets per soort. Alles server-side; geen inline stijl of script (CSP).
+ * Het klantdashboard (Licht-stijl, designsysteem in static/qbicle.css): bovenaan de
+ * stand van zaken (scanring, één zin, één knop), dan direct aandacht, alles in beeld
+ * als tegels, en de geschiedenis ingeklapt. Alles server-side; geen inline stijl of script (CSP).
  */
 
 type Ctx = { user: PageUser; org: NavOrg };
@@ -104,7 +104,6 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
     <Layout title="Overzicht" user={props.user} org={org} active="overzicht">
       <div class="dash-head">
         <div class="intro">
-          <p class="eyebrow">Overzicht</p>
           <h1>{org.name}</h1>
           <p class="small">
             {d.lastScanAt ? `Laatst bijgewerkt ${wanneer(d.lastScanAt)}` : 'Nog geen scan afgerond'}
@@ -121,13 +120,10 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
         </p>
       ) : null}
 
-      <NextStepCard d={d} dek={dek} base={base} />
+      <Stand d={d} dek={dek} base={base} />
 
       {d.hasData ? (
-        <>
-          <Kpis d={d} base={base} dek={dek} />
-          <AandachtCard d={d} base={base} />
-        </>
+        <AandachtCard d={d} base={base} />
       ) : (
         <EmptyState base={base} demo={props.demo} meldingen={d.meldingen} />
       )}
@@ -135,13 +131,23 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
       <AllesCard d={d} base={base} extra={props.extra ?? []} dek={dek} />
 
       {d.hasData ? (
-        <div class="dash-cols">
-          <TrendCard trend={d.trend} />
-          <div class="stack-lg">
-            <ChangesCard d={d} base={base} />
-            <ActivityCard d={d} />
+        <details class="historie" id="historie">
+          <summary>
+            <span>
+              <h2>Geschiedenis</h2>
+              <small>
+                Urgentie over tijd, {d.counts.resolved} opgelost en {d.counts.new} nieuw in 30 dagen, en wat er gebeurde
+              </small>
+            </span>
+          </summary>
+          <div class="dash-cols">
+            <TrendCard trend={d.trend} />
+            <div class="stack-lg">
+              <ChangesCard d={d} base={base} />
+              <ActivityCard d={d} />
+            </div>
           </div>
-        </div>
+        </details>
       ) : null}
       {d.hasData && props.demo ? <DemoForm base={base} again /> : null}
     </Layout>
@@ -158,32 +164,19 @@ function scanPlanText(d: Dashboard): string {
   return `Volgende controle ${p.volgende && p.volgende.getTime() > Date.now() ? wanneer(p.volgende) : 'binnenkort'}`;
 }
 
-function NextStepCard(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
-  let s = props.d.nextStep;
+function volgendeStap(d: Dashboard, dek: DekkingOverzicht, base: string): Dashboard['nextStep'] {
+  const s = d.nextStep;
   // Niets gevonden is geen "alles in orde" zolang we maar een deel bekeken hebben.
-  if (s.title === 'Alles in orde' && props.dek.onvolledig) {
-    const eerste = props.dek.onderdelen.find((o) => o.dekking !== 'volledig' && o.actie);
-    s = {
+  if (s.title === 'Alles in orde' && dek.onvolledig) {
+    const eerste = dek.onderdelen.find((o) => o.dekking !== 'volledig' && o.actie);
+    return {
       title: 'Maak je beeld compleet',
-      text: `In wat we bekeken vonden we niets dat je nu moet oppakken. Maar we controleerden pas ${props.dek.volledig} van de ${props.dek.totaal} onderdelen volledig. ${eerste ? `${eerste.nietGekeken ?? ''}` : ''}`.trim(),
-      href: eerste?.actie?.href ?? `${props.base}/koppelingen`,
+      text: `In wat we bekeken vonden we niets dat je nu moet oppakken. Maar we controleerden pas ${dek.volledig} van de ${dek.totaal} onderdelen volledig. ${eerste ? `${eerste.nietGekeken ?? ''}` : ''}`.trim(),
+      href: eerste?.actie?.href ?? `${base}/koppelingen`,
       label: eerste?.actie?.label ?? 'Naar koppelingen',
     };
   }
-  return (
-    <section class="card next-step" aria-labelledby="volgende-stap">
-      <p class="eyebrow">Volgende stap</p>
-      <div class="next-in">
-        <div class="stack-sm">
-          <h2 id="volgende-stap">{s.title}</h2>
-          <p class="muted">{s.text}</p>
-        </div>
-        <a class="btn" href={s.href}>
-          {s.label}
-        </a>
-      </div>
-    </section>
-  );
+  return s;
 }
 
 function Delta(props: { now: number; before: number | null }) {
@@ -198,50 +191,109 @@ function Delta(props: { now: number; before: number | null }) {
   );
 }
 
-function Kpis(props: { d: Dashboard; base: string; dek: DekkingOverzicht }) {
-  const { d, dek } = props;
+/**
+ * Stand van zaken: de scanring met de urgentie in het midden, één zin, één knop.
+ * Elke boog is een onderdeel uit "Alles in beeld", in de kleur van zijn eerlijke status
+ * (gearceerd = gedeeltelijk, leeg gearceerd = niet gecontroleerd). Vervangt de losse
+ * "volgende stap" en de vier kerncijfers; die cijfers staan als één rustige regel eronder.
+ */
+function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
+  const { d, dek, base } = props;
+  const s = volgendeStap(d, dek, base);
   const band = bandLevel(d.band.key);
   // Een lage score bij een onvolledig beeld is geen geruststelling.
   const geruststellend = band === 'ok' || band === 'unk';
   const lvl: Level = geruststellend && dek.onvolledig ? 'unk' : band;
   const bandLabel = geruststellend && dek.onvolledig ? 'Nog onvolledig beeld' : d.band.label;
+  const bogen = d.groups.map((g) => {
+    const st = tegelStatus(g, dek.onderdelen.find((x) => x.key === g.key)!);
+    return { label: g.label, level: st.level ?? ('none' as const), status: st.status };
+  });
   return (
-    <section class="kpis" aria-label="Kerncijfers">
-      <div class={`kpi kpi-main lvl-${lvl}`}>
-        <p class="kpi-label">Urgentie</p>
-        <p class="kpi-value">
-          {d.urgency}
-          <span class="kpi-unit">/100</span>
-        </p>
-        <Status kind={lvl}>{bandLabel}</Status>
-        <Delta now={d.urgency} before={d.urgencyBefore} />
-        <p class="small">Op basis van wat we konden bekijken</p>
+    <section class="stand" aria-labelledby="volgende-stap">
+      <Ring urgentie={d.hasData ? d.urgency : null} bogen={bogen} dek={dek} />
+      <div class="stand-tekst">
+        {d.hasData ? (
+          <div class="stand-band">
+            <Status kind={lvl}>{bandLabel}</Status>
+            <Delta now={d.urgency} before={d.urgencyBefore} />
+          </div>
+        ) : null}
+        <h2 id="volgende-stap">{s.title}</h2>
+        <p>{s.text}</p>
+        <a class="btn" href={s.href}>
+          {s.label}
+        </a>
       </div>
-      <a class="kpi" href="#acties">
-        <p class="kpi-label">Open acties</p>
-        <p class="kpi-value">{d.counts.actions}</p>
-        <p class="small">
-          {d.counts.actionsZelf ? `${d.counts.actionsZelf} kun je zelf doen` : 'Vooral voor je IT-partner of webbouwer'}
+      {d.hasData ? (
+        <p class="stand-voet">
+          <a href="#acties">
+            <b>{d.counts.actions}</b>open {d.counts.actions === 1 ? 'actie' : 'acties'}
+            {d.counts.actionsZelf ? `, ${d.counts.actionsZelf} kun je zelf doen` : ''}
+          </a>
+          <a href="#alles-kop">
+            <b>
+              {dek.volledig} van {dek.totaal}
+            </b>
+            onderdelen volledig gecontroleerd
+          </a>
+          <a href="#historie">
+            <b>{d.counts.resolved}</b>opgelost in 30 dagen
+          </a>
         </p>
-      </a>
-      <a class="kpi" href="#alles-kop">
-        <p class="kpi-label">Gecontroleerd</p>
-        <p class="kpi-value">
-          {dek.volledig}
-          <span class="kpi-unit"> van {dek.totaal}</span>
-        </p>
-        <p class="small">
-          onderdelen{dek.deels ? ` · ${dek.deels} gedeeltelijk` : ''} · {d.counts.assets} assets
-        </p>
-      </a>
-      <a class="kpi" href="#veranderd">
-        <p class="kpi-label">Opgelost</p>
-        <p class="kpi-value">{d.counts.resolved}</p>
-        <p class="small">
-          in 30 dagen · {d.counts.new} nieuw gevonden
-        </p>
-      </a>
+      ) : null}
     </section>
+  );
+}
+
+function Ring(props: { urgentie: number | null; bogen: { label: string; level: Level | 'none'; status: string }[]; dek: DekkingOverzicht }) {
+  const R = 66;
+  const C = 2 * Math.PI * R;
+  const n = Math.max(props.bogen.length, 1);
+  const gap = 3.2; // tussenruimte in eenheden langs de cirkel
+  const len = C / n - gap;
+  const label =
+    (props.urgentie === null ? 'Nog geen urgentie: er is nog niets gecontroleerd. ' : `Urgentie ${props.urgentie} van 100. `) +
+    `${props.dek.volledig} van ${props.dek.totaal} onderdelen volledig gecontroleerd. ` +
+    props.bogen.map((b) => `${b.label}: ${b.status}`).join('; ') +
+    '.';
+  return (
+    <div class="ring">
+      <svg viewBox="0 0 168 168" role="img" aria-label={label}>
+        <defs>
+          <pattern id="ring-deels" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="5" height="5" fill="#E3EAEC" />
+            <line class="ring-arcering-deels" x1="0" y1="0" x2="0" y2="5" />
+          </pattern>
+          <pattern id="ring-niet" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="5" height="5" fill="#F5F9F8" />
+            <line class="ring-arcering-niet" x1="0" y1="0" x2="0" y2="5" />
+          </pattern>
+        </defs>
+        <circle class="ring-spoor" cx="84" cy="84" r={R} />
+        {props.bogen.map((b, i) => (
+          <circle
+            class={`ring-boog lvl-${b.level}`}
+            cx="84"
+            cy="84"
+            r={R}
+            stroke-dasharray={`${len.toFixed(2)} ${(C - len).toFixed(2)}`}
+            transform={`rotate(${(-90 + (360 / n) * i + (gap / C) * 180).toFixed(2)} 84 84)`}
+          >
+            <title>{`${b.label}: ${b.status}`}</title>
+          </circle>
+        ))}
+        <text class="ring-getal" x="84" y="94" text-anchor="middle">
+          {props.urgentie === null ? '–' : String(props.urgentie)}
+        </text>
+        <text class="ring-eenheid" x="84" y="116" text-anchor="middle">
+          {props.urgentie === null ? 'nog geen score' : 'urgentie'}
+        </text>
+      </svg>
+      <p class="ring-uitleg" aria-hidden="true">
+        Elke boog is een onderdeel hieronder
+      </p>
+    </div>
   );
 }
 
@@ -571,6 +623,15 @@ function Tile(p: TileProps) {
 
 const meervoud = (n: number, een: string, meer: string) => `${n} ${n === 1 ? een : meer}`;
 
+/** Eerlijke status van een onderdeel: dezelfde voor de tegel en voor zijn boog in de scanring. */
+function tegelStatus(g: Dashboard['groups'][number], o: DekkingOverzicht['onderdelen'][number]): { level: Level | null; status: string } {
+  if (g.withIssues) return { level: g.level, status: 'Aandacht nodig' };
+  if (o.dekking === 'volledig') {
+    return g.level === 'unk' ? { level: 'unk', status: 'Deels onbekend' } : { level: 'ok', status: DEKKING_STATUS.volledig };
+  }
+  return { level: o.dekking === 'deels' ? 'unk' : null, status: DEKKING_STATUS[o.dekking] };
+}
+
 function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; dek: DekkingOverzicht }) {
   const { d, base, dek } = props;
   const pct = (n: number) => `${Math.round((n / dek.totaal) * 100)}`;
@@ -601,18 +662,7 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
           const o = dek.onderdelen.find((x) => x.key === g.key)!;
           const bevindingen = d.assets.filter((a) => a.group === g.key).reduce((n, a) => n + a.openFindings, 0);
           const detail = `${base}/assets?soort=${g.key}`;
-          let level: Level | null;
-          let status: string;
-          if (g.withIssues) {
-            level = g.level;
-            status = 'Aandacht nodig';
-          } else if (o.dekking === 'volledig') {
-            level = g.level === 'unk' ? 'unk' : 'ok';
-            status = g.level === 'unk' ? 'Deels onbekend' : DEKKING_STATUS.volledig;
-          } else {
-            level = o.dekking === 'deels' ? 'unk' : null;
-            status = DEKKING_STATUS[o.dekking];
-          }
+          const { level, status } = tegelStatus(g, o);
           const knop =
             g.withIssues || !o.actie
               ? { label: 'Bekijk', href: detail }

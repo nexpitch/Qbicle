@@ -255,3 +255,18 @@
     setTimeout(tick, 1500);
   }
 })();
+
+// Een link naar iets in een ingeklapt blok (bijvoorbeeld "opgelost in 30 dagen" naar de
+// geschiedenis) klapt dat blok eerst open, zodat je niet op een lege plek uitkomt.
+(function () {
+  function openDoel() {
+    if (!location.hash) return;
+    var el = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (!el) return;
+    var d = el.closest('details');
+    while (d) { d.open = true; d = d.parentElement && d.parentElement.closest('details'); }
+    if (el.tagName === 'DETAILS') el.open = true;
+  }
+  window.addEventListener('hashchange', openDoel);
+  openDoel();
+})();

@@ -1,0 +1,225 @@
+/* Qbicle designsysteem v1 (platform, Licht-variant van merkidentiteit v0.1).
+   Deze laag komt ná app.css en bepaalt hoe alles eruitziet: tokens, typografie, kop,
+   statusteken, platen en tegels. app.css houdt alleen de indeling per pagina.
+   Uitleg en regels: docs/designsysteem.md.
+
+   Herkenning in drie dingen, de rest blijft rustig:
+   1. De scanring: één getal in het midden, één boog per onderdeel in de kleur van zijn eerlijke status.
+   2. Het tegelteken: de status is een kleine isometrische tegel (ruit), niet een rondje.
+      Niet gecontroleerd = gearceerd of leeg, nooit groen.
+   3. De Nacht-kop: het woordmerk wit op Nacht, zoals op de website. */
+
+:root {
+  /* Merkkleuren (vast) */
+  --q-nacht: #0A2233;
+  --q-diep: #0F3550;
+  --q-petrol: #034D6C;
+  --q-salie: #A9D6A0;
+  --q-aqua: #48BFB8;
+  --q-mist: #EEF4F3;
+
+  /* Rollen */
+  --bg: var(--q-mist);
+  --surface: #FFFFFF;
+  --surface-2: #F5F9F8;
+  --fg: #0B2A3B;
+  --muted: #4A6472;          /* 6,1:1 op wit */
+  --line: #D9E5E3;
+  --line-strong: #C3D4D4;
+  --petrol: var(--q-petrol);
+  --petrol-hover: #023B54;
+  --accent: #1E7F79;         /* links en accenten op licht, 4,9:1 */
+
+  /* Status: alleen voor bevindingen, nooit als merkkleur */
+  --st-crit-bg: #FBE7E8; --st-crit: #9E2F3C; --st-crit-dot: #C8414F;
+  --st-warn-bg: #FCF0DD; --st-warn: #85520F; --st-warn-dot: #C27A17;
+  --st-unk-bg: #EDF2F3;  --st-unk: #4C5F6A;  --st-unk-dot: #7D909A;
+  --st-ok-bg: #E3F2E8;   --st-ok: #1A6547;   --st-ok-dot: #2E8A5F;
+
+  /* Vorm: hiërarchie in afronding (plaat > tegel > label) */
+  --r-plaat: 16px;
+  --r-tegel: 10px;
+  --r-knop: 9px;
+  --r-label: 5px;
+  --radius: var(--r-plaat);
+
+  /* Typografie: Manrope voor koppen en getallen, Inter voor tekst, mono alleen voor technische namen */
+  --t-getal: 800 clamp(2.6rem, 6vw, 3.4rem)/1 var(--f-display);
+  --t-label: 600 .8rem/1.2 var(--f-ui);
+
+  /* Beweging: kort, en alleen als het iets betekent */
+  --ease: cubic-bezier(.2, .7, .2, 1);
+}
+
+body { background: var(--bg); font-feature-settings: "cv11", "ss01"; }
+h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); letter-spacing: -.025em; }
+h2 { font-size: 1.28rem; letter-spacing: -.012em; }
+a { color: var(--accent); text-underline-offset: .18em; text-decoration-thickness: 1px; }
+a:hover { color: var(--petrol); }
+:focus-visible { outline: 2.5px solid var(--petrol); outline-offset: 3px; border-radius: 3px; }
+
+/* ── Labels: gewone zinnen, geen hoofdletters ───────────────────── */
+.eyebrow, .kpi-label, .table th, .badge, .status, .tile-niet {
+  text-transform: none; letter-spacing: 0;
+}
+.eyebrow { font: var(--t-label); color: var(--muted); }
+.kpi-label { font: var(--t-label); color: var(--muted); }
+.table th { font: var(--t-label); color: var(--muted); }
+
+/* ── Kop: woordmerk wit op Nacht ────────────────────────────────── */
+.top { background: var(--q-nacht); border-bottom: 0; }
+.top-in { padding-block: 12px; }
+.logo img { filter: brightness(0) invert(1); width: 96px; }
+.top nav { gap: 4px; }
+.top nav a { color: #A9C1CC; padding: 8px 10px; border-radius: 7px; position: relative; }
+.top nav a:hover { color: #fff; background: rgba(255, 255, 255, .06); }
+.top nav a[aria-current="page"] { color: #fff; }
+.top nav a[aria-current="page"]::after {
+  content: ""; position: absolute; left: 10px; right: 10px; bottom: -12px; height: 3px;
+  border-radius: 3px 3px 0 0; background: var(--q-salie);
+}
+.top .org-name { color: #fff; margin-right: 10px; padding-right: 14px; border-right: 1px solid rgba(255, 255, 255, .16); }
+.top .linkbtn { color: #A9C1CC; text-decoration: none; padding: 8px 10px; }
+.top .linkbtn:hover { color: #fff; }
+.top :focus-visible { outline-color: var(--q-salie); }
+@media (max-width: 760px) {
+  .top-in { flex-wrap: wrap; }
+  .top nav { width: 100%; overflow-x: auto; flex-wrap: nowrap; margin-inline: -10px; }
+  .top nav a, .top .linkbtn { white-space: nowrap; }
+  .top nav a[aria-current="page"]::after { bottom: -4px; }
+  .top .org-name { display: none; }
+}
+
+/* ── Platen (kaarten): één niveau, geen kaart in een kaart ──────── */
+.card { border-radius: var(--r-plaat); border-color: transparent; box-shadow: 0 1px 0 var(--line); padding: clamp(18px, 3vw, 26px); }
+.card .card { box-shadow: none; border: 1px solid var(--line); border-radius: var(--r-tegel); }
+.melding, .form-fout, .contact, .dekking { border-radius: var(--r-tegel); }
+
+/* ── Knoppen ────────────────────────────────────────────────────── */
+.btn { border-radius: var(--r-knop); font-weight: 700; letter-spacing: -.005em; transition: background-color .15s var(--ease), transform .15s var(--ease); }
+.btn:active { transform: translateY(1px); }
+.btn.secondary { border-color: var(--line-strong); }
+
+/* ── Het tegelteken (status) ────────────────────────────────────── */
+.status { font: 600 .8rem/1 var(--f-ui); white-space: nowrap; gap: 7px; padding: 5px 9px 5px 8px; border-radius: var(--r-label); }
+.status i, .dot {
+  width: 8px; height: 8px; border-radius: 1.5px; transform: rotate(45deg) scale(.92);
+  flex: none;
+}
+.dot { margin: 8px 0 0 2px; }
+.badge { font: 600 .8rem/1 var(--f-ui); border-radius: var(--r-label); padding: 5px 8px; }
+/* Niet gecontroleerd: lege, gestippelde tegel. Nooit groen. */
+.tile-niet { font: 600 .8rem/1 var(--f-ui); border: 0; padding: 5px 9px 5px 8px; border-radius: var(--r-label); background: var(--surface-2); gap: 7px; }
+.tile-niet::before {
+  content: ""; width: 7px; height: 7px; border: 1.5px dashed var(--st-unk-dot); border-radius: 1.5px;
+  transform: rotate(45deg); flex: none;
+}
+
+/* Technische namen: de enige plek voor mono */
+.tag { font: 500 .8rem/1.3 var(--f-mono); color: var(--fg); background: var(--surface-2); border-color: var(--line); border-radius: var(--r-label); }
+a.tag:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ── Stand van zaken (dashboard): scanring + één zin + één knop ─── */
+.stand {
+  background: var(--surface); border-radius: var(--r-plaat); box-shadow: 0 1px 0 var(--line);
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: clamp(20px, 4vw, 44px);
+  padding: clamp(20px, 3.4vw, 34px); align-items: center;
+}
+.stand-tekst { display: grid; gap: 12px; align-content: center; min-width: 0; }
+.stand-tekst h2 { font-size: clamp(1.3rem, 2.6vw, 1.7rem); line-height: 1.2; letter-spacing: -.02em; max-width: 30ch; }
+.stand-tekst p { color: var(--muted); max-width: 62ch; }
+.stand-tekst .btn { justify-self: start; margin-top: 4px; }
+.stand-band { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.stand-voet {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 28px; padding-top: 18px; margin-top: 2px;
+  border-top: 1px solid var(--line); font-size: .92rem; color: var(--muted);
+}
+.stand-voet a { color: var(--fg); text-decoration: none; }
+.stand-voet a b { font: 800 1.05rem var(--f-display); font-variant-numeric: tabular-nums; margin-right: 4px; }
+.stand-voet a:hover { color: var(--accent); }
+@media (max-width: 640px) {
+  .stand { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+}
+
+.ring { display: grid; justify-items: center; gap: 8px; }
+.ring svg { width: clamp(150px, 22vw, 184px); height: auto; display: block; overflow: visible; }
+.ring-spoor { fill: none; stroke: var(--surface-2); stroke-width: 15; }
+.ring-boog { fill: none; stroke-width: 15; stroke-linecap: butt; }
+.ring-boog.lvl-ok { stroke: var(--st-ok-dot); }
+.ring-boog.lvl-warn { stroke: var(--st-warn-dot); }
+.ring-boog.lvl-crit { stroke: var(--st-crit-dot); }
+.ring-boog.lvl-unk { stroke: url(#ring-deels); }
+.ring-boog.lvl-none { stroke: url(#ring-niet); }
+.ring-arcering-deels { stroke: var(--st-unk-dot); stroke-width: 2.2; }
+.ring-arcering-niet { stroke: var(--line-strong); stroke-width: 1.6; }
+.ring-getal { font: var(--t-getal); fill: var(--fg); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.ring-eenheid { font: 600 13px var(--f-ui); fill: var(--muted); }
+.ring-uitleg { font-size: .8rem; color: var(--muted); text-align: center; max-width: 22ch; line-height: 1.35; }
+/* Eén moment beweging: de ring loopt bij het laden één keer rond, zoals een controle. */
+@media (prefers-reduced-motion: no-preference) {
+  .ring-boog { animation: ring-in .7s var(--ease) both; }
+  .ring-boog:nth-of-type(2) { animation-delay: .05s; } .ring-boog:nth-of-type(3) { animation-delay: .1s; }
+  .ring-boog:nth-of-type(4) { animation-delay: .15s; } .ring-boog:nth-of-type(5) { animation-delay: .2s; }
+  .ring-boog:nth-of-type(6) { animation-delay: .25s; } .ring-boog:nth-of-type(7) { animation-delay: .3s; }
+  .ring-boog:nth-of-type(8) { animation-delay: .35s; } .ring-boog:nth-of-type(9) { animation-delay: .4s; }
+  .ring-boog:nth-of-type(10) { animation-delay: .45s; } .ring-boog:nth-of-type(11) { animation-delay: .5s; }
+  @keyframes ring-in { from { opacity: 0; } to { opacity: 1; } }
+}
+
+/* ── Direct aandacht ────────────────────────────────────────────── */
+.attention .action { padding: 16px 0; }
+.action h3 { font-size: 1.02rem; line-height: 1.3; }
+.action-nr { border-radius: 7px; width: 26px; height: 26px; font-size: .82rem; }
+
+/* ── Tegels (Alles in beeld) ────────────────────────────────────── */
+.tiles { gap: 12px; }
+.tile {
+  border: 1px solid var(--line); border-radius: var(--r-tegel); padding: 18px;
+  transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
+}
+.tile.lvl-crit, .tile.lvl-warn, .tile.lvl-ok, .tile.lvl-unk { border-top-color: var(--line); }
+/* De status zit in het icoonvlak, in dezelfde kleur als de boog in de scanring. */
+.tile.lvl-crit .tile-ico { background: var(--st-crit-bg); color: var(--st-crit); }
+.tile.lvl-warn .tile-ico { background: var(--st-warn-bg); color: var(--st-warn); }
+.tile.lvl-ok .tile-ico { background: var(--st-ok-bg); color: var(--st-ok); }
+.tile.lvl-none { border: 1.5px dashed var(--line-strong); background: transparent; }
+.tile:hover { border-color: var(--line-strong); }
+.tile:hover { box-shadow: 0 4px 14px rgba(10, 34, 51, .07); }
+.tile:focus-within { outline: 2.5px solid var(--petrol); outline-offset: 2px; }
+.tile .tile-ico { background: var(--q-mist); color: var(--q-petrol); border-radius: 8px; width: 36px; height: 36px; }
+.tile.lvl-none .tile-ico { background: var(--surface-2); color: var(--muted); }
+.tile-num { font: 700 .95rem var(--f-display); }
+/* De scanring laat de dekking al zien; hier alleen de zin en een legenda in dezelfde taal. */
+.dekking { background: var(--surface-2); }
+.dekking-bar { display: none; }
+.dekking-legenda { gap: 4px 16px; }
+.dekking-legenda .lg { width: 10px; height: 10px; border-radius: 2px; transform: rotate(45deg); margin-right: 6px; display: inline-block; vertical-align: -1px; }
+.dekking-legenda .lg-vol { background: var(--st-ok-dot); }
+.dekking-legenda .lg-deels { background: repeating-linear-gradient(45deg, var(--st-unk-dot) 0 1.5px, #E3EAEC 1.5px 3.5px); }
+.dekking-legenda .lg-niet { background: repeating-linear-gradient(45deg, var(--line-strong) 0 1.2px, #F5F9F8 1.2px 3.5px); outline: 1px dashed var(--line-strong); }
+
+/* ── Geschiedenis: diepte op aanvraag ───────────────────────────── */
+.historie { background: var(--surface); border-radius: var(--r-plaat); box-shadow: 0 1px 0 var(--line); }
+.historie > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: clamp(16px, 2.6vw, 22px) clamp(18px, 3vw, 26px); border-radius: var(--r-plaat);
+}
+.historie > summary::-webkit-details-marker { display: none; }
+.historie > summary::after {
+  content: ""; width: 9px; height: 9px; flex: none; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg) translate(-2px, -2px); transition: transform .2s var(--ease);
+}
+.historie[open] > summary::after { transform: rotate(225deg) translate(-2px, -2px); }
+.historie > summary span { display: grid; gap: 2px; }
+.historie > summary small { color: var(--muted); font-size: .9rem; }
+.historie > .dash-cols { padding: 0 clamp(10px, 2vw, 14px) clamp(10px, 2vw, 14px); }
+.historie .card { box-shadow: none; border: 1px solid var(--line); border-radius: var(--r-tegel); }
+@media (prefers-reduced-motion: no-preference) {
+  .historie[open] > .dash-cols { animation: open-in .25s var(--ease); }
+  @keyframes open-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+}
+
+/* ── Overig ─────────────────────────────────────────────────────── */
+.subnav a[aria-current="page"], .filters a[aria-current="page"] { background: var(--q-petrol); border-color: var(--q-petrol); color: #fff; }
+.timeline li::before { border-radius: 2px; transform: rotate(45deg); width: 9px; height: 9px; }
+.foot { color: var(--muted); }
