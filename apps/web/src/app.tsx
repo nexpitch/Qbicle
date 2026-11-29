@@ -4,6 +4,7 @@ import { KoppelingFout, teststandVoor, vindKoppeling } from '@qbicle/koppelingen
 import {
   authenticate,
   getBewaking,
+  listMeldkanalen,
   authorize,
   one,
   getSysteem,
@@ -221,7 +222,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const gekoppeld = koppelingen.lijst(ctx.org.id).filter((k) => k.status === 'actief' || k.status === 'let_op').map((k) => k.id);
     const b = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
-    return c.html(<BewakingPage user={ctx.user} org={ctx.org} b={b} />);
+    const kanalen = await listMeldkanalen(p, ctx.s.user.id, ctx.org.id);
+    return c.html(<BewakingPage user={ctx.user} org={ctx.org} b={b} kanalen={kanalen} />);
   });
 
   app.get('/o/:org/assets', async (c) => {

@@ -83,7 +83,7 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, beoordeelSignaal, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
+import { addDomains, addMeldkanaal, beoordeelSignaal, removeMeldkanaal, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { KoppelingFout, KOPPELINGEN, teststandVoor } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -161,6 +161,12 @@ const schemas = {
     referentie: z.string().max(100).nullish(),
   }),
   signaalOordeel: z.object({ oordeel: z.enum(['verwacht', 'niet_herkend']) }),
+  meldkanaal: z.object({
+    soort: z.enum(['teams', 'slack']),
+    naam: z.string().trim().max(80).optional(),
+    adres: z.string().trim().min(10).max(2000),
+    drempel: z.enum(['crit', 'warn']).optional(),
+  }),
   testPayment: z.object({ uitkomst: z.enum(['betaald', 'mislukt', 'geannuleerd']) }),
   systeem: z.object({
     naam: z.string().max(120),
@@ -571,6 +577,16 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   v1.post('/organisaties/:org/bewaking/:signaal', requireUser, async (c) => {
     const { oordeel } = await body(c, schemas.signaalOordeel);
     return c.json(await beoordeelSignaal(p, user(c), param(c, 'org'), param(c, 'signaal'), oordeel));
+  });
+
+  // Meldingen in Teams of Slack -------------------------------------------------------
+  v1.post('/organisaties/:org/meldkanalen', requireUser, async (c) => {
+    const input = await body(c, schemas.meldkanaal);
+    return c.json(await addMeldkanaal(p, user(c), param(c, 'org'), input), 201);
+  });
+  v1.delete('/organisaties/:org/meldkanalen/:kanaal', requireUser, async (c) => {
+    await removeMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal'));
+    return c.body(null, 204);
   });
 
   // Koppelingen (testmodus) ---------------------------------------------------------

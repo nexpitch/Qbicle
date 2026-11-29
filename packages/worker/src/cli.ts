@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { BrevoMailer, createPool, mailerFromEnv, type Mailer } from '@qbicle/platform';
+import { BrevoMailer, createPool, kluisFromEnv, mailerFromEnv, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
@@ -48,6 +48,7 @@ const ctx: WorkerContext = {
   optOut: loadOptOut(process.env.QBICLE_OPTOUT_FILE || undefined),
   mailer,
   appOrigin: process.env.QBICLE_APP_ORIGIN || 'http://localhost:3000',
+  kluis: kluisFromEnv(),
   ct: process.env.QBICLE_CT_UIT === '1' ? undefined : (d) => ctVoorDomein(d),
   log: (m) => console.log(`[worker] ${new Date().toISOString()} ${m}`),
 };

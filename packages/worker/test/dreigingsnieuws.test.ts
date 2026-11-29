@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { bewakingVoor, MemoryMailer, many, one, type NieuwsBronnen } from '@qbicle/platform';
+import { randomBytes } from 'node:crypto';
+import { bewakingVoor, kluisUitSleutels, MemoryMailer, many, one, type NieuwsBronnen } from '@qbicle/platform';
 import type { CtWaarneming } from '@qbicle/scanner';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../platform/test/support/db.ts';
 import { fakeNet, healthyConfig, type FakeNetConfig } from '../../scanner/test/fake-net.ts';
@@ -89,6 +90,22 @@ describe.skipIf(!hasDb)('dreigingsnieuws: raakt dit nieuws jou?', () => {
     await runDreigingsnieuws(ctx, b2, new Date(NU.getTime() + 86400000));
     expect(mailer.sent).toHaveLength(1);
     expect(b2.nvdCalls).toEqual([]);
+  });
+
+  it('ook in Teams of Slack, als de klant een kanaal koppelde', async () => {
+    const kluis = kluisUitSleutels(`t1:${randomBytes(32).toString('base64')}`);
+    const id = (await one<{ id: string }>(p.pool, 'SELECT gen_random_uuid() AS id'))!.id;
+    const url = 'https://hooks.slack.com/services/T1/B1/geheim';
+    await p.pool.query(`INSERT INTO meldkanaal (id, organization_id, soort, naam, url_versleuteld, url_eind) VALUES ($1, $2, 'slack', 'Slack', $3, 'geheim')`,
+      [id, org, kluis.seal(url, { organizationId: org, sourceId: `meldkanaal:${id}` })]);
+    const posts: string[] = [];
+    ctx.kluis = kluis;
+    ctx.kanaalFetch = (async (u: string, init: RequestInit) => { posts.push(`${u} ${init.body}`); return new Response('ok'); }) as unknown as typeof fetch;
+    await zieSoftware(['WordPress 6.4.2']);
+    await runDreigingsnieuws(ctx, bronnen(), NU);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toContain(url);
+    expect(posts[0]).toContain('Direct nakijken');
   });
 
   it('bijgewerkt naar een veilige versie: signaal vanzelf hersteld', async () => {

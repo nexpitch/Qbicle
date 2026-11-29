@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type pg from 'pg';
-import { ctFeiten, many, one, withTransaction, type Mailer, type ScanProgress } from '@qbicle/platform';
+import { ctFeiten, many, meldViaKanalen, one, withTransaction, type Kluis, type Mailer, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
 import { CHECKS, DomainNotFoundError, OptOutError, organizationalDomain, scanDomain, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
 import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from './store.ts';
@@ -34,6 +34,10 @@ export interface WorkerContext {
    * Zonder deze functie slaan we dat over; null = logboek gaf geen antwoord.
    */
   ct?: (domein: string) => Promise<CtWaarneming | null>;
+  /** Kluis met de webhook-adressen van Teams/Slack. Zonder: alleen mail. */
+  kluis?: Kluis;
+  /** Voor tests: fetch voor Teams/Slack. */
+  kanaalFetch?: typeof fetch;
   /** Voor tests: een andere scanner. */
   scan?: typeof scanDomain;
   log?: (msg: string) => void;
@@ -223,8 +227,14 @@ async function mailFirstScan(ctx: WorkerContext, job: ScanJob, r: StoreResult): 
  * als er meer signalen zijn. Normale veranderingen (info) mailen we nooit.
  */
 async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): Promise<void> {
-  if (!ctx.mailer) return;
   const melden = r.bewaking.melden;
+  await meldKanalen(ctx, job.organizationId, {
+    ernst: melden.some((m) => m.ernst === 'crit') ? 'crit' : 'warn',
+    titel: `Er is iets veranderd aan ${job.domainName}`,
+    regels: melden.map((m) => m.titel),
+    link: `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/bewaking`,
+  });
+  if (!ctx.mailer) return;
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
@@ -256,6 +266,16 @@ async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): P
   }
   if (verstuurd) {
     await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [melden.map((m) => m.id)]);
+  }
+}
+
+/** Teams en Slack, naast de mail. Fouten komen bij het kanaal te staan en stoppen de worker niet. */
+export async function meldKanalen(ctx: WorkerContext, organizationId: string, m: Parameters<typeof meldViaKanalen>[3]): Promise<void> {
+  if (!ctx.kluis) return;
+  try {
+    await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, m, { fetch: ctx.kanaalFetch });
+  } catch (err) {
+    ctx.log?.(`Teams/Slack-melding mislukt: ${err instanceof Error ? err.message : err}`);
   }
 }
 

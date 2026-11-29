@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { BewakingAgent, BewakingOverzicht, BewakingRonde, BewakingSignaal, FeitWaarde, NieuwsItem } from '@qbicle/platform';
+import type { BewakingAgent, BewakingOverzicht, BewakingRonde, BewakingSignaal, FeitWaarde, Meldkanaal, NieuwsItem } from '@qbicle/platform';
 import { FormError, Layout, Status, tijd, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -181,6 +181,101 @@ function NieuwsSectie(props: { b: BewakingOverzicht }) {
   );
 }
 
+// Meldingen ------------------------------------------------------------------------------------
+
+export interface KanalenInfo {
+  kanalen: Meldkanaal[];
+  kanMaken: boolean;
+  kluis: boolean;
+}
+
+function MeldingenSectie(props: { org: string; k: KanalenInfo }) {
+  const { k, org } = props;
+  const api = `/api/v1/organisaties/${org}/meldkanalen`;
+  return (
+    <section class="card stack-sm" id="meldingen" aria-labelledby="meldingen-kop">
+      <h2 id="meldingen-kop">Meldingen</h2>
+      <p class="small">
+        Mail aan eigenaren en beheerders staat altijd aan. Werken jullie of je IT-partner in Teams of Slack? Dan kan Qbicle daar ook melden. We sturen
+        alleen de titel en een link, nooit technische details.
+      </p>
+      {k.kanalen.length ? (
+        <ul class="list">
+          {k.kanalen.map((c) => (
+            <li class="list-item">
+              <span class={`dot ${c.actief && !c.laatsteFout ? 'lvl-ok' : 'lvl-warn'}`} aria-hidden="true"></span>
+              <div class="stack-xs">
+                <p>
+                  <strong>{c.naam}</strong> · {c.soort === 'teams' ? 'Teams' : 'Slack'} · {c.drempel === 'crit' ? 'alleen direct nakijken' : 'aandacht en direct nakijken'}
+                </p>
+                <p class="small">
+                  {!c.actief
+                    ? `Uitgezet na herhaalde fouten (${c.laatsteFout ?? 'onbekend'}). Verwijder en koppel opnieuw.`
+                    : c.laatsteFout
+                      ? `Laatste bericht kwam niet aan: ${c.laatsteFout}.`
+                      : c.laatstOkAt
+                        ? `Werkt · laatst ${wanneer(c.laatstOkAt)} · adres eindigt op …${c.adresEind}`
+                        : `Adres eindigt op …${c.adresEind}`}
+                </p>
+              </div>
+              {k.kanMaken ? (
+                <form data-api={`${api}/${c.id}`} data-method="DELETE" data-bevestig="Dit kanaal ontkoppelen?">
+                  <button class="btn secondary small-btn" type="submit">
+                    Ontkoppelen
+                  </button>
+                </form>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {!k.kanMaken ? (
+        <p class="small">Een eigenaar of beheerder kan Teams of Slack koppelen.</p>
+      ) : !k.kluis ? (
+        <p class="small">Teams en Slack zijn op deze server nog niet ingeschakeld.</p>
+      ) : (
+        <details>
+          <summary>Teams of Slack koppelen</summary>
+          <form class="stack-sm" data-api={api}>
+            <FormError />
+            <fieldset class="row">
+              <legend class="small">Waar</legend>
+              <label>
+                <input type="radio" name="soort" value="teams" checked /> Teams
+              </label>
+              <label>
+                <input type="radio" name="soort" value="slack" /> Slack
+              </label>
+            </fieldset>
+            <label class="stack-xs">
+              Webhook-adres
+              <input id="kanaal-adres" name="adres" type="url" required autocomplete="off" placeholder="https://..." />
+              <span class="small">
+                Teams: maak in het kanaal een workflow "Post to a channel when a webhook request is received". Slack: maak een Incoming Webhook. Plak het
+                adres hier. We sturen meteen een testbericht.
+              </span>
+            </label>
+            <label class="stack-xs">
+              Naam (optioneel)
+              <input id="kanaal-naam" name="naam" maxlength={80} placeholder="Bijvoorbeeld: IT-partner" />
+            </label>
+            <label class="stack-xs">
+              Wat melden
+              <select id="kanaal-drempel" name="drempel">
+                <option value="warn">Aandacht en direct nakijken</option>
+                <option value="crit">Alleen direct nakijken</option>
+              </select>
+            </label>
+            <button class="btn small-btn" type="submit">
+              Koppelen en testbericht sturen
+            </button>
+          </form>
+        </details>
+      )}
+    </section>
+  );
+}
+
 // Pagina ----------------------------------------------------------------------------------
 
 function SignaalKaart(props: { s: BewakingSignaal; org: string; magBeoordelen: boolean }) {
@@ -289,7 +384,7 @@ function rondeTekst(r: BewakingRonde): string {
   return `${delen}. ${n === 1 ? '1 afwijking' : `${n} afwijkingen`} gemeld${crit ? `, waarvan ${crit} direct nakijken` : ''}.`;
 }
 
-export function BewakingPage(props: Ctx & { b: BewakingOverzicht }) {
+export function BewakingPage(props: Ctx & { b: BewakingOverzicht; kanalen?: KanalenInfo }) {
   const { b, org } = props;
   const base = `/o/${org.id}`;
   const laatst = laatsteRonde(b);
@@ -376,6 +471,7 @@ export function BewakingPage(props: Ctx & { b: BewakingOverzicht }) {
           )}
         </section>
       </div>
+      {props.kanalen ? <MeldingenSectie org={org.id} k={props.kanalen} /> : null}
     </Layout>
   );
 }

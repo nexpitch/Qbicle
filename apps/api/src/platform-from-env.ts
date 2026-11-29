@@ -1,4 +1,4 @@
-import { BrevoMailer, createPool, DEFAULT_CONFIG, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
+import { BrevoMailer, createPool, DEFAULT_CONFIG, kluisFromEnv, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 
 /**
@@ -23,6 +23,7 @@ export function platformFromEnv(env = process.env): Platform {
     catalog: loadCatalog(),
     payments: paymentProviderFromEnv(appOrigin, env, pool),
     vies: viesFromEnv(env),
+    kluis: kluisFromEnv(env),
   };
 }
 

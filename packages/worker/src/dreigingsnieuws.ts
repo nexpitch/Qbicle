@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { haalDreigingenOp, many, one, toetsDreigingen, webBronnen, type NieuwsBronnen, type ToetsResultaat } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
-import type { WorkerContext } from './worker.ts';
+import { meldKanalen, type WorkerContext } from './worker.ts';
 
 /**
  * Dagelijkse ronde "Raakt dit nieuws jou?": KEV en EPSS ophalen, alle klanten
@@ -52,7 +52,14 @@ export async function runDreigingsnieuws(ctx: WorkerContext, bronnen: NieuwsBron
 
 /** Eén mail per klant, alleen bij crit of warn. Een mislukte mail stopt de ronde niet. */
 async function mailNieuws(ctx: WorkerContext, t: ToetsResultaat): Promise<void> {
-  if (!ctx.mailer || !t.melden.length) return;
+  if (!t.melden.length) return;
+  await meldKanalen(ctx, t.organizationId, {
+    ernst: t.melden.some((m) => m.ernst === 'crit') ? 'crit' : 'warn',
+    titel: 'Een lek in het nieuws kan jullie website raken',
+    regels: t.melden.map((m) => m.titel),
+    link: `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${t.organizationId}/bewaking#nieuws`,
+  });
+  if (!ctx.mailer) return;
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id

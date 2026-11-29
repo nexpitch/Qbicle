@@ -28,3 +28,5 @@ export * from './domainoverview.ts';
 export * from './dekking.ts';
 export * from './bewaking.ts';
 export * from './dreigingsnieuws.ts';
+export * from './kluis.ts';
+export * from './meldkanalen.ts';
