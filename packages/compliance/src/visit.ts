@@ -1,6 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import { isPublicIp, isSameOrSubdomain, SCANNER_VERSION } from '@qbicle/scanner';
 import type { Browser, BrowserContext, LaunchOptions, Page, Route } from 'playwright-core';
+import { proxiedLaunchArgs, startEgressProxy, type EgressProxy } from './egress-proxy.ts';
 import { DETECT_BANNER_JS, MARK_ATTR, type InPageBannerResult } from './banner.ts';
 import type {
   BannerInfo,
@@ -28,9 +29,10 @@ import type {
  * - de pagina zelf (hoofdframe) blijft op het opgegeven domein;
  * - vaste User-Agent met uitleglink, tijdslimieten en een maximum aantal verzoeken.
  *
- * Restrisico: Chromium doet zijn eigen DNS-lookup na onze controle (DNS-rebinding).
- * In productie draait de browser daarom achter een uitgaande proxy die dezelfde
- * IP-regels afdwingt. Zie docs/compliance.md.
+ * Chromium doet zijn eigen DNS-lookup na onze controle (DNS-rebinding), en
+ * WebSockets lopen niet langs context.route. Starten we de browser zelf, dan gaat
+ * daarom al het verkeer door een eigen uitgaande proxy (egress-proxy.ts) die de
+ * lookup zelf doet en alleen met gecontroleerde publieke adressen verbindt.
  */
 
 export interface ConsentCheckOptions {
@@ -93,13 +95,22 @@ export async function runConsentCheck(url: string, opts: ConsentCheckOptions = {
 
   let browser = opts.browser;
   let own = false;
+  let proxy: EgressProxy | undefined;
   if (!browser) {
     const { chromium } = await import('playwright-core');
-    browser = await chromium.launch({
-      headless: true,
-      executablePath: process.env.QBICLE_CHROMIUM_PATH || undefined,
-      ...opts.launchOptions,
-    });
+    proxy = await startEgressProxy();
+    try {
+      browser = await chromium.launch({
+        headless: true,
+        executablePath: process.env.QBICLE_CHROMIUM_PATH || undefined,
+        ...opts.launchOptions,
+        proxy: { server: proxy.url },
+        args: [...(opts.launchOptions?.args ?? []), ...proxiedLaunchArgs()],
+      });
+    } catch (e) {
+      await proxy.close();
+      throw e;
+    }
     own = true;
   }
 
@@ -112,6 +123,7 @@ export async function runConsentCheck(url: string, opts: ConsentCheckOptions = {
     return { domain, url: target.href, visits, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start };
   } finally {
     if (own) await browser.close();
+    await proxy?.close();
   }
 }
 

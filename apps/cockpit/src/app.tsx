@@ -172,6 +172,8 @@ export function createCockpit(cockpit: Cockpit, opts: CockpitOptions): Hono<AppE
     c.header('Referrer-Policy', 'no-referrer');
     c.header('X-Frame-Options', 'DENY');
     c.header('X-Robots-Tag', 'noindex, nofollow');
+    c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    c.header('Cross-Origin-Opener-Policy', 'same-origin');
     c.header('Cache-Control', 'no-store');
     if (opts.secureCookies) c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   });

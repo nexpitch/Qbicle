@@ -17,6 +17,14 @@
     return path.split('.').reduce(function (o, k) { return o == null ? undefined : o[k]; }, obj);
   }
 
+  // Alleen naar onze eigen app of een https-adres (de betaalpagina). Nooit javascript: of data:.
+  function safeDest(dest) {
+    try {
+      var u = new URL(String(dest), location.href);
+      return u.origin === location.origin || u.protocol === 'https:';
+    } catch (e) { return false; }
+  }
+
   function nextUrl(template, json) {
     // {veld} wordt vervangen door een waarde uit het antwoord. Een veld dat zelf een
     // volledige URL is (de betaalpagina) gebruik je met data-next-veld.
@@ -86,7 +94,7 @@
       }
       if (form.dataset.nextVeld) {
         var dest = pick(r.json, form.dataset.nextVeld);
-        if (dest) { location.href = dest; return; }
+        if (dest && safeDest(dest)) { location.href = dest; return; }
       }
       if (form.dataset.next) { location.href = nextUrl(form.dataset.next, r.json); return; }
       location.reload();

@@ -18,7 +18,8 @@ services:
       POSTGRES_PASSWORD: qbicle
       POSTGRES_DB: qbicle
     ports:
-      - "5432:5432"
+      # Alleen op je eigen computer bereikbaar, niet voor anderen op hetzelfde (wifi-)netwerk.
+      - "127.0.0.1:5432:5432"
     volumes:
       - qbicle-db:/var/lib/postgresql/data
     healthcheck:
@@ -137,7 +138,7 @@ services:
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     entrypoint: ["npx", "--no-install", "tsx", "apps/api/src/server.ts"]
 
   # Klantomgeving (registreren, abonnement, dashboard) met de API erin onder /api/v1.
@@ -181,7 +182,7 @@ services:
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
     ports:
       # Andere poort op je computer: QBICLE_WEB_PORT=3300 (scripts/klantomgeving.sh kiest zelf een vrije).
-      - "${QBICLE_WEB_PORT:-3000}:3000"
+      - "127.0.0.1:${QBICLE_WEB_PORT:-3000}:3000"
     entrypoint: ["npx", "--no-install", "tsx", "apps/web/src/server.ts"]
 
   # Interne cockpit voor Qbicle-medewerkers (klanten, abonnementen, incasso's, gebruik, support, agents).
@@ -219,7 +220,7 @@ services:
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
     ports:
-      - "${QBICLE_COCKPIT_PORT:-3100}:3100"
+      - "127.0.0.1:${QBICLE_COCKPIT_PORT:-3100}:3100"
     entrypoint: ["npx", "--no-install", "tsx", "apps/cockpit/src/server.ts"]
 
 volumes:
