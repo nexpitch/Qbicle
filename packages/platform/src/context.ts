@@ -5,6 +5,7 @@ import type { Catalog } from './catalog.ts';
 import type { PaymentProvider } from './payments.ts';
 import type { ViesClient } from './btw.ts';
 import type { Kluis } from './kluis.ts';
+import type { VraagClient } from './vraag.ts';
 
 export interface PlatformConfig {
   /** Basisadres van de web-app, bijv. https://app.qbicle.nl (voor links in e-mails). */
@@ -67,4 +68,6 @@ export interface Platform {
   vies?: ViesClient;
   /** Kluis voor geheimen die we terug moeten lezen (webhook-adressen). Zonder: geen Teams/Slack. */
   kluis?: Kluis;
+  /** Taalmodel voor Vraag Qbicle (alleen-lezen uitleg). Zonder: Vraag Qbicle staat uit. */
+  vraag?: VraagClient;
 }

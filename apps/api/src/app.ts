@@ -83,7 +83,8 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, addMeldkanaal, beoordeelSignaal, removeMeldkanaal, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
+import { addDomains, addMeldkanaal,
+  vraagQbicle, beoordeelSignaal, removeMeldkanaal, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { KoppelingFout, KOPPELINGEN, teststandVoor } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -167,6 +168,7 @@ const schemas = {
     adres: z.string().trim().min(10).max(2000),
     drempel: z.enum(['crit', 'warn']).optional(),
   }),
+  vraag: z.object({ vraag: z.string().trim().min(3).max(500) }),
   testPayment: z.object({ uitkomst: z.enum(['betaald', 'mislukt', 'geannuleerd']) }),
   systeem: z.object({
     naam: z.string().max(120),
@@ -587,6 +589,12 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   v1.delete('/organisaties/:org/meldkanalen/:kanaal', requireUser, async (c) => {
     await removeMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal'));
     return c.body(null, 204);
+  });
+
+  // Vraag Qbicle: uitleg in gewone taal, alleen-lezen ---------------------------------
+  v1.post('/organisaties/:org/vraag', requireUser, async (c) => {
+    const { vraag } = await body(c, schemas.vraag);
+    return c.json(await vraagQbicle(p, user(c), param(c, 'org'), vraag));
   });
 
   // Koppelingen (testmodus) ---------------------------------------------------------

@@ -223,7 +223,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const gekoppeld = koppelingen.lijst(ctx.org.id).filter((k) => k.status === 'actief' || k.status === 'let_op').map((k) => k.id);
     const b = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
     const kanalen = await listMeldkanalen(p, ctx.s.user.id, ctx.org.id);
-    return c.html(<BewakingPage user={ctx.user} org={ctx.org} b={b} kanalen={kanalen} />);
+    return c.html(<BewakingPage user={ctx.user} org={ctx.org} b={b} kanalen={kanalen} vraagAan={Boolean(p.vraag)} />);
   });
 
   app.get('/o/:org/assets', async (c) => {

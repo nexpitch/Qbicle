@@ -30,3 +30,4 @@ export * from './bewaking.ts';
 export * from './dreigingsnieuws.ts';
 export * from './kluis.ts';
 export * from './meldkanalen.ts';
+export * from './vraag.ts';

@@ -71,17 +71,23 @@
     buttons.forEach(function (b) { b.disabled = true; });
     var err = form.querySelector('.form-fout');
     if (err) err.hidden = true;
+    // Optioneel: laat zien dat we bezig zijn (bijv. "Even nadenken...") op de plek van het antwoord.
+    var bezigIn = form.dataset.bezig && document.getElementById(form.dataset.toonIn || '');
+    if (bezigIn && !('value' in bezigIn)) { bezigIn.textContent = form.dataset.bezig; bezigIn.hidden = false; }
     try {
       var r = await send(form.dataset.api, form.dataset.method || 'POST', formToJson(form, e.submitter));
       if (!r.ok) {
         if (r.status === 401) { location.href = '/inloggen'; return; }
+        if (bezigIn) bezigIn.hidden = true;
         showError(form, r.json.bericht || 'Er ging iets mis. Probeer het opnieuw.');
         return;
       }
       if (form.dataset.toonVeld) {
         // Toon een waarde uit het antwoord (bijv. een deellink) in plaats van te herladen.
         var out = document.getElementById(form.dataset.toonIn || '');
-        if (out) { out.value = String(pick(r.json, form.dataset.toonVeld) ?? ''); out.hidden = false; out.focus(); out.select(); }
+        var waarde = String(pick(r.json, form.dataset.toonVeld) ?? '');
+        if (out && 'value' in out) { out.value = waarde; out.hidden = false; out.focus(); out.select(); }
+        else if (out) { out.textContent = waarde; out.hidden = false; }
         return;
       }
       if (form.dataset.nextVeld) {
@@ -91,6 +97,7 @@
       if (form.dataset.next) { location.href = nextUrl(form.dataset.next, r.json); return; }
       location.reload();
     } catch (x) {
+      if (bezigIn) bezigIn.hidden = true;
       showError(form, 'Geen verbinding met Qbicle. Controleer je internet en probeer het opnieuw.');
     } finally {
       buttons.forEach(function (b) { b.disabled = false; });
