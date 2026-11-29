@@ -83,7 +83,7 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
+import { addDomains, demoDataAllowed, KwetsbaarhedenTeller, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { KoppelingFout, KOPPELINGEN, teststandVoor } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -108,6 +108,11 @@ export interface ApiOptions {
   secureCookies: boolean;
   /** Achter een vertrouwde proxy: neem het IP uit X-Forwarded-For. */
   trustProxy: boolean;
+  /**
+   * Publieke kwetsbaarhedenteller voor de website. Weggelaten: één teller die zelf
+   * ophaalt (uit met QBICLE_TELLER_UIT=1). false: endpoint geeft 503.
+   */
+  teller?: KwetsbaarhedenTeller | false;
 }
 
 type Vars = { session: Session | undefined; actor: Actor };
@@ -221,10 +226,13 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   const cookieName = opts.secureCookies ? SESSION_COOKIE : DEV_SESSION_COOKIE;
   const allowedOrigin = new URL(p.config.appOrigin).origin;
 
-  app.use('*', secureHeaders({ crossOriginResourcePolicy: 'same-origin' }));
+  // Publieke routes (/api/v1/publiek/*) mag de website vanaf een ander domein lezen.
+  const striktHeaders = secureHeaders({ crossOriginResourcePolicy: 'same-origin' });
+  const publiekHeaders = secureHeaders({ crossOriginResourcePolicy: 'cross-origin' });
+  app.use('*', (c, next) => (c.req.path.startsWith('/api/v1/publiek/') ? publiekHeaders(c, next) : striktHeaders(c, next)));
   app.use('*', async (c, next) => {
     await next();
-    c.header('Cache-Control', 'no-store');
+    if (!c.res.headers.has('cache-control')) c.header('Cache-Control', 'no-store');
   });
 
   // CSRF: wijzigende aanvragen alleen als JSON en vanaf onze eigen app.
@@ -286,6 +294,25 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   });
 
   v1.get('/gezond', (c) => c.json({ ok: true }));
+
+  // Publieke kwetsbaarhedenteller (website) ------------------------------------------
+  // Geen klantgegevens, geen cookies nodig. Bezoekers krijgen een gecachete stand; de
+  // server haalt de bronnen zelf op (NCSC-NL, NVD, CISA KEV), nooit de bezoeker.
+  const teller =
+    opts.teller === false ? null : (opts.teller ?? (process.env.QBICLE_TELLER_UIT === '1' ? null : new KwetsbaarhedenTeller({
+      nvdApiKey: process.env.QBICLE_NVD_API_KEY || undefined,
+      log: (m) => console.warn(m),
+    })));
+  v1.get('/publiek/kwetsbaarheden-per-uur', async (c) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    const antwoord = teller ? await teller.antwoord() : null;
+    if (!antwoord) {
+      c.header('Cache-Control', 'public, max-age=60');
+      return c.json({ fout: 'niet_beschikbaar', bericht: 'De teller is even niet beschikbaar.' }, 503);
+    }
+    c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    return c.json(antwoord);
+  });
 
   // Inloggen ------------------------------------------------------------------
   v1.post('/auth/inloglink', async (c) => {
