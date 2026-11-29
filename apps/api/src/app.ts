@@ -52,6 +52,10 @@ import {
   one,
   addSysteem,
   listSystemen,
+  listCloudPartijen,
+  addCloudPartij,
+  removeCloudPartij,
+  wijsCloudPartijAf,
   removeSysteem,
   updateSysteem,
   JA_NEE,
@@ -85,7 +89,7 @@ import {
 } from '@qbicle/platform';
 import { addDomains, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
-import { KoppelingFout, KOPPELINGEN, teststandVoor } from '@qbicle/koppelingen';
+import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
@@ -160,6 +164,14 @@ const schemas = {
     btwNummer: z.string().max(30).nullish(),
     referentie: z.string().max(100).nullish(),
   }),
+  cloudPartij: z.object({
+    partijId: z.string().max(40).optional(),
+    eigenNaam: z.string().max(120).optional(),
+    soort: z.string().max(20).optional(),
+    waarvoor: z.string().max(200).optional(),
+    herkend: z.string().max(5).optional(),
+  }),
+  cloudPartijAfwijzen: z.object({ partijId: z.string().max(40) }),
   testPayment: z.object({ uitkomst: z.enum(['betaald', 'mislukt', 'geannuleerd']) }),
   systeem: z.object({
     naam: z.string().max(120),
@@ -628,6 +640,36 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'org:lezen');
     return c.json(viaKoppeling(() => koppelingen.interesse(org, k)));
+  });
+
+  // Cloud-, hosting- en opslagpartijen (handmatig of herkend; zonder API "niet gecontroleerd") ----
+  const actieveKoppelingen = (org: string) =>
+    new Set<string>(koppelingen.lijst(org).filter((s) => s.status === 'actief' || s.status === 'let_op').map((s) => s.id));
+  v1.get('/organisaties/:org/cloudpartijen', requireUser, async (c) =>
+    c.json(await listCloudPartijen(p, user(c).userId, param(c, 'org'), actieveKoppelingen(param(c, 'org')))));
+  v1.post('/organisaties/:org/cloudpartijen', requireUser, async (c) => {
+    const b = await body(c, schemas.cloudPartij);
+    const catalogus = b.partijId && b.partijId !== 'anders' ? b.partijId : undefined;
+    const soort = PARTIJ_SOORTEN.find((x) => x === b.soort);
+    return c.json(
+      await addCloudPartij(p, user(c), param(c, 'org'), {
+        partijId: catalogus,
+        eigenNaam: catalogus ? undefined : b.eigenNaam,
+        soort,
+        waarvoor: b.waarvoor,
+        herkend: b.herkend === 'ja',
+      }),
+      201,
+    );
+  });
+  v1.post('/organisaties/:org/cloudpartijen/afwijzen', requireUser, async (c) => {
+    const { partijId } = await body(c, schemas.cloudPartijAfwijzen);
+    await wijsCloudPartijAf(p, user(c), param(c, 'org'), partijId);
+    return c.body(null, 204);
+  });
+  v1.delete('/organisaties/:org/cloudpartijen/:id', requireUser, async (c) => {
+    await removeCloudPartij(p, user(c), param(c, 'org'), param(c, 'id'));
+    return c.body(null, 204);
   });
 
   app.route('/api/v1', v1);
