@@ -6,6 +6,8 @@ import {
   authorize,
   one,
   getSysteem,
+  getScanopdracht,
+  listScanopdrachten,
   listSystemen,
   getBilling,
   getBillingDetails,
@@ -60,6 +62,8 @@ import {
 } from './pages/abonnement.tsx';
 import { ScanPage } from './pages/scan.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
+import { NieuweScanopdrachtPage, PoortscanPage, PoortscanUitPage, ScanadresBevestigdPage, ScanopdrachtPage } from './pages/poortscan.tsx';
+import { poortscanAan } from '@qbicle/poortscan';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
 
 /**
@@ -419,6 +423,46 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     );
     return c.html(<SysteemFormPage user={ctx.user} org={ctx.org} s={s} magWijzigen={magWijzigen} />);
   });
+
+  // Open poorten: poortscan met scanopdracht (feature-vlag QBICLE_POORTSCAN) -----------
+  const magBeheren = (userId: string, org: string) =>
+    authorize(p.pool, userId, org, 'domeinen:beheren').then(
+      () => true,
+      () => false,
+    );
+  const domeinVoorbeeld = async (org: string) =>
+    (await one<{ name: string }>(p.pool, `SELECT name FROM domain WHERE organization_id = $1 AND verified_at IS NOT NULL ORDER BY name LIMIT 1`, [org]))?.name ??
+    'jouwdomein.nl';
+  app.get('/o/:org/poortscan', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!poortscanAan()) return c.html(<PoortscanUitPage user={ctx.user} org={ctx.org} />);
+    return c.html(
+      <PoortscanPage user={ctx.user} org={ctx.org} opdrachten={await listScanopdrachten(p, ctx.s.user.id, ctx.org.id)} magBeheren={await magBeheren(ctx.s.user.id, ctx.org.id)} />,
+    );
+  });
+  app.get('/o/:org/poortscan/nieuw', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!poortscanAan() || !(await magBeheren(ctx.s.user.id, ctx.org.id))) return c.redirect(`/o/${ctx.org.id}/poortscan`);
+    const dag = (d: Date) => d.toISOString().slice(0, 10);
+    const later = new Date();
+    later.setMonth(later.getMonth() + 3);
+    return c.html(<NieuweScanopdrachtPage user={ctx.user} org={ctx.org} vandaag={dag(new Date())} overDrieMaanden={dag(later)} />);
+  });
+  app.get('/o/:org/poortscan/:id', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!poortscanAan()) return c.redirect(`/o/${ctx.org.id}/poortscan`);
+    const o = await getScanopdracht(p, ctx.s.user.id, ctx.org.id, c.req.param('id'));
+    return c.html(<ScanopdrachtPage user={ctx.user} org={ctx.org} o={o} domeinVoorbeeld={await domeinVoorbeeld(ctx.org.id)} />);
+  });
+  // Link uit de mail aan het RIPE-contact: geen inlog nodig.
+  app.get('/scanadres-bevestigen', (c) => {
+    c.header('Referrer-Policy', 'no-referrer');
+    return c.html(<TokenPage title="Adres bevestigen voor een scan" api="/api/v1/poortscan/adres-bevestigen" next="/scanadres-bevestigd" />);
+  });
+  app.get('/scanadres-bevestigd', (c) => c.html(<ScanadresBevestigdPage />));
 
   // Koppelingen (testmodus) ------------------------------------------------------------
   const koppelingen = teststandVoor(p);

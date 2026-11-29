@@ -455,3 +455,10 @@ label.vink input { width: 18px; height: 18px; accent-color: var(--petrol); }
 .scan-stappen .stap-uitleg { color: var(--muted); font-size: .84rem; font-weight: 400; }
 [data-scan-vast] strong { display: block; }
 [data-scan-vast] .hint { display: block; color: inherit; opacity: .85; font-size: .84rem; }
+/* Open poorten (poortscan met scanopdracht) */
+.poortlijst { list-style: none; margin: 0; padding: 0; display: grid; }
+.poortlijst li { display: grid; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.poortlijst li:last-child { border-bottom: 0; }
+.poortlijst .row { flex-wrap: wrap; gap: 8px; }
+fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
+.tekst-opdracht { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); border-radius: 8px; padding: 12px; }

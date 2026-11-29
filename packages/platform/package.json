@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@qbicle/inventory": "*",
+    "@qbicle/poortscan": "*",
     "@qbicle/scanner": "*",
     "@qbicle/score": "*",
     "pg": "^8.23.1"

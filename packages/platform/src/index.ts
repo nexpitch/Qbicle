@@ -26,3 +26,4 @@ export * from './demo.ts';
 export * from './dnshost.ts';
 export * from './domainoverview.ts';
 export * from './dekking.ts';
+export * from './poortscan.ts';

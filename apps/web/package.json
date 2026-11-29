@@ -14,6 +14,7 @@
     "@qbicle/api": "*",
     "@qbicle/koppelingen": "*",
     "@qbicle/platform": "*",
+    "@qbicle/poortscan": "*",
     "@qbicle/score": "*",
     "hono": "^4.13.22"
   }
