@@ -79,6 +79,6 @@ jobs:
         run: docker run --rm qbicle-scanner --help
       - name: API start in dezelfde image (zonder database stopt hij met een melding)
         run: |
-          out="$(docker run --rm --entrypoint npx qbicle-scanner --no-install tsx apps/api/src/server.ts 2>&1 || true)"
+          out="$(docker run --rm --entrypoint node_modules/.bin/tsx qbicle-scanner apps/api/src/server.ts 2>&1 || true)"
           echo "$out"
           echo "$out" | grep -q "Zet DATABASE_URL"
