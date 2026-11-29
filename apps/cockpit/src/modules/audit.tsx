@@ -71,6 +71,7 @@ const LABELS: Record<string, string> = {
   'betaling.status': 'Betaalstatus gewijzigd',
   'factuur.uitgegeven': 'Factuur uitgegeven',
   'factuurgegevens.gewijzigd': 'Factuurgegevens gewijzigd',
+  'ops.beveiliging_geaccepteerd': 'Beveiligingsbevinding bewust geaccepteerd',
 };
 
 /** Leesbare naam van een audit-actie (onbekende acties: de technische naam). */

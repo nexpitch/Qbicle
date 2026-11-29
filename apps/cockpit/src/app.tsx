@@ -300,7 +300,8 @@ export function createCockpit(cockpit: Cockpit, opts: CockpitOptions): Hono<AppE
               <li>Scan deze QR-code, of vul de sleutel hieronder met de hand in.</li>
               <li>Vul de code van 6 cijfers in die de app laat zien.</li>
             </ol>
-            <div class="qr">{raw(svg)}</div>
+            {/* SVG komt uit de qrcode-bibliotheek, met alleen ons eigen otpauth-adres erin. */}
+            <div class="qr">{raw(svg) /* nosemgrep: qbicle-geen-raw-html */}</div>
             <p class="small center">
               Sleutel: <code class="secret">{secret.replace(/(.{4})/g, '$1 ').trim()}</code>
             </p>

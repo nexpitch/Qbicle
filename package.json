@@ -26,7 +26,8 @@
     "web": "tsx apps/web/src/server.ts",
     "cockpit": "tsx apps/cockpit/src/server.ts",
     "cockpit:beheer": "tsx apps/cockpit/src/cli.ts",
-    "kennis:bijwerken": "tsx packages/scanner/src/kennis/bijwerken.ts"
+    "kennis:bijwerken": "tsx packages/scanner/src/kennis/bijwerken.ts",
+    "pentest": "tsx packages/pentest/src/cli.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

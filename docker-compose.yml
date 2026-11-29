@@ -109,6 +109,23 @@ services:
     restart: unless-stopped
     entrypoint: ["npx", "--no-install", "tsx", "packages/worker/src/cli.ts"]
 
+  # Beveiligingstest van Qbicle zelf (packages/pentest). Alleen doelen uit config/pentest-scope.json.
+  # Lokaal:   docker compose run --rm pentest --omgeving lokaal
+  # Gepland:  dagelijks tegen staging en eigen domeinen, met --opslaan (cockpit) en mail bij kritiek/hoog.
+  pentest:
+    build: .
+    profiles: ["tools"]
+    network_mode: host
+    environment:
+      DATABASE_URL: ${QBICLE_PENTEST_DATABASE_URL:-}
+      QBICLE_COCKPIT_ORIGIN: ${QBICLE_COCKPIT_ORIGIN:-http://localhost:3100}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      QBICLE_MAIL_FROM: ${QBICLE_MAIL_FROM:-}
+      NODE_ENV: development
+      # Noodrem: 'uit' stopt de test direct.
+      QBICLE_PENTEST: ${QBICLE_PENTEST:-}
+    entrypoint: ["npx", "--no-install", "tsx", "packages/pentest/src/cli.ts"]
+
   api:
     build: .
     profiles: ["api"]
