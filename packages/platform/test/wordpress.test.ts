@@ -53,6 +53,38 @@ describe('koppelcode en schoonmaken (zonder database)', () => {
     expect(s.site).toBe('https://www.bakker.nl');
     expect(schoonInventaris({ php: '8.2' }, 'x')).toBeNull();
   });
+
+  it('extra controles: alleen booleans, aantallen, datums en slugs; tekst en namen vallen weg', () => {
+    const s = schoonInventaris(
+      {
+        ...OVERZICHT,
+        signalen: {
+          versie: 1,
+          instellingen: { registratieOpen: true, standaardRol: '<b>administrator</b>', debugZichtbaar: false, bestandseditor: true, beheerders: 3, gebruikerAdmin: false, namen: ['jan'] },
+          tweestap: { plugins: ['wp-2fa', 'kwaad<script>'], beheerders: 3, beheerdersMet: 1 },
+          avg: { open: 2, ouderDan30Dagen: 1, oudste: '2026-10-01T10:00:00+00:00', emails: ['a@b.nl'] },
+          privacy: { ingesteld: true, gepubliceerd: true, bijgewerkt: 'gisteren' },
+          backup: {
+            bronnen: [{ plugin: 'updraftplus', laatste: '2026-11-28T03:00:00Z', gelukt: true, extern: 'ja' }],
+            bestanden: [{ plek: 'ai1wm', aantal: 2, openbaar: true, bestand: '/var/www/geheim.wpress' }, { plek: 'x', aantal: -1, openbaar: true }],
+          },
+        },
+      },
+      'https://www.bakker.nl',
+    )!;
+    expect(s.signalen).toEqual({
+      versie: 1,
+      instellingen: { registratieOpen: true, standaardRol: 'onbekend', debugZichtbaar: false, bestandseditor: true, beheerders: 3, gebruikerAdmin: false },
+      tweestap: { plugins: ['wp-2fa'], beheerders: 3, beheerdersMet: 1 },
+      avg: { open: 2, ouderDan30Dagen: 1, oudste: '2026-10-01T10:00:00.000Z' },
+      privacy: { ingesteld: true, gepubliceerd: true },
+      backup: {
+        bronnen: [{ plugin: 'updraftplus', laatste: '2026-11-28T03:00:00.000Z', gelukt: true, extern: null }],
+        bestanden: [{ plek: 'ai1wm', aantal: 2, openbaar: true }],
+      },
+    });
+    expect(schoonInventaris({ ...OVERZICHT, signalen: { versie: 2 } }, 'x')!.signalen).toBeUndefined();
+  });
 });
 
 describe.skipIf(!hasDb)('WordPress-plug-in koppelen en ontvangen', () => {

@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import type { WpInventaris, WpOnderdeelIn } from '@qbicle/scanner';
+import type { WpInventaris, WpOnderdeelIn, WpSignalenIn } from '@qbicle/scanner';
 import { audit, SYSTEM_ACTOR, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { one, withTransaction } from './db.ts';
@@ -207,6 +207,71 @@ function onderdelen(v: unknown): WpOnderdeelIn[] {
   return out;
 }
 
+const bool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
+const aantal = (v: unknown, max = 100_000): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? Math.min(v, max) : undefined);
+const iso = (v: unknown): string | undefined => {
+  if (typeof v !== 'string' || v.length > 40) return undefined;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? undefined : new Date(t).toISOString();
+};
+const slugje = (v: unknown, max = 60): string | undefined => {
+  const t = tekst(v, max)?.toLowerCase();
+  return t && /^[a-z0-9_.-]+$/.test(t) ? t : undefined;
+};
+const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+
+/** De extra controles (plug-in 0.2+): alleen booleans, aantallen, datums en slugs. Tekst van de plug-in nemen we niet over. */
+export function schoonSignalen(v: unknown): WpSignalenIn | undefined {
+  const s = obj(v);
+  if (!s || s.versie !== 1) return undefined;
+  const uit: WpSignalenIn = { versie: 1 };
+  const i = obj(s.instellingen);
+  if (i) {
+    const [r, d, e, b, a] = [bool(i.registratieOpen), bool(i.debugZichtbaar), bool(i.bestandseditor), aantal(i.beheerders), bool(i.gebruikerAdmin)];
+    if (r !== undefined && d !== undefined && e !== undefined && b !== undefined && a !== undefined) {
+      uit.instellingen = { registratieOpen: r, standaardRol: slugje(i.standaardRol, 40) ?? 'onbekend', debugZichtbaar: d, bestandseditor: e, beheerders: b, gebruikerAdmin: a };
+    }
+  }
+  const t = obj(s.tweestap);
+  if (t && aantal(t.beheerders) !== undefined) {
+    const met = aantal(t.beheerdersMet);
+    uit.tweestap = {
+      plugins: (Array.isArray(t.plugins) ? t.plugins : []).slice(0, 20).map((x) => slugje(x)).filter((x): x is string => !!x),
+      beheerders: aantal(t.beheerders)!,
+      ...(met !== undefined ? { beheerdersMet: met } : {}),
+    };
+  }
+  const a = obj(s.avg);
+  if (a && aantal(a.open) !== undefined && aantal(a.ouderDan30Dagen) !== undefined) {
+    const oudste = iso(a.oudste);
+    uit.avg = { open: aantal(a.open)!, ouderDan30Dagen: aantal(a.ouderDan30Dagen)!, ...(oudste ? { oudste } : {}) };
+  }
+  const p = obj(s.privacy);
+  if (p && typeof p.ingesteld === 'boolean') {
+    const g = bool(p.gepubliceerd);
+    const bw = iso(p.bijgewerkt);
+    uit.privacy = { ingesteld: p.ingesteld, ...(g !== undefined ? { gepubliceerd: g } : {}), ...(bw ? { bijgewerkt: bw } : {}) };
+  }
+  const bk = obj(s.backup);
+  if (bk && Array.isArray(bk.bronnen) && Array.isArray(bk.bestanden)) {
+    const nb = (x: unknown) => (typeof x === 'boolean' ? x : null);
+    uit.backup = {
+      bronnen: bk.bronnen.slice(0, 20).flatMap((x) => {
+        const o = obj(x);
+        const plugin = slugje(o?.plugin);
+        return o && plugin ? [{ plugin, laatste: iso(o.laatste) ?? null, gelukt: nb(o.gelukt), extern: nb(o.extern) }] : [];
+      }),
+      bestanden: bk.bestanden.slice(0, 20).flatMap((x) => {
+        const o = obj(x);
+        const plek = slugje(o?.plek, 30);
+        const n = aantal(o?.aantal, 1000);
+        return o && plek && n !== undefined ? [{ plek, aantal: n, openbaar: nb(o.openbaar) }] : [];
+      }),
+    };
+  }
+  return uit;
+}
+
 /**
  * Alleen wat we verwachten, met grenzen aan lengte en aantal. Lekken en "voorbeeld" nemen we nooit
  * van de plug-in aan: lekken komen uit onze eigen lekbron.
@@ -242,6 +307,7 @@ export function schoonInventaris(body: unknown, site: string): WpInventaris | nu
     ...(typeof b.autoUpdatesKern === 'boolean' ? { autoUpdatesKern: b.autoUpdatesKern } : {}),
     plugins: onderdelen(b.plugins),
     themas: onderdelen(b.themas),
+    ...(schoonSignalen(b.signalen) ? { signalen: schoonSignalen(b.signalen)! } : {}),
   };
 }
 

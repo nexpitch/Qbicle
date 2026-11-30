@@ -29,6 +29,7 @@ import { ChecklistVoortgang } from './acties.tsx';
 import type { Checklist } from '@qbicle/platform';
 import { WebProfielSectie } from './webprofiel.tsx';
 import { WordPressPluginSectie, WpKoppelSectie } from './wpplugin.tsx';
+import { WpSignalenSectie } from './wpsignalen.tsx';
 import { MailbeschermingSectie, NagemaaktKeuze } from './mailbescherming.tsx';
 import type { NagemaaktBeoordeling, NagemaaktOverzicht, WpKoppeling } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
@@ -1160,6 +1161,7 @@ export function AssetPage(
             )}
           </section>
           {a.wordpress ? <WordPressPluginSectie w={a.wordpress} /> : null}
+          {a.wordpress ? <WpSignalenSectie c={a.wordpress.controles} op={a.wordpress.ontvangenOp} /> : null}
           {props.wp ? <WpKoppelSectie orgId={org.id} assetId={a.asset.id} site={a.asset.label} k={props.wp.k} magBeheren={props.wp.magBeheren} /> : null}
           {a.webProfiel ? <WebProfielSectie
               p={a.webProfiel}

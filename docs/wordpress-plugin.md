@@ -57,8 +57,36 @@ Grenzen, eerlijk getoond:
 ## Wat de plug-in doorstuurt (alleen-lezen)
 
 Eén keer per dag, uitgaand via HTTPS, met een koppelcode: versies van WordPress, PHP en database, de lijst plug-ins en
-thema's (versie, aan/uit, klaarstaande update, automatische updates). Nooit inhoud, gebruikers, wachtwoorden of bestanden.
+thema's (versie, aan/uit, klaarstaande update, automatische updates), en de zes controles hierboven (alleen instellingen, aantallen en datums). Nooit inhoud, gebruikers, wachtwoorden of bestanden.
 Hij verandert niets. Vorm: `WpInventaris` in `packages/scanner/src/wp-inventaris.ts`.
+
+## Zes extra controles (plug-in 0.2, besluit Erik 30-11-2026)
+
+Sectie **Controles via de plug-in** op de websitepagina: één getal (*x van de 6 in orde*), per controle één zin en de
+acties met voor wie (webbouwer, hostingpartij, jij). Niet gecontroleerd telt nooit als in orde. Waarnemingen, geen
+juridisch oordeel. Code: `wordpress-plugin/qbicle/signalen.php` (lezen), `packages/scanner/src/wp-signalen.ts`
+(beoordelen), `schoonSignalen` in `packages/platform/src/wordpress.ts` (alleen booleans, aantallen, datums en slugs).
+
+| Controle | Wat de plug-in leest | Risico | Aandacht | Niet gecontroleerd |
+|---|---|---|---|---|
+| Back-ups | UpdraftPlus, BackWPup, Duplicator, All-in-One WP Migration: datum laatste back-up, gelukt, opslag buiten de server. Back-upbestanden op bekende plekken: aantal, en of het eerste te downloaden is (HEAD-verzoek aan de eigen website, downloadt niets) | back-up openbaar te downloaden | ouder dan 30 dagen, mislukt, alleen op de server | geen back-upplug-in (hosting kan het doen), of dienst zonder zichtbare datum (BlogVault, Jetpack e.d.) |
+| Instellingen | open registratie + standaardrol, WP_DEBUG_DISPLAY, bestandseditor, aantal beheerders, bestaat gebruiker "admin" (ja/nee), debug.log openbaar | registratie als beheerder/redacteur, debug.log openbaar | foutmeldingen zichtbaar, bestandseditor aan, meer dan 3 beheerders, gebruiker "admin" | plug-in kon niet lezen |
+| Tweestap | bekende 2FA-plug-ins (Two Factor, WP 2FA, Wordfence, Solid Security, Google Authenticator): aantal beheerders met 2FA | | geen 2FA-plug-in, of niet alle beheerders | 2FA-plug-in waarvan we het gebruik niet zien (bijv. miniOrange) |
+| AVG-verzoeken | WordPress-kern (Extra > Persoonsgegevens): aantal open verzoeken, hoeveel ouder dan 30 dagen, datum oudste | open langer dan 30 dagen | open verzoek | |
+| Privacy en cookies | privacypagina ingesteld/gepubliceerd/bijgewerkt; cookieplug-in herkend uit de lijst | | geen of ongepubliceerde privacyverklaring, ouder dan 2 jaar | |
+| Risicovolle of verlaten plug-ins | uit de lijst plug-ins + kennisbasis + WordPress.org-gegevens | risicovolle plug-in aan (bestandsbeheer, database, inlog zonder wachtwoord, code uitvoeren) | risicovolle plug-in uit maar geïnstalleerd, verlaten plug-in aan | |
+
+**Kennisbasis**: `packages/scanner/src/kennis/wordpress-plugins.ts`, ruim 75 bekende plug-ins per categorie
+(beveiliging, back-up, tweestap, cookies, formulieren, mail, beheer op afstand, risicovol), met wat we eruit lezen. Uitbreiden
+als een plug-in vaak bij klanten opduikt. Bewaartermijnen van persoonsgegevens (formulieren, WooCommerce, maillogs) zitten
+niet hier maar in de telling per jaar (aparte thread).
+
+Getest op WordPress 6.8 (Docker): een `.wpress`-back-up en `debug.log` waren openbaar te downloaden; met een `.htaccess`
+(`Require all denied`) gaf de plug-in netjes "afgeschermd". Let op: nginx negeert `.htaccess`, dus daar is de map vaak wél
+openbaar. Daarom vragen we het echt na bij de eigen website in plaats van te vertrouwen op het bestand.
+
+Na 1.0: status van de beveiligingsplug-in (firewall aan, laatste scan, mislukte inlogpogingen), formulierbijlagen in een
+openbare map, wie de updates doet (ManageWP/MainWP).
 
 ## Installeren: klant zelf of via de webbouwer
 

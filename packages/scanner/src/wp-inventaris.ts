@@ -4,6 +4,7 @@ import { PRODUCTS, productByKey } from './kennis/software.ts';
 import { beoordeelWp, wpSource } from './kennis/wordpress-org.ts';
 import { sharedVulnDb } from './kennis/index.ts';
 import { beoordeel, vulnsFor, type DetectedSoftware } from './software.ts';
+import { beoordeelSignalen, type WpSignalenIn, type WpSignalenOverzicht } from './wp-signalen.ts';
 
 /**
  * Wat de Qbicle-plug-in voor WordPress (alleen-lezen) één keer per dag doorstuurt, en hoe we dat
@@ -31,6 +32,8 @@ export interface WpInventaris {
   autoUpdatesKern?: boolean;
   plugins: WpOnderdeelIn[];
   themas: WpOnderdeelIn[];
+  /** Extra controles: back-ups, instellingen, tweestap, AVG-verzoeken, privacy (plug-in 0.2+, zie wp-signalen.ts). */
+  signalen?: WpSignalenIn;
   /** Bekende lekken uit de lekbron (Wordfence/WPScan/Patchstack, nog te kiezen). */
   lekken?: WpLekIn[];
   /** Voorbeelddata: de plug-in is nog in ontwikkeling. */
@@ -93,6 +96,8 @@ export interface WpOverzicht {
   nodig: WpNodig[];
   autoUpdatesKern: boolean | null;
   aantal: { plugins: number; uit: number; themas: number };
+  /** Extra controles via de plug-in (zie wp-signalen.ts). */
+  controles: WpSignalenOverzicht;
 }
 
 const maandJaar = (iso: string) => new Date(iso).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' });
@@ -308,6 +313,7 @@ export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = s
     nodig: nodig.sort((a, b) => a.volgorde - b.volgorde).map(({ volgorde: _, ...n }) => n),
     autoUpdatesKern: inv.autoUpdatesKern ?? null,
     aantal: { plugins: inv.plugins.length, uit: inv.plugins.filter((p) => !p.actief).length, themas: inv.themas.length },
+    controles: beoordeelSignalen(inv.signalen, inv.plugins, now),
   };
 }
 
