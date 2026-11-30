@@ -606,6 +606,47 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .asset-uitleg { display: block; font-size: .8rem; color: var(--muted); margin-top: 2px; }
 .asset-soort { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .asset-soort .tile-icon { width: 16px; height: 16px; color: var(--muted); flex: none; }
+
+/* Koppelingen: kopieerblok en "Meer uitleg per stap" */
+.kopieer-blok { display: grid; gap: 10px; margin-bottom: 14px; }
+.kopieer-regel { display: grid; gap: 4px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--surface-2); }
+.kopieer-regel .row { justify-content: space-between; align-items: center; }
+.kopieer-waarde { display: block; font-size: .8rem; word-break: break-all; white-space: pre-wrap; }
+.verdieping { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.verdieping h3 { margin: 18px 0 8px; font-size: 1rem; }
+.begrippen { display: grid; gap: 6px 14px; grid-template-columns: max-content 1fr; margin: 0; }
+.begrippen dt { font-weight: 600; }
+.begrippen dd { margin: 0; color: var(--muted); }
+@media (max-width: 640px) { .begrippen { grid-template-columns: 1fr; } .begrippen dd { margin-bottom: 6px; } }
+.verdieping-stappen li > span { display: grid; gap: 4px; }
+.verdieping .let-op { color: var(--st-warn, #a15c00); }
+.fouten { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.fouten li { display: grid; gap: 2px; border-left: 3px solid var(--line-strong); padding-left: 10px; }
+.mail-voorbeeld { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--surface-2); margin-bottom: 8px; }
+.mail-voorbeeld p { margin: 0 0 6px; }
+.mail-voorbeeld pre { white-space: pre-wrap; font-family: inherit; font-size: .9rem; margin: 0; }
+.verdieping .gecontroleerd { margin-top: 14px; font-style: italic; }
+
+/* Stappen met icoon en schematisch scherm (waar je klikt) */
+.stap-met-scherm { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 260px); gap: 14px; align-items: start; }
+@media (max-width: 720px) { .stap-met-scherm { grid-template-columns: 1fr; } }
+.stap-tekst { display: flex; gap: 10px; align-items: flex-start; }
+.stap-icoon { flex: none; color: var(--petrol); margin-top: 1px; }
+.mini-scherm { border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); overflow: hidden; font-size: .74rem; line-height: 1.3; }
+.mini-balk { display: flex; align-items: center; gap: 4px; padding: 5px 8px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.mini-stip { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); }
+.mini-app { margin-left: 6px; color: var(--muted); font-weight: 600; }
+.mini-pad { display: flex; flex-wrap: wrap; gap: 3px; padding: 6px 8px 0; color: var(--muted); }
+.mini-pad .huidig { color: var(--fg); font-weight: 700; }
+.mini-pijl { color: var(--line-strong); }
+.mini-inhoud { display: grid; gap: 6px; padding: 8px; }
+.mini-veld { border: 1px dashed var(--line-strong); border-radius: 4px; padding: 4px 6px; color: var(--muted); }
+.mini-blok { background: var(--surface-2); border-radius: 4px; padding: 4px 6px; color: var(--muted); }
+.mini-tekst { font-weight: 700; padding: 2px 0 0; }
+.mini-knop { justify-self: start; border: 1px solid var(--line-strong); border-radius: 4px; padding: 4px 8px; font-weight: 700; position: relative; }
+.mini-knop.klik, .mini-veld.klik { border: 2px solid var(--petrol); color: var(--petrol); box-shadow: 0 0 0 3px rgba(3, 77, 108, .15); }
+.mini-hier { margin-left: 6px; font-size: .64rem; text-transform: uppercase; letter-spacing: .04em; background: var(--petrol); color: #fff; border-radius: 3px; padding: 1px 4px; }
+
 .kop-domeinen { font-family: var(--f-mono); font-size: .95rem; color: var(--fg); overflow-wrap: anywhere; margin-top: 2px; }
 .stand-voor { margin: 0; color: var(--muted); }
 .stand-voor b { color: var(--fg); font-weight: 600; }

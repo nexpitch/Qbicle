@@ -14,6 +14,11 @@ import {
   openPoorten,
   TEST_NU,
   testClient,
+  GOOGLE_WORKSPACE_SCOPES_REGEL,
+  KOPPELINGEN,
+  vindKoppeling,
+  normaliseerPolicy,
+  appsUitTokens,
   cloudUitdaging,
   EigendomFout,
   leesCloudVoorOrganisatie,
@@ -216,5 +221,33 @@ describe('eigendomscontrole (één serviceaccount voor alle klanten)', () => {
     // Zonder project-id's: alleen projecten met het juiste label.
     const z = await leesCloudVoorOrganisatie(client(metLabels({ qbicle: a }), 'cloud'), [], a);
     expect(z.projecten.map((p) => p.projectId)).toEqual(['voorbeeld-webshop']);
+  });
+});
+
+describe('Policy API: snake_case en camelCase', () => {
+  it('leest enable_auto_forwarding net zo als enableAutoForwarding', () => {
+    const p = normaliseerPolicy({ setting: { type: 'settings/gmail.auto_forwarding', value: { enable_auto_forwarding: true, imap_access_restriction: { allow_all_mail_clients: false } } } });
+    expect(p.setting?.value).toEqual({ enableAutoForwarding: true, imapAccessRestriction: { allowAllMailClients: false } });
+  });
+  it('scope als losse tekst met spaties wordt per scope geteld', () => {
+    const apps = appsUitTokens([{ actor: { email: 'a@x.nl' }, events: [{ name: 'authorize', parameters: [{ name: 'client_id', value: '9' }, { name: 'scope', value: 'openid https://mail.google.com/' }] }] }]);
+    expect(apps[0]!.scopes).toEqual(['https://mail.google.com/', 'openid']);
+  });
+});
+
+describe('stappenplan Google Workspace', () => {
+  it('regel om te plakken is precies de vier scopes die we vragen', () => {
+    expect(GOOGLE_WORKSPACE_SCOPES_REGEL.split(',')).toEqual(WORKSPACE_SCOPES);
+    const k = vindKoppeling('google-workspace')!;
+    expect(k.verdieping!.kopieer.some((x) => x.waarde === GOOGLE_WORKSPACE_SCOPES_REGEL)).toBe(true);
+  });
+  it('verdieping heeft per korte stap uitleg, en een mail met plek voor de link', () => {
+    for (const k of KOPPELINGEN.filter((x) => x.verdieping)) {
+      expect(k.verdieping!.perStap.length, k.id).toBe(k.stappen.length);
+      if (k.verdieping!.schermen) expect(k.verdieping!.schermen.length, k.id).toBe(k.stappen.length);
+      for (const sc of k.verdieping!.schermen ?? []) expect(sc.elementen.some((e) => e.klik), `${k.id}: ${sc.app}`).toBe(true);
+      expect(k.verdieping!.mail.tekst, k.id).toContain('[link]');
+      expect(k.verdieping!.fouten.length, k.id).toBeGreaterThan(2);
+    }
   });
 });

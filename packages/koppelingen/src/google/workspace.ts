@@ -96,7 +96,7 @@ export async function leesWorkspace(c: GoogleClient, nu: Date = new Date()): Pro
     const items = await c.alles<TokenEvent>(`${REPORTS}/activity/users/all/applications/token?eventName=authorize&maxResults=1000&startTime=${start}`, 'items', 5_000);
     return appsUitTokens(items);
   });
-  const instellingen = await poging('instellingen', () => c.alles<WsPolicy>(`${POLICIES}?pageSize=100`, 'policies', 2_000));
+  const instellingen = await poging('instellingen', async () => (await c.alles<WsPolicy>(`${POLICIES}?pageSize=100`, 'policies', 2_000)).map(normaliseerPolicy));
 
   const teVeelRechten: string[] = [];
   for (const t of WORKSPACE_TE_VEEL) {
@@ -123,7 +123,7 @@ export function appsUitTokens(items: TokenEvent[]): WsApp[] {
         a = { naam: p.app_name?.value || id, scopes: new Set(), gebruikers: new Set() };
         perApp.set(id, a);
       }
-      for (const s of p.scope?.multiValue ?? (p.scope?.value ? [p.scope.value] : [])) a.scopes.add(s);
+      for (const s of p.scope?.multiValue ?? (p.scope?.value ? p.scope.value.split(/\s+/).filter(Boolean) : [])) a.scopes.add(s);
       if (it.actor?.email) a.gebruikers.add(it.actor.email);
     }
   }
@@ -133,6 +133,22 @@ export function appsUitTokens(items: TokenEvent[]): WsApp[] {
 /** Scopes waarmee een app mail of alle bestanden kan lezen of versturen. */
 const RISICO_SCOPE = [/^https:\/\/mail\.google\.com\/?$/, /\/auth\/gmail\.(readonly|modify|send|compose|insert)$/, /\/auth\/drive(\.readonly)?$/];
 const isRisico = (s: string) => RISICO_SCOPE.some((r) => r.test(s));
+
+const camel = (k: string) => k.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+function camelKeys(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(camelKeys);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [camel(k), camelKeys(x)]));
+  return v;
+}
+
+/**
+ * Google documenteert de velden van instellingen in snake_case (enable_auto_forwarding), de JSON van
+ * de API gebruikt meestal camelCase. Niet zeker welke we krijgen: we zetten alles om naar camelCase.
+ */
+export function normaliseerPolicy(p: WsPolicy): WsPolicy {
+  if (!p.setting?.value) return p;
+  return { ...p, setting: { ...p.setting, value: camelKeys(p.setting.value) as Record<string, unknown> } };
+}
 
 /** Instellingen uit de Policy API: waarde per OU, één regel per instelling. */
 function instelling(p: WsPolicy[], type: string): Record<string, unknown>[] {
