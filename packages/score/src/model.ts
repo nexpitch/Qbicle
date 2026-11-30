@@ -112,6 +112,26 @@ export const ACTIONS: Record<string, ActionDef> = {
     why: 'DMARC vertelt ontvangers wat ze moeten doen met nepmail uit jouw naam. Nu staat het niet aan. Begin met meekijken (p=none) en zet het stap voor stap strenger, dan loopt je eigen mail geen risico.',
     forWho: 'it-partner',
   },
+  'subdomein-overname': {
+    title: 'Ruim vergeten verwijzingen op die een ander kan overnemen',
+    why: 'Een subdomein wijst nog naar een dienst die jullie niet meer gebruiken. Een ander kan die plek claimen en een nepsite op jullie eigen adres zetten.',
+    forWho: 'it-partner',
+  },
+  'dns-opruimen': {
+    title: 'Haal oude verwijzingen uit je DNS',
+    why: 'Er staan verwijzingen naar namen die niet meer bestaan. Opruimen voorkomt verrassingen later.',
+    forWho: 'it-partner',
+  },
+  'beheer-afschermen': {
+    title: 'Zet beheerschermen alleen open voor je eigen netwerk',
+    why: 'Een beheerscherm is voor iedereen op internet bereikbaar. Aanvallers proberen daar de hele dag in te komen.',
+    forWho: 'it-partner',
+  },
+  'toegang-op-afstand': {
+    title: 'Houd de inlog voor medewerkers van buitenaf extra goed bij',
+    why: 'VPN- en Citrix-portalen zijn een favoriet doelwit. Installeer updates meteen en zet tweestapsverificatie aan.',
+    forWho: 'it-partner',
+  },
   'nagemaakt-domein': {
     title: 'Let op domeinen die op het jouwe lijken',
     why: 'Iemand heeft een domeinnaam die bijna hetzelfde is als die van jou, en kan daarmee mailen. Zo komen nepfacturen bij je klanten terecht. Waarschuw collega’s en vaste klanten, en zet de waarschuwing voor nagemaakte afzenders in je mail aan.',
@@ -255,6 +275,16 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'dmarc.no_rua': { b: 2, action: 'dmarc-aanscherpen', voorlopig: true },
   // Nagemaakte domeinen: zekerheid "mogelijk" (kan ook een eerlijk ander bedrijf zijn).
   'lookalike.mail': { b: 8, action: 'nagemaakt-domein', voorlopig: true },
+  // Iemand anders heeft een domein dat naar jullie website doorstuurt (klant zei "niet van ons").
+  'lookalike.doorsturen': { b: 8, action: 'nagemaakt-domein', voorlopig: true },
+
+  // Subdomeinen (30-11): vergeten verwijzingen en inlogpagina's.
+  'subdomein.overname': { b: 40, action: 'subdomein-overname', voorlopig: true },
+  'subdomein.dode_verwijzing': { b: 2, action: 'dns-opruimen', voorlopig: true },
+  'inlog.beheer_open': { b: 15, action: 'beheer-afschermen', voorlopig: true },
+  'inlog.zonder_https': { b: 15, action: 'https-afdwingen', voorlopig: true },
+  // Alleen ter informatie: normaal, maar goed om te weten. Telt niet mee.
+  'inlog.op_afstand': { b: 0, action: 'toegang-op-afstand', voorlopig: true },
 
   // Domein
   'dnssec.missing': { b: 3, action: 'dnssec-aanzetten' },

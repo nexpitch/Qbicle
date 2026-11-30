@@ -60,7 +60,7 @@ export function formatReport(r: ScanReport): string {
   lines.push('');
   lines.push('Alle controles:');
   for (const c of r.checks) {
-    const where = c.asset.type === 'website' ? ` (${new URL(c.asset.value).hostname})` : '';
+    const where = c.asset.type === 'website' ? ` (${new URL(c.asset.value).hostname})` : c.asset.type === 'subdomein' ? ` (${c.asset.value})` : '';
     lines.push(`- ${OUTCOME_NL[c.outcome].padEnd(19)} ${c.title}${where}`);
     for (const f of c.findings) {
       lines.push(`    · ${f.title} [${CERTAINTY_NL[f.certainty]}]`);
@@ -68,6 +68,16 @@ export function formatReport(r: ScanReport): string {
       for (const src of f.sources ?? []) lines.push(`      Bron: ${src.name} ${src.url}`);
     }
     if (c.message && c.outcome !== 'finding') lines.push(`    ${c.message}`);
+  }
+  if (r.subdomeinen) {
+    lines.push('');
+    lines.push(`Subdomeinen (${r.subdomeinen.subdomeinen.length}${r.subdomeinen.certificaatlogboek ? '' : ', certificaatlogboek niet geraadpleegd'}):`);
+    for (const s of r.subdomeinen.subdomeinen) lines.push(`- ${s.naam}${s.cname ? ` -> ${s.cname}` : ''} [${s.bronnen.join(', ')}]`);
+  }
+  if (r.verwanteDomeinen?.length) {
+    lines.push('');
+    lines.push('Hoort dit ook bij jullie?');
+    for (const v of r.verwanteDomeinen) lines.push(`- ${v.domein} (${v.dienst}; ${v.bewijs.map((b) => `${b.soort} via ${b.via}`).join(', ')})`);
   }
   return lines.join('\n');
 }

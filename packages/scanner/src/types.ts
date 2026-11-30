@@ -48,7 +48,7 @@ export interface Check {
   level: Level;
   group: CheckGroup;
   /** Op welk type asset deze check draait. */
-  appliesTo: 'domein' | 'website';
+  appliesTo: 'domein' | 'website' | 'subdomein';
   title: string;
   run(ctx: CheckContext): Promise<CheckOutput>;
 }

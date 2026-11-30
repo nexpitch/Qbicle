@@ -16,8 +16,9 @@ describe('scanDomain', () => {
     expect(r.score.urgency).toBe(0);
     expect(r.score.band.label).toBe('Weinig urgent');
     // DKIM is ok, alles is gecontroleerd
-    // De softwarecheck is n.v.t.: de website vertelt geen versies.
-    expect(r.score.coverage).toEqual({ done: CHECKS.length - 1, applicable: CHECKS.length - 1, pct: 100 });
+    // De softwarecheck is n.v.t.: de website vertelt geen versies. De twee subdomeincontroles
+    // zijn n.v.t.: dit domein heeft geen subdomeinen.
+    expect(r.score.coverage).toEqual({ done: CHECKS.length - 3, applicable: CHECKS.length - 3, pct: 100 });
     expect(r.score.coverageWarning).toBeNull();
   });
 

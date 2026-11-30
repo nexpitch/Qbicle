@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan } from '@qbicle/platform';
-import { buildWebProfiles, mailAssetGroepen, type NagemaaktDomein, type ScanReport } from '@qbicle/scanner';
+import { buildWebProfiles, fingerprint, mailAssetGroepen, type NagemaaktDomein, type ScanReport, type VerwantDomein } from '@qbicle/scanner';
 import { herinneringVoor, type Finding } from '@qbicle/score';
 
 /**
@@ -129,6 +129,29 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
     );
   }
 
+  // Subdomeinen: wat we erover weten (bron, doorverwijzing) bij het asset. Verdwenen alleen
+  // als de zoektocht compleet was (certificaatlogboek antwoordde); anders weten we het niet.
+  if (!partial && report.subdomeinen) {
+    for (const sd of report.subdomeinen.subdomeinen) {
+      const assetId = assetIds.get(assetKey('subdomein', sd.naam));
+      if (!assetId) continue;
+      await client.query(
+        `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+         VALUES ($1, 'subdomein.info', $2, $3, 'vastgesteld')
+         ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+        [assetId, JSON.stringify({ bronnen: sd.bronnen, cname: sd.cname, adressen: sd.adressen.length }), now],
+      );
+    }
+    if (report.subdomeinen.certificaatlogboek) {
+      await client.query(
+        `UPDATE asset SET status = 'verdwenen'
+          WHERE organization_id = $1 AND domain_id = $2 AND source IN ('scanner') AND type = 'subdomein'
+            AND status = 'actief' AND NOT (id = ANY($3::uuid[]))`,
+        [job.organizationId, job.domainId, [...assetIds.values()]],
+      );
+    }
+  }
+
   // 2. Checks ----------------------------------------------------------------------
   await client.query('DELETE FROM check_run WHERE scan_id = $1', [job.id]);
   const completed = new Set<string>();
@@ -143,12 +166,23 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
     if (c.outcome === 'ok' || c.outcome === 'finding') completed.add(`${assetId}|${c.checkKey}`);
   }
 
+  // "Niet van ons", maar het stuurt wel door naar jullie website: volgen als nagemaakt domein.
+  const domeinAssetIdVoorExtra = assetIds.get(assetKey('domein', report.domain));
+  const extra: Finding[] = [];
+  if (!partial && domeinAssetIdVoorExtra && report.verwanteDomeinen) {
+    const afgewezen = new Set(
+      (await many<{ domein: string }>(client, 'SELECT domein FROM domein_suggestie_afgewezen WHERE organization_id = $1', [job.organizationId])).map((r) => r.domein),
+    );
+    extra.push(...doorstuurBevindingen(report.domain, report.verwanteDomeinen, afgewezen));
+    completed.add(`${domeinAssetIdVoorExtra}|domein.verwant`);
+  }
+
   // 3. Bevindingen -----------------------------------------------------------------
   let nieuw = 0;
   const herinneringen: StoreResult['herinneringen'] = [];
   let bijgewerkt = 0;
   const seen = new Set<string>();
-  for (const f of report.findings) {
+  for (const f of [...report.findings, ...extra]) {
     const assetId = assetIds.get(assetKey(f.asset.type, f.asset.value));
     if (!assetId) continue;
     seen.add(`${assetId}|${f.fingerprint}`);
@@ -210,6 +244,25 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
        ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
       [assetId, JSON.stringify(prof), now],
     );
+  }
+
+  // Inlogpagina's per website of subdomein, voor het overzicht "Wat we voor je bewaken".
+  // Alleen als de controle deze keer echt keek.
+  for (const c of report.checks) {
+    if ((c.checkKey !== 'web.inlog' && c.checkKey !== 'subdomein.website') || !['ok', 'finding', 'not_applicable'].includes(c.outcome)) continue;
+    const assetId = assetIds.get(assetKey(c.asset.type, c.asset.value));
+    if (!assetId) continue;
+    const inlog = (c.evidence as { inlog?: unknown }).inlog;
+    if (inlog) {
+      await client.query(
+        `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+         VALUES ($1, 'inlog', $2, $3, 'vastgesteld')
+         ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+        [assetId, JSON.stringify(inlog), now],
+      );
+    } else {
+      await client.query(`DELETE FROM asset_attribute WHERE asset_id = $1 AND key = 'inlog'`, [assetId]);
+    }
   }
 
   // Doorstuurwebsites (nexpitch.com -> www.nexpitch.com): onthouden bij de website die
@@ -322,4 +375,29 @@ export async function voegMailserversSamen(client: pg.PoolClient, organizationId
     [doelId, ids],
   );
   await client.query(`UPDATE asset SET status = 'verdwenen' WHERE id = ANY($1::uuid[])`, [ids]);
+}
+
+/**
+ * Een domein dat bezoekers naar de klant doorstuurt, maar waarvan de klant zei "niet van ons":
+ * dat kan onschuldig zijn, maar oplichters doen het ook om betrouwbaar over te komen.
+ * Alleen als het enige bewijs het doorsturen was (staat het op het certificaat van de klant,
+ * of stuurt de klant er zelf naartoe, dan is "niet van ons" eerder een vergissing).
+ */
+export function doorstuurBevindingen(domain: string, verwant: VerwantDomein[], afgewezen: Set<string>): Finding[] {
+  const asset = { type: 'domein' as const, value: domain, source: 'opgegeven', visibility: 'primair' as const };
+  return verwant
+    .filter((v) => afgewezen.has(v.domein) && v.bewijs.length > 0 && v.bewijs.every((b) => b.soort === 'verwijst-terug'))
+    .map((v) => ({
+      key: 'lookalike.doorsturen',
+      checkKey: 'domein.verwant',
+      asset,
+      certainty: 'mogelijk' as const,
+      fingerprint: fingerprint('domein', domain, 'lookalike.doorsturen', v.domein),
+      title: `${v.domein} is niet van jullie, maar stuurt bezoekers door naar jullie website`,
+      detail:
+        `Jullie gaven aan dat ${v.domein} niet van jullie is. Toch stuurt het bezoekers door naar jullie website. ` +
+        'Dat kan onschuldig zijn, bijvoorbeeld een oud-medewerker of bureau dat het ooit voor jullie registreerde. ' +
+        'Maar oplichters doen dit ook: eerst doorsturen om betrouwbaar over te komen, later nepmail of een nepsite. ' +
+        'Zoek uit wie het domein heeft (via de registrar). Wordt het misbruikt, meld het dan bij de registrar en bij de Fraudehelpdesk.',
+    }));
 }

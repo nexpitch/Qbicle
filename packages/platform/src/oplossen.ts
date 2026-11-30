@@ -698,6 +698,49 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
         ],
         waarschuwingen: ['Neem zelf geen contact op met de eigenaar van het domein en koop het niet zomaar: overleg eerst met je IT-partner of een jurist.'],
       });
+    case 'subdomein-overname':
+    case 'dns-opruimen': {
+      const stappen = ctx.dns && ctx.dns.stappen.length > 1 ? ctx.dns.stappen.slice(0, -1) : [
+        'Log in bij de partij waar je domein staat (vaak je hostingpartij of de partij waar je de domeinnaam hebt gekocht).',
+        'Kies je domein en zoek naar DNS, DNS-beheer of DNS-instellingen.',
+      ];
+      return af(ctx, {
+        ingreep: 'dns-aanpassen',
+        wie: 'zelf',
+        wieTekst: zelfOfIt(ctx),
+        duur: 'Ongeveer 5 minuten',
+        stappen: [
+          `Vraag eerst even rond of iemand ${ctx.naam} nog gebruikt (een oude website, actiepagina of testomgeving).`,
+          ...stappen,
+          `Zoek de regel voor ${korteNaam(ctx.naam, zone)} (meestal type CNAME) en verwijder hem. Wordt de dienst nog gebruikt? Zet hem dan weer aan bij de leverancier in plaats van de regel weg te halen.`,
+        ],
+        waarschuwingen: actionKey === 'subdomein-overname' ? ['Doe dit vandaag: zolang de regel er staat, kan een ander die plek claimen.'] : [],
+      });
+    }
+    case 'beheer-afschermen':
+      return af(ctx, {
+        ingreep: 'aanvragen',
+        wie: 'it-partner',
+        wieTekst: 'Stuur dit door naar je IT-partner of de beheerder van het systeem.',
+        duur: 'Ongeveer 30 minuten',
+        stappen: [
+          `Laat het beheerscherm op ${ctx.naam} alleen bereikbaar maken vanaf jullie eigen netwerk of via een VPN.`,
+          'Kan dat niet meteen: zet tweestapsverificatie aan, gebruik een sterk uniek wachtwoord en controleer of de software is bijgewerkt.',
+          'Daarna controleert Qbicle bij de volgende scan of het scherm nog openbaar is.',
+        ],
+      });
+    case 'toegang-op-afstand':
+      return af(ctx, {
+        ingreep: 'aanvragen',
+        wie: 'it-partner',
+        wieTekst: 'Vraag je IT-partner om dit te bevestigen.',
+        duur: 'Ongeveer 15 minuten',
+        stappen: [
+          `Vraag je IT-partner of de software achter ${ctx.naam} automatisch of binnen een paar dagen wordt bijgewerkt.`,
+          'Vraag of tweestapsverificatie voor iedereen verplicht is.',
+          'Gebruikt niemand deze inlog meer? Laat hem dan uitzetten.',
+        ],
+      });
     case 'apparaat-in-beheer':
     case 'apparaat-vervangen':
       return af(ctx, {
