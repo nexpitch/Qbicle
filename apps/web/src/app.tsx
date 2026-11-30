@@ -46,6 +46,7 @@ import {
   findDnsHost,
   getAssetDetail,
   getAssetOplossingen,
+  getHerinneringen,
   getDashboard,
   listDomains,
   resolveAccess,
@@ -331,12 +332,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const uid = ctx.s.user.id;
     const magFacturen = can(ctx.access, 'abonnement:lezen');
-    const [details, contacts, members, invitations, b] = await Promise.all([
+    const [details, contacts, members, invitations, b, herinneringen] = await Promise.all([
       magFacturen ? getBillingDetails(p, uid, ctx.org.id) : null,
       listContacts(p, uid, ctx.org.id),
       listMembers(p, uid, ctx.org.id),
       can(ctx.access, 'leden:uitnodigen') ? listInvitations(p, uid, ctx.org.id) : null,
       magFacturen ? getBilling(p, uid, ctx.org.id) : null,
+      getHerinneringen(p, uid, ctx.org.id),
     ]);
     const pakket = b?.toegang !== 'geen_abonnement' ? b?.abonnement?.pakket : null;
     return c.html(
@@ -351,6 +353,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
           invitations,
           maxGebruikers: pakket ? pakket.limieten.gebruikers : null,
           pakketNaam: pakket ? pakket.naam : null,
+          herinneringen,
         }}
       />,
     );

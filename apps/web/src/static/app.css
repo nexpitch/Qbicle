@@ -582,6 +582,10 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .asset-uitleg { display: block; font-size: .8rem; color: var(--muted); margin-top: 2px; }
 .asset-soort { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .asset-soort .tile-icon { width: 16px; height: 16px; color: var(--muted); flex: none; }
+.kop-domeinen { font-family: var(--f-mono); font-size: .95rem; color: var(--fg); overflow-wrap: anywhere; margin-top: 2px; }
+.stand-voor { margin: 0; color: var(--muted); }
+.stand-voor b { color: var(--fg); font-weight: 600; }
+.dagen-input { max-width: 7rem; }
 
 /* Domeinen: wat is van ons? (30-11) */
 .vanons-tellers { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: .95rem; }

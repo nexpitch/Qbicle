@@ -1,4 +1,4 @@
-import type { ForWho } from '@qbicle/score';
+import { herinneringDagen, type ForWho, type HerinneringDagen } from '@qbicle/score';
 
 /**
  * "Zo los je het op": per bevinding een stap-voor-stapuitleg die een leek zelf
@@ -124,6 +124,8 @@ export interface OplosContext {
   rapportAdres?: RapportAdres | null;
   /** Adres voor security.txt (contact bij een urgent lek, anders als rapportAdres). */
   securityAdres?: RapportAdres | null;
+  /** Hoeveel dagen van tevoren Qbicle herinnert (instelling van de klant). */
+  herinneringDagen?: HerinneringDagen | null;
   now?: Date;
 }
 
@@ -225,6 +227,13 @@ function platformNotitie(ctx: OplosContext): string[] {
       ? `Je domein staat bij ${ctx.dns!.naam}. Draait je website ook daar, dan kun je dit meestal niet zelf instellen; dat regelt het platform. Vraag het na bij hun helpdesk.`
       : 'Staat je website op een platform als Wix, Squarespace of Shopify? Dan kun je dit meestal niet zelf instellen en regelt het platform het. Vraag het na bij hun helpdesk.',
   ];
+}
+
+/** "twee weken", "een week" of "10 dagen". */
+function dagenTekst(d: number): string {
+  if (d === 7) return 'een week';
+  if (d % 7 === 0) return `${['', 'een', 'twee', 'drie', 'vier', 'vijf', 'zes'][d / 7] ?? d / 7} weken`.replace(/^een weken$/, 'een week');
+  return `${d} dagen`;
 }
 
 function securityTxt(ctx: OplosContext): string {
@@ -484,10 +493,12 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
         duur: 'Ongeveer 10 minuten',
         stappen: [
           findingKey === 'web.securitytxt_expired'
-            ? 'Het bestand security.txt is verlopen. Zet er een nieuwe datum bij Expires in, zoals hieronder.'
-            : 'Maak een tekstbestand met de inhoud hieronder.',
+            ? 'Het bestand security.txt is verlopen. Vervang het door de inhoud hieronder (met een nieuwe datum bij Expires).'
+            : findingKey === 'web.securitytxt_bijna_verlopen'
+              ? 'Het bestand security.txt verloopt binnenkort. Vervang het door de inhoud hieronder (met een nieuwe datum bij Expires).'
+              : 'Maak een tekstbestand met de inhoud hieronder.',
           'Zet het op je website op het adres /.well-known/security.txt.',
-          'Zet in je agenda dat je het bestand over een jaar vernieuwt (de datum bij Expires).',
+          `Je hoeft niets te onthouden: Qbicle herinnert je ${dagenTekst(herinneringDagen('securitytxt', ctx.herinneringDagen))} voor de datum bij Expires, met een melding, een actie en een mail.`,
         ],
         bestand: { pad: '/.well-known/security.txt', inhoud: securityTxt(ctx) },
         adres: secAdres
@@ -680,8 +691,8 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
         wieTekst: 'Je kunt de eerste stappen zelf doen. Voor misbruik melden of het domein claimen helpt je IT-partner of een jurist.',
         duur: 'Ongeveer 15 minuten',
         stappen: [
-          'Is dit domein van jullie zelf (of van een zusterbedrijf)? Kies dan "Dit domein is van ons": we voegen het toe en vragen je het te bevestigen. Niet van jullie? Kies "Niet van ons, blijf kijken".',
-          'Zo niet: waarschuw collega’s die facturen betalen en je vaste klanten. Zeg dat jullie nooit van dit domein mailen en nooit per mail een ander rekeningnummer doorgeven.',
+          `Is ${ctx.naam} van jullie zelf (of van een zusterbedrijf)? Kies dan "Dit domein is van ons": we voegen het toe en vragen je het te bevestigen. Niet van jullie? Kies "Niet van ons, blijf kijken".`,
+          `Zo niet: waarschuw collega’s die facturen betalen en je vaste klanten. Zeg dat jullie nooit van ${ctx.naam} mailen en nooit per mail een ander rekeningnummer doorgeven.`,
           'Zet in je maildienst de waarschuwing voor nagemaakte afzenders aan (Gmail: Spoofing en verificatie; Microsoft 365: Anti-phishing in Defender).',
           'Wordt het domein echt misbruikt? Meld het bij de registrar van het domein (staat in de WHOIS) en bij de Fraudehelpdesk.',
         ],

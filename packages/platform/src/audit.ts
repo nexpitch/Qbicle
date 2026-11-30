@@ -54,6 +54,7 @@ export type AuditAction =
   | 'factuurgegevens.gewijzigd'
   | 'btw.gecontroleerd'
   | 'contactpersoon.gewijzigd'
+  | 'herinneringen.gewijzigd'
   | 'contactpersoon.verwijderd'
   | 'mandaat.afgegeven'
   | 'mandaat.ingetrokken'

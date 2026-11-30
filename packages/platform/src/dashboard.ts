@@ -10,6 +10,10 @@ import {
   type ScoreResult,
   type Source,
   type Visibility,
+  herinneringVoor,
+  WEIGHTS,
+  metNamen,
+  naamLijst,
 } from '@qbicle/score';
 import type { WebProfiel } from '@qbicle/scanner';
 import type { Platform } from './context.ts';
@@ -150,6 +154,8 @@ export interface ActivityItem {
 export interface NextStep {
   title: string;
   text: string;
+  /** Over welke domeinen of assets het gaat (met extensie), als dat niet al in de titel staat. */
+  voor?: string;
   href: string;
   label: string;
 }
@@ -181,7 +187,7 @@ export interface Dashboard {
    */
   mailMx: 'gevonden' | 'geen' | 'onbekend' | null;
   scanPlan: ScanPlan;
-  domains: { total: number; verified: number };
+  domains: { total: number; verified: number; namen: string[]; onbevestigd: string[] };
   counts: {
     assets: number;
     assetsNew: number;
@@ -411,9 +417,12 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   const l = await load(p, organizationId, trendStart);
   const byId = new Map(l.assets.map((a) => [a.id, a]));
 
-  const domains = (await one<{ total: number; verified: number }>(
+  const domains = (await one<{ total: number; verified: number; namen: string[]; onbevestigd: string[] }>(
     p.pool,
-    `SELECT count(*)::int AS total, count(verified_at)::int AS verified FROM domain WHERE organization_id = $1`,
+    `SELECT count(*)::int AS total, count(verified_at)::int AS verified,
+            COALESCE(array_agg(name::text ORDER BY name) FILTER (WHERE name IS NOT NULL), '{}') AS namen,
+            COALESCE(array_agg(name::text ORDER BY name) FILTER (WHERE verified_at IS NULL), '{}') AS onbevestigd
+       FROM domain WHERE organization_id = $1`,
     [organizationId],
   ))!;
   const scans = await many<{ id: string; domain_name: string; finished_at: Date }>(
@@ -524,10 +533,11 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
         refs.set(a.id, { id: a.id, label: assetLabel(a) });
         kev ||= f.certainty === 'vastgesteld' && (l.vulns.get(f.id) ?? []).some((v) => v.in_kev);
       }
+      const namen = [...refs.values()].map((r) => r.label);
       return {
         key,
-        title: def.title,
-        why: def.why,
+        title: metNamen(def.title, namen),
+        why: metNamen(def.why, namen),
         forWho: def.forWho,
         weight: Math.round(g.weight * 10) / 10,
         level: levelFromWeight(g.weight, kev),
@@ -607,7 +617,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   } else if (unverified > 0) {
     meldingen.push({
       level: 'warn',
-      text: `${unverified === 1 ? 'Eén domein is' : `${unverified} domeinen zijn`} nog niet bevestigd. Pas na bevestiging scannen we ${unverified === 1 ? 'het' : 'ze'}.`,
+      text: `${naamLijst(domains.onbevestigd)} ${unverified === 1 ? 'is' : 'zijn'} nog niet bevestigd. Pas na bevestiging scannen we ${unverified === 1 ? 'het' : 'ze'}.`,
       href: `${base}/domeinen`,
       linkText: 'Bevestigen',
     });
@@ -615,9 +625,17 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   if (current.bandRaisedByKev) {
     meldingen.push({ level: 'crit', text: 'Er draait software met een lek dat nu actief wordt misbruikt. Pak dit vandaag op.', href: `${base}/acties`, linkText: 'Naar de acties' });
   }
-  const expiring = openFindings.filter((f) => f.finding_key === 'cert.expires_14d');
-  for (const f of expiring.slice(0, 2)) {
-    meldingen.push({ level: 'warn', text: `Het certificaat van ${ref(f).label} verloopt binnen 14 dagen.`, href: `${base}/assets/${f.asset_id}`, linkText: 'Bekijken' });
+  // Herinneringen: iets met een vervaldatum (security.txt, certificaat) verloopt binnenkort of is
+  // verlopen. Bovenaan, met een directe link naar de stappen. Geen agenda nodig.
+  const herinneringen = openFindings.filter((f) => herinneringVoor(f.finding_key));
+  for (const f of herinneringen.slice(0, 3)) {
+    const actie = WEIGHTS[f.finding_key]?.action;
+    meldingen.push({
+      level: 'warn',
+      text: `Herinnering: ${f.title}.`,
+      href: `${base}/assets/${f.asset_id}${actie ? `?uitleg=${encodeURIComponent(actie)}#uitleg` : ''}`,
+      linkText: 'Zo los je het op',
+    });
   }
   if (lastScanAt && current.coverageWarning) {
     meldingen.push({ level: 'unk', text: current.coverageWarning });
@@ -641,7 +659,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   const activity: ActivityItem[] = [
     ...logs.map((r) => ({ at: r.at, text: ACTIVITY_TEXT[r.action]!(r.detail ?? {}).replace(/\s+/g, ' ').trim() })),
     ...finished.map((s) => ({ at: s.finished_at, text: `Scan van ${s.name} afgerond` })),
-    ...resolved.slice(0, 4).map((r) => ({ at: r.at, text: `Opgelost: ${r.title}`, href: `${base}/assets/${r.asset.id}` })),
+    ...resolved.slice(0, 4).map((r) => ({ at: r.at, text: `Opgelost op ${r.asset.label}: ${r.title}`, href: `${base}/assets/${r.asset.id}` })),
   ]
     .sort((x, y) => y.at.getTime() - x.at.getTime())
     .slice(0, 8);
@@ -656,8 +674,10 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     nextStep = { title: 'Je eerste scan komt eraan', text: 'We kijken naar alles wat van buitenaf zichtbaar is. Je krijgt een mail zodra het klaar is.', href: `${base}/domeinen`, label: 'Bekijk je domeinen' };
   } else if (actions[0]) {
     const a = actions[0];
+    const voor = naamLijst(a.assets.map((x) => x.label));
     nextStep = {
       title: a.title,
+      voor: voor && !a.title.includes(a.assets[0]!.label) ? voor : undefined,
       text: `${a.why} ${a.forWho === 'zelf' ? 'Dit kun je zelf doen.' : a.forWho === 'webbouwer' ? 'Stuur dit door naar je webbouwer.' : a.forWho === 'hosting' ? 'Stuur dit door naar je hostingpartij.' : 'Stuur dit door naar je IT-partner.'}`,
       href: a.assets[0] ? `${base}/assets/${a.assets[0].id}` : `${base}/acties`,
       label: a.assets.length === 1 ? 'Bekijk wat we zagen' : 'Bekijk de details',
@@ -780,6 +800,7 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
   const scored = score({ findings: openRows.map((f) => toScoreFinding(f, a, vulns.get(f.id) ?? [])), outcomes: [] });
   const contribution = new Map(scored.contributions.map((c) => [c.fingerprint, c]));
 
+  const label = assetLabel(a);
   const detail = (f: FindingRow): AssetFindingDetail => {
     const vs = vulns.get(f.id) ?? [];
     const c = contribution.get(f.fingerprint);
@@ -792,7 +813,7 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       detail: f.detail,
       certainty: f.certainty,
       level: f.resolved_at || f.accepted_at ? 'ok' : levelFromWeight(c ? c.b * c.m * c.z * c.k : 0, kev),
-      action: actionKey && def ? { key: actionKey, title: def.title, why: def.why, forWho: def.forWho } : null,
+      action: actionKey && def ? { key: actionKey, title: metNamen(def.title, [label]), why: metNamen(def.why, [label]), forWho: def.forWho } : null,
       vulns: vs.map((v) => ({ cveId: v.cve_id, cvss: v.cvss === null ? null : Number(v.cvss), inKev: v.in_kev, epss: v.epss === null ? null : Number(v.epss) })),
       sources: sourcesFor(Array.isArray(f.sources) ? f.sources : [], vs),
       firstSeen: f.first_seen,

@@ -87,7 +87,7 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(d.vervaldatums[0]!.op.getTime()).toBeLessThan(d.vervaldatums[1]!.op.getTime());
     expect(d.urgencyBefore).toBeGreaterThan(d.urgency);
     expect(d.coverage!.pct).toBeGreaterThan(80);
-    expect(d.meldingen.some((m) => /verloopt binnen 14 dagen/.test(m.text))).toBe(true);
+    expect(d.meldingen.some((m) => /^Herinnering: .*certificaat/i.test(m.text) && /uitleg=/.test(m.href ?? ""))).toBe(true);
     expect(d.nextStep.href).toMatch(new RegExp(`^/o/${org}/assets/`));
     expect(d.activity.length).toBeGreaterThan(2);
     // Volgende wekelijkse controle: laatste geslaagde scan + 7 dagen.

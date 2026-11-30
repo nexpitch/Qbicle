@@ -1,4 +1,4 @@
-import { ACTIONS, WEIGHTS } from '@qbicle/score';
+import { ACTIONS, WEIGHTS, type HerinneringDagen } from '@qbicle/score';
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
@@ -249,6 +249,9 @@ export async function getAssetOplossingen(
   const dns: DnsCtx = a.domain_name && open.length ? await dnsContext(p, a.domain_name) : { zone: null, dns: null, mail: null };
   const naam = assetNaam(a.type, a.value);
   const adressen = open.length ? await rapportAdressen(p, organizationId) : { rapportAdres: null, securityAdres: null };
+  const instelling = open.length
+    ? await one<{ herinnering_dagen: HerinneringDagen }>(p.pool, 'SELECT herinnering_dagen FROM organization WHERE id = $1', [organizationId])
+    : null;
 
   const scans = findings.length
     ? await many<ScanRow>(
@@ -265,7 +268,7 @@ export async function getAssetOplossingen(
   for (const f of open) {
     const actionKey = WEIGHTS[f.finding_key]?.action;
     const def = actionKey ? ACTIONS[actionKey] : undefined;
-    const gids = actionKey && def ? oplosGids(f.finding_key, actionKey, { naam, ...dns, ...adressen, titel: def.title }) : null;
+    const gids = actionKey && def ? oplosGids(f.finding_key, actionKey, { naam, ...dns, ...adressen, herinneringDagen: instelling?.herinnering_dagen, titel: def.title }) : null;
     perBevinding.set(f.id, {
       gids,
       kanHercontrole: Boolean(a.domain_name && a.domain_name !== DEMO_DOMAIN && a.verified && kanHercontroleren(f.check_key)),
