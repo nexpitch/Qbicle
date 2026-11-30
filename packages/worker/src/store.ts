@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan } from '@qbicle/platform';
+import { many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan, type VerifyResult } from '@qbicle/platform';
 import { buildWebProfiles, mailAssetGroepen, type NagemaaktDomein, type ScanReport } from '@qbicle/scanner';
 import { herinneringVoor, type Finding } from '@qbicle/score';
 
@@ -47,6 +47,8 @@ export interface StoreResult {
   herinneringen: { findingId: string; assetId: string; key: string; title: string; detail: string }[];
   /** Nagemaakte domeinen ("niet van ons") waar iets aan veranderde: die melden we. */
   nagemaaktVeranderd: { domein: string; verandering: string }[];
+  /** Uitgestelde acties: weer open (einddatum voorbij) of binnen 14 dagen afgelopen. Daarvoor sturen we een mail. */
+  uitstel: Pick<VerifyResult, 'uitstelVerlopen' | 'uitstelBijnaVerlopen'>;
 }
 
 export class StaleScanError extends Error {
@@ -283,10 +285,11 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
   );
 
   // 5. Checklist: afgevinkte acties bevestigen of terugzetten op "nog niet opgelost".
-  await verifyChecklistAfterScan(client, job.organizationId, job.id);
+  const checklist = await verifyChecklistAfterScan(client, job.organizationId, job.id);
 
   return { assets: assetIds.size, checks: report.checks.length, nieuw, bijgewerkt, opgelost: toResolve.length, urgency: s.urgency,
-    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount, herinneringen, nagemaaktVeranderd };
+    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount, herinneringen, nagemaaktVeranderd,
+    uitstel: { uitstelVerlopen: checklist.uitstelVerlopen, uitstelBijnaVerlopen: checklist.uitstelBijnaVerlopen } };
 }
 
 async function storeVulns(client: pg.PoolClient, findingId: string, f: Finding): Promise<void> {

@@ -2,6 +2,9 @@ import {
   getChecklist,
   updateTask,
   USER_TASK_STATUSES,
+  UITSTEL_REDENEN,
+  UITSTEL_DAGEN,
+  type UitstelDagen,
   cancelSubscription,
   checkoutSubscription,
   completeSignup,
@@ -178,6 +181,9 @@ const schemas = {
     status: z.enum(USER_TASK_STATUSES).optional(),
     note: z.string().max(2000).nullish(),
     reason: z.string().max(2000).nullish(),
+    reasonKind: z.enum(UITSTEL_REDENEN).optional(),
+    // Uit een formulier komt "90" als tekst.
+    days: z.coerce.number().int().refine((n): n is UitstelDagen => (UITSTEL_DAGEN as readonly number[]).includes(n), 'Kies 30, 90 of 180 dagen.').optional(),
     // Een leeg keuzeveld in een formulier is "niemand".
     assignedTo: z.enum(['zelf', 'it-partner', 'webbouwer', 'hosting', '']).nullish(),
     assigneeName: z.string().max(200).nullish(),

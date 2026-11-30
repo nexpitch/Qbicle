@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type pg from 'pg';
-import { many, one, withTransaction, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
+import { datumKort, many, one, withTransaction, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
 import { CHECKS, DomainNotFoundError, OptOutError, scanDomain, type Check, type CheckResult, type Net, type ScanReport } from '@qbicle/scanner';
-import { WEIGHTS, type HerinneringDagen } from '@qbicle/score';
+import { ACTIONS, WEIGHTS, type HerinneringDagen } from '@qbicle/score';
 import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from './store.ts';
 
 /**
@@ -184,6 +184,7 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
     if (result.eerste) await mailFirstScan(ctx, job, result);
     if (result.herinneringen.length) await mailHerinneringen(ctx, job, result.herinneringen);
     if (result.nagemaaktVeranderd?.length) await mailNagemaaktVeranderd(ctx, job, result.nagemaaktVeranderd);
+    if (result.uitstel?.uitstelVerlopen.length || result.uitstel?.uitstelBijnaVerlopen.length) await mailUitstel(ctx, job, result.uitstel);
     return { status: 'klaar', result };
   } catch (err) {
     if (err instanceof StaleScanError) {
@@ -270,6 +271,41 @@ async function mailHerinneringen(ctx: WorkerContext, job: ScanJob, items: StoreR
       } catch {
         // LoggingMailer legt de fout al vast in de cockpit.
       }
+    }
+  }
+}
+
+/**
+ * Uitgestelde acties: 14 dagen voor de einddatum één herinnering, en een melding als het
+ * uitstel voorbij is en de actie weer meetelt. Naar de eigenaren en beheerders.
+ */
+async function mailUitstel(ctx: WorkerContext, job: ScanJob, u: StoreResult['uitstel']): Promise<void> {
+  if (!ctx.mailer) return;
+  const to = await many<{ email: string }>(
+    ctx.pool,
+    `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') ORDER BY u.email LIMIT 10`,
+    [job.organizationId],
+  );
+  const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/acties`;
+  const titel = (k: string) => ACTIONS[k]?.title ?? 'Bevinding laten beoordelen';
+  const delen: string[] = [];
+  if (u.uitstelBijnaVerlopen.length) {
+    delen.push(
+      'Dit uitstel loopt binnenkort af:\n' +
+        u.uitstelBijnaVerlopen.map((x) => `- ${x.title}: tot ${datumKort(x.tot)}`).join('\n') +
+        '\nDaarna telt het weer mee in je urgentie. Verleng het met een reden, of pak het op.',
+    );
+  }
+  if (u.uitstelVerlopen.length) {
+    delen.push('Het uitstel is voorbij, dit telt weer mee:\n' + u.uitstelVerlopen.map((k) => `- ${titel(k)}`).join('\n'));
+  }
+  const subject = u.uitstelVerlopen.length ? 'Uitgestelde acties tellen weer mee' : 'Uitgestelde acties lopen binnenkort af';
+  for (const { email } of to) {
+    try {
+      await ctx.mailer.send({ to: email, subject, text: `${delen.join('\n\n')}\n\nBekijk je acties:\n${link}` });
+    } catch {
+      // LoggingMailer legt de fout al vast in de cockpit.
     }
   }
 }

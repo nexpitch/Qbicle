@@ -1,5 +1,12 @@
 /** @jsxImportSource hono/jsx */
-import { ACCEPT_REVIEW_MONTHS, FOR_WHO_LABELS, TASK_STATUS_LABELS, type Checklist, type ChecklistItem, type ChecklistSummary, type TaskLogEntry } from '@qbicle/platform';
+import {
+  FOR_WHO_LABELS,
+  UITSTEL_DAGEN,
+  UITSTEL_HERINNERING_DAGEN,
+  UITSTEL_REDEN_LABELS,
+  UITSTEL_REDENEN,
+  UITSTEL_STANDAARD_DAGEN,
+  datumKort, TASK_STATUS_LABELS, type Checklist, type ChecklistItem, type ChecklistSummary, type TaskLogEntry } from '@qbicle/platform';
 import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 import { tijdstip } from './scan.tsx';
 
@@ -30,7 +37,7 @@ export function ChecklistVoortgang(props: { s: ChecklistSummary; href?: string }
     s.wachtOpScan ? `${s.wachtOpScan} wacht op de volgende scan` : null,
     s.nogNietOpgelost ? `${s.nogNietOpgelost} nog niet opgelost` : null,
     s.bezig ? `${s.bezig} opgepakt` : null,
-    s.genegeerd ? `${s.genegeerd} ${s.genegeerd === 1 ? 'geaccepteerd risico' : "geaccepteerde risico's"} (tellen niet mee in de urgentie)` : null,
+    s.genegeerd ? `${s.genegeerd} uitgesteld (telt niet mee in de urgentie, komt vanzelf terug)` : null,
   ].filter(Boolean);
   return (
     <div class="checklist-voortgang stack-xs">
@@ -55,7 +62,7 @@ export function ChecklistVoortgang(props: { s: ChecklistSummary; href?: string }
 function logText(l: TaskLogEntry): string {
   switch (l.kind) {
     case 'status':
-      return `${l.fromStatus ? TASK_STATUS_LABELS[l.fromStatus] : 'Nog niet opgepakt'} → ${l.toStatus ? TASK_STATUS_LABELS[l.toStatus] : ''}${l.text ? `. Reden: ${l.text}` : ''}`;
+      return `${l.fromStatus ? TASK_STATUS_LABELS[l.fromStatus] : 'Nog niet opgepakt'} → ${l.toStatus ? TASK_STATUS_LABELS[l.toStatus] : ''}${l.text ? `. ${l.text}` : ''}`;
     case 'notitie':
       return `Notitie: ${l.text ?? ''}`;
     case 'toewijzing':
@@ -91,14 +98,18 @@ function Stand(props: { i: ChecklistItem }) {
     return (
       <div class="stack-xs">
         <p class="small">
-          Geaccepteerd{i.updatedBy ? ` door ${i.updatedBy}` : ''}
-          {i.updatedAt ? ` op ${tijdstip(i.updatedAt)}` : ''}. Reden: {i.reason}
+          {i.reasonKind ? UITSTEL_REDEN_LABELS[i.reasonKind] : 'Uitgesteld'}
+          {i.updatedBy ? `, door ${i.updatedBy}` : ''}
+          {i.updatedAt ? ` op ${tijdstip(i.updatedAt)}` : ''}. {i.reason}
         </p>
         <p class="small">
-          Telt niet mee in de urgentie. We blijven het wel zien bij elke scan.
-          {i.reviewAt && !i.reviewDue ? ` Opnieuw beoordelen vóór ${tijdstip(i.reviewAt).split(' om ')[0]}.` : ''}
+          Telt niet mee in de urgentie, maar we blijven het zien bij elke scan.
+          {i.reviewAt && !i.reviewDue && !i.reviewSoon ? ` Komt vanzelf terug op ${datumKort(i.reviewAt)}.` : ''}
         </p>
-        {i.reviewDue ? <p class="melding warn small">Tijd om dit risico opnieuw te beoordelen. Accepteer het opnieuw of pak het alsnog op.</p> : null}
+        {i.reviewSoon && i.reviewAt ? (
+          <p class="melding warn small">Loopt af op {datumKort(i.reviewAt)}. Verleng het met een reden, of pak het alsnog op.</p>
+        ) : null}
+        {i.reviewDue ? <p class="melding warn small">Het uitstel is voorbij. Bij de volgende scan telt dit weer mee in de urgentie.</p> : null}
       </div>
     );
   }
@@ -147,6 +158,24 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
 
       {props.mag && !klaar ? (
         <div class="row">
+          {i.status === 'genegeerd' && (i.reviewSoon || i.reviewDue) ? (
+            <form data-api={api}>
+              <FormError />
+              <input type="hidden" name="status" value="genegeerd" />
+              <div class="row">
+                <select name="days" aria-label="Verlengen met" style="width:auto">
+                  {UITSTEL_DAGEN.map((d) => (
+                    <option value={String(d)} selected={d === 30}>
+                      {d} dagen
+                    </option>
+                  ))}
+                </select>
+                <button class="btn" type="submit">
+                  Verlengen
+                </button>
+              </div>
+            </form>
+          ) : null}
           {i.status === 'genegeerd' ? (
             <form data-api={api}>
               <FormError />
@@ -175,25 +204,58 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
         </div>
       ) : null}
 
-      {props.mag && !klaar ? (
+      {props.mag && !klaar && i.status !== 'genegeerd' ? (
         <details class="more">
-          <summary>Notitie, toewijzen of risico accepteren</summary>
+          <summary>Uitstellen</summary>
           <form data-api={api} class="stack-sm">
             <FormError />
+            <input type="hidden" name="status" value="genegeerd" />
+            <p class="small">
+              Telt dan niet mee in de urgentie, maar blijft zichtbaar onder "Uitgesteld". Na de looptijd komt het vanzelf terug. {UITSTEL_HERINNERING_DAGEN} dagen
+              van tevoren krijg je een herinnering.
+            </p>
             <fieldset class="stack-xs">
-              <legend>Status</legend>
-              {(['open', 'bezig', 'gedaan', 'genegeerd'] as const).map((st) => (
+              <legend>Waarom?</legend>
+              {UITSTEL_REDENEN.map((r) => (
                 <label class="radio">
-                  <input type="radio" name="status" value={st} checked={i.status === st} /> {TASK_STATUS_LABELS[st]}
+                  <input type="radio" name="reasonKind" value={r} required checked={r === 'later'} /> {UITSTEL_REDEN_LABELS[r]}
                 </label>
               ))}
             </fieldset>
             <label>
-              Reden (nodig bij "geaccepteerd risico")
-              <textarea name="reason" rows={2} maxlength={2000}>
-                {i.reason ?? ''}
-              </textarea>
+              Hoe lang?
+              <select name="days">
+                {UITSTEL_DAGEN.map((d) => (
+                  <option value={String(d)} selected={d === UITSTEL_STANDAARD_DAGEN}>
+                    {d} dagen
+                  </option>
+                ))}
+              </select>
             </label>
+            <label>
+              Toelichting (verplicht, komt in het logboek)
+              <textarea name="reason" rows={2} maxlength={2000} required minlength={3} placeholder="Bijvoorbeeld: IT-partner past dit aan bij de migratie in maart."></textarea>
+            </label>
+            <button class="btn secondary" type="submit">
+              Uitstellen
+            </button>
+          </form>
+        </details>
+      ) : null}
+
+      {props.mag && !klaar ? (
+        <details class="more">
+          <summary>Notitie of toewijzen</summary>
+          <form data-api={api} class="stack-sm">
+            <FormError />
+            <fieldset class="stack-xs">
+              <legend>Status</legend>
+              {(i.status === 'genegeerd' ? (['genegeerd', 'open', 'bezig', 'gedaan'] as const) : (['open', 'bezig', 'gedaan'] as const)).map((st) => (
+                <label class="radio">
+                  <input type="radio" name="status" value={st} checked={i.status === st} /> {st === 'genegeerd' ? i.statusLabel : TASK_STATUS_LABELS[st]}
+                </label>
+              ))}
+            </fieldset>
             <label>
               Toewijzen aan
               <select name="assignedTo">
@@ -279,10 +341,9 @@ export function ActiesPage(props: Ctx & { c: Checklist }) {
       </section>
       {geaccepteerd.length ? (
         <section class="card stack">
-          <h2>Geaccepteerde risico's</h2>
+          <h2>Uitgesteld ({geaccepteerd.length})</h2>
           <p class="small">
-            Bewust niet opgepakt, met reden. Ze tellen niet mee in je urgentie, maar verdwijnen niet: na {ACCEPT_REVIEW_MONTHS} maanden vragen we je ze
-            opnieuw te beoordelen.
+            Bewust nu niet opgepakt, altijd met reden en einddatum. Telt niet mee in je urgentie, maar verdwijnt niet. Na de einddatum komt het vanzelf terug.
           </p>
           <ol class="checklist">
             {geaccepteerd.map((i) => (

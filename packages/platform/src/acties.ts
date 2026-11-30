@@ -32,13 +32,36 @@ export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
   bezig: 'Opgepakt',
   gedaan: 'Afgevinkt, wacht op controle',
   bevestigd: 'Bevestigd door scan',
-  genegeerd: 'Geaccepteerd risico',
+  genegeerd: 'Uitgesteld',
 };
 
-const ASSIGNEES = ['zelf', 'it-partner', 'webbouwer', 'hosting'] as const;
+/**
+ * Uitstellen kan alleen met een soort reden en een looptijd. Daarna komt de actie
+ * vanzelf terug (zie verifyChecklistAfterScan). "Voor altijd" bestaat bewust niet:
+ * een klant zonder securitykennis mag de score niet stilletjes laten liegen.
+ */
+export const UITSTEL_REDENEN = ['geaccepteerd', 'vals', 'afgedekt', 'later'] as const;
+export type UitstelReden = (typeof UITSTEL_REDENEN)[number];
+export const UITSTEL_REDEN_LABELS: Record<UitstelReden, string> = {
+  geaccepteerd: 'Risico bewust geaccepteerd',
+  vals: 'Klopt niet voor ons (valse melding)',
+  afgedekt: 'Op een andere manier afgedekt',
+  later: 'Later oplossen',
+};
+/** Kort label voor op de lijst: "Uitgesteld: valse melding". */
+export const UITSTEL_REDEN_KORT: Record<UitstelReden, string> = {
+  geaccepteerd: 'risico geaccepteerd',
+  vals: 'valse melding',
+  afgedekt: 'anders afgedekt',
+  later: 'later oplossen',
+};
+export const UITSTEL_DAGEN = [30, 90, 180] as const;
+export type UitstelDagen = (typeof UITSTEL_DAGEN)[number];
+export const UITSTEL_STANDAARD_DAGEN: UitstelDagen = 90;
+/** Zoveel dagen voor de einddatum sturen we een herinnering (zelfde vaste regel als vervaldatums). */
+export const UITSTEL_HERINNERING_DAGEN = 14;
 
-/** Een geaccepteerd risico beoordeel je na zoveel maanden opnieuw. */
-export const ACCEPT_REVIEW_MONTHS = 6;
+const ASSIGNEES = ['zelf', 'it-partner', 'webbouwer', 'hosting'] as const;
 
 /** Bij welke actie hoort een bevinding (zelfde regel als het scoremodel). */
 export function actionKeyFor(findingKey: string): string {
@@ -85,8 +108,10 @@ export interface ChecklistItem {
   doneBy: string | null;
   stillSeenAt: Date | null;
   confirmedAt: Date | null;
-  /** Geaccepteerd risico: wanneer opnieuw beoordelen, en of dat moment voorbij is. */
+  /** Uitgesteld: waarom, tot wanneer, binnen 14 dagen afgelopen, en of de einddatum al voorbij is. */
+  reasonKind: UitstelReden | null;
   reviewAt: Date | null;
+  reviewSoon: boolean;
   reviewDue: boolean;
   log: TaskLogEntry[];
 }
@@ -128,6 +153,7 @@ interface TaskRow {
   still_seen_at: Date | null;
   confirmed_at: Date | null;
   review_at?: Date | null;
+  reason_kind?: UitstelReden | null;
 }
 
 /** Open bevindingen die bij een geaccepteerd risico horen (finding.accepted_at gezet). */
@@ -169,6 +195,8 @@ export function buildChecklist(
     // Staat de actie (weer) op het dashboard maar was hij bevestigd, dan is hij open; de scan zet dit ook zelf recht.
     if (status === 'bevestigd' && a.findingCount > 0) status = 'open';
     const nogNietOpgelost = status === 'gedaan' && Boolean(t?.still_seen_at);
+    const reasonKind = status === 'genegeerd' ? (t?.reason_kind ?? 'geaccepteerd') : null;
+    const reviewAt = status === 'genegeerd' ? (t?.review_at ?? null) : null;
     return {
       key: a.key,
       title: a.title,
@@ -179,7 +207,11 @@ export function buildChecklist(
       assets: a.assets,
       status,
       nogNietOpgelost,
-      statusLabel: nogNietOpgelost ? 'Nog niet opgelost' : TASK_STATUS_LABELS[status],
+      statusLabel: nogNietOpgelost
+        ? 'Nog niet opgelost'
+        : reasonKind
+          ? `${TASK_STATUS_LABELS.genegeerd}: ${UITSTEL_REDEN_KORT[reasonKind]}`
+          : TASK_STATUS_LABELS[status],
       note: t?.note ?? null,
       reason: t?.reason ?? null,
       assignedTo: t?.assigned_to ?? null,
@@ -190,8 +222,10 @@ export function buildChecklist(
       doneBy: t?.done_by_email ?? null,
       stillSeenAt: nogNietOpgelost ? t!.still_seen_at : null,
       confirmedAt: status === 'bevestigd' ? (t?.confirmed_at ?? null) : null,
-      reviewAt: status === 'genegeerd' ? (t?.review_at ?? null) : null,
-      reviewDue: status === 'genegeerd' && Boolean(t?.review_at && t.review_at <= now),
+      reasonKind,
+      reviewAt,
+      reviewSoon: Boolean(reviewAt && reviewAt > now && reviewAt.getTime() - now.getTime() <= UITSTEL_HERINNERING_DAGEN * DAY),
+      reviewDue: Boolean(reviewAt && reviewAt <= now),
       log: logsByKey.get(a.key) ?? [],
     };
   };
@@ -237,7 +271,7 @@ async function loadTasks(q: Queryable, organizationId: string): Promise<{ tasks:
       q,
       `SELECT t.action_key, t.status, t.note, t.reason, t.assigned_to, t.assignee_name, t.updated_at,
               ub.email::text AS updated_by_email, t.done_at, db.email::text AS done_by_email, t.still_seen_at, t.confirmed_at,
-              t.review_at
+              t.review_at, t.reason_kind
          FROM action_task t
          LEFT JOIN app_user ub ON ub.id = t.updated_by
          LEFT JOIN app_user db ON db.id = t.done_by
@@ -286,6 +320,9 @@ export interface TaskInput {
   status?: UserTaskStatus;
   note?: string | null;
   reason?: string | null;
+  /** Bij uitstellen: soort reden en looptijd in dagen. Opnieuw meegeven bij "genegeerd" = verlengen. */
+  reasonKind?: UitstelReden;
+  days?: UitstelDagen;
   assignedTo?: ForWho | null;
   assigneeName?: string | null;
 }
@@ -310,10 +347,23 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
   if (input.assignedTo !== undefined && input.assignedTo !== null && !(ASSIGNEES as readonly string[]).includes(input.assignedTo)) {
     throw new PlatformError('ongeldige_invoer', 'Onbekend aan wie je de actie toewijst.');
   }
+  if (input.reasonKind !== undefined && !(UITSTEL_REDENEN as readonly string[]).includes(input.reasonKind)) {
+    throw new PlatformError('ongeldige_invoer', 'Kies waarom je dit uitstelt.');
+  }
+  if (input.days !== undefined && !(UITSTEL_DAGEN as readonly number[]).includes(input.days)) {
+    throw new PlatformError('ongeldige_invoer', `Kies hoe lang: ${UITSTEL_DAGEN.join(', ')} dagen.`);
+  }
   await withTransaction(p.pool, async (q) => {
-    const cur = await one<{ status: TaskStatus; note: string | null; reason: string | null; assigned_to: ForWho | null; assignee_name: string | null }>(
+    const cur = await one<{
+      status: TaskStatus;
+      note: string | null;
+      reason: string | null;
+      reason_kind: UitstelReden | null;
+      assigned_to: ForWho | null;
+      assignee_name: string | null;
+    }>(
       q,
-      'SELECT status, note, reason, assigned_to, assignee_name FROM action_task WHERE organization_id = $1 AND action_key = $2 FOR UPDATE',
+      'SELECT status, note, reason, reason_kind, assigned_to, assignee_name FROM action_task WHERE organization_id = $1 AND action_key = $2 FOR UPDATE',
       [organizationId, actionKey],
     );
     const from: TaskStatus = cur?.status ?? 'open';
@@ -321,9 +371,12 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
     const note = input.note === undefined ? (cur?.note ?? null) : clean(input.note, 2000);
     const reasonIn = input.reason === undefined ? (cur?.reason ?? null) : clean(input.reason, 2000);
     if (to === 'genegeerd' && (!reasonIn || reasonIn.length < 3)) {
-      throw new PlatformError('ongeldige_invoer', 'Schrijf kort op waarom je dit risico accepteert.');
+      throw new PlatformError('ongeldige_invoer', 'Schrijf kort op waarom je dit uitstelt.');
     }
     const reason = to === 'genegeerd' ? reasonIn : null;
+    const reasonKind: UitstelReden | null = to === 'genegeerd' ? (input.reasonKind ?? cur?.reason_kind ?? 'geaccepteerd') : null;
+    // Nieuw uitstel krijgt altijd een einddatum; een bestaand uitstel alleen een nieuwe als je een looptijd kiest (verlengen).
+    const days: number | null = to === 'genegeerd' && (from !== 'genegeerd' || input.days !== undefined) ? (input.days ?? UITSTEL_STANDAARD_DAGEN) : null;
     const assignedTo = input.assignedTo === undefined ? (cur?.assigned_to ?? null) : input.assignedTo;
     const assigneeName = input.assigneeName === undefined ? (cur?.assignee_name ?? null) : clean(input.assigneeName, 200);
     const statusChanged = to !== from;
@@ -344,12 +397,24 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
          review_at = CASE WHEN $9 THEN EXCLUDED.review_at ELSE t.review_at END`,
       [organizationId, actionKey, to, note, reason, assignedTo, assigneeName, actor.userId, statusChanged],
     );
-    if (statusChanged && (to === 'genegeerd' || from === 'genegeerd')) {
-      await q.query(
-        `UPDATE action_task SET review_at = CASE WHEN status = 'genegeerd' THEN now() + make_interval(months => $3) END
-          WHERE organization_id = $1 AND action_key = $2`,
-        [organizationId, actionKey, ACCEPT_REVIEW_MONTHS],
+    let reviewAt: Date | null = null;
+    if (days !== null) {
+      const r = await one<{ review_at: Date }>(
+        q,
+        `UPDATE action_task SET review_at = now() + make_interval(days => $3), reason_kind = $4, reminded_at = NULL
+          WHERE organization_id = $1 AND action_key = $2 RETURNING review_at`,
+        [organizationId, actionKey, days, reasonKind],
       );
+      reviewAt = r?.review_at ?? null;
+    } else if (to === 'genegeerd' && reasonKind !== (cur?.reason_kind ?? null)) {
+      await q.query('UPDATE action_task SET reason_kind = $3 WHERE organization_id = $1 AND action_key = $2', [organizationId, actionKey, reasonKind]);
+    } else if (statusChanged && from === 'genegeerd') {
+      await q.query(
+        'UPDATE action_task SET review_at = NULL, reason_kind = NULL, reminded_at = NULL WHERE organization_id = $1 AND action_key = $2',
+        [organizationId, actionKey],
+      );
+    }
+    if (statusChanged && (to === 'genegeerd' || from === 'genegeerd')) {
       await setAccepted(q, organizationId, actionKey, to === 'genegeerd' ? actor.userId : null, to === 'genegeerd');
     }
     const log = (kind: TaskLogEntry['kind'], text: string | null, f: TaskStatus | null = null, t: TaskStatus | null = null) =>
@@ -358,7 +423,10 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
          VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())`,
         [organizationId, actionKey, actor.userId, kind, f, t, text],
       );
-    if (statusChanged) await log('status', to === 'genegeerd' ? reason : null, from, to);
+    const uitstelTekst = () =>
+      `${UITSTEL_REDEN_LABELS[reasonKind!]}, tot ${datumKort(reviewAt!)}. ${reason}`;
+    if (statusChanged) await log('status', to === 'genegeerd' && reviewAt ? uitstelTekst() : null, from, to);
+    else if (to === 'genegeerd' && reviewAt) await log('status', `Verlengd. ${uitstelTekst()}`, from, to);
     if (note !== (cur?.note ?? null) && note) await log('notitie', note);
     if (assignedTo !== (cur?.assigned_to ?? null) || assigneeName !== (cur?.assignee_name ?? null)) {
       const wie = assignedTo ? ({ zelf: 'Zelf', 'it-partner': 'IT-partner', webbouwer: 'Webbouwer', hosting: 'Hostingpartij' } as const)[assignedTo] : 'niemand';
@@ -368,7 +436,13 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
       organizationId,
       action: 'actie.bijgewerkt',
       subject: actionKey,
-      detail: { van: from, naar: to, toegewezen: assignedTo, ...(assigneeName ? { aan: assigneeName } : {}) },
+      detail: {
+        van: from,
+        naar: to,
+        toegewezen: assignedTo,
+        ...(assigneeName ? { aan: assigneeName } : {}),
+        ...(reviewAt ? { reden: reasonKind, tot: reviewAt.toISOString() } : {}),
+      },
     });
   });
 }
@@ -400,6 +474,55 @@ export interface VerifyResult {
   bevestigd: string[];
   nogNietOpgelost: string[];
   terug: string[];
+  /** Uitstel voorbij de einddatum: weer open, telt weer mee. */
+  uitstelVerlopen: string[];
+  /** Uitstel loopt binnen 14 dagen af: één keer een herinnering. */
+  uitstelBijnaVerlopen: { key: string; title: string; tot: Date }[];
+}
+
+const NL_MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+/** "28 februari 2027", in Nederlandse tijd. */
+export function datumKort(d: Date): string {
+  const [y, m, day] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(d)
+    .split('-')
+    .map(Number);
+  return `${day} ${NL_MAANDEN[m! - 1]} ${y}`;
+}
+
+/**
+ * Uitstel met een einddatum die voorbij is: terug op open, bevindingen tellen weer mee.
+ * Uitstel dat binnen 14 dagen afloopt: één keer melden (reminded_at).
+ */
+async function checkUitstel(q: Queryable, organizationId: string, scanId: string | null): Promise<Pick<VerifyResult, 'uitstelVerlopen' | 'uitstelBijnaVerlopen'>> {
+  const rows = await many<{ action_key: string; review_at: Date; reminded_at: Date | null; verlopen: boolean; bijna: boolean }>(
+    q,
+    `SELECT action_key, review_at, reminded_at, review_at <= now() AS verlopen,
+            review_at <= now() + make_interval(days => $2) AS bijna
+       FROM action_task WHERE organization_id = $1 AND status = 'genegeerd' AND review_at IS NOT NULL FOR UPDATE`,
+    [organizationId, UITSTEL_HERINNERING_DAGEN],
+  );
+  const out: Pick<VerifyResult, 'uitstelVerlopen' | 'uitstelBijnaVerlopen'> = { uitstelVerlopen: [], uitstelBijnaVerlopen: [] };
+  for (const r of rows) {
+    if (r.verlopen) {
+      await q.query(
+        `UPDATE action_task SET status = 'open', reason = NULL, reason_kind = NULL, review_at = NULL, reminded_at = NULL, updated_at = now()
+          WHERE organization_id = $1 AND action_key = $2`,
+        [organizationId, r.action_key],
+      );
+      await setAccepted(q, organizationId, r.action_key, null, false);
+      await q.query(
+        `INSERT INTO action_task_log (organization_id, action_key, kind, from_status, to_status, text, scan_id, at)
+         VALUES ($1, $2, 'scan', 'genegeerd', 'open', $3, $4, clock_timestamp())`,
+        [organizationId, r.action_key, 'Het uitstel is voorbij. Dit telt weer mee in de urgentie. Los het op of stel het opnieuw uit met een reden.', scanId],
+      );
+      out.uitstelVerlopen.push(r.action_key);
+    } else if (r.bijna && !r.reminded_at) {
+      await q.query('UPDATE action_task SET reminded_at = now() WHERE organization_id = $1 AND action_key = $2', [organizationId, r.action_key]);
+      out.uitstelBijnaVerlopen.push({ key: r.action_key, title: ACTIONS[r.action_key]?.title ?? 'Bevinding laten beoordelen', tot: r.review_at });
+    }
+  }
+  return out;
 }
 
 /**
@@ -412,6 +535,8 @@ export interface VerifyResult {
  */
 export async function verifyChecklistAfterScan(q: Queryable, organizationId: string, scanId: string): Promise<VerifyResult> {
   const scan = await one<{ started_at: Date | null }>(q, 'SELECT started_at FROM scan WHERE id = $1', [scanId]);
+  // Eerst: uitstel dat voorbij is komt terug, zodat deze scan er gewoon over oordeelt.
+  const uitstel = await checkUitstel(q, organizationId, scanId);
   // Nieuwe bevindingen bij een geaccepteerd risico vallen onder dezelfde acceptatie.
   const geaccepteerd = await many<{ action_key: string }>(
     q,
@@ -449,7 +574,7 @@ export async function verifyChecklistAfterScan(q: Queryable, organizationId: str
   );
   const byKey = new Map(tasks.map((t) => [t.action_key, t]));
   const keys = new Set([...byKey.keys(), ...[...per.entries()].filter(([, v]) => v.resolvedNow).map(([k]) => k)]);
-  const out: VerifyResult = { bevestigd: [], nogNietOpgelost: [], terug: [] };
+  const out: VerifyResult = { bevestigd: [], nogNietOpgelost: [], terug: [], ...uitstel };
   const log = (key: string, from: TaskStatus | null, to: TaskStatus | null, text: string) =>
     q.query(
       `INSERT INTO action_task_log (organization_id, action_key, kind, from_status, to_status, text, scan_id, at)
@@ -470,7 +595,8 @@ export async function verifyChecklistAfterScan(q: Queryable, organizationId: str
         `INSERT INTO action_task AS t (organization_id, action_key, status, confirmed_at, confirmed_scan, updated_at)
          VALUES ($1, $2, 'bevestigd', now(), $3, now())
          ON CONFLICT (organization_id, action_key) DO UPDATE SET status = 'bevestigd', reason = NULL, confirmed_at = now(),
-           confirmed_scan = $3, still_seen_at = NULL, still_seen_scan = NULL, review_at = NULL, updated_at = now()`,
+           confirmed_scan = $3, still_seen_at = NULL, still_seen_scan = NULL, review_at = NULL, reason_kind = NULL, reminded_at = NULL,
+           updated_at = now()`,
         [organizationId, key, scanId],
       );
       await log(key, t?.status ?? 'open', 'bevestigd', 'De scan ziet dit niet meer. Opgelost.');
