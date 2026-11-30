@@ -56,7 +56,7 @@ import { Layout } from './layout.tsx';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
-import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
+import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DekkingPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import type { NagemaaktBeoordeling } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TokenPage } from './pages/aanmelden.tsx';
@@ -265,6 +265,17 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       };
     }
     return c.html(<AssetsPage user={ctx.user} org={ctx.org} d={d} soort={soort} gekoppeld={gekoppeld} mail={mail} />);
+  });
+
+  app.get('/o/:org/dekking', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const d = await getDashboard(p, ctx.s.user.id, ctx.org.id);
+    const gekoppeld = koppelingen
+      .lijst(ctx.org.id)
+      .filter((k) => k.status === 'actief' || k.status === 'let_op')
+      .map((k) => k.id);
+    return c.html(<DekkingPage user={ctx.user} org={ctx.org} d={d} gekoppeld={gekoppeld} />);
   });
 
   app.get('/o/:org/assets/:asset', async (c) => {

@@ -179,6 +179,20 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toContain('Binnenkort verlopen');
       expect(html).toMatch(/Verloopt over \d+ dagen/);
       expect(html).toContain(`href="/o/${org}/acties"`);
+      // Kerncijfer dekking zegt wat het telt en klikt door naar de lijst met dezelfde aantallen (Erik 30-11).
+      const kc = html.match(/<ul class="kerncijfers".*?<\/ul>/s)![0];
+      expect(kc).toContain('onderdelen volledig gecontroleerd');
+      expect(kc).toContain(`href="/o/${org}/dekking"`);
+      const getal = kc.match(/<b[^>]*>(\d+)\/(\d+)<\/b>/)!;
+      expect(getal[2]).toBe('7');
+      const dekking = await (await get(`/o/${org}/dekking`)).text();
+      expect(dekking).toContain(`${getal[1]} van de 7 onderdelen volledig gecontroleerd`);
+      expect(dekking.match(/<article class="card dekking-kaart/g)?.length).toBe(7);
+      expect(dekking.match(/dekking-kaart dk-volledig/g)?.length ?? 0).toBe(Number(getal[1]));
+      expect(dekking).toContain('Wat ontbreekt:');
+      expect(dekking).toContain('Koppel Microsoft 365');
+      expect(dekking).toContain('tellen niet mee');
+      expect(dekking).not.toMatch(/style="/);
       // Alle acties met uitleg staan op een eigen pagina.
       const acties = await (await get(`/o/${org}/acties`)).text();
       // De pagina Acties is de checklist: afvinken, voortgang en per actie de uitleg.

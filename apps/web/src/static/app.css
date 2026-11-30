@@ -434,6 +434,11 @@ label.vink input { width: 18px; height: 18px; accent-color: var(--petrol); }
 .dekking-kaart.dk-volledig { border-left-color: var(--st-ok-dot); }
 .dekking-kaart.dk-deels { border-left-color: var(--st-unk-dot); }
 .dekking-kaart .btn { justify-self: start; }
+.dekking-groep { display: grid; gap: 12px; margin-top: 24px; }
+.dekking-groep h2 { margin: 0; font-size: 1.1rem; }
+.dekking-kaart { display: grid; gap: 8px; }
+.dekking-kaart h3 { margin: 0; font-size: 1.05rem; }
+.dekking-kaart p { margin: 0; }
 .attention .list { margin-top: 4px; }
 
 /* Domein verwijderen */
