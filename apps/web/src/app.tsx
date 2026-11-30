@@ -53,6 +53,9 @@ import {
   getAssetOplossingen,
   getDashboard,
   getChecklist,
+  bouwStartgids,
+  getStartgidsKeuzes,
+  loadScanAdressen,
   listDomains,
   resolveAccess,
 } from '@qbicle/platform';
@@ -131,6 +134,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   const app = new Hono<{ Variables: Vars }>();
   const cookieName = opts.secureCookies ? SESSION_COOKIE : 'qbicle_sessie';
   const files = loadStatic();
+  // Vaste scanadressen voor Aan de slag (config/scanadressen.json); leeg = stap niet tonen.
+  const scanAdressen = loadScanAdressen();
 
   // De API in hetzelfde proces.
   app.all('/api/*', (c) => api.fetch(c.req.raw, c.env));
@@ -259,8 +264,28 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       systemenSectie(await listSystemen(p, ctx.s.user.id, ctx.org.id), `/o/${ctx.org.id}`),
     ];
     const checklist = await getChecklist(p, ctx.s.user.id, ctx.org.id, d.actions);
+    const magWijzigen = Boolean(access && can(access, 'org:wijzigen'));
+    const [leden, uitnodigingen, contacten, keuzes] = await Promise.all([
+      listMembers(p, ctx.s.user.id, ctx.org.id).catch(() => []),
+      magWijzigen ? listInvitations(p, ctx.s.user.id, ctx.org.id).catch(() => []) : Promise.resolve([]),
+      listContacts(p, ctx.s.user.id, ctx.org.id).catch(() => []),
+      getStartgidsKeuzes(p, ctx.s.user.id, ctx.org.id),
+    ]);
+    const gids = bouwStartgids({
+      base: `/o/${ctx.org.id}`,
+      d,
+      gekoppeld,
+      actiesGedaan: checklist.summary.done,
+      leden: leden.length,
+      uitnodigingen: uitnodigingen.length,
+      lekContact: contacten.some((x) => x.kind === 'security'),
+      handmatig: keuzes,
+      scanAdressen,
+    });
     return c.html(
       <DashboardPage
+        gids={gids.verbergen ? undefined : gids}
+        magWijzigen={magWijzigen}
         user={ctx.user}
         org={ctx.org}
         d={d}

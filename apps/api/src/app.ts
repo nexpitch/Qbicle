@@ -103,6 +103,7 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
+import { setStartgidsStap } from '@qbicle/platform';
 import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
@@ -151,6 +152,7 @@ const schemas = {
   renameOrg: z.object({ name: z.string().max(200) }),
   changeRole: z.object({ role }),
   invite: z.object({ email, role: role.default('lezer') }),
+  startgidsStap: z.object({ status: z.enum(['gedaan', 'overgeslagen', '']).nullish() }),
   contact: z.object({ naam: z.string().max(200).nullish(), email: z.string().max(320).nullish(), telefoon: z.string().max(40).nullish() }),
   createClient: z.object({ name: z.string().max(200) }),
   grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer') }),
@@ -490,6 +492,12 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.put('/organisaties/:org/contactpersonen/:soort', requireUser, async (c) => {
     const input = await body(c, schemas.contact);
     return c.json(await setContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '', input));
+  });
+  // Aan de slag: "Klaar", "Gebruiken we niet", "Niet meer tonen" of terugzetten (lege status).
+  v1.put('/organisaties/:org/startgids/:stap', requireUser, async (c) => {
+    const input = await body(c, schemas.startgidsStap);
+    await setStartgidsStap(p, user(c), param(c, 'org'), c.req.param('stap') ?? '', input.status ? input.status : null);
+    return c.body(null, 204);
   });
   v1.delete('/organisaties/:org/contactpersonen/:soort', requireUser, async (c) => {
     await removeContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '');

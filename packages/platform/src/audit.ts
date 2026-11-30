@@ -62,6 +62,7 @@ export type AuditAction =
   | 'btw.gecontroleerd'
   | 'contactpersoon.gewijzigd'
   | 'herinneringen.gewijzigd'
+  | 'startgids.stap'
   | 'contactpersoon.verwijderd'
   | 'mandaat.afgegeven'
   | 'mandaat.ingetrokken'

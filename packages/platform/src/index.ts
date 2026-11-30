@@ -37,3 +37,4 @@ export * from './dekking.ts';
 export * from './mailbescherming.ts';
 export * from './voorwaarden.ts';
 export * from './oidc.ts';
+export * from './startgids.ts';

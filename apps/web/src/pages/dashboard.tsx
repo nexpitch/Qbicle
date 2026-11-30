@@ -26,7 +26,8 @@ import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, 
 import { DomeinScanBlok } from './scan.tsx';
 import { OplosBlok } from './oplossen.tsx';
 import { ChecklistVoortgang } from './acties.tsx';
-import type { Checklist } from '@qbicle/platform';
+import type { Checklist, Startgids } from '@qbicle/platform';
+import { StartgidsKaart } from './startgids.tsx';
 import { softwareSamenvatting, WebProfielSectie } from './webprofiel.tsx';
 import { AssetTabs, kiesTab, type AssetOnderdeel } from './assettabs.tsx';
 import { WpSignalenSectie } from './wpsignalen.tsx';
@@ -111,7 +112,7 @@ export interface DashSection {
 }
 
 export function DashboardPage(
-  props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean; checklist?: Checklist },
+  props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean; checklist?: Checklist; gids?: Startgids; magWijzigen?: boolean },
 ) {
   const { d, org, b } = props;
   const base = `/o/${org.id}`;
@@ -145,7 +146,9 @@ export function DashboardPage(
 
       <VoorbeeldMelding namen={d.domains.namen} base={base} magVerwijderen={props.demo} />
 
-      <Stand d={d} dek={dek} base={base} />
+      {/* Vóór de eerste scan is Aan de slag de stand van zaken: niet twee keer "Voeg je domein toe". */}
+      {d.hasData || !props.gids ? <Stand d={d} dek={dek} base={base} /> : null}
+      {props.gids ? <StartgidsKaart g={props.gids} orgId={org.id} magWijzigen={Boolean(props.magWijzigen)} /> : null}
 
       {d.meldingen.length ? <Waarschuwingen meldingen={d.meldingen} /> : null}
 
@@ -154,6 +157,8 @@ export function DashboardPage(
           <AandachtKort d={d} base={base} checklist={props.checklist} />
           <VerloopCard trend={d.trend} />
         </div>
+      ) : props.gids ? (
+        props.demo ? <DemoForm base={base} /> : null
       ) : (
         <EmptyState base={base} demo={props.demo} />
       )}

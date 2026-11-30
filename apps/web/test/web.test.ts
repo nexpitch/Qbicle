@@ -82,6 +82,26 @@ describe.skipIf(!hasDb)('web-app', () => {
     expect(factAanvraag.status).toBe(409);
     expect(await factAanvraag.text()).toContain("jaarcontract");
 
+    // Aan de slag op het overzicht: één getal, de volgende stap open, en zelf af te vinken.
+    const ov = await (await web.request(`/o/${org}/overzicht`, { headers: { cookie } })).text();
+    expect(ov).toContain('Aan de slag');
+    expect(ov).toMatch(/0 van \d stappen klaar/);
+    expect(ov).toContain('Voeg je domein toe');
+    expect(ov).not.toContain('Hier komt je overzicht');
+    const stap = (key: string, status: string) =>
+      web.request(`/api/v1/organisaties/${org}/startgids/${key}`, {
+        method: 'PUT',
+        headers: { origin: ORIGIN, 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ status }),
+      });
+    expect((await stap('kantoor-koppelen', 'overgeslagen')).status).toBe(204);
+    expect(await (await web.request(`/o/${org}/overzicht`, { headers: { cookie } })).text()).toMatch(/1 van \d stappen klaar/);
+    expect((await stap('bestaat-niet', 'gedaan')).status).toBe(404);
+    expect((await stap('kantoor-koppelen', 'iets')).status).toBe(400);
+    expect((await stap('verborgen', 'overgeslagen')).status).toBe(204);
+    expect(await (await web.request(`/o/${org}/overzicht`, { headers: { cookie } })).text()).not.toContain('stappen klaar');
+    expect((await stap('verborgen', '')).status).toBe(204);
+
     // Account: gegevens, contactpersonen en gebruikers op één plek.
     const acc = await (await web.request(`/o/${org}/account`, { headers: { cookie } })).text();
     expect(acc).toContain('Bedrijfsgegevens');
