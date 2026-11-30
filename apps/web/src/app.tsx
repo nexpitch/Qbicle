@@ -295,6 +295,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     ]);
     const magBeheren = Boolean(access && can(access, 'domeinen:beheren'));
     const magScannen = Boolean(access && can(access, 'scans:starten'));
+    // Stand per domein (zelfde berekening als het overzicht); zonder leesrecht op bevindingen geen tabel.
+    const perDomein = access && can(access, 'bevindingen:lezen') ? (await getDashboard(p, ctx.s.user.id, ctx.org.id)).perDomein : undefined;
     const overview = await domainOverview(p, ctx.s.user.id, ctx.org.id, domains);
     const q = c.req.query();
     const added = q.toegevoegd !== undefined ? { aantal: Number(q.toegevoegd) || 0, bestaatAl: Number(q.bestaat) || 0, ongeldig: (q.ongeldig ?? '').slice(0, 300) } : undefined;
@@ -311,6 +313,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         verwijderd={q.verwijderd?.slice(0, 300)}
         overview={overview}
         added={added}
+        perDomein={perDomein}
       />,
     );
   });

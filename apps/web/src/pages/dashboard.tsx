@@ -13,6 +13,7 @@ import type {
   DomainImpact,
   DomainOverview,
   DomainScanInfo,
+  DomeinStand,
   Level,
   SysteemRegister,
   TrendPoint,
@@ -116,12 +117,7 @@ export function DashboardPage(
       <div class="dash-head">
         <div class="intro">
           <h1>{org.name}</h1>
-          {d.domains.namen.length ? (
-            <p class="kop-domeinen" aria-label="Domeinen">
-              {d.domains.namen.slice(0, 4).join(' · ')}
-              {d.domains.namen.length > 4 ? ` · en ${d.domains.namen.length - 4} meer` : ''}
-            </p>
-          ) : null}
+          {d.perDomein.length ? <DomeinenKort perDomein={d.perDomein} base={base} /> : null}
           <p class="small">
             {d.lastScanAt ? `Laatst bijgewerkt ${wanneer(d.lastScanAt)}` : 'Nog geen scan afgerond'}
             {` · ${scanPlanText(d)}`}
@@ -167,6 +163,35 @@ export function DashboardPage(
       ) : null}
       {d.hasData && props.demo ? <DemoForm base={base} again /> : null}
     </Layout>
+  );
+}
+
+/**
+ * Eén zin over de domeinen in de kop, met één link. Geen lijst met namen: die
+ * staat op de pagina Domeinen (Erik, 30-11). In orde = bevestigd, gescand en
+ * niets open; niet gecontroleerd telt nooit als in orde.
+ */
+export function domeinenZin(perDomein: DomeinStand[]): { getal: string; rest: string; level: Level } {
+  const n = perDomein.length;
+  const urgent = perDomein.filter((x) => x.stand === 'urgent').length;
+  const aandacht = urgent + perDomein.filter((x) => x.stand === 'aandacht').length;
+  const inOrde = perDomein.filter((x) => x.stand === 'in_orde').length;
+  const dom = n === 1 ? 'domein' : 'domeinen';
+  if (aandacht) return { getal: aandacht === n ? String(n) : `${aandacht} van de ${n}`, rest: `${dom} ${aandacht === 1 ? 'vraagt' : 'vragen'} aandacht`, level: urgent ? 'crit' : 'warn' };
+  if (inOrde === n) return { getal: String(n), rest: `${dom} in orde`, level: 'ok' };
+  if (inOrde === 0) return { getal: String(n), rest: `${dom} nog niet gecontroleerd`, level: 'unk' };
+  return { getal: `${inOrde} van de ${n}`, rest: `${dom} in orde`, level: 'unk' };
+}
+
+function DomeinenKort(props: { perDomein: DomeinStand[]; base: string }) {
+  const z = domeinenZin(props.perDomein);
+  return (
+    <p class="kop-domeinen">
+      <span class={`kd-${z.level}`}>
+        <b>{z.getal}</b> {z.rest}
+      </span>
+      <a href={`${props.base}/domeinen`}>Bekijk domeinen</a>
+    </p>
   );
 }
 
@@ -1312,6 +1337,8 @@ export function DomeinenPage(
     added?: { aantal: number; bestaatAl: number; ongeldig: string };
     scans?: { workerActief: boolean; domains: Map<string, DomainScanInfo> };
     magScannen?: boolean;
+    /** Stand per domein uit het dashboard: voor het overzicht bovenaan. */
+    perDomein?: DomeinStand[];
   },
 ) {
   const ov = props.overview;
@@ -1344,6 +1371,7 @@ export function DomeinenPage(
           {props.added.ongeldig ? `. Niet herkend als domein: ${props.added.ongeldig}` : ''}.
         </p>
       ) : null}
+      {props.perDomein?.length ? <DomeinOverzicht perDomein={props.perDomein} base={`/o/${org.id}`} /> : null}
       <WatIsVanOns domains={props.domains} ov={ov} />
       <div class="row between">
         <p class="small">
@@ -1507,6 +1535,74 @@ export function DomeinenPage(
 }
 
 // Waar staat mijn domein? ----------------------------------------------------------------------
+
+const STAND_KIND: Record<DomeinStand['stand'], Level> = { urgent: 'crit', aandacht: 'warn', in_orde: 'ok', niet_gescand: 'unk', onbevestigd: 'unk' };
+const STAND_LABEL: Record<DomeinStand['stand'], string> = {
+  urgent: 'Urgent',
+  aandacht: 'Aandacht',
+  in_orde: 'In orde',
+  niet_gescand: 'Nog niet gecontroleerd',
+  onbevestigd: 'Nog bevestigen',
+};
+
+/** Alle domeinen in één tabel: status, wat er aandacht nodig heeft en hoeveel acties. Zwaarste eerst. */
+function DomeinOverzicht(props: { perDomein: DomeinStand[]; base: string }) {
+  const z = domeinenZin(props.perDomein);
+  return (
+    <section class="card domein-overzicht" aria-labelledby="domein-overzicht-kop">
+      <div class="row between">
+        <h2 id="domein-overzicht-kop">
+          {z.getal} {z.rest}
+        </h2>
+      </div>
+      <div class="table-wrap">
+        <table class="table domein-tabel">
+          <thead>
+            <tr>
+              <th>Domein</th>
+              <th>Status</th>
+              <th>Wat aandacht nodig heeft</th>
+              <th class="num hide-sm">Open acties</th>
+            </tr>
+          </thead>
+          <tbody>
+            {props.perDomein.map((x) => (
+              <tr>
+                <td>
+                  <a class="break" href={`#domein-${x.naam}`}>
+                    {x.naam}
+                  </a>
+                </td>
+                <td>
+                  <Status kind={STAND_KIND[x.stand]}>{STAND_LABEL[x.stand]}</Status>
+                </td>
+                <td>
+                  {x.belangrijkste ? (
+                    <>
+                      <a href={x.belangrijkste.assetId ? `${props.base}/assets/${x.belangrijkste.assetId}` : `${props.base}/acties`}>{x.belangrijkste.title}</a>
+                      {x.acties > 1 ? (
+                        <span class="asset-uitleg">
+                          <a href={`${props.base}/acties`}>en nog {x.acties - 1} {x.acties - 1 === 1 ? 'actie' : 'acties'}</a>
+                        </span>
+                      ) : null}
+                    </>
+                  ) : x.stand === 'onbevestigd' ? (
+                    <a href={`#domein-${x.naam}`}>Bevestig dat dit domein van jullie is</a>
+                  ) : x.stand === 'niet_gescand' ? (
+                    <span class="small">Wacht op de eerste scan</span>
+                  ) : (
+                    <span class="small">Niets gevonden{x.lastScanAt ? `, gecontroleerd ${wanneer(x.lastScanAt)}` : ''}</span>
+                  )}
+                </td>
+                <td class="num hide-sm">{x.acties}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
 
 const ZEKERHEID_KIND: Record<string, Level> = { waarschijnlijk: 'ok', mogelijk: 'warn', onbekend: 'unk' };
 const ZEKERHEID_LABEL: Record<string, string> = { waarschijnlijk: 'Waarschijnlijk', mogelijk: 'Mogelijk', onbekend: 'Niet gevonden' };
