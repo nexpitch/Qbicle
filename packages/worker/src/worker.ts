@@ -310,6 +310,9 @@ export async function heartbeat(pool: pg.Pool, workerId: string, delta: { klaar?
   );
   // Oude workers (meer dan een week stil) opruimen.
   await pool.query("DELETE FROM worker_heartbeat WHERE last_seen < now() - interval '7 days'");
+  // Bewaartermijn gesprekken met de Qbicle Assistent (standaard 90 dagen, zie docs/assistent.md).
+  const bewaarDagen = Number(process.env.QBICLE_ASSISTENT_BEWAARDAGEN) > 0 ? Number(process.env.QBICLE_ASSISTENT_BEWAARDAGEN) : 90;
+  await pool.query('DELETE FROM assistent_gesprek WHERE created_at < now() - make_interval(days => $1)', [bewaarDagen]);
 }
 
 /** Werkt de wachtrij af tot hij leeg is (of tot `max` scans). */
