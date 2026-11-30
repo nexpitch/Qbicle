@@ -5,6 +5,7 @@ import { beoordeelWp, wpSource } from './kennis/wordpress-org.ts';
 import { sharedVulnDb } from './kennis/index.ts';
 import { beoordeel, vulnsFor, type DetectedSoftware } from './software.ts';
 import { beoordeelSignalen, type WpSignalenIn, type WpSignalenOverzicht } from './wp-signalen.ts';
+import { beoordeelPersoonsgegevens, type PgOverzicht, type WpPersoonsgegevensIn } from './wp-persoonsgegevens.ts';
 
 /**
  * Wat de Qbicle-plug-in voor WordPress (alleen-lezen) één keer per dag doorstuurt, en hoe we dat
@@ -32,10 +33,12 @@ export interface WpInventaris {
   autoUpdatesKern?: boolean;
   plugins: WpOnderdeelIn[];
   themas: WpOnderdeelIn[];
-  /** Extra controles: back-ups, instellingen, tweestap, AVG-verzoeken, privacy (plug-in 0.2+, zie wp-signalen.ts). */
+  /** Extra controles: back-ups, instellingen, tweestap, AVG-verzoeken, privacy (plug-in 0.3+, zie wp-signalen.ts). */
   signalen?: WpSignalenIn;
   /** Bekende lekken uit de lekbron (Wordfence/WPScan/Patchstack, nog te kiezen). */
   lekken?: WpLekIn[];
+  /** Persoonsgegevens die de site zelf bewaart: alleen aantallen per jaar, nooit inhoud. */
+  persoonsgegevens?: WpPersoonsgegevensIn;
   /** Voorbeelddata: de plug-in is nog in ontwikkeling. */
   voorbeeld?: boolean;
 }
@@ -98,6 +101,8 @@ export interface WpOverzicht {
   aantal: { plugins: number; uit: number; themas: number };
   /** Extra controles via de plug-in (zie wp-signalen.ts). */
   controles: WpSignalenOverzicht;
+  /** Persoonsgegevens per bron en per jaar (null als de plug-in dit nog niet stuurt). */
+  persoonsgegevens: PgOverzicht | null;
 }
 
 const maandJaar = (iso: string) => new Date(iso).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' });
@@ -122,7 +127,7 @@ const lekkenVoor = (inv: WpInventaris, soort: WpLekIn['soort'], slug: string, ve
   (inv.lekken ?? []).filter((l) => l.soort === soort && l.slug === slug && compareVersions(versie, l.opgelostIn) < 0);
 
 /** Beoordeelt WordPress, PHP, database, plug-ins en thema's zoals de plug-in ze doorgeeft. */
-export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = sharedVulnDb()): WpOverzicht {
+export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = sharedVulnDb(), pgTermijn = 12): WpOverzicht {
   const regels: WpRegel[] = [];
   const nodig: (WpNodig & { volgorde: number })[] = [];
 
@@ -314,6 +319,7 @@ export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = s
     autoUpdatesKern: inv.autoUpdatesKern ?? null,
     aantal: { plugins: inv.plugins.length, uit: inv.plugins.filter((p) => !p.actief).length, themas: inv.themas.length },
     controles: beoordeelSignalen(inv.signalen, inv.plugins, now),
+    persoonsgegevens: inv.persoonsgegevens ? beoordeelPersoonsgegevens(inv.persoonsgegevens, pgTermijn) : null,
   };
 }
 

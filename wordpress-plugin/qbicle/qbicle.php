@@ -3,7 +3,7 @@
  * Plugin Name:       Qbicle
  * Plugin URI:        https://qbicle.nl
  * Description:       Geeft Qbicle één keer per dag door welke versies van WordPress, PHP, plug-ins en thema's je gebruikt, zodat je ziet wat bijgewerkt moet worden. Alleen-lezen: leest nooit inhoud, gebruikers of wachtwoorden en verandert niets.
- * Version:           0.2.0
+ * Version:           0.3.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Qbicle (Nexpitch BV)
@@ -16,6 +16,8 @@
  *    de webserver, plug-ins en thema's, en welke updates WordPress al klaar heeft staan.
  *  - Plus een paar controles (signalen.php): back-ups, gevaarlijke instellingen, tweestapsverificatie van beheerders
  *    (alleen aantallen), openstaande AVG-verzoeken (aantal en leeftijd) en de privacyverklaring (datum).
+ *  - Hij telt hoeveel persoonsgegevens de site bewaart (formulieren, bestellingen, maillogs, accounts, reacties):
+ *    alleen aantallen per jaar en de oudste datum, nooit de inhoud.
  *  - Hij leest geen berichten, pagina's, gebruikers, e-mailadressen, wachtwoorden of bestanden van bezoekers,
  *    en hij verandert niets aan je website. Er is geen code die iets op afstand kan uitvoeren.
  */
@@ -24,7 +26,7 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
-define('QBICLE_PLUGIN_VERSIE', '0.2.0');
+define('QBICLE_PLUGIN_VERSIE', '0.3.0');
 if (!defined('QBICLE_API')) {
 	// Te overschrijven in wp-config.php, bijvoorbeeld voor een testomgeving.
 	define('QBICLE_API', 'https://app.qbicle.nl/api/v1');
@@ -113,6 +115,8 @@ function qbicle_auto_updates_kern(): bool {
 	return (bool) apply_filters('allow_minor_auto_core_updates', true);
 }
 
+require_once __DIR__ . '/persoonsgegevens.php';
+
 /** Het overzicht dat naar Qbicle gaat. Bevat alleen versies, namen van plug-ins/thema's en een paar instellingen. */
 function qbicle_inventaris(bool $vers = false): array {
 	if (!function_exists('get_plugins')) {
@@ -164,6 +168,7 @@ function qbicle_inventaris(bool $vers = false): array {
 		'plugins'         => $plugins,
 		'themas'          => $themas,
 		'signalen'        => qbicle_signalen($vers),
+		'persoonsgegevens' => qbicle_persoonsgegevens(),
 	);
 	$db = qbicle_database();
 	if ($db) {

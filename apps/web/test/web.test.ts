@@ -181,6 +181,13 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toContain('Stuur naar je webbouwer');
       expect(html).toContain('data-href-sjabloon="mailto:?subject=Verzoek%3A%20Qbicle-plug-in%20installeren%20op%20www.voorbeeldbedrijf.example');
       expect(html).not.toMatch(/style="/);
+      // Persoonsgegevens per jaar (voorbeeld): tabel, termijn kiezen en het verzoek aan de webbouwer.
+      expect(html).toContain('Persoonsgegevens op je website');
+      expect(html).toContain('ouder dan je bewaartermijn');
+      expect(html).toContain('Vraag je webbouwer een bewaartermijn van 1 jaar in te stellen');
+      expect(html).toContain('geen juridisch advies');
+      expect(await get(`${pagina}?pg=6`)).toContain('Vraag je webbouwer een bewaartermijn van 6 maanden in te stellen');
+      expect(await get(`${pagina}?pg=999`)).toContain('bewaartermijn van 1 jaar');
 
       const code = (await (await json(`/api/v1/organisaties/${org}/assets/${rows[0]!.id}/wordpress/koppelcode`, {}, cookie)).json()) as any;
       expect(code.code).toMatch(/^QB-[2-9A-Z]{5}-[2-9A-Z]{5}$/);
@@ -209,6 +216,7 @@ describe.skipIf(!hasDb)('web-app', () => {
       // Oude plug-in zonder extra controles: eerlijk niet gecontroleerd.
       expect(html).toContain('Controles via de plug-in');
       expect(html).toContain('0 van de 6 in orde');
+      expect(html).not.toContain('Persoonsgegevens op je website');
 
       const del = await web.request(`/api/v1/organisaties/${org}/assets/${rows[0]!.id}/wordpress`, {
         method: 'DELETE',

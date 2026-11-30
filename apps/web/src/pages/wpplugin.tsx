@@ -1,4 +1,5 @@
 import type { AssetDetail, WpKoppeling } from '@qbicle/platform';
+import { bewaartermijnBericht } from '@qbicle/scanner';
 import { Controle, datum, datumTijd, Status } from '../layout.tsx';
 
 /**
@@ -289,6 +290,156 @@ export function WpKoppelSectie(props: { orgId: string; assetId: string; site: st
           {props.magBeheren ? codeBlok : <p class="small">Een beheerder van je organisatie kan de koppelcode maken.</p>}
         </div>
       )}
+    </section>
+  );
+}
+
+type Pg = NonNullable<Overzicht['persoonsgegevens']>;
+const PG_KIND: Record<Pg['bronnen'][number]['stand'], Kind> = { 'te-oud': 'warn', ok: 'ok', info: 'unk' };
+const termijnTekst = (m: number) => (m % 12 === 0 ? `${m / 12} jaar` : `${m} maanden`);
+const n = (x: number) => x.toLocaleString('nl-NL');
+
+/**
+ * Persoonsgegevens die de website zelf bewaart, per bron en per jaar. Doel: bij een incident niet meer oude gegevens
+ * kwijtraken dan nodig. De plug-in telt alleen; de termijn voor formulieren kiest de klant (6, 12 of 24 maanden).
+ */
+export function PersoonsgegevensSectie(props: { pg: Pg; site: string; pagina: string; ontvangenOp: Date; voorbeeld: boolean }) {
+  const { pg } = props;
+  // Hooguit 8 kolommen: oudere jaren samen in "eerder".
+  const jaren = pg.jaren.slice(-7);
+  const eerder = pg.jaren.length > jaren.length ? jaren[0]! : null;
+  const telJaar = (b: Pg['bronnen'][number], j: number) => b.perJaar.find((x) => x.jaar === j)?.aantal ?? 0;
+  const telEerder = (b: Pg['bronnen'][number]) => (eerder === null ? 0 : b.perJaar.filter((x) => x.jaar < eerder).reduce((s, x) => s + x.aantal, 0));
+  const bericht = bewaartermijnBericht(props.site, pg);
+  const mail = `mailto:?subject=${encodeURIComponent(bericht.onderwerp)}&body=${encodeURIComponent(bericht.tekst.replaceAll('{maanden}', String(pg.termijn)))}`;
+  return (
+    <section class="card stack" aria-labelledby="pg-kop" data-persoonsgegevens>
+      <div class="stack-xs">
+        <div class="row">
+          <h2 id="pg-kop">Persoonsgegevens op je website</h2>
+          <span class="badge">Bèta</span>
+          {props.voorbeeld ? <span class="badge">Voorbeeld</span> : null}
+        </div>
+        <p class="small">
+          Wat je website zelf bewaart, geteld door de plug-in op {datumTijd(props.ontvangenOp)}. We tellen alleen; de inhoud lezen of versturen we
+          nooit. Hoe minder oude gegevens er staan, hoe minder er bij een inbraak of datalek kwijt kan raken.
+        </p>
+      </div>
+
+      {pg.bronnen.length === 0 ? (
+        <Controle stand="ok" op={props.ontvangenOp} titel="Je website bewaart zelf geen formulieren, bestellingen of maillogs." tekst="Van de plug-ins die we kennen. Gegevens in andere systemen (je mailbox, CRM) zien we hier niet." />
+      ) : pg.teOud ? (
+        <Controle
+          stand="nog_niet"
+          op={props.ontvangenOp}
+          titel={`${n(pg.teOud)} ${pg.teOud === 1 ? 'gegeven is' : 'gegevens zijn'} ouder dan je bewaartermijn${pg.oudsteJaar ? `, het oudste uit ${pg.oudsteJaar}` : ''}.`}
+          tekst="Vraag je webbouwer ze op te ruimen en automatisch opschonen in te stellen."
+        />
+      ) : (
+        <Controle stand="ok" op={props.ontvangenOp} titel="Niets ouder dan je bewaartermijn." tekst="Blijf automatisch opschonen, anders groeit het elk jaar weer aan." />
+      )}
+
+      {pg.bronnen.length ? (
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th scope="col">Waar</th>
+                {eerder !== null ? <th class="num" scope="col">Eerder</th> : null}
+                {(eerder !== null ? jaren.slice(1) : jaren).map((j) => (
+                  <th class="num" scope="col">
+                    {j}
+                  </th>
+                ))}
+                <th class="num" scope="col">
+                  Totaal
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {pg.bronnen.map((b) => (
+                <tr>
+                  <th scope="row">
+                    <span class={`dot lvl-${PG_KIND[b.stand]}`} aria-hidden="true"></span> {b.naam}
+                  </th>
+                  {eerder !== null ? <td class="num">{n(telEerder(b) + telJaar(b, eerder))}</td> : null}
+                  {(eerder !== null ? jaren.slice(1) : jaren).map((j) => (
+                    <td class="num">{telJaar(b, j) ? n(telJaar(b, j)) : '–'}</td>
+                  ))}
+                  <td class="num">
+                    <b>{n(b.totaal)}</b>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      <ul class="list">
+        {pg.bronnen.map((b) => (
+          <li class="list-item">
+            <span class={`dot lvl-${PG_KIND[b.stand]}`} aria-hidden="true"></span>
+            <div class="stack-xs">
+              <div class="row">
+                <p>
+                  <b>{b.naam}</b>
+                </p>
+                {b.stand === 'te-oud' ? (
+                  <Status kind="warn">{`${n(b.ouder)} ouder dan ${termijnTekst(b.termijn)}`}</Status>
+                ) : b.stand === 'ok' ? (
+                  <Status kind="ok">Binnen de termijn</Status>
+                ) : (
+                  <Status kind="unk">Ter informatie</Status>
+                )}
+              </div>
+              <p class="small">{b.wat}</p>
+              <p class="small">{b.uitleg}</p>
+            </div>
+          </li>
+        ))}
+        {pg.zonderOpslag.map((z) => (
+          <li class="list-item">
+            <span class="dot lvl-ok" aria-hidden="true"></span>
+            <div class="stack-xs">
+              <p>
+                <b>{z}</b>
+              </p>
+              <p class="small">Verstuurt formulieren alleen per e-mail en bewaart ze niet op de website. Ruim ze dan op in je mailbox.</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {pg.bronnen.some((b) => b.soort === 'formulier' || b.soort === 'maillog' || b.soort === 'bestelling') ? (
+        <div class="todo stack-sm">
+          <form method="get" action={props.pagina} class="row">
+            <label for="pg-termijn">Bewaartermijn voor formulieren en maillogs</label>
+            <select id="pg-termijn" name="pg">
+              {[6, 12, 24].map((m) => (
+                <option value={String(m)} selected={m === pg.termijn}>
+                  {termijnTekst(m)}
+                </option>
+              ))}
+            </select>
+            <button class="btn secondary klein" type="submit">
+              Toepassen
+            </button>
+          </form>
+          <div class="row">
+            <a class="btn" href={mail}>
+              Vraag je webbouwer een bewaartermijn van {termijnTekst(pg.termijn)} in te stellen
+            </a>
+            <button type="button" class="btn secondary klein" data-kopieer={bericht.tekst.replaceAll('{maanden}', String(pg.termijn))}>
+              Kopieer het bericht
+            </button>
+          </div>
+          <p class="small">
+            {pg.bronnen.some((b) => b.soort === 'bestelling') ? 'Bestellingen meten we tegen 7 jaar, de fiscale bewaarplicht. ' : ''}Dit is geen juridisch advies: hoe lang je iets mag bewaren hangt af van
+            waarvoor je het gebruikt. Twijfel je, vraag het je jurist of privacyadviseur.
+          </p>
+        </div>
+      ) : null}
     </section>
   );
 }

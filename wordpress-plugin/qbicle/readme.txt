@@ -4,7 +4,7 @@ Tags: security, updates, onderhoud
 Requires at least: 5.8
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 0.1.0
+Stable tag: 0.2.0
 License: GPLv2 or later
 
 Laat in Qbicle zien welke updates je WordPress-website nodig heeft. Alleen-lezen.
@@ -30,6 +30,9 @@ en kan op afstand niets uitvoeren. Onder Extra > Qbicle zie je precies wat er ve
 Ontkoppelen kan op dezelfde pagina of in Qbicle. Bij verwijderen ruimt de plug-in alles op.
 
 == Changelog ==
+
+= 0.2.0 =
+* Telt persoonsgegevens per jaar (formulieren, bestellingen, maillogs, accounts, reacties), zonder inhoud.
 
 = 0.1.0 =
 * Eerste bèta.

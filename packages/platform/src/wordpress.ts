@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WpInventaris, WpOnderdeelIn, WpSignalenIn } from '@qbicle/scanner';
+import { schoonPersoonsgegevens } from '@qbicle/scanner';
 import { audit, SYSTEM_ACTOR, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { one, withTransaction } from './db.ts';
@@ -220,7 +221,7 @@ const slugje = (v: unknown, max = 60): string | undefined => {
 };
 const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
 
-/** De extra controles (plug-in 0.2+): alleen booleans, aantallen, datums en slugs. Tekst van de plug-in nemen we niet over. */
+/** De extra controles (plug-in 0.3+): alleen booleans, aantallen, datums en slugs. Tekst van de plug-in nemen we niet over. */
 export function schoonSignalen(v: unknown): WpSignalenIn | undefined {
   const s = obj(v);
   if (!s || s.versie !== 1) return undefined;
@@ -295,6 +296,7 @@ export function schoonInventaris(body: unknown, site: string): WpInventaris | nu
         }).filter(([, v]) => v),
       )
     : undefined;
+  const pg = schoonPersoonsgegevens(b.persoonsgegevens);
   const dbSoort = tekst(db?.soort, 30);
   const dbVersie = versie(db?.versie);
   return {
@@ -308,6 +310,7 @@ export function schoonInventaris(body: unknown, site: string): WpInventaris | nu
     plugins: onderdelen(b.plugins),
     themas: onderdelen(b.themas),
     ...(schoonSignalen(b.signalen) ? { signalen: schoonSignalen(b.signalen)! } : {}),
+    ...(pg ? { persoonsgegevens: pg } : {}),
   };
 }
 
