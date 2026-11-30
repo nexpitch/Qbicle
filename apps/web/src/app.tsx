@@ -53,7 +53,7 @@ import { Layout } from './layout.tsx';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
-import { AssetPage, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
+import { ActiesPage, AssetPage, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TokenPage } from './pages/aanmelden.tsx';
 import { AbonnementPage, OpzeggenPage, WijzigenPage } from './pages/abonnement-beheer.tsx';
 import {
@@ -221,6 +221,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(
       <DashboardPage user={ctx.user} org={ctx.org} d={d} b={b} demo={demo} extra={extra} gekoppeld={gekoppeld} alBekend={c.req.query('al-bekend') !== undefined} />,
     );
+  });
+
+  app.get('/o/:org/acties', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const d = await getDashboard(p, ctx.s.user.id, ctx.org.id);
+    return c.html(<ActiesPage user={ctx.user} org={ctx.org} d={d} />);
   });
 
   app.get('/o/:org/assets', async (c) => {

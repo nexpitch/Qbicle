@@ -168,7 +168,21 @@ describe.skipIf(!hasDb)('web-app', () => {
 
       expect((await json(`/api/v1/organisaties/${org}/demodata`, {}, cookie)).status).toBe(201);
       html = await (await get(`/o/${org}/overzicht`)).text();
-      expect(html).toContain('Direct aandacht');
+      // Overzicht: totaalbeeld met kerncijfers, korte aandachtlijst (max. 5), verloop en vervaldatums.
+      expect(html).toContain('Wat nu aandacht vraagt');
+      expect(html).not.toContain('Direct aandacht');
+      expect(html).not.toContain('Zo los je het op');
+      expect(html.match(/<ol class="kort-lijst">.*?<\/ol>/s)![0].match(/<li>/g)!.length).toBeLessThanOrEqual(5);
+      expect(html).toContain('class="kerncijfers"');
+      expect(html).toContain('Open acties');
+      expect(html).toContain('Binnenkort verlopen');
+      expect(html).toMatch(/Verloopt over \d+ dagen/);
+      expect(html).toContain(`href="/o/${org}/acties"`);
+      // Alle acties met uitleg staan op een eigen pagina.
+      const acties = await (await get(`/o/${org}/acties`)).text();
+      expect(acties).toContain('Direct aandacht');
+      expect(acties).toContain('Zo los je het op');
+      expect(acties).not.toMatch(/style="/);
       expect(html).toContain('id="tegel-koppelingen"');
       // Scanring: één boog per onderdeel; niet gecontroleerd is nooit groen.
       const ring = html.match(/<div class="ring">.*?<\/svg>/s)![0];
@@ -182,7 +196,7 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(mail).toContain('Koppel Microsoft 365');
       const soort = await (await get(`/o/${org}/assets?soort=servers`)).text();
       expect(soort).toContain('Wat we gecontroleerd hebben');
-      expect(html).toContain('Urgentie over tijd');
+      expect(html).toContain('Verloop');
       expect(html).toContain('Netwerkapparatuur');
       expect(html).not.toMatch(/style="/);
 

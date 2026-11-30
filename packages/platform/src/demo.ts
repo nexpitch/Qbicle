@@ -295,7 +295,16 @@ export async function seedDemoData(p: Platform, actor: Actor & { userId: string 
       ['vpn', 'software', 'finding'], ['oud', 'dns', 'unknown'], ['vpn', 'tls', 'ok'],
     ];
     for (const [asset, check, outcome] of checks) {
-      await q.query(`INSERT INTO check_run (scan_id, asset_id, check_key, level, outcome) VALUES ($1, $2, $3, 0, $4)`, [last, ids.get(asset)!, check, outcome]);
+      // Zoals de scanner het opschrijft, zodat het overzicht de einddatum van het certificaat kent.
+      const geldigTot = new Date(ago(-71)).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' });
+      const message = check === 'tls' && outcome === 'ok' ? `Geldig tot ${geldigTot}, uitgegeven door Let's Encrypt.` : null;
+      await q.query(`INSERT INTO check_run (scan_id, asset_id, check_key, level, outcome, message) VALUES ($1, $2, $3, 0, $4, $5)`, [
+        last,
+        ids.get(asset)!,
+        check,
+        outcome,
+        message,
+      ]);
     }
     await q.query(
       `INSERT INTO audit_log (organization_id, actor, action, subject, detail, at) VALUES
