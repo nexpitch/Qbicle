@@ -17,10 +17,10 @@ import type {
   SysteemRegister,
   TrendPoint,
 } from '@qbicle/platform';
-import { ASSET_GROUPS, dekkingVoor, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
+import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
-import { datum, datumTijd, euroKort, FormError, Layout, tijd, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, tijd, Status, type NavOrg, type PageUser } from '../layout.tsx';
 import { DomeinScanBlok } from './scan.tsx';
 import { OplosBlok } from './oplossen.tsx';
 import { WebProfielSectie } from './webprofiel.tsx';
@@ -1003,6 +1003,26 @@ function DnsRecord(props: { name: string; value: string; withType?: boolean; pro
 
 // Domeinen -------------------------------------------------------------------------------------
 
+/** Laatste DNS-controle van een nog niet bevestigd domein: altijd zichtbaar, ook vóór de eerste klik. */
+function DnsControleStatus(props: { d: Domain; autoActief: boolean }) {
+  const { d } = props;
+  if (!d.lastDnsCheck) {
+    return (
+      <Controle
+        stand="niet"
+        titel="Nog niet gecontroleerd."
+        tekst={
+          props.autoActief
+            ? `Staat de regel erin? Klik op de knop. We kijken ook zelf, elke ${AUTO_DNS_CHECK_MINUTES} minuten.`
+            : 'Staat de regel erin? Klik dan op de knop.'
+        }
+      />
+    );
+  }
+  const t = dnsControleTekst(d.lastDnsCheck.result, { autoActief: props.autoActief, domein: d.name });
+  return <Controle stand={t.stand} titel={t.titel} tekst={t.tekst} op={d.lastDnsCheck.at} />;
+}
+
 export function DomeinenPage(
   props: Ctx & {
     domains: Domain[];
@@ -1097,16 +1117,30 @@ export function DomeinenPage(
                   <a href={`/o/${org.id}/domeinen/${d.id}/waar`}>Weet je niet waar je domein staat? Wij zoeken het op.</a>
                 </p>
                 <DnsRecord name={d.instructions.dns.name} value={d.instructions.dns.value} withType />
-                <form data-api={`${api}/${d.id}/verificatie/dns`}>
-                  <FormError />
-                  <button class="btn" type="submit">
-                    Controleer de DNS-regel
-                  </button>
+                <form
+                  class="stack-sm"
+                  data-api={`${api}/${d.id}/verificatie/dns`}
+                  data-controle="Bezig met controleren…"
+                  data-controle-tekst={`We vragen de DNS van ${d.name} op, ook direct bij je domeinbeheerder.`}
+                >
+                  <DnsControleStatus d={d} autoActief={Boolean(props.scans?.workerActief)} />
+                  <div class="row">
+                    <button class="btn" type="submit">
+                      Controleer de DNS-regel
+                    </button>
+                  </div>
                 </form>
               </div>
               <div class="stack-sm">
                 <h3>Via e-mail</h3>
                 <p class="small">We sturen een bevestigingslink naar een adres op @{d.name}. Kies een beheeradres of vul je eigen adres in.</p>
+                {d.pendingEmail ? (
+                  <Controle
+                    stand="nog_niet"
+                    titel={`Link verstuurd naar ${d.pendingEmail.address}, nog niet bevestigd.`}
+                    tekst={`Verstuurd ${controleTijd(d.pendingEmail.sentAt)}, geldig tot ${datumTijd(d.pendingEmail.expiresAt)}. Niets ontvangen? Kijk in de spam of stuur hem opnieuw.`}
+                  />
+                ) : null}
                 <form class="stack mail-verif" data-api={`${api}/${d.id}/verificatie/email`} data-next={`/o/${org.id}/domeinen?mail=verstuurd`}>
                   <FormError />
                   <label>
@@ -1123,7 +1157,7 @@ export function DomeinenPage(
                     <span class="hint">Moet eindigen op @{d.name}.</span>
                     <input type="email" name="eigenAdres" autocomplete="email" placeholder={`naam@${d.name}`} />
                   </label>
-                  <button class="btn secondary" type="submit">
+                  <button class="btn secondary" type="submit" data-bezig="Versturen…">
                     Stuur bevestigingslink
                   </button>
                 </form>

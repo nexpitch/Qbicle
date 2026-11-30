@@ -238,7 +238,7 @@ export function OplosBlok(props: {
             data-api={`/api/v1/organisaties/${props.orgId}/bevindingen/${f.id}/hercontrole`}
             data-next={`/o/${props.orgId}/assets/${props.assetId}?controle={scanId}#f-${f.id}`}
           >
-            <button class="btn klein" type="submit" disabled={Boolean(loopt)}>
+            <button class="btn klein" type="submit" disabled={Boolean(loopt)} data-bezig="Controle wordt gestart…">
               ✓ Ik heb het gedaan, controleer nu
             </button>
           </form>

@@ -62,20 +62,92 @@
     box.hidden = false;
   }
 
+  // Tijdstip zoals op de server: "vandaag om 09:56" of "op 29 november om 09:56".
+  function controleTijd(iso) {
+    var d = new Date(iso);
+    var opt = { timeZone: 'Europe/Amsterdam' };
+    var t = d.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Amsterdam' });
+    if (d.toLocaleDateString('nl-NL', opt) === new Date().toLocaleDateString('nl-NL', opt)) return 'vandaag om ' + t;
+    return 'op ' + d.toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', timeZone: 'Europe/Amsterdam' }) + ' om ' + t;
+  }
+
+  // Het controle-blok (zie Controle in layout.tsx) live bijwerken.
+  function toonControle(box, c) {
+    if (!box) return;
+    box.className = 'controle cs-' + c.stand;
+    box.innerHTML = '';
+    var icoon = document.createElement('span');
+    icoon.className = 'controle-icoon'; icoon.setAttribute('aria-hidden', 'true');
+    var tekst = document.createElement('div');
+    tekst.className = 'stack-xs';
+    var kop = document.createElement('p');
+    kop.className = 'controle-titel'; kop.textContent = c.titel;
+    tekst.appendChild(kop);
+    if (c.tekst || c.gecontroleerdOp) {
+      var p = document.createElement('p');
+      p.className = 'controle-tekst';
+      if (c.gecontroleerdOp) {
+        var tijd = document.createElement('span');
+        tijd.className = 'controle-tijd'; tijd.textContent = 'Gecontroleerd ' + controleTijd(c.gecontroleerdOp) + '. ';
+        p.appendChild(tijd);
+      }
+      p.appendChild(document.createTextNode(c.tekst || ''));
+      tekst.appendChild(p);
+    }
+    box.appendChild(icoon); box.appendChild(tekst);
+    box.hidden = false;
+  }
+
+  function controleBox(form) {
+    if (form.dataset.controleIn) return document.getElementById(form.dataset.controleIn);
+    var blok = form.closest('[data-controle-blok]');
+    return (blok || form).querySelector('[data-controle-uitslag]');
+  }
+
+  // Een actie moet altijd zichtbaar iets doen: de knop draait, en bij een controle
+  // (data-controle) staat er eerst "Bezig met controleren" en daarna de uitkomst met tijdstip.
+  var MIN_BEZIG_MS = 900;
+  var wacht = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
   document.addEventListener('submit', async function (e) {
     var form = e.target;
     if (!(form instanceof HTMLFormElement) || !form.dataset.api) return;
     e.preventDefault();
     if (form.dataset.bevestig && !window.confirm(form.dataset.bevestig)) return;
+    if (form.dataset.bezigMet) return; // al bezig: niet twee keer versturen
+    form.dataset.bezigMet = '1';
     var buttons = form.querySelectorAll('button');
+    var knop = e.submitter instanceof HTMLButtonElement ? e.submitter : form.querySelector('button[type="submit"], button:not([type])');
+    var knopTekst = knop ? knop.textContent : '';
     buttons.forEach(function (b) { b.disabled = true; });
+    if (knop) {
+      knop.classList.add('bezig');
+      knop.setAttribute('aria-busy', 'true');
+      if (knop.dataset.bezig) knop.textContent = knop.dataset.bezig;
+    }
     var err = form.querySelector('.form-fout');
     if (err) err.hidden = true;
+    var box = form.hasAttribute('data-controle') ? controleBox(form) : null;
+    if (box) toonControle(box, { stand: 'bezig', titel: form.dataset.controle || 'Bezig met controleren…', tekst: form.dataset.controleTekst || '' });
+    var begin = Date.now();
+    var blijft = false; // true als we naar een andere pagina gaan: knop dan bezig laten
     try {
       var r = await send(form.dataset.api, form.dataset.method || 'POST', formToJson(form, e.submitter));
+      if (box && Date.now() - begin < MIN_BEZIG_MS) await wacht(MIN_BEZIG_MS - (Date.now() - begin));
       if (!r.ok) {
-        if (r.status === 401) { location.href = '/inloggen'; return; }
-        showError(form, r.json.bericht || 'Er ging iets mis. Probeer het opnieuw.');
+        if (r.status === 401) { blijft = true; location.href = '/inloggen'; return; }
+        var tekst = r.json.bericht || 'Er ging iets mis. Probeer het opnieuw.';
+        if (box) toonControle(box, { stand: 'fout', titel: 'De controle lukte niet.', tekst: tekst });
+        else showError(form, tekst);
+        return;
+      }
+      if (box && r.json.controle) {
+        toonControle(box, r.json.controle);
+        // Gelukt: even laten zien, dan de pagina bijwerken (bijv. domein staat nu op Bevestigd).
+        if (r.json.controle.stand === 'ok') {
+          blijft = true;
+          setTimeout(function () { form.dataset.next ? (location.href = nextUrl(form.dataset.next, r.json)) : location.reload(); }, 1600);
+        }
         return;
       }
       if (form.dataset.toonVeld) {
@@ -84,6 +156,7 @@
         if (out) { out.value = String(pick(r.json, form.dataset.toonVeld) ?? ''); out.hidden = false; out.focus(); out.select(); }
         return;
       }
+      blijft = true;
       if (form.dataset.nextVeld) {
         var dest = pick(r.json, form.dataset.nextVeld);
         if (dest) { location.href = dest; return; }
@@ -91,10 +164,25 @@
       if (form.dataset.next) { location.href = nextUrl(form.dataset.next, r.json); return; }
       location.reload();
     } catch (x) {
-      showError(form, 'Geen verbinding met Qbicle. Controleer je internet en probeer het opnieuw.');
+      var geenVerbinding = 'Geen verbinding met Qbicle. Controleer je internet en probeer het opnieuw.';
+      if (box) toonControle(box, { stand: 'fout', titel: 'De controle lukte niet.', tekst: geenVerbinding });
+      else showError(form, geenVerbinding);
     } finally {
-      buttons.forEach(function (b) { b.disabled = false; });
+      if (!blijft) {
+        delete form.dataset.bezigMet;
+        buttons.forEach(function (b) { b.disabled = false; });
+        if (knop) { knop.classList.remove('bezig'); knop.removeAttribute('aria-busy'); if (knop.dataset.bezig) knop.textContent = knopTekst; }
+      }
     }
+  });
+
+  // Terug naar een pagina uit de cache van de browser: knoppen niet bezig laten staan.
+  window.addEventListener('pageshow', function (e) {
+    if (!e.persisted) return;
+    document.querySelectorAll('form[data-bezig-met]').forEach(function (f) {
+      delete f.dataset.bezigMet;
+      f.querySelectorAll('button').forEach(function (b) { b.disabled = false; b.classList.remove('bezig'); b.removeAttribute('aria-busy'); });
+    });
   });
 
   // Pakketkeuze: bij wisselen van product het eerste pakket van dat product kiezen.

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   addDomain,
+  checkPendingDomains,
   confirmEmailVerification,
   createOrganization,
   extractToken,
@@ -108,6 +109,52 @@ describe.skipIf(!hasDb)('domeinverificatie en scans', () => {
     p.dns.set('_qbicle-verificatie.gedeeld.nl', [mine.instructions.dns.value]);
     expect((await verifyDomainByDns(p, kees, otherOrg, theirs.id)).verified).toBe(false);
     expect((await verifyDomainByDns(p, anna, org, mine.id)).verified).toBe(true);
+  });
+
+  it('elke controle geeft een uitkomst met tijdstip, en die blijft bewaard', async () => {
+    const d = await addDomain(p, anna, org, { name: 'feedback.nl' });
+    expect(d.lastDnsCheck).toBeNull();
+    const nog = await verifyDomainByDns(p, anna, org, d.id);
+    expect(nog.controle).toMatchObject({ stand: 'nog_niet', titel: 'Nog niet gevonden.' });
+    expect(Date.parse(nog.controle.gecontroleerdOp)).toBeGreaterThan(Date.now() - 60_000);
+    expect((await getDomain(p, anna.userId, org, d.id)).lastDnsCheck?.result).toBe('niet_gevonden');
+
+    p.dns.set('_qbicle-verificatie.feedback.nl', ['qbicle-verificatie=00000000000000000000000000000000']);
+    expect((await verifyDomainByDns(p, anna, org, d.id)).controle.titel).toContain('andere code');
+
+    p.dns.fail.add('_qbicle-verificatie.feedback.nl');
+    expect((await verifyDomainByDns(p, anna, org, d.id)).controle.stand).toBe('fout');
+    p.dns.fail.delete('_qbicle-verificatie.feedback.nl');
+
+    // Aanhalingstekens uit een beheerpaneel tellen niet mee.
+    p.dns.set('_qbicle-verificatie.feedback.nl', [`"${d.instructions.dns.value}"`]);
+    const ok = await verifyDomainByDns(p, anna, org, d.id);
+    expect(ok.controle.stand).toBe('ok');
+    expect(ok.verified).toBe(true);
+  });
+
+  it('herkent de dubbele naam die ontstaat als de provider het domein er zelf achter zet', async () => {
+    const d = await addDomain(p, anna, org, { name: 'dubbelenaam.nl' });
+    p.dns.set('_qbicle-verificatie.dubbelenaam.nl.dubbelenaam.nl', [d.instructions.dns.value]);
+    const r = await verifyDomainByDns(p, anna, org, d.id);
+    expect(r.verified).toBe(true);
+    expect(r.controle.tekst).toContain('_qbicle-verificatie.dubbelenaam.nl.dubbelenaam.nl');
+  });
+
+  it('de worker controleert nog niet bevestigde domeinen vanzelf', async () => {
+    const d = await addDomain(p, anna, org, { name: 'automatisch.nl' });
+    await checkPendingDomains(p);
+    expect((await getDomain(p, anna.userId, org, d.id)).lastDnsCheck?.result).toBe('niet_gevonden');
+    // Binnen 10 minuten niet opnieuw.
+    p.dns.set('_qbicle-verificatie.automatisch.nl', [d.instructions.dns.value]);
+    await checkPendingDomains(p);
+    expect((await getDomain(p, anna.userId, org, d.id)).verified).toBe(false);
+    await p.pool.query("UPDATE domain SET dns_check_at = now() - interval '11 minutes' WHERE id = $1", [d.id]);
+    const r = await checkPendingDomains(p);
+    expect(r.verified).toBeGreaterThanOrEqual(1);
+    const after = await getDomain(p, anna.userId, org, d.id);
+    expect(after.verified).toBe(true);
+    expect(after.lastDnsCheck?.result).toBe('gevonden');
   });
 
   it('verificatie via een beheeradres op het domein', async () => {
