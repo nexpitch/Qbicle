@@ -5,7 +5,6 @@ import {
   cancelSubscription,
   checkoutSubscription,
   completeSignup,
-  createAuditOrder,
   getBilling,
   getBillingDetails,
   getInvoice,
@@ -159,11 +158,6 @@ const schemas = {
   subscription: z.object({ pakket: z.string().max(40), interval: z.enum(BILLING_INTERVALS) }),
   cancel: z.object({ reden: z.string().max(40).nullish(), toelichting: z.string().max(1000).nullish() }),
   invoiceRequest: z.object({ toelichting: z.string().max(600) }),
-  auditOrder: z.object({
-    pakket: z.string().max(40),
-    doelbedrijf: z.string().max(200),
-    domeinen: z.array(z.string().max(300)).min(1).max(100),
-  }),
   billingDetails: z.object({
     naam: z.string().max(200).nullish(),
     email: z.string().max(254).nullish(),
@@ -586,12 +580,6 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/organisaties/:org/abonnement/opzeggen', requireUser, async (c) => {
     const input = await body(c, schemas.cancel);
     return c.json(await cancelSubscription(p, user(c), param(c, 'org'), input));
-  });
-
-  v1.post('/organisaties/:org/audit-opdrachten', requireUser, async (c) => {
-    const input = await body(c, schemas.auditOrder);
-    const r = await createAuditOrder(p, user(c), param(c, 'org'), { package: input.pakket, targetName: input.doelbedrijf, domains: input.domeinen });
-    return c.json({ opdracht: r.orderId, betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
   });
 
   v1.get('/organisaties/:org/factuurgegevens', requireUser, async (c) => c.json(await getBillingDetails(p, user(c).userId, param(c, 'org'))));

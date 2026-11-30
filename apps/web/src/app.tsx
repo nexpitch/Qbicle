@@ -62,7 +62,6 @@ import type { NagemaaktDomein } from '@qbicle/scanner';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TokenPage } from './pages/aanmelden.tsx';
 import { AbonnementPage, OpzeggenPage, WijzigenPage } from './pages/abonnement-beheer.tsx';
 import {
-  AuditBestellenPage,
   BetalingPage,
   FactuurPage,
   TestBetaalPage,
@@ -169,7 +168,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
 
   app.get('/aanmelden', async (c) => {
     const q = c.req.query();
-    const product = q.product === 'corporate' || q.product === 'audit' ? q.product : 'mkb';
+    const product = q.product === 'corporate' ? 'corporate' : 'mkb';
     return c.html(
       <AanmeldenPage
         orgs={c.get('session') ? await listOrganizationChoices(p, c.get('session')!.user.id) : undefined}
@@ -452,15 +451,6 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const inv = await getInvoice(p, ctx.s.user.id, ctx.org.id, c.req.param('inv'));
     return c.html(<FactuurPage user={ctx.user} org={ctx.org} inv={inv} />);
-  });
-
-  app.get('/o/:org/audit/bestellen', async (c) => {
-    const ctx = await withOrg(c);
-    if (!ctx) return c.redirect('/inloggen');
-    const b = await getBilling(p, ctx.s.user.id, ctx.org.id).catch(() => null);
-    return c.html(
-      <AuditBestellenPage user={ctx.user} org={ctx.org} packages={p.catalog.auditPackages} catalog={p.catalog} magBestellen={Boolean(b?.magBeheren)} />,
-    );
   });
 
   // Register bedrijfskritische systemen ----------------------------------------------

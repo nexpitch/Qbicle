@@ -280,9 +280,9 @@ export async function registerSignup(
   const email = normalizeEmail(input.email);
   const orgName = cleanName(input.organizationName);
   const { land, btw } = cleanCountryAndVat(input.country, input.vatNumber);
-  const isAudit = Boolean(findAuditPackage(p.catalog, input.plan));
-  if (!isAudit) planOrFail(p, input.plan);
-  const interval = isAudit ? 'maand' : parseInterval(input.interval ?? 'jaar');
+  // Qbicle Audit is een apart product (Erik, 30-11-2026): niet te kiezen bij de gewone aanmelding.
+  planOrFail(p, input.plan);
+  const interval = parseInterval(input.interval ?? 'jaar');
   // Eerst de inloglink (met de limieten per adres en IP), daarna pas opslaan.
   await requestLoginLink(p, email, actor);
   await p.pool.query(

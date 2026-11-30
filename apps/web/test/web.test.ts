@@ -28,7 +28,10 @@ describe.skipIf(!hasDb)('web-app', () => {
     const html = await res.text();
     expect(html).toContain('Qbicle MKB');
     expect(html).toContain('Qbicle Business');
-    expect(html).toContain('Qbicle Audit Quick Scan');
+    // Qbicle Audit is een apart product: een gewone klant ziet het hier niet.
+    expect(html).not.toContain('Qbicle Audit');
+    expect(html).not.toContain('prod-audit');
+    expect(await (await web.request('/aanmelden?product=audit')).text()).not.toContain('Qbicle Audit');
     expect(res.headers.get('content-security-policy')).toContain("script-src 'self'");
     expect(html).not.toMatch(/fonts\.googleapis|style="/);
   });

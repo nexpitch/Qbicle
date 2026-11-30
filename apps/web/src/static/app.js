@@ -249,7 +249,7 @@
           location.href = '/uitnodiging#token=' + encodeURIComponent(pending);
         } else if (reg && reg.organizationId) {
           // Bestond de organisatie al (zelfde naam), dan geen welkomstap maar gewoon het overzicht.
-          location.href = '/o/' + reg.organizationId + (reg.product === 'audit' ? '/audit/bestellen' : reg.bestaand ? '/overzicht?al-bekend' : '/welkom');
+          location.href = '/o/' + reg.organizationId + (reg.bestaand ? '/overzicht?al-bekend' : '/welkom');
         } else if (r.json.organizationId) {
           location.href = '/o/' + r.json.organizationId + '/overzicht';
         } else {
