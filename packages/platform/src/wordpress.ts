@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WpInventaris, WpOnderdeelIn } from '@qbicle/scanner';
+import { schoonPersoonsgegevens } from '@qbicle/scanner';
 import { audit, SYSTEM_ACTOR, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { one, withTransaction } from './db.ts';
@@ -230,6 +231,7 @@ export function schoonInventaris(body: unknown, site: string): WpInventaris | nu
         }).filter(([, v]) => v),
       )
     : undefined;
+  const pg = schoonPersoonsgegevens(b.persoonsgegevens);
   const dbSoort = tekst(db?.soort, 30);
   const dbVersie = versie(db?.versie);
   return {
@@ -242,6 +244,7 @@ export function schoonInventaris(body: unknown, site: string): WpInventaris | nu
     ...(typeof b.autoUpdatesKern === 'boolean' ? { autoUpdatesKern: b.autoUpdatesKern } : {}),
     plugins: onderdelen(b.plugins),
     themas: onderdelen(b.themas),
+    ...(pg ? { persoonsgegevens: pg } : {}),
   };
 }
 

@@ -1,4 +1,4 @@
-import { type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, detectHosting, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
+import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, detectHosting, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
 import type { Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { withTransaction } from './db.ts';
@@ -180,8 +180,35 @@ const YOAST_NIEUWSTE = wpSnapshot()?.plugins['wordpress-seo']?.versie ?? '26.4';
  * Wat de Qbicle-plug-in voor WordPress zou doorgeven voor de voorbeeldwebsite (de plug-in is nog in ontwikkeling).
  * "Voorbeeld Galerij" en het lek daarin zijn verzonnen, zodat het scherm laat zien hoe een bekend lek eruitziet.
  */
+/** Voorbeeld: aantallen per jaar, met "ouder dan" grof afgeleid (jaren helemaal vóór de grens). */
+function demoBron(bron: PgBronKey, perJaarTerug: number[], opschonen?: number | null): PgBronIn {
+  const nu = new Date().getUTCFullYear();
+  const perJaar: Record<string, number> = {};
+  perJaarTerug.forEach((n, i) => {
+    if (n) perJaar[String(nu - i)] = n;
+  });
+  const ouder = (jaren: number) => perJaarTerug.reduce((s, n, i) => s + (i >= jaren ? n : 0), 0);
+  const eerste = Math.max(...perJaarTerug.map((n, i) => (n ? i : 0)));
+  return {
+    bron,
+    perJaar,
+    oudste: `${nu - eerste}-03-14`,
+    ouderDan: { '6': ouder(1) + Math.round(perJaarTerug[0]! / 3), '12': ouder(1), '24': ouder(2), '84': ouder(7) },
+    ...(opschonen !== undefined ? { opschonen } : {}),
+  };
+}
+
 export function demoWpInventaris(site: string): WpInventaris {
   return {
+    persoonsgegevens: {
+      bronnen: [
+        demoBron('flamingo', [64, 131, 118, 97, 88, 71, 40, 22]),
+        demoBron('elementor', [210, 186, 95]),
+        demoBron('woocommerce', [412, 530, 488, 301, 260, 199, 140, 96, 41], null),
+        demoBron('gebruikers', [88, 120, 104, 77, 60, 31]),
+        demoBron('reacties', [3, 12, 25, 48, 30, 16, 9]),
+      ],
+    },
     versie: 1,
     site,
     voorbeeld: true,
