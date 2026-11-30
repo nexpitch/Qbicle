@@ -69,7 +69,11 @@ describe.skipIf(!hasDb)('meerdere domeinen', () => {
     expect(r[1]!.domein).toBe('klant-een.nl');
     expect((await addDomains(p, eva, org, ['bureau.nl']))[0]!.status).toBe('bestaat_al');
 
-    const domains = await listDomains(p, eva.userId, org);
+    // Onbevestigde domeinen tellen nog niet mee voor het pakket.
+    let domains = await listDomains(p, eva.userId, org);
+    expect(await domainOverview(p, eva.userId, org, domains)).toMatchObject({ gebruikt: 0, extra: 0 });
+    await p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'dns-txt' WHERE organization_id = $1", [org]);
+    domains = await listDomains(p, eva.userId, org);
     const ov = await domainOverview(p, eva.userId, org, domains);
     expect(ov).toMatchObject({ gebruikt: 3, limiet: 1, plan: null, extra: 2, extraDomeinCenten: 500 });
   });
