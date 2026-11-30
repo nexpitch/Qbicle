@@ -746,7 +746,12 @@ function VervalCard(props: { d: Dashboard; base: string }) {
  * Wat een asset is, in één korte regel. Zo lijken "nexpitch.com" (het domein: DNS en
  * e-mailinstellingen) en "nexpitch.com" (de website erop) niet meer op een dubbele regel.
  */
-export function assetUitleg(a: { type: string; label: string; ookAls?: string[] | undefined; mx?: { host: string }[] | undefined }): string {
+export function assetUitleg(a: { type: string; label: string; ookAls?: string[] | undefined; mx?: { host: string }[] | undefined; inlog?: { omschrijving: string } | undefined; gevondenVia?: string | undefined }): string {
+  const basis = assetUitlegBasis(a);
+  return a.inlog ? `${basis}${basis ? '. ' : ''}${a.inlog.omschrijving} bereikbaar vanaf internet` : basis;
+}
+
+function assetUitlegBasis(a: { type: string; label: string; ookAls?: string[] | undefined; mx?: { host: string }[] | undefined; gevondenVia?: string | undefined }): string {
   if (a.type === 'website' && a.ookAls?.length) {
     return `De website op https://${a.label}. Ook bereikbaar als ${a.ookAls.join(', ')}: die naam stuurt door naar hier, dus we tellen alles één keer.`;
   }
@@ -756,7 +761,9 @@ export function assetUitleg(a: { type: string; label: string; ookAls?: string[] 
     case 'website':
       return `De website op ${/^https?:\/\//.test(a.label) ? a.label : `https://${a.label}`}`;
     case 'subdomein':
-      return 'Een naam onder je domein';
+      return a.gevondenVia === 'certificaatlogboek'
+        ? 'Een naam onder je domein, gevonden in de openbare certificaatlogboeken'
+        : 'Een naam onder je domein';
     case 'certificaat':
       return 'Het beveiligingscertificaat (slotje) van deze naam';
     case 'mailserver':
@@ -795,6 +802,7 @@ function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
             <th>Asset</th>
             <th>Soort</th>
             <th class="hide-sm">Bereikbaar</th>
+            <th class="hide-sm">Laatst gezien</th>
             <th class="num">Open</th>
             <th>Status</th>
           </tr>
@@ -814,6 +822,7 @@ function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
                 </span>
               </td>
               <td class="hide-sm">{EXPOSURE_LABEL[a.exposure] ?? a.exposure}</td>
+              <td class="hide-sm">{kort(a.lastSeen)}</td>
               <td class="num">{a.openFindings}</td>
               <td>
                 <Status kind={a.level}>{LEVEL_LABEL[a.level]}</Status>
@@ -903,7 +912,7 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
     <section class="card" aria-labelledby="alles-kop">
       <div class="row between">
         <h2 id="alles-kop">Alles in beeld</h2>
-        {d.counts.assets ? <a href={`${base}/assets`}>Alle {d.counts.assets} assets</a> : null}
+        {d.counts.assets ? <a href={`${base}/assets`}>Wat we voor je bewaken ({d.counts.assets})</a> : null}
       </div>
       <div class="dekking" role="group" aria-label="Hoeveel we gecontroleerd hebben">
         <p>
@@ -1043,8 +1052,8 @@ export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefine
         <p class="small">
           <a href={`${base}/overzicht`}>Overzicht</a> / Assets
         </p>
-        <h1>{group ? group.label : 'Alle assets'}</h1>
-        <p class="lead">{group ? group.uitleg : 'Alles wat we van jullie in beeld hebben, met wat de meeste aandacht vraagt bovenaan.'}</p>
+        <h1>{group ? group.label : 'Wat we voor je bewaken'}</h1>
+        <p class="lead">{group ? group.uitleg : bewaakZin(d)}</p>
       </div>
       <VoorbeeldMelding namen={d.domains.namen} base={base} />
       <nav class="filters" aria-label="Soort asset">
@@ -1081,6 +1090,23 @@ export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefine
         )}
       </section>
     </Layout>
+  );
+}
+
+/**
+ * Eén zin bij "Wat we voor je bewaken": hoeveel onderdelen, onder hoeveel domeinen, en
+ * dat ontdekte onderdelen (subdomeinen, websites, mail) niet extra meetellen in het pakket.
+ */
+export function bewaakZin(d: Pick<Dashboard, 'assets' | 'domains'>): string {
+  const n = d.assets.length;
+  const domeinen = d.domains.verified;
+  const inlog = d.assets.filter((a) => a.inlog && a.inlog.soort !== 'sso').length;
+  const nietGezien = d.assets.filter((a) => a.level === 'unk').length;
+  return (
+    `${meervoud(n, 'onderdeel', 'onderdelen')} onder ${meervoud(domeinen, 'bevestigd domein', 'bevestigde domeinen')}. ` +
+    (inlog ? `${meervoud(inlog, 'inlogpagina is', 'inlogpagina’s zijn')} bereikbaar vanaf internet. ` : '') +
+    (nietGezien ? `Bij ${nietGezien} konden we niet alles controleren; dat betekent niet dat het in orde is. ` : '') +
+    'Alles wat we onder een bevestigd domein vinden, telt niet extra mee in je pakket.'
   );
 }
 

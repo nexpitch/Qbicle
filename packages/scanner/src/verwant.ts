@@ -12,7 +12,15 @@ import type { CheckResult } from './types.ts';
  * - Alleen met bewijs dat het van de klant is:
  *   1. de naam staat op hetzelfde, geldige certificaat als de website van de klant
  *      (de uitgever heeft gecontroleerd dat één partij beide namen beheert);
- *   2. de website van de klant verwijst door naar dat domein.
+ *   2. de website van de klant verwijst door naar dat domein;
+ *   3. dezelfde naam met een andere extensie (bakkerij.be naast bakkerij.nl)
+ *      waarvan de website bezoekers doorstuurt naar de website van de klant.
+ *      Alleen de naam is geen bewijs: die kan van een ander bedrijf zijn.
+ *   4. zelfde naam, andere extensie, met een eigen website die dezelfde Google
+ *      Analytics-/Tag Manager-code gebruikt als de website van de klant;
+ *   5. de DMARC-rapporten van de klant gaan naar een adres op dat domein, en dat
+ *      domein staat dat zelf toe in DNS (een vaste regel die alleen de beheerder zet).
+ *      Rapportagediensten (dmarcian, Valimail, ...) tellen niet.
  *   Gedeelde certificaten van hosters en CDN's (veel verschillende domeinen) tellen niet.
  * - Nooit externe diensten (Google, Wix, Cloudflare, CDN's, trackers, sociale media).
  * - Alleen als er iets aan hangt: een website die antwoordt, of anders een mailserver.
@@ -22,7 +30,11 @@ import type { CheckResult } from './types.ts';
 export type VerwantBewijs =
   | { soort: 'certificaat'; via: string }
   | { soort: 'doorverwijzing'; via: string }
-  | { soort: 'verwijst-terug'; via: string };
+  | { soort: 'verwijst-terug'; via: string }
+  /** Zelfde Google Analytics-, Tag Manager- of AdSense-code als de website van de klant. */
+  | { soort: 'zelfde-meetcode'; via: string }
+  /** De DMARC-rapporten van de klant gaan naar dit domein, en dat domein heeft dat zelf toegestaan. */
+  | { soort: 'dmarc-rapporten'; via: string };
 
 export interface VerwantDomein {
   domein: string;
@@ -35,6 +47,22 @@ export interface VerwantDomein {
 export const MAX_DOMEINEN_OP_CERTIFICAAT = 4;
 /** Hooguit zoveel kandidaten per scan nalopen (elk kost een DNS-vraag en één bezoek aan de homepage). */
 export const MAX_KANDIDATEN = 5;
+
+/**
+ * Extensies die we bij "zelfde naam, andere extensie" nalopen. Kort gehouden:
+ * elke extensie kost een DNS-vraag, en alleen bij een adres één bezoek aan de homepage.
+ */
+export const ANDERE_EXTENSIES = ['nl', 'com', 'be', 'eu', 'de', 'net', 'org', 'co.uk'];
+
+/** Zelfde naam met een andere extensie: bakkerij.nl -> bakkerij.com, bakkerij.be, ... */
+export function zelfdeNaamAndereExtensie(domain: string): string[] {
+  const eigen = organizationalDomain(domain);
+  const i = eigen.indexOf('.');
+  if (i < 1) return [];
+  const naam = eigen.slice(0, i);
+  if (naam.length < 3 || /^xn--/.test(naam)) return [];
+  return ANDERE_EXTENSIES.map((ext) => `${naam}.${ext}`).filter((d) => d !== eigen && !isExterneDienst(d));
+}
 
 /**
  * Hoofddomeinen van diensten die bij veel klanten opduiken, maar nooit van de
@@ -60,6 +88,10 @@ export const EXTERNE_DIENSTEN = [
   // Trackers, toestemming, marketing, chat
   'googletagmanager.com', 'google-analytics.com', 'doubleclick.net', 'hotjar.com', 'facebook.net', 'cookiebot.com', 'cookiecode.nl', 'onetrust.com', 'cookielaw.org', 'usercentrics.eu', 'hubspot.com', 'hs-scripts.com',
   'mailchimp.com', 'list-manage.com', 'brevo.com', 'sendinblue.com', 'mailjet.com', 'sendgrid.net', 'mailgun.org', 'zendesk.com', 'intercom.io', 'tawk.to', 'calendly.com', 'typeform.com', 'trustpilot.com', 'kiyoh.com',
+  // DMARC-rapportagediensten
+  'dmarcian.com', 'dmarcian.eu', 'valimail.com', 'agari.com', 'redsift.cloud', 'ondmarc.com', 'easydmarc.com', 'easydmarc.us', 'easydmarc.eu', 'dmarcadvisor.com',
+  'postmarkapp.com', 'uriports.com', 'mxtoolbox.com', 'powerdmarc.com', 'dmarcly.com', 'sendmarc.com', 'proofpoint.com', 'mimecast.com', 'dmarcanalyzer.com',
+  'mailhardener.com', 'fraudmarc.com', 'glockapps.com', 'dmarc.postmarkapp.com', 'dmarc-reports.cloudflare.net', 'rua.agari.com', 'emailsecuritycheck.net', 'dmarcreport.com',
   // Sociale media en betalen
   'facebook.com', 'instagram.com', 'linkedin.com', 'twitter.com', 'x.com', 'youtube.com', 'youtu.be', 'tiktok.com', 'pinterest.com', 'whatsapp.com', 'wa.me',
   'mollie.com', 'stripe.com', 'paypal.com', 'adyen.com', 'ideal.nl', 'buckaroo.nl', 'multisafepay.com',
@@ -127,6 +159,42 @@ export function kandidatenUitChecks(domain: string, checks: CheckResult[]): Kand
   return [...out.values()];
 }
 
+/** Hoofddomeinen waar de DMARC-rapporten van de klant naartoe gaan (nog zonder bewijs). */
+export function dmarcRapportDomeinen(domain: string, checks: CheckResult[]): string[] {
+  const eigen = organizationalDomain(domain);
+  const uit = new Set<string>();
+  for (const c of checks) {
+    if (c.checkKey !== 'mail.dmarc') continue;
+    const rua = (c.evidence as { tags?: Record<string, unknown> }).tags?.rua;
+    for (const deel of typeof rua === 'string' ? rua.split(',') : []) {
+      const m = deel.trim().match(/^mailto:[^@\s]+@([^!\s]+)/i);
+      const d = m ? hoofddomein(m[1]!) : null;
+      if (d && d !== eigen && !isExterneDienst(d)) uit.add(d);
+    }
+  }
+  return [...uit].sort();
+}
+
+/**
+ * Staat `ander` toe dat de DMARC-rapporten van `eigen` naar hem gaan? Dat staat in een
+ * vaste DNS-regel (eigen._report._dmarc.ander). Geeft het domein toestemming voor
+ * iedereen (wildcard), dan is het een rapportagedienst en telt het niet.
+ */
+export async function staatDmarcRapportenToe(net: Net, eigen: string, ander: string): Promise<boolean> {
+  const isDmarc = (txt: string[]) => txt.some((t) => /^v=DMARC1/i.test(t.trim()));
+  const regel = await net.resolveTxt(`${eigen}._report._dmarc.${ander}`).catch(() => [] as string[]);
+  if (!isDmarc(regel)) return false;
+  const probe = await net.resolveTxt(`qbicle-${Math.random().toString(36).slice(2, 8)}.nl._report._dmarc.${ander}`).catch(() => [] as string[]);
+  return !isDmarc(probe);
+}
+
+/** Google Analytics-, Tag Manager- en AdSense-codes in een pagina. */
+export function meetcodes(html: string): string[] {
+  const uit = new Set<string>();
+  for (const m of html.matchAll(/\b(GTM-[A-Z0-9]{4,9}|G-[A-Z0-9]{8,12}|UA-\d{4,10}-\d{1,4}|ca-pub-\d{10,20})\b/g)) uit.add(m[1]!);
+  return [...uit].sort();
+}
+
 function hostnaam(value: string): string {
   try {
     return new URL(value).hostname;
@@ -150,10 +218,53 @@ export async function vindVerwanteDomeinen(net: Net, domain: string, checks: Che
     if (r.verwijstTerug) bewijs.push({ soort: 'verwijst-terug', via: r.verwijstTerug });
     out.push({ domein: k.domein, bewijs, dienst: r.dienst });
   }
+  const al = new Set([eigen, ...kandidaten.map((k) => k.domein)]);
+
+  // DMARC-rapporten naar een ander domein dat dat zelf toestaat.
+  for (const d of dmarcRapportDomeinen(domain, checks)) {
+    if (al.has(d)) {
+      if (await staatDmarcRapportenToe(net, eigen, d)) out.find((o) => o.domein === d)?.bewijs.push({ soort: 'dmarc-rapporten', via: d });
+      continue;
+    }
+    al.add(d);
+    if (!(await staatDmarcRapportenToe(net, eigen, d))) continue;
+    const r = await dienstOp(net, d, eigen).catch(() => null);
+    if (!r) continue;
+    const bewijs: VerwantBewijs[] = [{ soort: 'dmarc-rapporten', via: d }];
+    if (r.verwijstTerug) bewijs.push({ soort: 'verwijst-terug', via: r.verwijstTerug });
+    out.push({ domein: d, bewijs, dienst: r.dienst });
+  }
+
+  // Zelfde naam, andere extensie: alleen als die website naar de klant doorstuurt,
+  // of dezelfde meetcode gebruikt als de website van de klant.
+  let eigenCodes: string[] | null = null;
+  for (const d of zelfdeNaamAndereExtensie(domain)) {
+    if (al.has(d)) continue;
+    const r = await dienstOp(net, d, eigen).catch(() => null);
+    if (r?.dienst !== 'website') continue;
+    if (r.verwijstTerug) {
+      out.push({ domein: d, bewijs: [{ soort: 'verwijst-terug', via: r.verwijstTerug }], dienst: 'website' });
+      continue;
+    }
+    const codes = meetcodes(r.body);
+    if (codes.length === 0) continue;
+    eigenCodes ??= await eigenMeetcodes(net, domain);
+    const zelfde = codes.find((c) => eigenCodes!.includes(c));
+    if (zelfde) out.push({ domein: d, bewijs: [{ soort: 'zelfde-meetcode', via: zelfde }], dienst: 'website' });
+  }
   return out.sort((a, b) => a.domein.localeCompare(b.domein));
 }
 
-async function dienstOp(net: Net, domein: string, eigen: string): Promise<{ dienst: 'website' | 'mail'; verwijstTerug: string | null } | null> {
+/** Meetcodes op de homepage van de klant (hoofddomein of www). */
+async function eigenMeetcodes(net: Net, domain: string): Promise<string[]> {
+  for (const host of [domain, `www.${domain}`]) {
+    const res = await net.httpGet(`https://${host}/`).catch(() => null);
+    if (res && res.status < 300) return meetcodes(res.body ?? '');
+  }
+  return [];
+}
+
+async function dienstOp(net: Net, domein: string, eigen: string): Promise<{ dienst: 'website' | 'mail'; verwijstTerug: string | null; body: string } | null> {
   for (const host of [domein, `www.${domein}`]) {
     const adressen = await net.resolveAddresses(host).catch(() => [] as string[]);
     if (adressen.length === 0 || !adressen.every(isPublicIp)) continue;
@@ -169,9 +280,9 @@ async function dienstOp(net: Net, domein: string, eigen: string): Promise<{ dien
         continue;
       }
     }
-    return { dienst: 'website', verwijstTerug };
+    return { dienst: 'website', verwijstTerug, body: verwijstTerug ? '' : (res.body ?? '') };
   }
   const mx = await net.resolveMx(domein).catch(() => []);
   const echteMx = mx.filter((m) => m.exchange && m.exchange !== '.');
-  return echteMx.length ? { dienst: 'mail', verwijstTerug: null } : null;
+  return echteMx.length ? { dienst: 'mail', verwijstTerug: null, body: '' } : null;
 }

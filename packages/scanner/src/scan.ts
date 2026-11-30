@@ -5,6 +5,7 @@ import { dkimCheck } from './checks/dkim.ts';
 import { dmarcCheck } from './checks/dmarc.ts';
 import { mailAssetValue, mailGroepen, mxCheck, type MailGroep, type MxRecord } from './checks/mx.ts';
 import { lookalikeCheck } from './checks/nagemaakt.ts';
+import { subdomeinOvernameCheck, subdomeinWebsiteCheck, webInlogCheck } from './checks/subdomein.ts';
 import { spfCheck } from './checks/spf.ts';
 import { softwareCheck } from './checks/software.ts';
 import { certificateCheck } from './checks/tls.ts';
@@ -18,6 +19,7 @@ import {
 } from './checks/web.ts';
 import { normalizeDomain, organizationalDomain } from './domain.ts';
 import { vindVerwanteDomeinen, type VerwantDomein } from './verwant.ts';
+import { vindSubdomeinen, type SubdomeinWaarneming } from './subdomeinen.ts';
 import { fingerprint } from './fingerprint.ts';
 import { isPublicIp } from './ip.ts';
 import { SCANNER_VERSION, type Net } from './net.ts';
@@ -38,7 +40,10 @@ export const CHECKS: Check[] = [
   versionDisclosureCheck,
   softwareCheck,
   securityTxtCheck,
+  webInlogCheck,
   lookalikeCheck,
+  subdomeinOvernameCheck,
+  subdomeinWebsiteCheck,
 ];
 
 export interface ScanOptions {
@@ -51,6 +56,11 @@ export interface ScanOptions {
   checks?: Check[];
   /** Wordt aangeroepen zodra een check klaar is (voor live voortgang). Mag niet gooien. */
   onCheck?: (result: CheckResult) => void;
+  /**
+   * Openbare certificaatlogboeken: namen onder het domein (zie ct.ts). Zonder deze
+   * functie gebruiken we alleen de vaste lijst; null = het logboek antwoordde niet.
+   */
+  ct?: (domein: string) => Promise<{ namen: string[] } | null>;
 }
 
 export interface WebsiteNote {
@@ -82,6 +92,11 @@ export interface ScanReport {
    * (niveau 0 of geen website); dan blijft de vorige stand staan.
    */
   verwanteDomeinen?: VerwantDomein[];
+  /**
+   * Subdomeinen onder het domein (portaal.x.nl). Ontbreekt als we ze niet hebben
+   * gezocht; dan blijft de vorige stand staan.
+   */
+  subdomeinen?: SubdomeinWaarneming;
 }
 
 export class OptOutError extends Error {}
@@ -219,10 +234,29 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
 
   const aliassen = webAssets.length > 1 && !bogus ? await vindWebsiteAliassen(webAssets, { domain, orgDomain, net: opts.net, now, memo }) : {};
 
+  // Subdomeinen: alleen als er subdomeincontroles mee draaien. De gevonden websites
+  // (hoofddomein en www) zijn er al en komen niet nog eens als subdomein.
+  const needsSub = checks.some((c) => c.appliesTo === 'subdomein') && !bogus;
+  const subdomeinen = needsSub
+    ? await vindSubdomeinen(opts.net, domain, {
+        ctNamen: opts.ct ? await opts.ct(domain).then((w) => w?.namen ?? null).catch(() => null) : undefined,
+        uitsluiten: websites.filter((w) => w.status === 'gevonden').map((w) => w.host),
+      }).catch(() => undefined)
+    : undefined;
+  const subAssets: Asset[] = (subdomeinen?.subdomeinen ?? []).map((s) => ({
+    type: 'subdomein',
+    value: s.naam,
+    source: s.bronnen.includes('certificaat') ? 'certificaatlogboek' : 'dns',
+    visibility: 'primair',
+  }));
+
   const jobs: Promise<CheckResult>[] = [];
   for (const check of checks) {
     if (bogus && check.key !== 'dns.dnssec') {
       jobs.push(Promise.resolve(bogusResult(check, domainAsset)));
+    } else if (check.appliesTo === 'subdomein') {
+      if (subAssets.length === 0) jobs.push(Promise.resolve(geenSubdomeinResult(check, domainAsset, subdomeinen)));
+      for (const asset of subAssets) jobs.push(runCheck(check, { domain, orgDomain, asset, net: opts.net, now, memo }));
     } else if (check.appliesTo === 'domein') {
       jobs.push(runCheck(check, { domain, orgDomain, asset: domainAsset, net: opts.net, now, memo }));
     } else if (webAssets.length > 0) {
@@ -262,12 +296,13 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     startedAt,
     finishedAt: new Date().toISOString(),
     maxLevel,
-    assets: [domainAsset, ...webAssets, ...mailAssets],
+    assets: [domainAsset, ...webAssets, ...mailAssets, ...subAssets],
     websites,
     checks: results,
     findings,
     score: score({ findings, outcomes: results.map((r) => r.outcome) }),
     ...(verwanteDomeinen ? { verwanteDomeinen } : {}),
+    ...(subdomeinen ? { subdomeinen } : {}),
     ...(webAssets.length > 0 && !bogus ? { websiteAliassen: aliassen } : {}),
   };
 }
@@ -350,6 +385,21 @@ function bogusResult(check: Check, asset: Asset): CheckResult {
     findings: [],
     evidence: { reason: 'dnssec-bogus' },
     message: `Door de DNSSEC-fout geven veel resolvers geen antwoord voor ${asset.value}, dus dit is niet gecontroleerd.`,
+    durationMs: 0,
+  };
+}
+
+function geenSubdomeinResult(check: Check, asset: Asset, w: SubdomeinWaarneming | undefined): CheckResult {
+  return {
+    checkKey: check.key,
+    level: check.level,
+    group: check.group,
+    title: check.title,
+    asset,
+    outcome: w ? 'not_applicable' : 'unknown',
+    findings: [],
+    evidence: { subdomeinen: 0 },
+    message: w ? `We vonden geen subdomeinen onder ${asset.value}.` : `We konden de subdomeinen van ${asset.value} niet opzoeken.`,
     durationMs: 0,
   };
 }

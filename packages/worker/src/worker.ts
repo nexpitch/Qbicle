@@ -30,6 +30,11 @@ export interface WorkerContext {
   mailer?: Mailer;
   /** Adres van de klantomgeving, voor de link in de mail. */
   appOrigin?: string;
+  /**
+   * Openbare certificaatlogboeken voor de bewaking (nieuwe namen en uitgevers onder het domein).
+   * Zonder deze functie slaan we dat over; null = logboek gaf geen antwoord.
+   */
+  ct?: (domein: string) => Promise<{ namen: string[] } | null>;
   /** Voor tests: een andere scanner. */
   scan?: typeof scanDomain;
   log?: (msg: string) => void;
@@ -173,6 +178,7 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
         maxLevel: job.maxLevel,
         optOut: ctx.optOut,
         onCheck: (r) => progress.checkDone(r),
+        ...(ctx.ct ? { ct: ctx.ct } : {}),
         ...(job.checkKeys ? { checks: checksFor(job) } : {}),
       }),
       ctx.timeoutMinutes,
