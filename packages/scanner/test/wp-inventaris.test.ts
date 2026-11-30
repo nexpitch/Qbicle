@@ -56,6 +56,18 @@ describe('overzicht van de WordPress-plug-in', () => {
     expect(w.aantal).toEqual({ plugins: 4, uit: 1, themas: 1 });
   });
 
+  it('server via de plug-in: Ubuntu-pakketten niet als achterstand, verborgen versie eerlijk', () => {
+    const v = beoordeelInventaris({ ...INV, server: { webserver: 'nginx', webserverVersie: '1.18.0', os: 'ubuntu', osVersie: '22.04', openssl: '3.0.2' } }, NOW);
+    const ng = v.regels.find((x) => x.soort === 'webserver')!;
+    expect(ng).toMatchObject({ key: 'nginx', versie: '1.18.0', update: 'onbekend', wie: 'hosting' });
+    expect(ng.uitleg).toMatch(/Pakket van Ubuntu/);
+    expect(v.regels.find((x) => x.soort === 'besturingssysteem')).toMatchObject({ key: 'ubuntu', versie: '22.04', update: 'actueel' });
+    expect(v.nodig.some((n) => /nginx/i.test(n.tekst))).toBe(false);
+    const verborgen = beoordeelInventaris({ ...INV, server: { webserver: 'nginx' } }, NOW).regels.find((x) => x.soort === 'webserver')!;
+    expect(verborgen).toMatchObject({ versie: '', update: 'onbekend' });
+    expect(verborgen.uitleg).toMatch(/Ook de plug-in ziet de versie niet/);
+  });
+
   it('leest alleen een geldige vorm', () => {
     expect(wpInventarisUit(INV)).not.toBeNull();
     expect(wpInventarisUit({ versie: 2 })).toBeNull();

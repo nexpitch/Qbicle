@@ -30,7 +30,7 @@ function UpdatePill(props: { r: Regel }) {
 
 function VeiligPill(props: { r: Regel }) {
   const { r } = props;
-  if (r.soort === 'database' || r.soort === 'php') return null;
+  if (r.soort !== 'wordpress' && r.soort !== 'plugin' && r.soort !== 'thema') return null;
   return r.veilig === 'lek' ? <Status kind="crit">Bekend lek</Status> : <Status kind="ok">Geen bekend lek</Status>;
 }
 
@@ -42,7 +42,7 @@ function Rij(props: { r: Regel }) {
       <div class="stack-xs">
         <div class="row">
           <p>
-            <b>{r.naam}</b> <code>{r.versie}</code>
+            <b>{r.naam}</b> {r.versie ? <code>{r.versie}</code> : <span class="small">versie niet zichtbaar</span>}
           </p>
           {r.actief === false ? <span class="badge">Staat uit</span> : null}
           <VeiligPill r={r} />
@@ -88,7 +88,7 @@ function Groep(props: { titel: string; regels: Regel[] }) {
 
 export function WordPressPluginSectie(props: { w: Overzicht }) {
   const { w } = props;
-  const basis = w.regels.filter((r) => r.soort === 'wordpress' || r.soort === 'php' || r.soort === 'database');
+  const basis = w.regels.filter((r) => r.soort !== 'plugin' && r.soort !== 'thema');
   const plugins = w.regels.filter((r) => r.soort === 'plugin');
   const themas = w.regels.filter((r) => r.soort === 'thema');
   const hoog = w.nodig.filter((n) => n.ernst === 'hoog').length;

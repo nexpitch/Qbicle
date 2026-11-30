@@ -66,8 +66,26 @@ function Zekerheid(props: { o: Onderdeel }) {
   return <span class="badge" title={`De website meldt dit zelf (${o.bron}).`}>Zeker</span>;
 }
 
-function Regel(props: { o: Onderdeel; eigenServer?: boolean }) {
+function Regel(props: { o: Onderdeel; eigenServer?: boolean; viaPlugin?: string | undefined }) {
   const { o } = props;
+  if (props.viaPlugin !== undefined) {
+    // Van buitenaf niet te zien, maar de WordPress-plug-in heeft het vastgesteld: verwijs daarheen.
+    return (
+      <li class="list-item">
+        <span class="dot lvl-unk" aria-hidden="true"></span>
+        <div class="stack-xs">
+          <div class="row">
+            <p>
+              <b>{o.naam}</b> {props.viaPlugin ? <code>{props.viaPlugin}</code> : null}
+            </p>
+            <span class="badge">Verborgen voor buitenstaanders</span>
+            <span class="badge">Vastgesteld via de plug-in</span>
+          </div>
+          <p class="small">Aanvallers zien de versie niet; de Qbicle-plug-in wel. De beoordeling staat bij WordPress hierboven.</p>
+        </div>
+      </li>
+    );
+  }
   const kind = onderdeelKind(o);
   return (
     <li class="list-item">
@@ -90,7 +108,7 @@ function Regel(props: { o: Onderdeel; eigenServer?: boolean }) {
   );
 }
 
-function Groep(props: { titel: string; items: Onderdeel[]; eigenServer?: boolean }) {
+function Groep(props: { titel: string; items: Onderdeel[]; eigenServer?: boolean; viaPlugin?: Record<string, string> }) {
   if (!props.items.length) return null;
   const order: Record<Kind, number> = { crit: 0, warn: 1, unk: 3, ok: 2 };
   const items = [...props.items].sort((a, b) => order[onderdeelKind(a)] - order[onderdeelKind(b)]);
@@ -99,7 +117,7 @@ function Groep(props: { titel: string; items: Onderdeel[]; eigenServer?: boolean
       <h3>{props.titel}</h3>
       <ul class="list">
         {items.map((o) => (
-          <Regel o={o} eigenServer={props.eigenServer} />
+          <Regel o={o} eigenServer={props.eigenServer} viaPlugin={!o.versie ? props.viaPlugin?.[o.key] : undefined} />
         ))}
       </ul>
     </div>
@@ -107,8 +125,8 @@ function Groep(props: { titel: string; items: Onderdeel[]; eigenServer?: boolean
 }
 
 /** Altijd een expliciete uitkomst met tijdstip, ook als er niets bij te werken is. */
-function UpdatesControle(props: { p: Profiel }) {
-  const { p } = props;
+function UpdatesControle(props: { p: Profiel; viaPlugin?: Record<string, string> }) {
+  const p = { ...props.p, onderdelen: props.p.onderdelen.filter((o) => o.versie || !props.viaPlugin?.[o.key]) };
   const n = p.onderdelen.length;
   const aandacht = p.onderdelen.filter((o) => {
     const k = onderdeelKind(o);
@@ -198,7 +216,7 @@ export function WordPressKaart(props: { p: Profiel }) {
   );
 }
 
-export function WebProfielSectie(props: { p: Profiel; metPlugin?: boolean }) {
+export function WebProfielSectie(props: { p: Profiel; metPlugin?: boolean; viaPlugin?: Record<string, string> }) {
   const { p } = props;
   const server = p.onderdelen.filter((o) => SERVER.has(o.categorie));
   const site = p.onderdelen.filter((o) => !SERVER.has(o.categorie));
@@ -226,7 +244,7 @@ export function WebProfielSectie(props: { p: Profiel; metPlugin?: boolean }) {
               : ''}
         </p>
       </div>
-      <UpdatesControle p={p} />
+      <UpdatesControle p={p} viaPlugin={props.viaPlugin} />
       {p.hosting ? (
         <div class="todo">
           <p class="kpi-label">
@@ -255,8 +273,9 @@ export function WebProfielSectie(props: { p: Profiel; metPlugin?: boolean }) {
         titel={p.hosting?.soort === 'cloud' ? 'Server · bij een eigen server je IT-partner of webbouwer' : 'Server · meestal je hostingpartij'}
         items={server}
         eigenServer={p.hosting?.soort === 'cloud'}
+        viaPlugin={props.viaPlugin}
       />
-      <Groep titel="Website · meestal je webbouwer" items={site} />
+      <Groep titel="Website · meestal je webbouwer" items={site} viaPlugin={props.viaPlugin} />
       {props.metPlugin ? null : <WordPressKaart p={p} />}
 
       {p.maatregelen.length ? (

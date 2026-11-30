@@ -1079,7 +1079,11 @@ export function AssetPage(
             )}
           </section>
           {a.wordpress ? <WordPressPluginSectie w={a.wordpress} /> : null}
-          {a.webProfiel ? <WebProfielSectie p={a.webProfiel} metPlugin={!!a.wordpress} /> : null}
+          {a.webProfiel ? <WebProfielSectie
+              p={a.webProfiel}
+              metPlugin={!!a.wordpress}
+              viaPlugin={a.wordpress ? Object.fromEntries(a.wordpress.regels.filter((r) => r.key && r.versie).map((r) => [r.key!, r.versie])) : undefined}
+            /> : null}
           {a.closed.length ? (
             <section class="card" aria-labelledby="opgelost-kop">
               <h2 id="opgelost-kop">Eerder opgelost</h2>

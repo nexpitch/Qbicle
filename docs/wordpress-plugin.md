@@ -18,6 +18,27 @@ Op de detailpagina van een WordPress-website, sectie **WordPress · via de Qbicl
 Zonder plug-in staat er onder "Software en server" eerlijk wat van buitenaf **wel** en **niet gecontroleerd** is.
 Niet gecontroleerd telt nooit als in orde.
 
+## Server: wat de plug-in wel en niet kan lezen
+
+De plug-in draait op de server, dus hij ziet vaak wat van buitenaf verborgen is. Wat hij leest, staat in de sectie
+WordPress met "vastgesteld via de plug-in"; onder "Software en server" (van buitenaf) verwijzen we ernaar in plaats van
+"vraag je hostingpartij".
+
+| Onderdeel | Hoe | Lukt niet als |
+|---|---|---|
+| PHP | `PHP_VERSION` | (lukt altijd) |
+| Database | `SELECT VERSION()` via WordPress | (lukt bijna altijd) |
+| Webserver | `$_SERVER['SERVER_SOFTWARE']` | de hostingpartij de versie verbergt (nginx `server_tokens off`): dan alleen "nginx" |
+| Besturingssysteem | `/etc/os-release` | `open_basedir` of rechten het lezen blokkeren (vaak bij gedeelde hosting) |
+| OpenSSL | `OPENSSL_VERSION_TEXT` | PHP zonder OpenSSL-extensie |
+
+Grenzen, eerlijk getoond:
+- Ziet ook de plug-in geen versie, dan staat er "Ook de plug-in ziet de versie niet" en blijft het niet gecontroleerd.
+- Achter een proxy of beschermlaag (Cloudflare, load balancer) ziet de plug-in de server waar WordPress op draait, niet de proxy.
+- Pakketten van Ubuntu, Debian of Red Hat krijgen fixes zonder hoger versienummer. Dan tellen we een oud nummer niet als
+  achterstand; het besturingssysteem (bijv. Ubuntu 22.04, ondersteund of niet) bepaalt dan het oordeel.
+- De plug-in voert geen commando's uit op de server (geen `exec`) en leest geen andere bestanden.
+
 ## Wat de plug-in doorstuurt (alleen-lezen)
 
 Eén keer per dag, uitgaand via HTTPS, met een koppelcode: versies van WordPress, PHP en database, de lijst plug-ins en

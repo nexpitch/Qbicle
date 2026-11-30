@@ -1,6 +1,6 @@
 import type { Source } from '@qbicle/score';
 import { compareVersions, type VulnDb } from '@qbicle/devices';
-import { productByKey } from './kennis/software.ts';
+import { PRODUCTS, productByKey } from './kennis/software.ts';
 import { beoordeelWp, wpSource } from './kennis/wordpress-org.ts';
 import { sharedVulnDb } from './kennis/index.ts';
 import { beoordeel, vulnsFor, type DetectedSoftware } from './software.ts';
@@ -21,6 +21,12 @@ export interface WpInventaris {
   wordpress: string;
   php: string;
   database?: { soort: string; versie: string };
+  /**
+   * Wat de plug-in van de server kan lezen. Webserver uit $_SERVER['SERVER_SOFTWARE'] (zonder versie als de
+   * hostingpartij die verbergt, bijv. nginx met server_tokens off), besturingssysteem uit /etc/os-release
+   * (als open_basedir dat toelaat), OpenSSL uit PHP. Wat niet leesbaar is, ontbreekt gewoon.
+   */
+  server?: { webserver?: string; webserverVersie?: string; os?: string; osVersie?: string; openssl?: string };
   /** Automatische updates voor WordPress zelf (kleine versies) aan of uit. */
   autoUpdatesKern?: boolean;
   plugins: WpOnderdeelIn[];
@@ -55,7 +61,9 @@ export type WpVeilig = 'lek' | 'geen-bekend-lek' | 'onbekend';
 export type WpUpdate = 'einde' | 'nodig' | 'actueel' | 'onbekend';
 
 export interface WpRegel {
-  soort: 'wordpress' | 'php' | 'database' | 'plugin' | 'thema';
+  soort: 'wordpress' | 'php' | 'database' | 'webserver' | 'besturingssysteem' | 'openssl' | 'plugin' | 'thema';
+  /** Sleutel van het product in de kennisbank (nginx, ubuntu ...), zodat het scherm van buitenaf en via de plug-in kan koppelen. */
+  key?: string;
   naam: string;
   versie: string;
   actief?: boolean;
@@ -127,6 +135,7 @@ export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = s
     const naar = b.status === 'einde' ? b.nieuwste : b.laatsteInReeks;
     regels.push({
       soort: 'wordpress',
+      key: 'wordpress',
       naam: 'WordPress',
       versie: inv.wordpress,
       veilig: lekken.length ? 'lek' : 'geen-bekend-lek',
@@ -158,6 +167,7 @@ export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = s
     const naar = b.status === 'einde' || b.status === 'binnenkort' ? b.nieuwste : b.laatsteInReeks;
     regels.push({
       soort: 'php',
+      key: 'php',
       naam: 'PHP',
       versie: inv.php,
       veilig: update === 'einde' ? 'onbekend' : 'geen-bekend-lek',
@@ -181,6 +191,51 @@ export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = s
     if (update === 'einde') nodig.push({ volgorde: 1, ernst: 'hoog', wie: 'hosting', tekst: `Laat je hostingpartij PHP ${inv.php} bijwerken${naar ? ` naar ${naar.split('.').slice(0, 2).join('.')}` : ''}: deze versie krijgt geen beveiligingsupdates meer.` });
     else if (b.status === 'binnenkort') nodig.push({ volgorde: 3, ernst: 'middel', wie: 'hosting', tekst: `Plan met je hostingpartij de overstap van PHP ${inv.php}: de updates stoppen binnenkort.` });
   }
+
+  // Server: webserver, besturingssysteem, OpenSSL -----------------------------------------
+  const srv = inv.server ?? {};
+  const os = srv.os ? PRODUCTS.find((p) => p.key === srv.os!.toLowerCase() || p.match.test(srv.os!)) : undefined;
+  const distro = os && ['ubuntu', 'debian', 'rhel', 'centos'].includes(os.key) ? os.name : null;
+  const serverRegel = (soort: 'webserver' | 'besturingssysteem' | 'openssl', ruw: string, versie: string | undefined) => {
+    const product = PRODUCTS.find((p) => p.key === ruw.toLowerCase() || p.match.test(ruw)) ?? null;
+    const naam = product?.name ?? ruw;
+    if (!versie) {
+      regels.push({
+        soort, ...(product ? { key: product.key } : {}), naam, versie: '', veilig: 'onbekend', lekken: [], update: 'onbekend', wie: 'hosting',
+        uitleg: `Ook de plug-in ziet de versie niet: de server geeft hem niet door aan WordPress. Vraag het je hostingpartij.`,
+        bronnen: [],
+      });
+      return;
+    }
+    const sw: DetectedSoftware = {
+      rawProduct: ruw, rawVersion: versie, version: versie, source: 'wp-plugin', backportDistro: soort === 'besturingssysteem' ? null : distro,
+      product, categorie: soort === 'besturingssysteem' ? 'besturingssysteem' : soort === 'openssl' ? 'tls-bibliotheek' : 'webserver',
+      productZekerheid: 'zeker', versieZekerheid: 'zeker', bronUitleg: 'Qbicle-plug-in voor WordPress',
+    };
+    const b = beoordeel(sw, now);
+    let update: WpUpdate = b.status === 'einde' ? 'einde' : b.status === 'achter' ? 'nodig' : b.status === 'onbekend' ? 'onbekend' : 'actueel';
+    let uitleg =
+      update === 'einde' ? `${naam} ${b.eol?.cycle ?? versie} krijgt geen beveiligingsupdates meer.`
+      : update === 'nodig' ? `Er staan updates klaar (nieuwste in deze reeks: ${b.laatsteInReeks}).`
+      : update === 'actueel' ? `Krijgt beveiligingsupdates${b.eol?.date ? ` tot ${maandJaar(b.eol.date)}` : ''}.`
+      : 'We hebben nog geen gegevens over updates voor deze versie.';
+    // Pakketten van Ubuntu, Debian of Red Hat krijgen fixes zonder hoger versienummer: niet als achterstand tellen.
+    if (sw.backportDistro && (update === 'einde' || update === 'nodig' || update === 'actueel')) {
+      update = 'onbekend';
+      uitleg = `Pakket van ${sw.backportDistro}. Die zet beveiligingsfixes terug zonder het versienummer te verhogen; of het bijgewerkt is, hangt af van de updates van ${sw.backportDistro} (zie besturingssysteem).`;
+    }
+    regels.push({
+      soort, ...(product ? { key: product.key } : {}), naam, versie, veilig: update === 'einde' ? 'onbekend' : 'geen-bekend-lek', lekken: [], update,
+      ...(update === 'einde' && b.nieuwste ? { naar: b.nieuwste } : {}),
+      ...(b.eol?.date ? { ondersteundTot: b.eol.date } : {}),
+      wie: 'hosting', uitleg,
+      bronnen: product?.eolSlug ? [{ name: 'endoflife.date', url: `https://endoflife.date/${product.eolSlug}` }] : [],
+    });
+    if (update === 'einde') nodig.push({ volgorde: 1, ernst: 'hoog', wie: 'hosting', tekst: `Laat je hostingpartij ${naam} ${versie} vervangen of bijwerken: deze versie krijgt geen beveiligingsupdates meer.` });
+  };
+  if (srv.os) serverRegel('besturingssysteem', srv.os, srv.osVersie);
+  if (srv.webserver) serverRegel('webserver', srv.webserver, srv.webserverVersie);
+  if (srv.openssl) serverRegel('openssl', 'OpenSSL', srv.openssl);
 
   if (inv.database) {
     regels.push({

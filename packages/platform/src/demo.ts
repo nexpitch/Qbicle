@@ -187,6 +187,7 @@ export function demoWpInventaris(site: string): WpInventaris {
     wordpress: '6.8.2',
     php: '8.1.31',
     database: { soort: 'MariaDB', versie: '10.6.20' },
+    server: { webserver: 'nginx', webserverVersie: '1.18.0', os: 'ubuntu', osVersie: '22.04', openssl: '3.0.2' },
     autoUpdatesKern: false,
     plugins: [
       { slug: 'woocommerce', naam: 'WooCommerce', versie: '9.8.5', actief: true },
