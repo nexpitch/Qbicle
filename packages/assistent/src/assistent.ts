@@ -188,6 +188,9 @@ export async function stelVraag(
   let uitkomst: ReturnType<typeof controleerBronnen> | null = null;
   try {
     for (let ronde = 0; ronde < a.config.maxRondes && !uitkomst; ronde++) {
+      // Laatste ronde: geen tools meer, het model moet antwoorden met wat het al heeft.
+      // Zonder dit bleef het model soms zoeken tot de rondes op waren (testset 30-11: 31 van 50 vragen "weet ik niet").
+      const laatste = ronde === a.config.maxRondes - 1;
       const res = await roep(
         a,
         p,
@@ -198,6 +201,7 @@ export async function stelVraag(
           max_tokens: a.config.maxTokensUit,
           system: [{ type: 'text', text: SYSTEEM, cache_control: { type: 'ephemeral' } }],
           tools,
+          ...(laatste ? { tool_choice: { type: 'none' as const } } : {}),
           messages,
           output_config: { effort: 'low', format: { type: 'json_schema', schema: ANTWOORD_SCHEMA as unknown as Record<string, unknown> } },
         } as Anthropic.MessageCreateParamsNonStreaming,
