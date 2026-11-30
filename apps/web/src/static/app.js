@@ -248,7 +248,8 @@
           store('remove', 'uitnodiging');
           location.href = '/uitnodiging#token=' + encodeURIComponent(pending);
         } else if (reg && reg.organizationId) {
-          location.href = '/o/' + reg.organizationId + (reg.product === 'audit' ? '/audit/bestellen' : '/welkom');
+          // Bestond de organisatie al (zelfde naam), dan geen welkomstap maar gewoon het overzicht.
+          location.href = '/o/' + reg.organizationId + (reg.product === 'audit' ? '/audit/bestellen' : reg.bestaand ? '/overzicht?al-bekend' : '/welkom');
         } else if (r.json.organizationId) {
           location.href = '/o/' + r.json.organizationId + '/overzicht';
         } else {
