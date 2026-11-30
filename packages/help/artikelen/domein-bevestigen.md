@@ -4,7 +4,7 @@ samenvatting: Voeg je domein toe en bevestig met één DNS-regel of een mail naa
 onderwerp: start
 trefwoorden: domein, verifiëren, verificatie, bevestigen, dns, txt, admin, postmaster, eigendom, toevoegen
 volgorde: 10
-zieook: wat-scant-qbicle, score-begrijpen
+zieook: wat-scant-qbicle, score-uitleg
 ---
 We scannen alleen domeinen waarvan je hebt laten zien dat ze van jullie zijn. Zo kan niemand Qbicle gebruiken om het domein van een ander te bekijken.
 

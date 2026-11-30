@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
  *
  * De artikelen staan als Markdown in packages/help/artikelen, één bestand per onderwerp,
  * met een kopje (frontmatter) bovenaan. Zo kan iedereen ze lezen en verbeteren zonder code,
- * en gebruikt de latere AI-assistent precies dezelfde tekst als kennisbank (zie fragmenten()).
+ * en gebruikt de AI-assistent precies dezelfde tekst als kennisbank (zie kennisbankArtikelen() en fragmenten()).
  *
  * Regels voor een artikel: gewone taal, korte zinnen, eerst het antwoord, dan de stappen.
  * Geen beloftes die het platform niet waarmaakt (zie docs/helpcentrum.md).
@@ -35,6 +35,10 @@ export interface Artikel {
   tekst: string;
   /** Andere artikelen om hierna te lezen. */
   zieOok: string[];
+  /** Actiesleutels uit het scoremodel (ACTIONS in @qbicle/score) waar dit artikel bij hoort. */
+  acties: string[];
+  /** Wel in de kennisbank van de assistent, niet in de lijst en zoekresultaten van het helpcentrum. */
+  verborgen: boolean;
 }
 
 export interface Fragment {
@@ -72,6 +76,8 @@ export function leesArtikel(slug: string, bron: string): Artikel {
     volgorde: Number(kop.volgorde ?? 100) || 100,
     tekst: m[2]!.trim(),
     zieOok: lijst(kop.zieook),
+    acties: lijst(kop.acties).map((x) => x.toLowerCase()),
+    verborgen: kop.verborgen === 'ja',
   };
 }
 
@@ -89,8 +95,14 @@ export function artikelen(): Artikel[] {
   return cache;
 }
 
+/** Wat het helpcentrum laat zien (zonder verborgen artikelen). */
+export function zichtbareArtikelen(): Artikel[] {
+  return artikelen().filter((a) => !a.verborgen);
+}
+
+/** Eén artikel voor het helpcentrum. Verborgen artikelen geven undefined. */
 export function artikel(slug: string): Artikel | undefined {
-  return artikelen().find((a) => a.slug === slug);
+  return zichtbareArtikelen().find((a) => a.slug === slug);
 }
 
 // Zoeken -------------------------------------------------------------------------------
@@ -125,7 +137,7 @@ export function zoek(vraag: string, max = 8): Treffer[] {
   const q = woorden(vraag).slice(0, 12);
   if (!q.length) return [];
   const uit: Treffer[] = [];
-  for (const a of artikelen()) {
+  for (const a of zichtbareArtikelen()) {
     const velden: [string[], number][] = [
       [woorden(a.titel), 6],
       [a.trefwoorden.flatMap(woorden), 5],
@@ -150,6 +162,35 @@ export function zoek(vraag: string, max = 8): Treffer[] {
 }
 
 // Kennisbank voor de AI-assistent --------------------------------------------------------
+
+/** Vorm die @qbicle/assistent verwacht (maakKennisbank). */
+export interface KennisbankArtikel {
+  id: string;
+  titel: string;
+  acties: string[];
+  trefwoorden: string[];
+  tekst: string;
+}
+
+/**
+ * Alle artikelen (ook verborgen) als kennisbank voor de assistent: één bron met het helpcentrum.
+ * De tekst is platte tekst met de samenvatting erboven, zonder opmaaktekens of HTML.
+ */
+export function kennisbankArtikelen(): KennisbankArtikel[] {
+  return artikelen().map((a) => ({
+    id: a.slug,
+    titel: a.titel,
+    acties: a.acties,
+    trefwoorden: a.trefwoorden.map((t) => t.toLowerCase()),
+    tekst: `${a.samenvatting}\n\n${platteTekst(a.tekst.replace(/^#{2,3} /gm, ''))}`.trim(),
+  }));
+}
+
+/** Artikelen bij een actie uit het scoremodel. */
+export function voorActie(actionKey: string): KennisbankArtikel[] {
+  const k = actionKey.toLowerCase();
+  return kennisbankArtikelen().filter((a) => a.acties.includes(k));
+}
 
 /**
  * De artikelen in stukken per kopje (##), met een link terug naar het artikel.

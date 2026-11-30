@@ -4,7 +4,7 @@ samenvatting: Met een alleen-lezen koppeling ziet Qbicle of de beveiliging in ju
 onderwerp: koppelingen
 trefwoorden: google, workspace, gmail, koppeling, koppelen, alleen-lezen, beheerder, delegatie, tweestapsverificatie, 2fa
 volgorde: 10
-zieook: microsoft-365-koppelen, niet-gecontroleerd
+zieook: microsoft-365-koppelen, dekking
 ---
 Een koppeling laat Qbicle instellingen lezen die we van buitenaf niet kunnen zien.
 

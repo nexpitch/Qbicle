@@ -556,7 +556,7 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
           <KoppelingStatusBadge k={k} s={s} plan={props.plan} />
         </div>
         <p class="lead">
-          {k.kort} {HELP_ARTIKEL[k.id] ? <Waarom artikel={HELP_ARTIKEL[k.id]!}>Hoe werkt dit?</Waarom> : <Waarom artikel="niet-gecontroleerd">Waarom koppelen?</Waarom>}
+          {k.kort} {HELP_ARTIKEL[k.id] ? <Waarom artikel={HELP_ARTIKEL[k.id]!}>Hoe werkt dit?</Waarom> : <Waarom artikel="dekking">Waarom koppelen?</Waarom>}
         </p>
       </div>
       <Testmodus />

@@ -4,7 +4,7 @@ samenvatting: Open de actie, volg de stappen of stuur ze door naar wie het moet 
 onderwerp: bevindingen
 trefwoorden: bevinding, actie, oplossen, afvinken, checklist, doorsturen, it-partner, webbouwer, hercontrole, geaccepteerd risico, accepteren
 volgorde: 10
-zieook: score-begrijpen, herinneringen
+zieook: score-uitleg, herinneringen
 ---
 Elke bevinding hoort bij een actie. Op **Acties** staan ze op volgorde: de belangrijkste bovenaan.
 

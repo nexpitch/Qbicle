@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { artikel as vindArtikel, artikelen, kopjes, naarHtml, ONDERWERPEN, type Artikel, type Onderwerp, type Treffer } from '@qbicle/help';
+import { artikel as vindArtikel, zichtbareArtikelen, kopjes, naarHtml, ONDERWERPEN, type Artikel, type Onderwerp, type Treffer } from '@qbicle/help';
 import { raw } from 'hono/html';
 import { FormError, Layout, type NavOrg, type PageUser } from '../layout.tsx';
 
@@ -46,7 +46,7 @@ function ContactBlok(props: { user?: PageUser | undefined; org?: string | undefi
 /** Helpcentrum: zoeken bovenaan, daaronder de artikelen per onderwerp. */
 export function HelpPage(props: { user?: PageUser | undefined; org?: NavOrg | undefined; q?: string | undefined; treffers?: Treffer[] | undefined }) {
   const orgId = props.org?.id;
-  const perOnderwerp = (Object.keys(ONDERWERPEN) as Onderwerp[]).map((o) => ({ o, lijst: artikelen().filter((a) => a.onderwerp === o) })).filter((x) => x.lijst.length);
+  const perOnderwerp = (Object.keys(ONDERWERPEN) as Onderwerp[]).map((o) => ({ o, lijst: zichtbareArtikelen().filter((a) => a.onderwerp === o) })).filter((x) => x.lijst.length);
   return (
     <Layout title="Helpcentrum" user={props.user} org={props.org} active="help">
       <section class="help-held">

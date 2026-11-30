@@ -4,7 +4,7 @@ samenvatting: Met een alleen-lezen koppeling ziet Qbicle of de beveiliging in ju
 onderwerp: koppelingen
 trefwoorden: microsoft, 365, office, outlook, entra, azure, koppeling, koppelen, alleen-lezen, beheerder, tweestapsverificatie
 volgorde: 20
-zieook: google-workspace-koppelen, niet-gecontroleerd
+zieook: google-workspace-koppelen, dekking
 ---
 Net als bij Google leest Qbicle met een koppeling alleen instellingen, nooit inhoud.
 

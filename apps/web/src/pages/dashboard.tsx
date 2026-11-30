@@ -233,7 +233,7 @@ function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
           <div class="stand-band">
             <Status kind={lvl}>{bandLabel}</Status>
             <Delta now={d.urgency} before={d.urgencyBefore} />
-            <Waarom artikel="score-begrijpen">Wat betekent dit getal?</Waarom>
+            <Waarom artikel="score-uitleg">Wat betekent dit getal?</Waarom>
           </div>
         ) : null}
         {s.voor ? (

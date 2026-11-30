@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { artikel, artikelen, fragmenten, leesArtikel, naarHtml, zoek } from '../src/index.ts';
+import { ACTIONS } from '../../score/src/index.ts';
+import { artikel, artikelen, fragmenten, kennisbankArtikelen, leesArtikel, naarHtml, voorActie, zichtbareArtikelen, zoek } from '../src/index.ts';
 
 describe('helpcentrum', () => {
   it('alle artikelen zijn geldig en verwijzen alleen naar bestaande artikelen', () => {
@@ -14,15 +15,15 @@ describe('helpcentrum', () => {
   });
 
   it('de belangrijkste stappen hebben een artikel', () => {
-    for (const s of ['domein-bevestigen', 'bevinding-oplossen', 'e-mailbescherming', 'google-workspace-koppelen', 'microsoft-365-koppelen', 'score-begrijpen', 'herinneringen', 'meldingen', 'systeemstatus', 'contact']) {
+    for (const s of ['domein-bevestigen', 'bevinding-oplossen', 'e-mailbescherming', 'google-workspace-koppelen', 'microsoft-365-koppelen', 'score-uitleg', 'herinneringen', 'meldingen', 'systeemstatus', 'contact']) {
       expect(artikel(s), s).toBeDefined();
     }
   });
 
   it('zoeken vindt het juiste artikel in gewone woorden', () => {
-    expect(zoek('dmarc')[0]!.artikel.slug).toBe('e-mailbescherming');
+    expect(zoek('dmarc')[0]!.artikel.slug).toBe('dmarc');
     expect(zoek('domein verifiëren')[0]!.artikel.slug).toBe('domein-bevestigen');
-    expect(zoek('wat betekent het getal')[0]!.artikel.slug).toBe('score-begrijpen');
+    expect(zoek('wat betekent het getal')[0]!.artikel.slug).toBe('score-uitleg');
     expect(zoek('certificaat verloopt')[0]!.artikel.slug).toBe('herinneringen');
     expect(zoek('mail uitzetten meldingen')[0]!.artikel.slug).toBe('meldingen');
     expect(zoek('de het een')).toEqual([]);
@@ -51,5 +52,22 @@ describe('helpcentrum', () => {
     expect(dmarc.url).toBe('/help/e-mailbescherming#de-drie-instellingen');
     expect(dmarc.tekst).toContain('DMARC');
     expect(dmarc.tekst).not.toContain('**');
+  });
+
+  it('één kennisbank voor helpcentrum en assistent', () => {
+    const kb = kennisbankArtikelen();
+    const ids = kb.map((a) => a.id);
+    // Ids waar de assistent op rekent (PR 70).
+    for (const id of ['dmarc', 'spf', 'certificaat', 'koppelen', 'abonnement', 'assistent', 'score-uitleg', 'dekking']) expect(ids, id).toContain(id);
+    // Acties alleen uit het scoremodel.
+    for (const a of kb) for (const k of a.acties) expect(Object.keys(ACTIONS), `${a.id}: ${k}`).toContain(k);
+    // Platte tekst: geen HTML of opmaaktekens naar het model.
+    for (const a of kb) expect(a.tekst, a.id).not.toMatch(/<[a-z/]|\*\*|^#{2,3} /m);
+    expect(voorActie('dmarc-instellen').map((a) => a.id)).toContain('dmarc');
+    // Verborgen (assistent, tot die live is): wel in de kennisbank, niet in het helpcentrum.
+    expect(artikel('assistent')).toBeUndefined();
+    expect(zichtbareArtikelen().some((a) => a.slug === 'assistent')).toBe(false);
+    expect(zoek('assistent chatbot').some((t) => t.artikel.slug === 'assistent')).toBe(false);
+    expect(artikelen().length).toBe(zichtbareArtikelen().length + 1);
   });
 });

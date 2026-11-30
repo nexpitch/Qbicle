@@ -4,7 +4,7 @@ samenvatting: Met drie DNS-instellingen (SPF, DKIM en DMARC) maak je het veel mo
 onderwerp: mail
 trefwoorden: e-mail, mail, spf, dkim, dmarc, nepmail, phishing, spoofing, nagemaakt, lijkt op, maildienst, mx
 volgorde: 10
-zieook: google-workspace-koppelen, niet-gecontroleerd
+zieook: google-workspace-koppelen, dekking
 ---
 Iedereen kan een mail sturen met jouw adres als afzender, tenzij je dat dichtzet. Daarvoor zijn drie instellingen.
 

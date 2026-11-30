@@ -41,8 +41,13 @@ Zonder JavaScript zijn het gewone links; `app.js` vult alleen het puntje en de k
 - Beperkte Markdown (`##`, lijsten, `> tip`, **vet**, `code`, links naar `/...` of `https://`).
   Ruwe HTML wordt altijd ge-escaped.
 - Zoeken: `zoek(vraag)`; titel en trefwoorden wegen het zwaarst.
-- **AI-assistent**: `fragmenten()` geeft de artikelen in stukken per kopje met een `url` naar de bron.
-  Gebruik die als kennisbank, zodat antwoorden en helpcentrum altijd gelijk lopen.
+- **Eén kennisbank met de AI-assistent.** `packages/help/artikelen` is de enige bron.
+  `kennisbankArtikelen()` geeft alle artikelen als `{id, titel, acties, trefwoorden, tekst}` (platte tekst,
+  samenvatting erboven), `voorActie(sleutel)` de artikelen bij een actie uit het scoremodel, en
+  `fragmenten()` stukken per kopje met een `url` naar de bron.
+  Kopvelden: `acties` (alleen sleutels uit `ACTIONS` van `@qbicle/score`, de test controleert dat) en
+  `verborgen: ja` (wel in de kennisbank, niet in het helpcentrum; nu alleen `assistent` tot die live is).
+  De id is de bestandsnaam; verander die niet zonder de assistent mee te nemen.
 - "Waarom?"-links: `<Waarom artikel="slug">` uit `layout.tsx`.
 - Vraag stellen (`/help/contact`, ingelogd): wordt een ticket (kanaal `app`) in de cockpit, Support.
   Maximaal 10 per gebruiker per uur.

@@ -74,7 +74,7 @@ describe.skipIf(!hasDb)('meldingen, systeemstatus en helpcentrum', () => {
 
   it('helpcentrum: openbaar, zoeken, artikel; vraag stellen wordt een ticket', async () => {
     expect(await (await web.request('/help')).text()).toContain('Hoe kunnen we helpen?');
-    expect(await (await web.request('/help?q=dmarc')).text()).toContain('E-mail beschermen tegen nepmail');
+    expect(await (await web.request('/help?q=dmarc')).text()).toContain('Wat is DMARC en waarom heb je het nodig?');
     const art = await (await web.request('/help/domein-bevestigen')).text();
     expect(art).toContain('Bevestigen met een DNS-regel');
     expect((await web.request('/help/bestaat-niet')).status).toBe(404);
