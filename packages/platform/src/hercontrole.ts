@@ -1,4 +1,4 @@
-import { ACTIONS, WEIGHTS } from '@qbicle/score';
+import { ACTIONS, WEIGHTS, type HerinneringDagen } from '@qbicle/score';
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
@@ -7,7 +7,7 @@ import { describeDnsHost, systemHostLookup, type HostLookup } from './dnshost.ts
 import { instructionsFor } from './domains.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
-import { kanHercontroleren, oplosGids, type OplosContext, type OplosGids } from './oplossen.ts';
+import { kanHercontroleren, oplosGids, type OplosContext, type RapportAdres, type OplosGids } from './oplossen.ts';
 import { hit, LIMITS } from './ratelimit.ts';
 
 /**
@@ -194,6 +194,37 @@ function assetNaam(type: string, value: string): string {
   return value;
 }
 
+/**
+ * Adressen die we in voorgestelde regels zetten. DMARC-rapporten: algemeen contact, anders
+ * het adres waarmee het account is aangemaakt (anders de eerste eigenaar). security.txt:
+ * contact bij een urgent lek, anders hetzelfde. Live opgehaald, dus na een wijziging bij
+ * Account staat meteen het nieuwe adres in de uitleg.
+ */
+export async function rapportAdressen(
+  p: Platform,
+  organizationId: string,
+): Promise<{ rapportAdres: RapportAdres | null; securityAdres: RapportAdres | null }> {
+  const r = await one<{ algemeen: string | null; security: string | null; account: string | null }>(
+    p.pool,
+    `SELECT (SELECT email::text FROM org_contact WHERE organization_id = o.id AND kind = 'algemeen') AS algemeen,
+            (SELECT email::text FROM org_contact WHERE organization_id = o.id AND kind = 'security') AS security,
+            COALESCE(
+              (SELECT u.email::text FROM app_user u JOIN membership m ON m.user_id = u.id AND m.organization_id = o.id WHERE u.id = o.created_by),
+              (SELECT u.email::text FROM membership m JOIN app_user u ON u.id = m.user_id
+                WHERE m.organization_id = o.id AND m.role = 'eigenaar' ORDER BY m.created_at LIMIT 1)
+            ) AS account
+       FROM organization o WHERE o.id = $1`,
+    [organizationId],
+  );
+  const rapportAdres: RapportAdres | null = r?.algemeen
+    ? { email: r.algemeen, bron: 'algemeen' }
+    : r?.account
+      ? { email: r.account, bron: 'account' }
+      : null;
+  const securityAdres: RapportAdres | null = r?.security ? { email: r.security, bron: 'security' } : rapportAdres;
+  return { rapportAdres, securityAdres };
+}
+
 export async function getAssetOplossingen(
   p: Platform & { hostLookup?: HostLookup },
   userId: string,
@@ -217,6 +248,10 @@ export async function getAssetOplossingen(
   const open = findings.filter((f) => !f.resolved_at && !f.accepted_at);
   const dns: DnsCtx = a.domain_name && open.length ? await dnsContext(p, a.domain_name) : { zone: null, dns: null, mail: null };
   const naam = assetNaam(a.type, a.value);
+  const adressen = open.length ? await rapportAdressen(p, organizationId) : { rapportAdres: null, securityAdres: null };
+  const instelling = open.length
+    ? await one<{ herinnering_dagen: HerinneringDagen }>(p.pool, 'SELECT herinnering_dagen FROM organization WHERE id = $1', [organizationId])
+    : null;
 
   const scans = findings.length
     ? await many<ScanRow>(
@@ -233,7 +268,7 @@ export async function getAssetOplossingen(
   for (const f of open) {
     const actionKey = WEIGHTS[f.finding_key]?.action;
     const def = actionKey ? ACTIONS[actionKey] : undefined;
-    const gids = actionKey && def ? oplosGids(f.finding_key, actionKey, { naam, ...dns, titel: def.title }) : null;
+    const gids = actionKey && def ? oplosGids(f.finding_key, actionKey, { naam, ...dns, ...adressen, herinneringDagen: instelling?.herinnering_dagen, titel: def.title }) : null;
     perBevinding.set(f.id, {
       gids,
       kanHercontrole: Boolean(a.domain_name && a.domain_name !== DEMO_DOMAIN && a.verified && kanHercontroleren(f.check_key)),

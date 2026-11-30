@@ -1,4 +1,4 @@
-import type { ForWho } from '@qbicle/score';
+import { herinneringDagen, type ForWho, type HerinneringDagen } from '@qbicle/score';
 
 /**
  * "Zo los je het op": per bevinding een stap-voor-stapuitleg die een leek zelf
@@ -76,6 +76,37 @@ export interface OplosGids {
   inlog: { naam: string; url: string } | null;
   /** Tekst om door te sturen naar IT-partner of webbouwer. */
   doorsturen: string;
+  /** Het e-mailadres dat in de regel of het bestand staat, en waar de klant het wijzigt. */
+  adres: GidsAdres | null;
+}
+
+/**
+ * Een e-mailadres van de klant dat we in een voorgestelde regel zetten (DMARC-rapporten,
+ * security.txt). Komt uit Account > Contactpersonen, anders het adres waarmee het account
+ * is aangemaakt. Verandert het daar, dan verandert de voorgestelde regel mee.
+ */
+export interface RapportAdres {
+  email: string;
+  /** Welke contactpersoon, of 'account' voor het adres van de registratie. */
+  bron: 'algemeen' | 'technisch' | 'security' | 'account';
+}
+
+export interface GidsAdres extends RapportAdres {
+  /** Waarvoor het adres dient, in gewone taal. */
+  waarvoor: string;
+  /** Het adres staat niet op het eigen domein; voor DMARC sturen veel mailpartijen dan niets. */
+  anderDomein: boolean;
+  /** Het domein waar het om gaat. */
+  domein: string;
+  /** Welke contactpersoon de klant bij Account invult om het adres te wijzigen. */
+  wijzigVia: 'algemeen' | 'security';
+}
+
+/** Mag een adres DMARC-rapporten ontvangen zonder extra regel bij een ander domein? */
+export function adresOpDomein(email: string, zone: string): boolean {
+  const dom = email.split('@')[1]?.toLowerCase() ?? '';
+  const z = zone.toLowerCase();
+  return dom === z || dom.endsWith(`.${z}`) || z.endsWith(`.${dom}`);
 }
 
 export interface OplosContext {
@@ -89,6 +120,12 @@ export interface OplosContext {
   mail: { id: string; naam: string } | null;
   /** Titel van de actie (voor de doorstuurtekst). */
   titel: string;
+  /** Adres voor DMARC-rapporten (algemeen contact, anders het registratie-adres). */
+  rapportAdres?: RapportAdres | null;
+  /** Adres voor security.txt (contact bij een urgent lek, anders als rapportAdres). */
+  securityAdres?: RapportAdres | null;
+  /** Hoeveel dagen van tevoren Qbicle herinnert (instelling van de klant). */
+  herinneringDagen?: HerinneringDagen | null;
   now?: Date;
 }
 
@@ -140,8 +177,8 @@ function zelfOfIt(ctx: OplosContext): string {
     : 'Kun je zelf als je kunt inloggen bij het DNS-beheer van je domein. Anders stuur je het door naar je IT-partner.';
 }
 
-type Gids = Omit<OplosGids, 'doorsturen' | 'inlog' | 'regels' | 'wijzigingen' | 'headers' | 'bestand' | 'voorwaarde' | 'waarschuwingen' | 'wachten'> &
-  Partial<Pick<OplosGids, 'regels' | 'wijzigingen' | 'headers' | 'bestand' | 'voorwaarde' | 'waarschuwingen' | 'wachten'>>;
+type Gids = Omit<OplosGids, 'doorsturen' | 'inlog' | 'regels' | 'wijzigingen' | 'headers' | 'bestand' | 'voorwaarde' | 'waarschuwingen' | 'wachten' | 'adres'> &
+  Partial<Pick<OplosGids, 'regels' | 'wijzigingen' | 'headers' | 'bestand' | 'voorwaarde' | 'waarschuwingen' | 'wachten' | 'adres'>>;
 
 function af(ctx: OplosContext, g: Gids): OplosGids {
   const full: OplosGids = {
@@ -154,6 +191,7 @@ function af(ctx: OplosContext, g: Gids): OplosGids {
     wachten: g.ingreep.startsWith('dns') || g.ingreep === 'instelling' ? DNS_WACHTEN : WEB_WACHTEN,
     ...g,
     inlog: g.ingreep.startsWith('dns') && ctx.dns ? { naam: ctx.dns.naam, url: ctx.dns.inlog } : null,
+    adres: g.adres ?? null,
     doorsturen: '',
   };
   full.doorsturen = doorstuurTekst(ctx, full);
@@ -191,10 +229,18 @@ function platformNotitie(ctx: OplosContext): string[] {
   ];
 }
 
+/** "twee weken", "een week" of "10 dagen". */
+function dagenTekst(d: number): string {
+  if (d === 7) return 'een week';
+  if (d % 7 === 0) return `${['', 'een', 'twee', 'drie', 'vier', 'vijf', 'zes'][d / 7] ?? d / 7} weken`.replace(/^een weken$/, 'een week');
+  return `${d} dagen`;
+}
+
 function securityTxt(ctx: OplosContext): string {
   const expires = new Date((ctx.now ?? new Date()).getTime() + 365 * 24 * 60 * 60 * 1000);
   expires.setUTCHours(0, 0, 0, 0);
-  return [`Contact: mailto:security@${hoofd(ctx)}`, `Expires: ${expires.toISOString().replace('.000Z', 'Z')}`, 'Preferred-Languages: nl, en'].join('\n');
+  const adres = ctx.securityAdres ?? ctx.rapportAdres;
+  return [`Contact: mailto:${adres?.email ?? `security@${hoofd(ctx)}`}`, `Expires: ${expires.toISOString().replace('.000Z', 'Z')}`, 'Preferred-Languages: nl, en'].join('\n');
 }
 
 /**
@@ -206,7 +252,14 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
   const zone = hoofd(ctx);
   const dmarcNaam = `_dmarc.${zone}`;
   const dmarcKort = korteNaam(dmarcNaam, zone);
-  const rua = `mailto:dmarc@${zone}`;
+  const rua = `mailto:${ctx.rapportAdres?.email ?? `dmarc@${zone}`}`;
+  const dmarcAdres: GidsAdres | null = ctx.rapportAdres
+    ? { ...ctx.rapportAdres, waarvoor: 'De DMARC-rapporten', anderDomein: !adresOpDomein(ctx.rapportAdres.email, zone), domein: zone, wijzigVia: 'algemeen' }
+    : null;
+  // Zonder bekend adres (komt bijna niet voor) blijft dmarc@domein staan, met een duidelijke opdracht.
+  const ruaNotitie = dmarcAdres
+    ? []
+    : [`De rapporten gaan naar dmarc@${zone}. Vul bij Account een algemeen contact in, dan zetten we dat adres hier neer.`];
 
   switch (actionKey) {
     // E-mail --------------------------------------------------------------------------------
@@ -301,9 +354,10 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
             ? [...dnsStappen(ctx, 'TXT', true).slice(0, -1), `De regel op ${dmarcNaam} klopt niet. Vervang de waarde door de waarde hieronder.`]
             : dnsStappen(ctx, 'TXT'),
         regels: [regel],
+        adres: dmarcAdres,
         waarschuwingen: [
           'Dit is de meekijkstand (p=none): er verandert nog niets aan het afleveren van je mail. Je krijgt wel rapporten over wie er uit jullie naam mailt.',
-          `De rapporten gaan naar dmarc@${zone}. Bestaat dat adres niet, maak het dan aan of vervang het door een bestaand adres.`,
+          ...ruaNotitie,
           'Na 2 tot 4 weken kun je DMARC strenger zetten. Qbicle laat je zien wanneer.',
           ...subdomeinNotitie(ctx, 'DMARC'),
         ],
@@ -325,7 +379,8 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
           wieTekst: zelfOfIt(ctx),
           duur: 'Ongeveer 5 minuten',
           wijzigingen: [{ waar, van: 'v=DMARC1; p=…', naar: `v=DMARC1; p=…; rua=${rua}` }],
-          waarschuwingen: [`Laat p= staan zoals het is en voeg alleen ; rua=${rua} toe. Bestaat dmarc@${zone} niet, maak het dan aan of gebruik een bestaand adres.`],
+          adres: dmarcAdres,
+          waarschuwingen: [`Laat p= staan zoals het is en voeg alleen ; rua=${rua} toe.`, ...ruaNotitie],
         });
       }
       const voorwaarde =
@@ -429,7 +484,8 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
       });
 
     // Website -------------------------------------------------------------------------------
-    case 'securitytxt-plaatsen':
+    case 'securitytxt-plaatsen': {
+      const secAdres = ctx.securityAdres ?? ctx.rapportAdres ?? null;
       return af(ctx, {
         ingreep: 'bestand',
         wie: 'webbouwer',
@@ -437,14 +493,23 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
         duur: 'Ongeveer 10 minuten',
         stappen: [
           findingKey === 'web.securitytxt_expired'
-            ? 'Het bestand security.txt is verlopen. Zet er een nieuwe datum bij Expires in, zoals hieronder.'
-            : 'Maak een tekstbestand met de inhoud hieronder.',
+            ? 'Het bestand security.txt is verlopen. Vervang het door de inhoud hieronder (met een nieuwe datum bij Expires).'
+            : findingKey === 'web.securitytxt_bijna_verlopen'
+              ? 'Het bestand security.txt verloopt binnenkort. Vervang het door de inhoud hieronder (met een nieuwe datum bij Expires).'
+              : 'Maak een tekstbestand met de inhoud hieronder.',
           'Zet het op je website op het adres /.well-known/security.txt.',
-          'Zet in je agenda dat je het bestand over een jaar vernieuwt (de datum bij Expires).',
+          `Je hoeft niets te onthouden: Qbicle herinnert je ${dagenTekst(herinneringDagen('securitytxt', ctx.herinneringDagen))} voor de datum bij Expires, met een melding, een actie en een mail.`,
         ],
         bestand: { pad: '/.well-known/security.txt', inhoud: securityTxt(ctx) },
-        waarschuwingen: [`Gebruik een adres dat iemand leest. Bestaat security@${zone} niet, vervang het dan door een bestaand adres.`, ...platformNotitie(ctx)],
+        adres: secAdres
+          ? { ...secAdres, waarvoor: 'Meldingen van onderzoekers die een lek vinden', anderDomein: false, domein: zone, wijzigVia: 'security' }
+          : null,
+        waarschuwingen: [
+          ...(secAdres ? [] : [`In het bestand staat security@${zone}. Vul bij Account een contact bij een urgent lek in, dan zetten we dat adres hier neer.`]),
+          ...platformNotitie(ctx),
+        ],
       });
+    }
     case 'website-headers': {
       const headers: WebHeader[] = [];
       if (findingKey === 'web.hsts_missing' || findingKey === 'web.hsts_short') {
@@ -618,6 +683,20 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
           `Laat ${ctx.naam} inloggen op https://aka.ms/mfasetup (Microsoft 365) en een authenticator-app koppelen.`,
           'Laat je IT-partner tweestapsverificatie verplicht maken voor alle beheerders.',
         ],
+      });
+    case 'nagemaakt-domein':
+      return af(ctx, {
+        ingreep: 'aanvragen',
+        wie: 'zelf',
+        wieTekst: 'Je kunt de eerste stappen zelf doen. Voor misbruik melden of het domein claimen helpt je IT-partner of een jurist.',
+        duur: 'Ongeveer 15 minuten',
+        stappen: [
+          `Is ${ctx.naam} van jullie zelf (of van een zusterbedrijf)? Kies dan "Dit domein is van ons": we voegen het toe en vragen je het te bevestigen. Niet van jullie? Kies "Niet van ons, blijf kijken".`,
+          `Zo niet: waarschuw collega’s die facturen betalen en je vaste klanten. Zeg dat jullie nooit van ${ctx.naam} mailen en nooit per mail een ander rekeningnummer doorgeven.`,
+          'Zet in je maildienst de waarschuwing voor nagemaakte afzenders aan (Gmail: Spoofing en verificatie; Microsoft 365: Anti-phishing in Defender).',
+          'Wordt het domein echt misbruikt? Meld het bij de registrar van het domein (staat in de WHOIS) en bij de Fraudehelpdesk.',
+        ],
+        waarschuwingen: ['Neem zelf geen contact op met de eigenaar van het domein en koop het niet zomaar: overleg eerst met je IT-partner of een jurist.'],
       });
     case 'apparaat-in-beheer':
     case 'apparaat-vervangen':

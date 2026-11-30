@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { INGREPEN, isDnsIngreep, type FindingOplossing, type Ingreep, type OplosGids } from '@qbicle/platform';
+import { INGREPEN, isDnsIngreep, type FindingOplossing, type GidsAdres, type Ingreep, type OplosGids } from '@qbicle/platform';
 import { Copy } from './dashboard.tsx';
 
 /**
@@ -137,6 +137,38 @@ function Waarden(props: { g: OplosGids }) {
   );
 }
 
+const BRON: Record<GidsAdres['bron'], string> = {
+  algemeen: 'het adres van je algemene contact',
+  technisch: 'het adres van je technische contact',
+  security: 'het adres van je contact bij een urgent lek',
+  account: 'het adres waarmee je account is aangemaakt',
+};
+
+/** Naar welk adres het gaat, waar dat vandaan komt en waar je het wijzigt. */
+function AdresUitleg(props: { a: GidsAdres; orgId: string; regel: boolean }) {
+  const { a } = props;
+  const contact = a.wijzigVia === 'security' ? 'Contact bij een urgent lek' : 'Algemeen contact';
+  return (
+    <div class="adres-uitleg stack-xs">
+      <p class="small">
+        {a.waarvoor} gaan naar <b>{a.email}</b>. Dat is {BRON[a.bron]}.
+      </p>
+      <p class="small">
+        Liever een ander adres? Vul het in bij{' '}
+        <a href={`/o/${props.orgId}/account#contactpersonen`}>Account, Contactpersonen, {contact}</a>. Daarna staat het nieuwe adres hier
+        vanzelf in de {props.regel ? 'regel' : 'tekst'}.{' '}
+        {props.regel ? 'Staat de regel al in je DNS? Pas hem daar dan ook aan.' : 'Staat het bestand al online? Vervang het dan ook daar.'}
+      </p>
+      {a.anderDomein ? (
+        <p class="melding warn small">
+          <b>Let op:</b> {a.email} eindigt niet op @{a.domein}. Veel mailpartijen, zoals Google en Microsoft, sturen de rapporten dan niet. Kies
+          bij Account een adres dat eindigt op @{a.domein}, bijvoorbeeld dat van jezelf.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function OplosBlok(props: {
   f: { id: string; action: { title: string; why: string } };
   o: FindingOplossing;
@@ -206,6 +238,7 @@ export function OplosBlok(props: {
               <b>Eerst controleren:</b> {g.voorwaarde}
             </p>
           ) : null}
+          {g.adres ? <AdresUitleg a={g.adres} orgId={props.orgId} regel={!g.bestand} /> : null}
           {g.waarschuwingen.length ? (
             <ul class="let-op">
               {g.waarschuwingen.map((w) => (

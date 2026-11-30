@@ -72,7 +72,7 @@ describe.skipIf(!hasDb)('scans zichtbaar in de web-app', () => {
     expect(s.result.urgency).toBeGreaterThan(0);
     // Tijdens het scannen schreef de worker de voortgang per stap.
     const prog = (await p.pool.query('SELECT progress FROM scan WHERE id = $1', [scanId])).rows[0].progress;
-    expect(prog.stappen['e-mail']).toEqual({ totaal: 3, klaar: 3 });
+    expect(prog.stappen['e-mail']).toEqual({ totaal: 5, klaar: 5 });
 
     const klaar = await (await get(`/o/${org}/scans/${scanId}`)).text();
     expect(klaar).toContain('Bekijk de resultaten');

@@ -37,6 +37,8 @@ export type AuditAction =
   | 'domein.verwijderd'
   | 'domein.gewijzigd'
   | 'domein.suggestie_afgewezen'
+  | 'domein.nagemaakt_beoordeeld'
+  | 'domein.nagemaakt_herzien'
   | 'scan.aangevraagd'
   | 'scan.hercontrole'
   | 'registratie.aangevraagd'
@@ -52,6 +54,7 @@ export type AuditAction =
   | 'factuurgegevens.gewijzigd'
   | 'btw.gecontroleerd'
   | 'contactpersoon.gewijzigd'
+  | 'herinneringen.gewijzigd'
   | 'contactpersoon.verwijderd'
   | 'mandaat.afgegeven'
   | 'mandaat.ingetrokken'
@@ -60,9 +63,12 @@ export type AuditAction =
   | 'systeem.toegevoegd'
   | 'systeem.gewijzigd'
   | 'systeem.verwijderd'
+  | 'actie.bijgewerkt'
   | 'cloudpartij.toegevoegd'
   | 'cloudpartij.verwijderd'
   | 'cloudpartij.afgewezen'
+  // Qbicle Assistent (packages/assistent): vraag, uitleg, naar support, instellingen.
+  | `assistent.${string}`
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
   | `cockpit.${string}`
   | `ops.${string}`;

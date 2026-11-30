@@ -112,6 +112,11 @@ export const ACTIONS: Record<string, ActionDef> = {
     why: 'DMARC vertelt ontvangers wat ze moeten doen met nepmail uit jouw naam. Nu staat het niet aan. Begin met meekijken (p=none) en zet het stap voor stap strenger, dan loopt je eigen mail geen risico.',
     forWho: 'it-partner',
   },
+  'nagemaakt-domein': {
+    title: 'Let op domeinen die op het jouwe lijken',
+    why: 'Iemand heeft een domeinnaam die bijna hetzelfde is als die van jou, en kan daarmee mailen. Zo komen nepfacturen bij je klanten terecht. Waarschuw collega’s en vaste klanten, en zet de waarschuwing voor nagemaakte afzenders in je mail aan.',
+    forWho: 'it-partner',
+  },
   'dmarc-aanscherpen': {
     title: 'Laat DMARC stap voor stap strenger zetten',
     why: 'DMARC staat aan, maar nepmail uit jouw naam wordt nog gewoon afgeleverd.',
@@ -248,6 +253,8 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'dmarc.partial': { b: 5, action: 'dmarc-aanscherpen', voorlopig: true },
   'dmarc.sp_none': { b: 5, action: 'dmarc-aanscherpen', voorlopig: true },
   'dmarc.no_rua': { b: 2, action: 'dmarc-aanscherpen', voorlopig: true },
+  // Nagemaakte domeinen: zekerheid "mogelijk" (kan ook een eerlijk ander bedrijf zijn).
+  'lookalike.mail': { b: 8, action: 'nagemaakt-domein', voorlopig: true },
 
   // Domein
   'dnssec.missing': { b: 3, action: 'dnssec-aanzetten' },
@@ -281,6 +288,7 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'web.server_update_achter': { b: 1, action: 'server-bijwerken', voorlopig: true },
   'web.securitytxt_missing': { b: 3, action: 'securitytxt-plaatsen' },
   'web.securitytxt_expired': { b: 2, action: 'securitytxt-plaatsen', voorlopig: true },
+  'web.securitytxt_bijna_verlopen': { b: 1, action: 'securitytxt-plaatsen', voorlopig: true },
 
   // Infra-inventaris. Tellen alleen mee als de inventaris bevindingen aanlevert;
   // Light-rapporten veranderen er niet door. Kalibratie in de pilot, daarna eigen modelversie (infra-2027.x).

@@ -60,7 +60,7 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(scan!.scanner_version).toBeTruthy();
     const assets = await many<{ type: string; value: string; exposure: string; domain_id: string }>(
       p.pool, 'SELECT type, value, exposure, domain_id FROM asset WHERE organization_id = $1 ORDER BY type', [org]);
-    expect(assets.map((a) => `${a.type}:${a.value}`)).toEqual([`domein:${D}`, `website:https://${D}`]);
+    expect(assets.map((a) => `${a.type}:${a.value}`)).toEqual([`domein:${D}`, `mailserver:e-mail:${D}:microsoft365`, `website:https://${D}`]);
     expect(assets.every((a) => a.exposure === 'internet' && a.domain_id === domain)).toBe(true);
     expect(Number((await one<{ n: string }>(p.pool, 'SELECT count(*) AS n FROM check_run WHERE scan_id = $1', [scan!.id]))!.n)).toBeGreaterThan(5);
     expect((await open()).map((f) => f.finding_key)).toContain('dmarc.missing');
@@ -68,6 +68,33 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(snap!.urgency).toBeGreaterThan(0);
     // Hartslag voor de cockpit.
     expect(await one(p.pool, `SELECT scans_klaar FROM worker_heartbeat WHERE worker_id = 'test-worker'`)).toEqual({ scans_klaar: 1 });
+  });
+
+  it('e-mail: één asset per maildienst met de MX-records; oude assets per server gaan erin op, met bevindingen', async () => {
+    cfg.mx![D] = [
+      { exchange: 'aspmx.l.google.com', priority: 1 },
+      { exchange: 'alt1.aspmx.l.google.com', priority: 5 },
+      { exchange: 'alt2.aspmx.l.google.com', priority: 5 },
+    ];
+    // Zoals vóór 30-11: één asset per MX-server, met een (handmatige) bevinding erop.
+    const oud = (await one<{ id: string }>(
+      p.pool,
+      `INSERT INTO asset (organization_id, domain_id, type, value, source, visibility, exposure) VALUES ($1, $2, 'mailserver', 'alt1.aspmx.l.google.com', 'scanner', 'primair', 'internet') RETURNING id`,
+      [org, domain],
+    ))!.id;
+    await p.pool.query(
+      `INSERT INTO finding (asset_id, check_key, finding_key, fingerprint, scan_fingerprint, certainty, title, detail, first_seen, last_seen)
+       VALUES ($1, 'handmatig', 'test.mail', 'fp-mail-oud', 'fp-mail-oud', 'vastgesteld', 'Oude bevinding', 'd', now(), now())`,
+      [oud],
+    );
+    await queue();
+    await drainQueue(ctx());
+    const mail = await many<{ id: string; value: string; status: string }>(p.pool, `SELECT id, value, status FROM asset WHERE type = 'mailserver' ORDER BY value`);
+    expect(mail.map((a) => `${a.value} ${a.status}`)).toEqual(['alt1.aspmx.l.google.com verdwenen', `e-mail:${D}:google-workspace actief`]);
+    const nieuw = mail[1]!.id;
+    const mx = await one<{ value: { host: string; priority: number }[] }>(p.pool, `SELECT value FROM asset_attribute WHERE asset_id = $1 AND key = 'mail.mx'`, [nieuw]);
+    expect(mx!.value.map((r) => `${r.priority} ${r.host}`)).toEqual(['1 aspmx.l.google.com', '5 alt1.aspmx.l.google.com', '5 alt2.aspmx.l.google.com']);
+    expect(await one(p.pool, `SELECT asset_id FROM finding WHERE fingerprint = 'fp-mail-oud'`)).toEqual({ asset_id: nieuw });
   });
 
   it('bewaart verwante domeinen met bewijs bij het domein ("Hoort dit ook bij jullie?")', async () => {
@@ -83,6 +110,28 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(attr!.value).toEqual([
       { domein: 'drukkerij-eva.com', dienst: 'website', bewijs: [{ soort: 'certificaat', via: D }, { soort: 'verwijst-terug', via: 'drukkerij-eva.com' }] },
     ]);
+  });
+
+  it('kale naam die naar www doorstuurt: oude dubbele bevindingen lossen op, doorstuur-website wordt onthouden', async () => {
+    const www = `www.${D}`;
+    cfg.addresses = { ...cfg.addresses, [www]: ['203.0.114.11'] };
+    cfg.tls = { ...cfg.tls, [www]: cfg.tls![D]! };
+    cfg.http = { ...cfg.http, [`https://${www}/`]: { status: 200, headers: {} }, [`http://${www}/`]: { status: 301, headers: { location: `https://${www}/` } } };
+    // Eerste scan: twee losse sites zonder headers -> dezelfde bevinding op beide.
+    cfg.http[`https://${D}/`] = { status: 200, headers: {} };
+    await queue();
+    await drainQueue(ctx());
+    expect((await open()).filter((f) => f.finding_key === 'web.hsts_missing')).toHaveLength(2);
+    // Daarna stuurt de kale naam door naar www (zoals bij Wix): nog maar één keer.
+    cfg.http[`https://${D}/`] = { status: 301, headers: { location: `https://${www}/` } };
+    await queue();
+    await drainQueue(ctx());
+    expect((await open()).filter((f) => f.finding_key === 'web.hsts_missing')).toHaveLength(1);
+    const attr = await one<{ value: unknown; value_of: string }>(
+      p.pool,
+      `SELECT aa.value, a.value AS value_of FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id WHERE aa.key = 'web.zelfde_als'`,
+    );
+    expect(attr).toEqual({ value: `https://${www}`, value_of: `https://${D}` });
   });
 
   it('dezelfde bevinding twee keer is één rij; opgelost als de check hem niet meer ziet; terug is een nieuwe rij', async () => {
@@ -209,6 +258,28 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     await queue();
     await drainQueue(ctx({ mailer }));
     expect(mailer.sent).toHaveLength(1);
+  });
+
+  it('herinnert per mail en in de actielijst als security.txt bijna verloopt, één keer', async () => {
+    const u = (await one<{ id: string }>(p.pool, `INSERT INTO app_user (email) VALUES ('eva@drukkerij-eva.nl') ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id`))!.id;
+    await p.pool.query(`INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')`, [org, u]);
+    await p.pool.query(`INSERT INTO org_contact (organization_id, kind, name, email) VALUES ($1, 'security', 'IT', 'it@drukkerij-eva.nl')`, [org]);
+    // De klant wil 30 dagen van tevoren; het bestand verloopt over 20 dagen.
+    await p.pool.query(`UPDATE organization SET herinnering_dagen = '{"securitytxt": 30}' WHERE id = $1`, [org]);
+    const exp = new Date(Date.now() + 20 * 86400_000).toISOString();
+    cfg.http![`https://${D}/.well-known/security.txt`] = { status: 200, headers: { 'content-type': 'text/plain' }, body: `Contact: mailto:it@${D}\nExpires: ${exp}\n` };
+    const mailer = new MemoryMailer();
+    await queue();
+    await drainQueue(ctx({ mailer, appOrigin: 'https://app.qbicle.test' }));
+    expect((await open()).map((f) => f.finding_key)).toContain('web.securitytxt_bijna_verlopen');
+    const h = mailer.sent.filter((m) => m.subject.startsWith('Herinnering:'));
+    expect(h.map((m) => m.to).sort()).toEqual(['eva@drukkerij-eva.nl', 'it@drukkerij-eva.nl']);
+    expect(h[0]!.subject).toContain(`security.txt op ${D} verloopt op`);
+    expect(h[0]!.text).toMatch(new RegExp(`https://app.qbicle.test/o/${org}/assets/[0-9a-f-]+\\?uitleg=securitytxt-plaatsen#uitleg`));
+    // Volgende scan: dezelfde bevinding staat nog open, dus geen tweede mail.
+    await queue();
+    await drainQueue(ctx({ mailer }));
+    expect(mailer.sent.filter((m) => m.subject.startsWith('Herinnering:'))).toHaveLength(2);
   });
 
   it('cockpit-gezondheid: storing als er scans wachten en geen worker draait', async () => {

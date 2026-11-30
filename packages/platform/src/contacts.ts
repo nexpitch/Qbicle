@@ -15,10 +15,10 @@ export const CONTACT_KINDS = ['algemeen', 'financieel', 'technisch', 'security']
 export type ContactKind = (typeof CONTACT_KINDS)[number];
 
 export const CONTACT_LABELS: Record<ContactKind, { titel: string; uitleg: string }> = {
-  algemeen: { titel: 'Algemeen contact', uitleg: 'Voor vragen over het account en het contract.' },
+  algemeen: { titel: 'Algemeen contact', uitleg: 'Voor vragen over het account en het contract. Dit adres zetten we ook in je DMARC-regel, voor de rapporten.' },
   financieel: { titel: 'Financieel contact', uitleg: 'Krijgt vragen over facturen en betalingen.' },
   technisch: { titel: 'Technisch contact', uitleg: 'Vaak je IT-partner. Voor vragen over koppelingen en scans.' },
-  security: { titel: 'Contact bij een urgent lek', uitleg: 'Wie we direct bellen of mailen als er iets met spoed moet gebeuren.' },
+  security: { titel: 'Contact bij een urgent lek', uitleg: 'Wie we direct bellen of mailen als er iets met spoed moet gebeuren. Dit adres zetten we ook in je security.txt.' },
 };
 
 export function isContactKind(x: unknown): x is ContactKind {

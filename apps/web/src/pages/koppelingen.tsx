@@ -9,6 +9,8 @@ import {
   type Koppeling,
   type KoppelingStand,
   type KoppelingStatus,
+  type StapScherm,
+  type Verdieping,
   type VoorbeeldBevinding,
 } from '@qbicle/koppelingen';
 import type { CloudPartijenOverzicht, GeregistreerdePartij } from '@qbicle/platform';
@@ -36,6 +38,167 @@ function Urgentie(props: { u: VoorbeeldBevinding['urgentie'] }) {
   if (props.u === 'crit') return <Status kind="crit">Nu oppakken</Status>;
   if (props.u === 'warn') return <Status kind="warn">Binnenkort</Status>;
   return <Status kind="ok">In orde</Status>;
+}
+
+/** Waarden die IT moet kopiëren (Client-ID, rechten). Staat boven het stappenplan. */
+function KopieerBlok(props: { v: Verdieping }) {
+  return (
+    <div class="kopieer-blok">
+      {props.v.kopieer.map((x) => (
+        <div class="kopieer-regel">
+          <div class="row">
+            <b>{x.label}</b>
+            {x.waarde ? (
+              <button type="button" class="btn secondary klein" data-kopieer={x.waarde}>
+                Kopieer
+              </button>
+            ) : null}
+          </div>
+          {x.waarde ? <code class="kopieer-waarde">{x.waarde}</code> : null}
+          <span class="small">{x.uitleg}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Uitklapper "Meer uitleg per stap": standaard dicht, de korte stappen blijven leidend. */
+function VerdiepingUitklap(props: { k: Koppeling; v: Verdieping; metMail: boolean }) {
+  const { k, v } = props;
+  return (
+    <details class="uitklap verdieping">
+      <summary>Meer uitleg per stap</summary>
+      <h3>Eerst een paar woorden uitgelegd</h3>
+      <dl class="begrippen">
+        {v.begrippen.map((b) => (
+          <>
+            <dt>{b.term}</dt>
+            <dd>{b.uitleg}</dd>
+          </>
+        ))}
+      </dl>
+      <h3>Wat je per stap ziet</h3>
+      <ol class="steps verdieping-stappen">
+        {k.stappen.map((st, i) => (
+          <li>
+            <span>
+              <b>{st}</b>
+              <span class="small">{v.perStap[i]?.jeZiet}</span>
+              {v.perStap[i]?.letOp ? <span class="small let-op">Let op: {v.perStap[i]!.letOp}</span> : null}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <h3>Lukt het niet?</h3>
+      <ul class="fouten">
+        {v.fouten.map((f) => (
+          <li>
+            <b>{f.probleem}</b>
+            <span class="small">{f.oplossing}</span>
+          </li>
+        ))}
+      </ul>
+      <h3>Weer intrekken</h3>
+      <ol class="uitleg">
+        {v.intrekken.map((x) => (
+          <li>{x}</li>
+        ))}
+      </ol>
+      {props.metMail ? (
+        <>
+          <h3>Mail voor je IT-beheerder</h3>
+          <p class="small">Doe je het niet zelf? Kopieer deze mail, maak hierboven een link voor IT en plak die op de plek van [link].</p>
+          <div class="mail-voorbeeld">
+            <p>
+              <b>Onderwerp:</b> {v.mail.onderwerp}
+            </p>
+            <pre>{v.mail.tekst}</pre>
+          </div>
+          <button type="button" class="btn secondary klein" data-kopieer={`Onderwerp: ${v.mail.onderwerp}\n\n${v.mail.tekst}`}>
+            Kopieer mail
+          </button>
+        </>
+      ) : null}
+      <p class="small gecontroleerd">{v.gecontroleerd}</p>
+    </details>
+  );
+}
+
+const ICOON_PAD: Record<StapScherm['icoon'], string> = {
+  kopieer: 'M9 9h10v10H9z M5 15V5h10',
+  inloggen: 'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4 M10 17l5-5-5-5 M15 12H3',
+  menu: 'M4 6h16 M4 12h16 M4 18h16',
+  delegatie: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
+  toevoegen: 'M12 5v14 M5 12h14',
+  controleren: 'M20 6L9 17l-5-5',
+};
+
+function Icoon(props: { naam: StapScherm['icoon'] }) {
+  return (
+    <svg class="stap-icoon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d={ICOON_PAD[props.naam]} />
+    </svg>
+  );
+}
+
+/** Schematische weergave van het scherm: waar je klikt. Bewust geen kopie van het echte scherm. */
+function MiniScherm(props: { sc: StapScherm }) {
+  const { sc } = props;
+  return (
+    <div class="mini-scherm" role="img" aria-label={`Schets van ${sc.app}: ${sc.elementen.filter((e) => e.klik).map((e) => `klik op ${e.tekst}`).join(', ')}`}>
+      <div class="mini-balk">
+        <span class="mini-stip" />
+        <span class="mini-stip" />
+        <span class="mini-stip" />
+        <span class="mini-app">{sc.app}</span>
+      </div>
+      {sc.pad?.length ? (
+        <div class="mini-pad">
+          {sc.pad.map((x, i) => (
+            <>
+              {i ? <span class="mini-pijl">›</span> : null}
+              <span class={i === sc.pad!.length - 1 ? 'huidig' : ''}>{x}</span>
+            </>
+          ))}
+        </div>
+      ) : null}
+      <div class="mini-inhoud">
+        {sc.elementen.map((e) => (
+          <span class={`mini-${e.soort}${e.klik ? ' klik' : ''}`}>
+            {e.tekst}
+            {e.klik ? <span class="mini-hier">klik</span> : null}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Korte stappen; met schermen erbij per stap een icoon en een schets van waar je klikt. */
+function StappenLijst(props: { k: Koppeling }) {
+  const sch = props.k.verdieping?.schermen;
+  return (
+    <>
+      <ol class={sch ? 'steps met-scherm' : 'steps'}>
+        {props.k.stappen.map((st, i) => (
+          <li>
+            {sch?.[i] ? (
+              <span class="stap-met-scherm">
+                <span class="stap-tekst">
+                  <Icoon naam={sch[i]!.icoon} />
+                  <span>{st}</span>
+                </span>
+                <MiniScherm sc={sch[i]!} />
+              </span>
+            ) : (
+              <span>{st}</span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {sch ? <p class="small">De schetsen zijn schematisch en geen schermafbeeldingen van {props.k.naam}. Bij jullie kan het er iets anders uitzien.</p> : null}
+    </>
+  );
 }
 
 function Testmodus() {
@@ -468,13 +631,9 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
 
           <section class="card">
             <h2>Stappenplan voor je IT-beheerder</h2>
-            <ol class="steps">
-              {k.stappen.map((st) => (
-                <li>
-                  <span>{st}</span>
-                </li>
-              ))}
-            </ol>
+            {k.verdieping ? <KopieerBlok v={k.verdieping} /> : null}
+            <StappenLijst k={k} />
+            {k.verdieping ? <VerdiepingUitklap k={k} v={k.verdieping} metMail /> : null}
             <p class="small">Intrekken bij de dienst zelf: {k.intrekkenBijDienst}</p>
           </section>
         </div>
@@ -556,13 +715,9 @@ export function ItStappenplanPage(props: { k: Koppeling; verlooptOp: Date }) {
             <p class="small">
               Nodig: {k.wie}. Duurt {k.duur}.
             </p>
-            <ol class="steps">
-              {k.stappen.map((st) => (
-                <li>
-                  <span>{st}</span>
-                </li>
-              ))}
-            </ol>
+            {k.verdieping ? <KopieerBlok v={k.verdieping} /> : null}
+            <StappenLijst k={k} />
+            {k.verdieping ? <VerdiepingUitklap k={k} v={k.verdieping} metMail={false} /> : null}
             <p class="small">Weer intrekken: {k.intrekkenBijDienst}</p>
           </section>
         </div>

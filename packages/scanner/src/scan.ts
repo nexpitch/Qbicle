@@ -1,13 +1,16 @@
-import type { Asset, Finding } from '@qbicle/score';
+import type { Asset, Finding, HerinneringDagen } from '@qbicle/score';
 import { score, type ScoreResult } from '@qbicle/score';
 import { caaCheck, dnssecCheck } from './checks/dns.ts';
 import { dkimCheck } from './checks/dkim.ts';
 import { dmarcCheck } from './checks/dmarc.ts';
+import { mailAssetValue, mailGroepen, mxCheck, type MailGroep, type MxRecord } from './checks/mx.ts';
+import { lookalikeCheck } from './checks/nagemaakt.ts';
 import { spfCheck } from './checks/spf.ts';
 import { softwareCheck } from './checks/software.ts';
 import { certificateCheck } from './checks/tls.ts';
 import {
   cookiesCheck,
+  fetchChain,
   headersCheck,
   httpsRedirectCheck,
   securityTxtCheck,
@@ -22,6 +25,7 @@ import type { Check, CheckContext, CheckOutput, CheckResult, Level } from './typ
 
 /** Alle checks in deze versie, in rapportvolgorde. */
 export const CHECKS: Check[] = [
+  mxCheck,
   spfCheck,
   dmarcCheck,
   dkimCheck,
@@ -34,6 +38,7 @@ export const CHECKS: Check[] = [
   versionDisclosureCheck,
   softwareCheck,
   securityTxtCheck,
+  lookalikeCheck,
 ];
 
 export interface ScanOptions {
@@ -46,6 +51,8 @@ export interface ScanOptions {
   checks?: Check[];
   /** Wordt aangeroepen zodra een check klaar is (voor live voortgang). Mag niet gooien. */
   onCheck?: (result: CheckResult) => void;
+  /** Dagen van tevoren voor herinneringen (instelling van de klant). */
+  herinneringDagen?: HerinneringDagen;
 }
 
 export interface WebsiteNote {
@@ -64,6 +71,12 @@ export interface ScanReport {
   websites: WebsiteNote[];
   checks: CheckResult[];
   findings: Finding[];
+  /**
+   * Websites die alleen doorsturen naar een andere website van hetzelfde domein
+   * (bijvoorbeeld nexpitch.com naar www.nexpitch.com): asset-waarde -> de website
+   * waar bezoekers uitkomen. Die beoordelen we één keer, bij de bestemming.
+   */
+  websiteAliassen?: Record<string, string>;
   score: ScoreResult;
   /**
    * Andere domeinen die aantoonbaar bij de klant horen en waar iets aan hangt
@@ -206,14 +219,23 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     : null;
   const bogus = dnssecStatus?.bogus === true;
 
+  const aliassen = webAssets.length > 1 && !bogus ? await vindWebsiteAliassen(webAssets, { domain, orgDomain, net: opts.net, now, memo }) : {};
+
   const jobs: Promise<CheckResult>[] = [];
   for (const check of checks) {
     if (bogus && check.key !== 'dns.dnssec') {
       jobs.push(Promise.resolve(bogusResult(check, domainAsset)));
     } else if (check.appliesTo === 'domein') {
-      jobs.push(runCheck(check, { domain, orgDomain, asset: domainAsset, net: opts.net, now, memo }));
+      jobs.push(runCheck(check, { domain, orgDomain, asset: domainAsset, net: opts.net, now, memo, herinneringDagen: opts.herinneringDagen }));
     } else if (webAssets.length > 0) {
-      for (const asset of webAssets) jobs.push(runCheck(check, { domain, orgDomain, asset, net: opts.net, now, memo }));
+      for (const asset of webAssets) {
+        const doel = aliassen[asset.value];
+        jobs.push(
+          doel && !EIGEN_CHECKS_ALIAS.has(check.key)
+            ? Promise.resolve(aliasResult(check, asset, doel))
+            : runCheck(check, { domain, orgDomain, asset, net: opts.net, now, memo, herinneringDagen: opts.herinneringDagen }),
+        );
+      }
     } else {
       jobs.push(Promise.resolve(noWebsiteResult(check, domainAsset, websites)));
     }
@@ -231,6 +253,7 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     ),
   );
   const findings = results.flatMap((r) => r.findings);
+  const mailAssets = mailserverAssets(domain, results);
   const verwanteDomeinen = maxLevel >= 1 && webAssets.length > 0 && !bogus
     ? await vindVerwanteDomeinen(opts.net, domain, results).catch(() => undefined)
     : undefined;
@@ -241,13 +264,81 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     startedAt,
     finishedAt: new Date().toISOString(),
     maxLevel,
-    assets: [domainAsset, ...webAssets],
+    assets: [domainAsset, ...webAssets, ...mailAssets],
     websites,
     checks: results,
     findings,
     score: score({ findings, outcomes: results.map((r) => r.outcome) }),
     ...(verwanteDomeinen ? { verwanteDomeinen } : {}),
+    ...(webAssets.length > 0 && !bogus ? { websiteAliassen: aliassen } : {}),
   };
+}
+
+/**
+ * Checks die bij een doorstuurwebsite over die naam zelf gaan: het certificaat
+ * (de browser maakt eerst verbinding met deze naam) en de doorverwijzing naar https.
+ * Al het andere (headers, cookies, software, security.txt) zou de pagina van de
+ * bestemming nog een keer beoordelen en dezelfde bevindingen dubbel tellen.
+ */
+const EIGEN_CHECKS_ALIAS = new Set(['tls.certificate', 'web.https_redirect']);
+
+/** Welke websites sturen (via https) door naar een andere gevonden website van hetzelfde domein? */
+async function vindWebsiteAliassen(webAssets: Asset[], base: Omit<CheckContext, 'asset'>): Promise<Record<string, string>> {
+  const byHost = new Map(webAssets.map((a) => [new URL(a.value).hostname, a.value]));
+  const uit: Record<string, string> = {};
+  for (const a of webAssets) {
+    const host = new URL(a.value).hostname;
+    try {
+      // Zelfde memo-sleutel als de websitechecks: geen extra verzoeken.
+      const chain = await fetchChain({ ...base, asset: a }, `https://${host}/`);
+      if (chain.leftDomainTo || chain.final.status >= 300) continue;
+      const eind = new URL(chain.final.url).hostname;
+      const doel = byHost.get(eind);
+      if (eind !== host && doel && !uit[doel]) uit[a.value] = doel;
+    } catch {
+      // Niet bereikbaar: dan weten we het niet en beoordelen we hem gewoon apart.
+    }
+  }
+  return uit;
+}
+
+function aliasResult(check: Check, asset: Asset, doel: string): CheckResult {
+  return {
+    checkKey: check.key,
+    level: check.level,
+    group: check.group,
+    title: check.title,
+    asset,
+    outcome: 'ok',
+    findings: [],
+    evidence: { zelfdeAls: doel },
+    message: `${asset.value.replace(/^https:\/\//, '')} stuurt door naar ${doel.replace(/^https:\/\//, '')}. Dit beoordelen we daar, zodat het niet dubbel telt.`,
+    durationMs: 0,
+  };
+}
+
+/** Per maildienst één e-mailasset (niet één per MX-record), zodat het overzicht rustig blijft. */
+function mailserverAssets(domain: string, results: CheckResult[]): Asset[] {
+  return mailAssetGroepen(domain, results).map((g) => ({ type: 'mailserver', value: g.value, source: 'dns', visibility: 'primair' }));
+}
+
+/** De maildiensten met hun MX-records uit de MX-controle van een scan. */
+export function mailGroepenUit(results: Pick<CheckResult, 'checkKey' | 'outcome' | 'evidence'>[]): MailGroep[] {
+  const ev = results.find((r) => r.checkKey === 'mail.mx' && r.outcome === 'ok')?.evidence;
+  if (!ev) return [];
+  const recs = Array.isArray(ev.mxRecords)
+    ? (ev.mxRecords as MxRecord[])
+    : Array.isArray(ev.mx)
+      ? (ev.mx as string[]).map((h) => ({ host: String(h), priority: null }))
+      : [];
+  return mailGroepen(recs);
+}
+
+/** E-mailassets met hun waarde: op het domein waar de mail echt staat (bij www: het hoofddomein). */
+export function mailAssetGroepen(domain: string, results: Pick<CheckResult, 'checkKey' | 'outcome' | 'evidence'>[]): (MailGroep & { value: string })[] {
+  const ev = results.find((r) => r.checkKey === 'mail.mx' && r.outcome === 'ok')?.evidence;
+  const op = typeof ev?.measuredOn === 'string' ? ev.measuredOn : domain;
+  return mailGroepenUit(results).map((g) => ({ ...g, value: mailAssetValue(op, g.key) }));
 }
 
 function bogusResult(check: Check, asset: Asset): CheckResult {
@@ -260,7 +351,7 @@ function bogusResult(check: Check, asset: Asset): CheckResult {
     outcome: 'unknown',
     findings: [],
     evidence: { reason: 'dnssec-bogus' },
-    message: 'Door de DNSSEC-fout geven veel resolvers geen antwoord voor dit domein, dus dit is niet gecontroleerd.',
+    message: `Door de DNSSEC-fout geven veel resolvers geen antwoord voor ${asset.value}, dus dit is niet gecontroleerd.`,
     durationMs: 0,
   };
 }
@@ -281,8 +372,8 @@ function noWebsiteResult(check: Check, asset: Asset, websites: WebsiteNote[]): C
     message: internal
       ? 'De website wijst naar een intern of gereserveerd adres; daar maakt Qbicle geen verbinding mee.'
       : unknown
-        ? 'We konden niet vaststellen of er een website op dit domein draait.'
-        : 'Op dit domein en op www draait geen website.',
+        ? `We konden niet vaststellen of er een website op ${asset.value} draait.`
+        : `Op ${asset.value} en op www draait geen website.`,
     durationMs: 0,
   };
 }

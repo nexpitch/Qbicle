@@ -116,8 +116,17 @@ describe.skipIf(!hasDb)('hercontrole van één bevinding', () => {
     const o = opl.perBevinding.get(f.id)!;
     expect(o.kanHercontrole).toBe(true);
     expect(o.gids!.ingreep).toBe('dns-toevoegen');
-    expect(o.gids!.regels[0]).toMatchObject({ type: 'TXT', naam: `_dmarc.${D}`, kort: '_dmarc', waarde: `v=DMARC1; p=none; rua=mailto:dmarc@${D}` });
+    // Zonder contactpersoon: het adres waarmee het account is aangemaakt. Dat staat op een
+    // ander domein, dus waarschuwen we dat veel mailpartijen dan geen rapporten sturen.
+    expect(o.gids!.regels[0]).toMatchObject({ type: 'TXT', naam: `_dmarc.${D}`, kort: '_dmarc', waarde: 'v=DMARC1; p=none; rua=mailto:iris@bloemist.nl' });
+    expect(o.gids!.adres).toMatchObject({ email: 'iris@bloemist.nl', bron: 'account', anderDomein: true, wijzigVia: 'algemeen' });
     expect(o.gids!.inlog).toMatchObject({ naam: 'TransIP' });
     expect(opl.dnsBeheer).toBe('TransIP');
+
+    // Algemeen contact ingevuld bij Account: de voorgestelde regel verandert meteen mee.
+    await p.pool.query("INSERT INTO org_contact (organization_id, kind, name, email) VALUES ($1, 'algemeen', 'Iris', $2)", [org, `info@${D}`]);
+    const na = (await getAssetOplossingen({ ...p, hostLookup: lookup }, user.userId, org, f.asset_id)).perBevinding.get(f.id)!;
+    expect(na.gids!.regels[0]!.waarde).toBe(`v=DMARC1; p=none; rua=mailto:info@${D}`);
+    expect(na.gids!.adres).toMatchObject({ bron: 'algemeen', anderDomein: false });
   });
 });

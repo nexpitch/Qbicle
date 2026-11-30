@@ -1,4 +1,4 @@
-import { extractToken } from '@qbicle/platform';
+import { extractToken, MailError } from '@qbicle/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../../packages/platform/test/support/db.ts';
 import { createApi, SESSION_COOKIE } from '../src/app.ts';
@@ -64,6 +64,22 @@ describe.skipIf(!hasDb)('API v1', () => {
     expect((await call('POST', '/auth/inloglink', { body: { email: 'a@b.nl' }, origin: 'https://evil.example' })).status).toBe(403);
     expect((await call('POST', '/auth/inloglink', { body: { email: 'a@b.nl' }, origin: null })).status).toBe(403);
     expect((await call('POST', '/auth/inloglink', { body: 'email=a@b.nl', contentType: 'application/x-www-form-urlencoded' })).status).toBe(415);
+  });
+
+  it('mislukte mail wordt niet stil geslikt: 502 met een duidelijke melding', async () => {
+    const kapot = createApi(
+      { ...p, mailer: { send: async () => { throw new MailError('Brevo weigerde de mail: HTTP 401 (unauthorized)'); } } },
+      { secureCookies: true, trustProxy: false },
+    );
+    const res = await kapot.request('/api/v1/auth/inloglink', {
+      method: 'POST',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'mislukt@bakkerij.nl' }),
+    });
+    expect(res.status).toBe(502);
+    const json = (await res.json()) as { fout: string; bericht: string };
+    expect(json.fout).toBe('mail_mislukt');
+    expect(json.bericht).toContain('niet worden verstuurd');
   });
 
   it('ongeldige invoer geeft 400 met een Nederlandse melding', async () => {

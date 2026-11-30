@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { many, one } from '@qbicle/platform';
-import { buildWebProfiles, type ScanReport } from '@qbicle/scanner';
-import type { Finding } from '@qbicle/score';
+import { many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan } from '@qbicle/platform';
+import { buildWebProfiles, mailAssetGroepen, type NagemaaktDomein, type ScanReport } from '@qbicle/scanner';
+import { herinneringVoor, type Finding } from '@qbicle/score';
 
 /**
  * Schrijft het rapport van één scan weg: assets, checks, bevindingen en score.
@@ -43,6 +43,10 @@ export interface StoreResult {
   eerste: boolean;
   /** Aantal acties uit het scoremodel. */
   acties: number;
+  /** Nieuwe bevindingen met een vervaldatum (security.txt, certificaat): daarvoor sturen we een herinnering. */
+  herinneringen: { findingId: string; assetId: string; key: string; title: string; detail: string }[];
+  /** Nagemaakte domeinen ("niet van ons") waar iets aan veranderde: die melden we. */
+  nagemaaktVeranderd: { domein: string; verandering: string }[];
 }
 
 export class StaleScanError extends Error {
@@ -99,6 +103,32 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
     );
   }
 
+  // E-mail: één asset per maildienst met de MX-records als detail (30-11). Oude assets
+  // van één MX-server (vóór 30-11) gaan op in het asset van hun dienst, met hun bevindingen.
+  for (const g of mailAssetGroepen(report.domain, report.checks)) {
+    const assetId = assetIds.get(assetKey('mailserver', g.value));
+    if (!assetId) continue;
+    await client.query(
+      `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+       VALUES ($1, 'mail.mx', $2, $3, 'vastgesteld')
+       ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+      [assetId, JSON.stringify(g.records), now],
+    );
+    await voegMailserversSamen(client, job.organizationId, job.domainId, assetId, g.records.map((r) => r.host));
+  }
+
+  // Mailservers die niet meer in de MX staan: verdwenen. Alleen als de MX-opvraging
+  // deze keer echt lukte (ok of zeker geen MX); bij een storing weten we het niet.
+  const mx = report.checks.find((c) => c.checkKey === 'mail.mx');
+  if (!partial && mx && (mx.outcome === 'ok' || mx.outcome === 'not_applicable')) {
+    await client.query(
+      `UPDATE asset SET status = 'verdwenen'
+        WHERE organization_id = $1 AND domain_id = $2 AND source = 'scanner' AND type = 'mailserver'
+          AND status = 'actief' AND NOT (id = ANY($3::uuid[]))`,
+      [job.organizationId, job.domainId, [...assetIds.values()]],
+    );
+  }
+
   // 2. Checks ----------------------------------------------------------------------
   await client.query('DELETE FROM check_run WHERE scan_id = $1', [job.id]);
   const completed = new Set<string>();
@@ -115,6 +145,7 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
 
   // 3. Bevindingen -----------------------------------------------------------------
   let nieuw = 0;
+  const herinneringen: StoreResult['herinneringen'] = [];
   let bijgewerkt = 0;
   const seen = new Set<string>();
   for (const f of report.findings) {
@@ -147,6 +178,7 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
       );
       findingId = r!.id;
       nieuw++;
+      if (herinneringVoor(f.key)) herinneringen.push({ findingId, assetId, key: f.key, title: f.title, detail: f.detail });
     }
     await storeVulns(client, findingId, f);
   }
@@ -180,6 +212,26 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
     );
   }
 
+  // Doorstuurwebsites (nexpitch.com -> www.nexpitch.com): onthouden bij de website die
+  // doorstuurt, zodat het dashboard ze als één website toont. Alleen na een volledige scan.
+  if (!partial && report.websiteAliassen) {
+    for (const a of report.assets.filter((x) => x.type === 'website')) {
+      const assetId = assetIds.get(assetKey('website', a.value));
+      if (!assetId) continue;
+      const doel = report.websiteAliassen[a.value];
+      if (doel) {
+        await client.query(
+          `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+           VALUES ($1, 'web.zelfde_als', $2, $3, 'vastgesteld')
+           ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+          [assetId, JSON.stringify(doel), now],
+        );
+      } else {
+        await client.query(`DELETE FROM asset_attribute WHERE asset_id = $1 AND key = 'web.zelfde_als'`, [assetId]);
+      }
+    }
+  }
+
   // Verwante domeinen ("Hoort dit ook bij jullie?") bij het domein zelf. Alleen als de
   // scanner ze deze keer echt naliep; anders blijft de vorige stand staan.
   const domeinAssetId = assetIds.get(assetKey('domein', report.domain));
@@ -191,6 +243,23 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
       [domeinAssetId, JSON.stringify(report.verwanteDomeinen), now],
     );
   }
+
+  // Nagemaakte domeinen en de MX-uitkomst bij het domein, voor het overzicht
+  // E-mailbescherming. Alleen als de check deze keer echt lukte.
+  const nagemaakt = report.checks.find((c) => c.checkKey === 'mail.nagemaakt');
+  if (domeinAssetId && nagemaakt && (nagemaakt.outcome === 'ok' || nagemaakt.outcome === 'finding')) {
+    await client.query(
+      `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+       VALUES ($1, 'domein.nagemaakt', $2, $3, 'mogelijk')
+       ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+      [domeinAssetId, JSON.stringify({ gecontroleerd: nagemaakt.evidence.gecontroleerd, nagemaakt: nagemaakt.evidence.nagemaakt }), now],
+    );
+  }
+  // Oordelen van de klant ("van ons" / "niet van ons") toepassen; veranderingen melden.
+  const nagemaaktVeranderd =
+    nagemaakt && (nagemaakt.outcome === 'ok' || nagemaakt.outcome === 'finding') && Array.isArray(nagemaakt.evidence.nagemaakt)
+      ? await pasNagemaaktOordelenToe(client, job.organizationId, nagemaakt.evidence.nagemaakt as NagemaaktDomein[], now)
+      : [];
 
   // 4. Score en afronden -----------------------------------------------------------
   const eerdere = await one<{ n: number }>(
@@ -213,8 +282,11 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
     [job.id, now, report.scannerVersion, report.maxLevel],
   );
 
+  // 5. Checklist: afgevinkte acties bevestigen of terugzetten op "nog niet opgelost".
+  await verifyChecklistAfterScan(client, job.organizationId, job.id);
+
   return { assets: assetIds.size, checks: report.checks.length, nieuw, bijgewerkt, opgelost: toResolve.length, urgency: s.urgency,
-    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount };
+    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount, herinneringen, nagemaaktVeranderd };
 }
 
 async function storeVulns(client: pg.PoolClient, findingId: string, f: Finding): Promise<void> {
@@ -229,4 +301,25 @@ async function storeVulns(client: pg.PoolClient, findingId: string, f: Finding):
     );
     await client.query('INSERT INTO finding_vuln (finding_id, cve_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [findingId, v.cveId]);
   }
+}
+
+/**
+ * Oude e-mailassets (één per MX-server) samenvoegen in het asset van hun maildienst:
+ * bevindingen verhuizen mee (behalve een dubbele), het oude asset is daarna verdwenen.
+ */
+export async function voegMailserversSamen(client: pg.PoolClient, organizationId: string, domainId: string, doelId: string, hosts: string[]): Promise<void> {
+  if (!hosts.length) return;
+  const oud = await many<{ id: string }>(
+    client,
+    `SELECT id FROM asset WHERE organization_id = $1 AND domain_id = $2 AND type = 'mailserver' AND value = ANY($3::text[]) AND id <> $4`,
+    [organizationId, domainId, hosts, doelId],
+  );
+  if (!oud.length) return;
+  const ids = oud.map((r) => r.id);
+  await client.query(
+    `UPDATE finding f SET asset_id = $1 WHERE f.asset_id = ANY($2::uuid[])
+       AND NOT EXISTS (SELECT 1 FROM finding g WHERE g.asset_id = $1 AND g.fingerprint = f.fingerprint)`,
+    [doelId, ids],
+  );
+  await client.query(`UPDATE asset SET status = 'verdwenen' WHERE id = ANY($1::uuid[])`, [ids]);
 }

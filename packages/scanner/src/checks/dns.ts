@@ -36,9 +36,9 @@ export const caaCheck: Check = {
         {
           key: 'caa.missing',
           certainty: 'vastgesteld',
-          title: 'Niet vastgelegd wie certificaten voor dit domein mag maken',
+          title: `Niet vastgelegd wie certificaten voor ${orgDomain} mag maken`,
           detail:
-            `${orgDomain} heeft geen CAA-record${domain !== orgDomain ? ` (ook niet op ${domain})` : ''}. Daardoor mag elke certificaatuitgever een certificaat voor dit domein maken. ` +
+            `${orgDomain} heeft geen CAA-record${domain !== orgDomain ? ` (ook niet op ${domain})` : ''}. Daardoor mag elke certificaatuitgever een certificaat voor ${orgDomain} maken. ` +
             'Let op bij het instellen: zet álle partijen erin die certificaten voor je maken, zoals je websitebouwer, hostingpartij en mailprovider. Vergeet je er een, dan mislukt hun volgende verlenging en is je site of mail weken later onbereikbaar.',
         },
       ],

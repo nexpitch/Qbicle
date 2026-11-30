@@ -16,4 +16,5 @@ const app = createWeb(platform, apiOptionsFromEnv());
 const port = Number(process.env.PORT ?? 3000);
 serve({ fetch: app.fetch, port }, (info) => {
   console.log(`Qbicle web-app op http://localhost:${info.port} (betalen: ${platform.payments.name === 'nep' ? 'testbetalingen' : platform.payments.name})`);
+  console.log(`Qbicle: ${platform.mailDescription ?? 'mail: onbekend'}`);
 });
