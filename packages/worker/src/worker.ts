@@ -4,7 +4,7 @@ import type pg from 'pg';
 import { many, one, withTransaction, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
 import { CHECKS, DomainNotFoundError, OptOutError, scanDomain, type Check, type CheckResult, type Net, type ScanReport } from '@qbicle/scanner';
-import { WEIGHTS, type HerinneringDagen } from '@qbicle/score';
+import { WEIGHTS } from '@qbicle/score';
 import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from './store.ts';
 
 /**
@@ -155,10 +155,10 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
   const log = ctx.log ?? (() => {});
   try {
     // Opnieuw controleren op het moment van scannen: bevestiging kan vervallen zijn.
-    const d = await one<{ verified_at: Date | null; opted_out: boolean; herinnering_dagen: HerinneringDagen | null }>(
+    const d = await one<{ verified_at: Date | null; opted_out: boolean }>(
       ctx.pool,
-      `SELECT d.verified_at, EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name) AS opted_out, o.herinnering_dagen
-         FROM domain d JOIN organization o ON o.id = d.organization_id WHERE d.id = $1`,
+      `SELECT d.verified_at, EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name) AS opted_out
+         FROM domain d WHERE d.id = $1`,
       [job.domainId],
     );
     if (!d?.verified_at) throw new ExpectedScanError('Het domein is niet (meer) bevestigd als van deze klant. We scannen het niet.');
@@ -173,7 +173,6 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
         maxLevel: job.maxLevel,
         optOut: ctx.optOut,
         onCheck: (r) => progress.checkDone(r),
-        herinneringDagen: d.herinnering_dagen ?? {},
         ...(job.checkKeys ? { checks: checksFor(job) } : {}),
       }),
       ctx.timeoutMinutes,
@@ -265,7 +264,7 @@ async function mailHerinneringen(ctx: WorkerContext, job: ScanJob, items: StoreR
           text:
             `${h.detail}\n\n` +
             `In Qbicle staat het bij je acties, met de stappen om het op te lossen:\n${link}\n\n` +
-            'Je krijgt deze herinnering omdat Qbicle vervaldatums voor je bijhoudt. Hoeveel dagen van tevoren stel je in bij Account, Herinneringen.',
+            'Je krijgt deze herinnering omdat Qbicle vervaldatums voor je bijhoudt: alles wat binnen twee weken verloopt, zetten we bij je acties.',
         });
       } catch {
         // LoggingMailer legt de fout al vast in de cockpit.

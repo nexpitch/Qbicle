@@ -29,8 +29,6 @@ import {
   requestInvoicePayment,
   removeContact,
   setContact,
-  getHerinneringen,
-  setHerinneringen,
   BILLING_INTERVALS,
   acceptInvitation,
   addDomain,
@@ -140,7 +138,6 @@ const schemas = {
   renameOrg: z.object({ name: z.string().max(200) }),
   changeRole: z.object({ role }),
   invite: z.object({ email, role: role.default('lezer') }),
-  herinneringen: z.record(z.string().max(40), z.union([z.number(), z.string().max(4), z.null()])),
   contact: z.object({ naam: z.string().max(200).nullish(), email: z.string().max(320).nullish(), telefoon: z.string().max(40).nullish() }),
   createClient: z.object({ name: z.string().max(200) }),
   grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer') }),
@@ -402,12 +399,6 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   v1.put('/organisaties/:org/contactpersonen/:soort', requireUser, async (c) => {
     const input = await body(c, schemas.contact);
     return c.json(await setContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '', input));
-  });
-  // Herinneringen: hoeveel dagen van tevoren (security.txt, certificaat).
-  v1.get('/organisaties/:org/herinneringen', requireUser, async (c) => c.json(await getHerinneringen(p, user(c).userId, param(c, 'org'))));
-  v1.put('/organisaties/:org/herinneringen', requireUser, async (c) => {
-    const input = await body(c, schemas.herinneringen);
-    return c.json(await setHerinneringen(p, user(c), param(c, 'org'), input));
   });
   v1.delete('/organisaties/:org/contactpersonen/:soort', requireUser, async (c) => {
     await removeContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '');

@@ -1,4 +1,4 @@
-import { herinneringDagen, type ForWho, type HerinneringDagen } from '@qbicle/score';
+import type { ForWho } from '@qbicle/score';
 
 /**
  * "Zo los je het op": per bevinding een stap-voor-stapuitleg die een leek zelf
@@ -124,8 +124,6 @@ export interface OplosContext {
   rapportAdres?: RapportAdres | null;
   /** Adres voor security.txt (contact bij een urgent lek, anders als rapportAdres). */
   securityAdres?: RapportAdres | null;
-  /** Hoeveel dagen van tevoren Qbicle herinnert (instelling van de klant). */
-  herinneringDagen?: HerinneringDagen | null;
   now?: Date;
 }
 
@@ -227,13 +225,6 @@ function platformNotitie(ctx: OplosContext): string[] {
       ? `Je domein staat bij ${ctx.dns!.naam}. Draait je website ook daar, dan kun je dit meestal niet zelf instellen; dat regelt het platform. Vraag het na bij hun helpdesk.`
       : 'Staat je website op een platform als Wix, Squarespace of Shopify? Dan kun je dit meestal niet zelf instellen en regelt het platform het. Vraag het na bij hun helpdesk.',
   ];
-}
-
-/** "twee weken", "een week" of "10 dagen". */
-function dagenTekst(d: number): string {
-  if (d === 7) return 'een week';
-  if (d % 7 === 0) return `${['', 'een', 'twee', 'drie', 'vier', 'vijf', 'zes'][d / 7] ?? d / 7} weken`.replace(/^een weken$/, 'een week');
-  return `${d} dagen`;
 }
 
 function securityTxt(ctx: OplosContext): string {
@@ -498,7 +489,7 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
               ? 'Het bestand security.txt verloopt binnenkort. Vervang het door de inhoud hieronder (met een nieuwe datum bij Expires).'
               : 'Maak een tekstbestand met de inhoud hieronder.',
           'Zet het op je website op het adres /.well-known/security.txt.',
-          `Je hoeft niets te onthouden: Qbicle herinnert je ${dagenTekst(herinneringDagen('securitytxt', ctx.herinneringDagen))} voor de datum bij Expires, met een melding, een actie en een mail.`,
+          'Je hoeft niets te onthouden: twee weken voor de datum bij Expires staat het vanzelf weer bij je acties, en krijg je een mail.',
         ],
         bestand: { pad: '/.well-known/security.txt', inhoud: securityTxt(ctx) },
         adres: secAdres

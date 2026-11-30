@@ -52,15 +52,6 @@ describe('certificaat', () => {
     });
     expect((await keysOf(certificateCheck, webCtx(n))).keys).toEqual(keys);
   });
-  it('herinnering voor het certificaat is instelbaar', async () => {
-    const n = net((c) => {
-      const t = goodTls(D, '2026-12-20T00:00:00Z');
-      t.cert!.validFrom = '2026-01-01T00:00:00.000Z';
-      c.tls![D] = t;
-    });
-    const r = await keysOf(certificateCheck, { ...webCtx(n), herinneringDagen: { certificaat: 30 } });
-    expect(r.keys).toEqual(['cert.expires_14d']);
-  });
   it.each([
     ['CERT_HAS_EXPIRED', 'cert.expired'],
     ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'cert.chain_incomplete'],
@@ -209,7 +200,7 @@ describe('security.txt', () => {
     );
     expect((await keysOf(securityTxtCheck, webCtx(n))).keys).toEqual(['web.securitytxt_expired']);
   });
-  it('herinnert twee weken voor de vervaldatum, of zoveel dagen als de klant wil', async () => {
+  it('herinnert vanzelf twee weken voor de vervaldatum', async () => {
     const st = `https://${D}/.well-known/security.txt`;
     const met = (exp: string) =>
       net((c) => (c.http![st] = { headers: { 'content-type': 'text/plain' }, body: `Contact: mailto:a@b.nl\nExpires: ${exp}` }));
@@ -219,9 +210,6 @@ describe('security.txt', () => {
     expect(binnenkort.findings![0]!.title).toBe(`security.txt op ${D} verloopt op 6 december 2026`);
     expect(binnenkort.evidence).toMatchObject({ expires: '2026-12-06T00:00:00.000Z' });
     expect((await keysOf(securityTxtCheck, webCtx(met('2026-12-16T00:00:00Z')))).outcome).toBe('ok');
-    // Klant wil 30 dagen van tevoren.
-    const ctx30 = { ...webCtx(met('2026-12-16T00:00:00Z')), herinneringDagen: { securitytxt: 30 } };
-    expect((await keysOf(securityTxtCheck, ctx30)).keys).toEqual(['web.securitytxt_bijna_verlopen']);
   });
 });
 

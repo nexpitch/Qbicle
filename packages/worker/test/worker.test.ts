@@ -237,9 +237,8 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     const u = (await one<{ id: string }>(p.pool, `INSERT INTO app_user (email) VALUES ('eva@drukkerij-eva.nl') ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id`))!.id;
     await p.pool.query(`INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')`, [org, u]);
     await p.pool.query(`INSERT INTO org_contact (organization_id, kind, name, email) VALUES ($1, 'security', 'IT', 'it@drukkerij-eva.nl')`, [org]);
-    // De klant wil 30 dagen van tevoren; het bestand verloopt over 20 dagen.
-    await p.pool.query(`UPDATE organization SET herinnering_dagen = '{"securitytxt": 30}' WHERE id = $1`, [org]);
-    const exp = new Date(Date.now() + 20 * 86400_000).toISOString();
+    // Het bestand verloopt over 10 dagen: binnen de vaste twee weken.
+    const exp = new Date(Date.now() + 10 * 86400_000).toISOString();
     cfg.http![`https://${D}/.well-known/security.txt`] = { status: 200, headers: { 'content-type': 'text/plain' }, body: `Contact: mailto:it@${D}\nExpires: ${exp}\n` };
     const mailer = new MemoryMailer();
     await queue();
