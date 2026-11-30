@@ -101,6 +101,31 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(d.counts.assets).toBe(15);
   });
 
+  it('voorbeelddata: WordPress-website met plug-ins (achter, actueel, betaald) en één plug-in-bevinding', async () => {
+    const d = await getDashboard(p, eigenaar.userId, org);
+    const www = d.assets.find((a) => a.label === 'www.voorbeeldbedrijf.example' || a.label.startsWith('https://www.'))!;
+    const detail = await getAssetDetail(p, eigenaar.userId, org, www.id);
+    const o = Object.fromEntries(detail.webProfiel!.onderdelen.map((x) => [x.key, x.status]));
+    expect(o['wordpress']).toBeDefined();
+    expect(o['plugin:elementor-pro']).toBe('onbekend');
+    // Met de WordPress.org-gegevens in de repo: WooCommerce loopt achter, Yoast is actueel.
+    if (detail.webProfiel!.wpStand) {
+      expect(o['plugin:woocommerce']).toBe('achter');
+      expect(o['plugin:wordpress-seo']).toBe('actueel');
+      expect(detail.open.some((f) => /hebben een nieuwere versie|heeft een nieuwere versie/.test(f.title) && f.action?.key === 'software-bijwerken')).toBe(true);
+    }
+  });
+
+  it('voorbeelddata verwijderen haalt alleen het voorbeeldbedrijf weg, en daarna opnieuw vullen kan', async () => {
+    const { removeDemoData } = await import('../src/index.ts');
+    const r = await removeDemoData(p, eigenaar, org);
+    expect(r.verwijderd).toBe(15);
+    expect((await getDashboard(p, eigenaar.userId, org)).counts.assets).toBe(0);
+    await expect(removeDemoData(p, lezer, org)).rejects.toMatchObject({ code: 'geen_toegang' });
+    await seedDemoData(p, eigenaar, org);
+    expect((await getDashboard(p, eigenaar.userId, org)).counts.assets).toBe(15);
+  });
+
   it('detail per asset: bevindingen met bron en kwetsbaarheden', async () => {
     const d = await getDashboard(p, eigenaar.userId, org);
     const vpn = d.assets.find((a) => a.label.startsWith('vpn.'))!;
@@ -129,7 +154,13 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     const www = d.assets.find((a) => a.label === 'www.voorbeeldbedrijf.example' || a.label.startsWith('https://www.'))!;
     const wp = (await getAssetDetail(p, eigenaar.userId, org, www.id)).webProfiel!.onderdelen;
     expect(wp.find((o) => o.key === 'wordpress')).toMatchObject({ versie: '6.8.2', versieZekerheid: 'waarschijnlijk', status: 'achter' });
-    expect(wp.filter((o) => o.categorie === 'plugin').map((o) => o.naam).sort()).toEqual(['Contact Form 7', 'Elementor', 'WooCommerce']);
+    expect(wp.filter((o) => o.categorie === 'plugin').map((o) => o.key).sort()).toEqual([
+      'plugin:contact-form-7',
+      'plugin:elementor',
+      'plugin:elementor-pro',
+      'plugin:woocommerce',
+      'plugin:wordpress-seo',
+    ]);
   });
 
   it('een lezer mag kijken maar geen voorbeelddata vullen; een buitenstaander ziet niets', async () => {

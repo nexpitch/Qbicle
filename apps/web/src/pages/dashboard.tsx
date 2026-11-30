@@ -858,13 +858,27 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
 }
 
 function DemoForm(props: { base: string; again?: boolean }) {
-  return (
-    <form class={props.again ? 'demo-again' : ''} data-api={`/api/v1/organisaties${props.base.slice(2)}/demodata`}>
+  const api = `/api/v1/organisaties${props.base.slice(2)}/demodata`;
+  const vul = (
+    <form data-api={api}>
       <FormError />
       <button class={props.again ? 'linkbtn small' : 'btn secondary'} type="submit">
         {props.again ? 'Voorbeelddata opnieuw vullen' : 'Vul met voorbeelddata'}
       </button>
     </form>
+  );
+  if (!props.again) return vul;
+  // Naast je eigen domeinen: voorbeeldbedrijf.example (met een WordPress-website) erbij zetten of weer weghalen.
+  return (
+    <div class="demo-again row">
+      {vul}
+      <form data-api={api} data-method="DELETE" data-bevestig="Voorbeelddata weghalen? Je eigen domeinen blijven gewoon staan.">
+        <FormError />
+        <button class="linkbtn small" type="submit">
+          Voorbeelddata verwijderen
+        </button>
+      </form>
+    </div>
   );
 }
 

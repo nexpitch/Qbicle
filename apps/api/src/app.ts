@@ -96,7 +96,7 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
+import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
 import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
@@ -544,6 +544,10 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/organisaties/:org/demodata', requireUser, async (c) => {
     if (!demoDataAllowed()) return c.json({ fout: 'niet_gevonden', bericht: 'Deze pagina bestaat niet.' }, 404);
     return c.json(await seedDemoData(p, user(c), param(c, 'org')), 201);
+  });
+  v1.delete('/organisaties/:org/demodata', requireUser, async (c) => {
+    if (!demoDataAllowed()) return c.json({ fout: 'niet_gevonden', bericht: 'Deze pagina bestaat niet.' }, 404);
+    return c.json(await removeDemoData(p, user(c), param(c, 'org')));
   });
 
   // Pakketten, registratie en abonnement ---------------------------------------------
