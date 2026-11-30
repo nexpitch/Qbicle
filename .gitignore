@@ -12,3 +12,6 @@ data/oui.csv
 
 # Sleutelbestanden voor lokaal testen (Google-serviceaccount e.d.)
 geheim/
+
+# Rapporten van de assistent-testset (lokaal)
+rapporten/
