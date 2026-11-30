@@ -269,7 +269,9 @@ describe.skipIf(!hasDb)('web-app', () => {
       // Oude plug-in zonder extra controles: eerlijk niet gecontroleerd.
       expect(html).toContain('Controles via de plug-in');
       expect(html).toContain('0 van de 6 in orde');
-      expect(html).not.toContain('Persoonsgegevens op je website');
+      // Nog geen persoonsgegevens van de plug-in: eerlijk "niet gecontroleerd", geen tabel.
+      expect(html).not.toContain('data-persoonsgegevens');
+      expect(html).toContain('De plug-in geeft nog niet door welke persoonsgegevens');
 
       const del = await web.request(`/api/v1/organisaties/${org}/assets/${rows[0]!.id}/wordpress`, {
         method: 'DELETE',
@@ -377,7 +379,14 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(vpn).toBeTruthy();
       const detail = await get(vpn![1]!);
       expect(detail.status).toBe(200);
-      expect(await detail.text()).toContain('Bevindingen');
+      // Assetpagina: één status bovenaan (getal, zin, knop), onderdelen als tabbladen; details pas na een klik.
+      const dt = await detail.text();
+      expect(dt).toContain('class="card asset-status"');
+      expect(dt).toContain('Belangrijkst nu:');
+      expect(dt).toMatch(/role="tab"[^>]*aria-selected="true"/);
+      expect(dt).toContain('id="paneel-gegevens"');
+      expect((await get(`${vpn![1]!}?tab=gegevens`)).status).toBe(200);
+      expect(await (await get(`${vpn![1]!}?tab=gegevens`)).text()).toMatch(/id="tab-gegevens"[^>]*aria-selected="true"/);
 
       // Kop van het overzicht: één zin met één link, geen lijst met domeinnamen of "en 1 meer".
       const kop = html.match(/<p class="kop-domeinen">.*?<\/p>/s)![0];
