@@ -8,7 +8,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
     "@qbicle/inventory": "*",
     "@qbicle/koppelingen": "*",
     "@qbicle/scanner": "*",

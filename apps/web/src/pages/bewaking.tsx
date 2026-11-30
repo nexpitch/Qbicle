@@ -290,46 +290,7 @@ function rondeTekst(r: BewakingRonde): string {
   return `${delen}. ${n === 1 ? '1 afwijking' : `${n} afwijkingen`} gemeld${crit ? `, waarvan ${crit} direct nakijken` : ''}.`;
 }
 
-/** Vraag Qbicle: uitleg in gewone taal over je eigen situatie. Alleen-lezen. */
-function VraagSectie(props: { org: string; aan: boolean }) {
-  const voorbeelden = ['Wat moet ik deze week als eerste doen?', 'Waarom staat mijn score zo hoog?', 'Raakt het laatste nieuws ons?'];
-  return (
-    <section class="card stack-sm" id="vraag" aria-labelledby="vraag-kop">
-      <h2 id="vraag-kop">Vraag Qbicle</h2>
-      {!props.aan ? (
-        <p class="small">Vraag Qbicle staat op deze server nog niet aan.</p>
-      ) : (
-        <>
-          <p class="small">
-            Stel een vraag over je eigen situatie. Qbicle antwoordt in gewone taal, alleen op basis van wat we bij jullie zagen. Het kan niets
-            wijzigen, en we bewaren je vraag niet.
-          </p>
-          <form class="stack-sm" data-api={`/api/v1/organisaties/${props.org}/vraag`} data-toon-veld="tekst" data-toon-in="vraag-antwoord" data-bezig="Even nadenken…">
-            <FormError />
-            <label class="stack-xs">
-              Je vraag
-              <input name="vraag" type="text" required minlength={3} maxlength={500} autocomplete="off" placeholder={voorbeelden[0]} list="vraag-voorbeelden" />
-            </label>
-            <datalist id="vraag-voorbeelden">
-              {voorbeelden.map((v) => (
-                <option value={v} />
-              ))}
-            </datalist>
-            <div>
-              <button class="btn" type="submit">
-                Vraag
-              </button>
-            </div>
-          </form>
-          <p id="vraag-antwoord" class="melding vraag-antwoord" aria-live="polite" hidden></p>
-          <p class="small muted">Antwoorden worden gemaakt door een AI-model. Twijfel je, vraag het dan je IT-partner.</p>
-        </>
-      )}
-    </section>
-  );
-}
-
-export function BewakingPage(props: Ctx & { b: BewakingOverzicht; kanalen?: MeldkanalenInfo; vraagAan?: boolean }) {
+export function BewakingPage(props: Ctx & { b: BewakingOverzicht; kanalen?: MeldkanalenInfo }) {
   const { b, org } = props;
   const base = `/o/${org.id}`;
   const laatst = laatsteRonde(b);
@@ -360,8 +321,6 @@ export function BewakingPage(props: Ctx & { b: BewakingOverzicht; kanalen?: Meld
           b.open.map((s) => <SignaalKaart s={s} org={org.id} magBeoordelen={b.magBeoordelen} />)
         )}
       </section>
-
-      <VraagSectie org={org.id} aan={Boolean(props.vraagAan)} />
 
       <NieuwsSectie b={b} />
 

@@ -82,7 +82,6 @@ export type AuditAction =
   | 'integratie.interesse'
   | 'scanopdracht.getekend'
   | 'scanopdracht.ingetrokken'
-  | 'vraag.gesteld'
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
   | `cockpit.${string}`
   | `ops.${string}`;
