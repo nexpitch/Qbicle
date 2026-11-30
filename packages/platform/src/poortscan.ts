@@ -328,7 +328,7 @@ export async function sterkBevestigdeDomeinen(q: Queryable, organizationId: stri
              OR EXISTS (SELECT 1 FROM domain_email_challenge c
                          WHERE c.domain_id = d.id AND c.used_at IS NOT NULL
                            AND lower(split_part(c.address::text, '@', 1)) = ANY($2::text[])))
-      ORDER BY d.name`,
+      ORDER BY d.name COLLATE "C"`,
     [organizationId, [...ADMIN_MAILBOXES]],
   );
   return rows.map((r) => r.name);
