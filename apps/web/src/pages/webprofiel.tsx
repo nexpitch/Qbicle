@@ -1,5 +1,5 @@
 import type { AssetDetail } from '@qbicle/platform';
-import { datum, datumTijd, Status } from '../layout.tsx';
+import { Controle, datum, datumTijd, Status } from '../layout.tsx';
 
 /**
  * Sectie "Software en server" op de detailpagina van een website: wat draait er,
@@ -106,6 +106,52 @@ function Groep(props: { titel: string; items: Onderdeel[]; eigenServer?: boolean
   );
 }
 
+/** Altijd een expliciete uitkomst met tijdstip, ook als er niets bij te werken is. */
+function UpdatesControle(props: { p: Profiel }) {
+  const { p } = props;
+  const n = p.onderdelen.length;
+  const aandacht = p.onderdelen.filter((o) => {
+    const k = onderdeelKind(o);
+    return k === 'crit' || k === 'warn';
+  }).length;
+  const onbekend = p.onderdelen.filter((o) => onderdeelKind(o) === 'unk').length;
+  if (!n) {
+    return <Controle stand="niet" op={p.gezienOp} titel="Geen software zichtbaar, dus niet te beoordelen." tekst="Niet te zien is niet hetzelfde als bijgewerkt. We kijken bij elke scan opnieuw." />;
+  }
+  if (onbekend === n) {
+    return (
+      <Controle
+        stand="niet"
+        op={p.gezienOp}
+        titel={`${n} ${n === 1 ? 'onderdeel' : 'onderdelen'} gevonden, maar niet te beoordelen.`}
+        tekst="De versie is niet te zien. Niet te beoordelen is niet hetzelfde als bijgewerkt: vraag het na bij je webbouwer of hostingpartij."
+      />
+    );
+  }
+  if (aandacht) {
+    return (
+      <Controle
+        stand="nog_niet"
+        op={p.gezienOp}
+        titel={`${aandacht} van ${n} onderdelen ${aandacht === 1 ? 'heeft' : 'hebben'} een update nodig of een bekend lek.`}
+        tekst="Hieronder staat welke, en wie het moet bijwerken."
+      />
+    );
+  }
+  return (
+    <Controle
+      stand="ok"
+      op={p.gezienOp}
+      titel={`Geen updates nodig gevonden in ${n - onbekend} ${n - onbekend === 1 ? 'onderdeel' : 'onderdelen'}.`}
+      tekst={
+        onbekend
+          ? `Bij ${onbekend} ${onbekend === 1 ? 'onderdeel' : 'onderdelen'} konden we het niet beoordelen; dat betekent niet dat het in orde is. We kijken bij elke scan opnieuw.`
+          : 'Ook geen bekende lekken. We kijken bij elke scan opnieuw.'
+      }
+    />
+  );
+}
+
 export function WebProfielSectie(props: { p: Profiel }) {
   const { p } = props;
   const server = p.onderdelen.filter((o) => SERVER.has(o.categorie));
@@ -126,6 +172,7 @@ export function WebProfielSectie(props: { p: Profiel }) {
           {p.kennisStand ? ` Gegevens over updates: endoflife.date, stand ${datum(p.kennisStand)}.` : ''}
         </p>
       </div>
+      <UpdatesControle p={p} />
       {p.hosting ? (
         <div class="todo">
           <p class="kpi-label">

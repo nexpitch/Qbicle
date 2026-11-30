@@ -60,7 +60,7 @@ export interface ScanView {
 export const SCAN_START_SECONDS = 30;
 
 /** De worker geeft elke 30 seconden een hartslag; 90 seconden stil = hij draait niet. */
-async function workerActive(p: Platform): Promise<boolean> {
+export async function workerActive(p: Pick<Platform, 'pool'>): Promise<boolean> {
   const r = await one<{ actief: boolean }>(
     p.pool,
     "SELECT EXISTS (SELECT 1 FROM worker_heartbeat WHERE last_seen > now() - interval '90 seconds') AS actief",
