@@ -1,5 +1,17 @@
 /** @jsxImportSource hono/jsx */
-import { CATEGORIEEN, inPakket, KOPPELINGEN, type Koppeling, type KoppelingStand, type KoppelingStatus, type VoorbeeldBevinding } from '@qbicle/koppelingen';
+import {
+  CATEGORIEEN,
+  inPakket,
+  KOPPELINGEN,
+  PARTIJ_SOORT_NAAM,
+  PARTIJ_SOORTEN,
+  vindKoppeling,
+  type Koppeling,
+  type KoppelingStand,
+  type KoppelingStatus,
+  type VoorbeeldBevinding,
+} from '@qbicle/koppelingen';
+import type { CloudPartijenOverzicht, GeregistreerdePartij } from '@qbicle/platform';
 import { datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 type Ctx = { user: PageUser; org: NavOrg };
@@ -35,7 +47,7 @@ function Testmodus() {
   );
 }
 
-export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null }) {
+export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null; partijen?: CloudPartijenOverzicht | undefined }) {
   const { org, plan } = props;
   const byId = new Map(props.standen.map((s) => [s.id, s]));
   const actief = props.standen.filter((s) => s.status === 'actief' || s.status === 'let_op').length;
@@ -94,6 +106,7 @@ export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
                 </a>
               ))}
             </div>
+            {cat.id === 'cloud' && props.partijen ? <AnderePartijen orgId={org.id} o={props.partijen} /> : null}
           </section>
         );
       })}
@@ -109,6 +122,171 @@ export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
         </ul>
       </section>
     </Layout>
+  );
+}
+
+const ZEKERHEID_KIND = { zeker: 'ok', waarschijnlijk: 'warn', mogelijk: 'unk' } as const;
+const LAND: Record<string, string> = { NL: 'Nederland', BE: 'België', DE: 'Duitsland', FR: 'Frankrijk', DK: 'Denemarken', LT: 'Litouwen', US: 'Verenigde Staten', TW: 'Taiwan' };
+
+function PartijControleBadge(props: { g: GeregistreerdePartij }) {
+  const { g } = props;
+  const k = g.partij?.koppeling ? vindKoppeling(g.partij.koppeling) : undefined;
+  if (g.controle === 'via_koppeling') return <Status kind="ok">Gecontroleerd via {k?.naam ?? 'koppeling'}</Status>;
+  if (g.controle === 'koppeling_mogelijk') return <Status kind="unk">Niet gecontroleerd, koppeling mogelijk</Status>;
+  return <Status kind="unk">Niet gecontroleerd</Status>;
+}
+
+/** Lokale en andere partijen: registreren (catalogus of "Anders, namelijk"), plus wat de scan herkende. */
+function AnderePartijen(props: { orgId: string; o: CloudPartijenOverzicht }) {
+  const { orgId, o } = props;
+  const api = `/api/v1/organisaties/${orgId}/cloudpartijen`;
+  const gekozen = new Set(o.geregistreerd.map((g) => g.partij?.id).filter(Boolean));
+  return (
+    <div class="card stack andere-partijen" id="andere-partijen">
+      <div class="stack-tight">
+        <h3>Andere partijen, ook lokaal</h3>
+        <p class="small">
+          Staan je servers, website, back-ups of bestanden ook bij een andere partij, zoals TransIP, Leaseweb, Hetzner of een NAS op kantoor? Leg
+          die hier vast. Voor de meeste partijen bestaat geen koppeling om instellingen te lezen. Dan kijken we alleen van buiten en staat er
+          eerlijk <b>Niet gecontroleerd</b>: dat betekent niet dat het in orde is.
+        </p>
+      </div>
+
+      {o.suggesties.length ? (
+        <div class="stack-sm">
+          <h4>Gezien in je scan</h4>
+          <ul class="partij-lijst">
+            {o.suggesties.map((h) => (
+              <li class="partij-rij">
+                <div class="stack-tight grow">
+                  <div class="row">
+                    <b>{h.partij.naam}</b>
+                    <Status kind={ZEKERHEID_KIND[h.zekerheid]}>{h.zekerheid === 'zeker' ? 'Zeker' : h.zekerheid === 'waarschijnlijk' ? 'Waarschijnlijk' : 'Mogelijk'}</Status>
+                  </div>
+                  <p class="small">Gezien aan: {h.bewijs.join('; ')}.</p>
+                  {h.zekerheid === 'mogelijk' ? (
+                    <p class="small muted">Alleen het netwerk wijst hierop. Je hostingpartij kan ook een ruimte bij {h.partij.naam} huren.</p>
+                  ) : null}
+                </div>
+                {o.magWijzigen ? (
+                  <div class="row">
+                    <form data-api={api}>
+                      <FormError />
+                      <input type="hidden" name="partijId" value={h.partij.id} />
+                      <input type="hidden" name="herkend" value="ja" />
+                      <button class="btn secondary" type="submit">
+                        Ja, gebruiken we
+                      </button>
+                    </form>
+                    <form data-api={`${api}/afwijzen`}>
+                      <FormError />
+                      <input type="hidden" name="partijId" value={h.partij.id} />
+                      <button class="btn secondary" type="submit">
+                        Hoort niet bij ons
+                      </button>
+                    </form>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {o.geregistreerd.length ? (
+        <ul class="partij-lijst">
+          {o.geregistreerd.map((g) => (
+            <li class="partij-rij">
+              <div class="stack-tight grow">
+                <div class="row">
+                  <b>{g.naam}</b>
+                  <PartijControleBadge g={g} />
+                </div>
+                <p class="meta">
+                  {PARTIJ_SOORT_NAAM[g.soort]}
+                  {g.partij?.land ? ` · ${LAND[g.partij.land] ?? g.partij.land}` : ''}
+                  {g.waarvoor ? ` · ${g.waarvoor}` : ''}
+                  {g.bron === 'herkend' ? ' · herkend in scan' : ' · zelf toegevoegd'}
+                </p>
+                {g.controle === 'niet_gecontroleerd' ? (
+                  <p class="small">
+                    We zien alleen wat van buiten zichtbaar is, zoals websites en open diensten op je eigen domeinen. Instellingen, back-ups en wie er
+                    toegang heeft, controleren we hier niet. Vraag dat na bij {g.naam} of je IT-partner.
+                  </p>
+                ) : g.controle === 'koppeling_mogelijk' && g.partij?.koppeling ? (
+                  <p class="small">
+                    <a href={`/o/${orgId}/koppelingen/${g.partij.koppeling}`}>Koppel {vindKoppeling(g.partij.koppeling)?.naam}</a> om de instellingen
+                    alleen-lezen te laten controleren.
+                  </p>
+                ) : null}
+                {g.partij?.notitie ? <p class="small muted">{g.partij.notitie}</p> : null}
+              </div>
+              {o.magWijzigen ? (
+                <form data-api={`${api}/${g.id}`} data-method="DELETE" data-bevestig={`${g.naam} uit je lijst halen?`}>
+                  <FormError />
+                  <button class="btn secondary" type="submit">
+                    Verwijderen
+                  </button>
+                </form>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p class="small muted">Nog geen andere partijen vastgelegd.</p>
+      )}
+
+      {o.magWijzigen ? (
+        <form class="stack-sm partij-form" data-api={api}>
+          <FormError />
+          <h4>Partij toevoegen</h4>
+          <div class="grid">
+            <label>
+              Partij
+              <select name="partijId" required>
+                <option value="">Kies een partij</option>
+                {PARTIJ_SOORTEN.map((soort) => {
+                  const lijst = o.catalogus.filter((c) => c.soort === soort && !gekozen.has(c.id));
+                  return lijst.length ? (
+                    <optgroup label={PARTIJ_SOORT_NAAM[soort]}>
+                      {lijst.map((c) => (
+                        <option value={c.id}>{c.naam}</option>
+                      ))}
+                    </optgroup>
+                  ) : null;
+                })}
+                <option value="anders">Anders, namelijk …</option>
+              </select>
+            </label>
+            <label>
+              Waarvoor gebruiken jullie het? <span class="hint">Optioneel, bijv. website, back-ups of boekhouding</span>
+              <input type="text" name="waarvoor" maxlength={200} />
+            </label>
+          </div>
+          <div class="grid anders-velden">
+            <label>
+              Anders, namelijk <span class="hint">Alleen invullen als de partij niet in de lijst staat</span>
+              <input type="text" name="eigenNaam" maxlength={120} placeholder="Bijv. de naam van je lokale IT-bedrijf of datacenter" />
+            </label>
+            <label>
+              Wat voor dienst?
+              <select name="soort">
+                {PARTIJ_SOORTEN.map((soort) => (
+                  <option value={soort} selected={soort === 'hosting'}>
+                    {PARTIJ_SOORT_NAAM[soort]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <button class="btn" type="submit">
+              Toevoegen
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </div>
   );
 }
 

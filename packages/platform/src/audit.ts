@@ -35,7 +35,9 @@ export type AuditAction =
   | 'domein.verificatie_vervallen'
   | 'domein.verwijderd'
   | 'domein.gewijzigd'
+  | 'domein.suggestie_afgewezen'
   | 'scan.aangevraagd'
+  | 'scan.hercontrole'
   | 'registratie.aangevraagd'
   | 'registratie.afgerond'
   | 'abonnement.gestart'
@@ -46,6 +48,7 @@ export type AuditAction =
   | 'betaling.status'
   | 'factuur.uitgegeven'
   | 'factuurgegevens.gewijzigd'
+  | 'btw.gecontroleerd'
   | 'contactpersoon.gewijzigd'
   | 'contactpersoon.verwijderd'
   | 'mandaat.afgegeven'
@@ -55,6 +58,9 @@ export type AuditAction =
   | 'systeem.toegevoegd'
   | 'systeem.gewijzigd'
   | 'systeem.verwijderd'
+  | 'cloudpartij.toegevoegd'
+  | 'cloudpartij.verwijderd'
+  | 'cloudpartij.afgewezen'
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
   | `cockpit.${string}`
   | `ops.${string}`;
