@@ -17,6 +17,7 @@ import {
   aanmeldStand,
   isOidcProvider,
   authenticate,
+  getBewaking,
   authorize,
   one,
   getSysteem,
@@ -101,6 +102,7 @@ import { dealPdf } from './dealpdf.ts';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
+import { BewakingKaart, BewakingPage } from './pages/bewaking.tsx';
 import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DekkingPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import type { NagemaaktBeoordeling } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
@@ -334,6 +336,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       systemenSectie(await listSystemen(p, ctx.s.user.id, ctx.org.id), `/o/${ctx.org.id}`),
     ];
     const checklist = await getChecklist(p, ctx.s.user.id, ctx.org.id, d.actions);
+    const bewaking = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
     const magWijzigen = Boolean(access && can(access, 'org:wijzigen'));
     const [leden, uitnodigingen, contacten, keuzes] = await Promise.all([
       listMembers(p, ctx.s.user.id, ctx.org.id).catch(() => []),
@@ -364,6 +367,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         extra={extra}
         gekoppeld={gekoppeld}
         checklist={checklist}
+        bewaking={<BewakingKaart b={bewaking} base={`/o/${ctx.org.id}`} />}
         alBekend={c.req.query('al-bekend') !== undefined}
       />,
     );
@@ -391,6 +395,14 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       'content-type': 'text/csv; charset=utf-8',
       'content-disposition': `attachment; filename="qbicle-logboek${l.soort ? '-' + l.soort : ''}.csv"`,
     });
+  });
+
+  app.get('/o/:org/bewaking', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const gekoppeld = koppelingen.lijst(ctx.org.id).filter((k) => k.status === 'actief' || k.status === 'let_op').map((k) => k.id);
+    const b = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
+    return c.html(<BewakingPage user={ctx.user} org={ctx.org} b={b} />);
   });
 
   app.get('/o/:org/assets', async (c) => {

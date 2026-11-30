@@ -121,7 +121,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { setStartgidsStap } from '@qbicle/platform';
-import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
+import { addDomains, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
 import {
@@ -260,6 +260,7 @@ const schemas = {
     assignedTo: z.enum(['zelf', 'it-partner', 'webbouwer', 'hosting', '']).nullish(),
     assigneeName: z.string().max(200).nullish(),
   }),
+  signaalOordeel: z.object({ oordeel: z.enum(['verwacht', 'niet_herkend']) }),
   cloudPartij: z.object({
     partijId: z.string().max(40).optional(),
     eigenNaam: z.string().max(120).optional(),
@@ -910,6 +911,12 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.delete('/organisaties/:org/systemen/:sys', requireUser, async (c) => {
     await removeSysteem(p, user(c), param(c, 'org'), param(c, 'sys'));
     return c.body(null, 204);
+  });
+
+  // Bewaking: een signaal beoordelen ("Dit klopt" of "Dit herken ik niet") -------------
+  v1.post('/organisaties/:org/bewaking/:signaal', requireUser, async (c) => {
+    const { oordeel } = await body(c, schemas.signaalOordeel);
+    return c.json(await beoordeelSignaal(p, user(c), param(c, 'org'), param(c, 'signaal'), oordeel));
   });
 
   // Koppelingen (testmodus) ---------------------------------------------------------

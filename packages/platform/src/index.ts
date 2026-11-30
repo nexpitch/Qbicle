@@ -41,3 +41,4 @@ export * from './startgids.ts';
 export * from './meldingen.ts';
 export * from './deals.ts';
 export * from './dealrapport.ts';
+export * from './bewaking.ts';

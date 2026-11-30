@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan, type VerifyResult } from '@qbicle/platform';
+import { bewaakScan, many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan, type BewaakResultaat, type VerifyResult } from '@qbicle/platform';
 import { buildWebProfiles, fingerprint, mailAssetGroepen, type NagemaaktDomein, type ScanReport, type VerwantDomein } from '@qbicle/scanner';
 import { herinneringVoor, type Finding } from '@qbicle/score';
 
@@ -49,6 +49,8 @@ export interface StoreResult {
   nagemaaktVeranderd: { domein: string; verandering: string }[];
   /** Uitgestelde acties: weer open (einddatum voorbij) of binnen 14 dagen afgelopen. Daarvoor sturen we een mail. */
   uitstel: Pick<VerifyResult, 'uitstelVerlopen' | 'uitstelBijnaVerlopen'>;
+  /** Bewaking: waarnemingen en signalen (afwijkingen van normaal). */
+  bewaking: BewaakResultaat;
 }
 
 export class StaleScanError extends Error {
@@ -316,7 +318,11 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
       ? await pasNagemaaktOordelenToe(client, job.organizationId, nagemaakt.evidence.nagemaakt as NagemaaktDomein[], now)
       : [];
 
-  // 4. Score en afronden -----------------------------------------------------------
+
+  // 4. Bewaking: wat is er anders dan normaal? ----------------------------------------
+  const bewaking = await bewaakScan(client, { id: job.id, organizationId: job.organizationId }, report, assetIds);
+
+  // 5. Score en afronden -----------------------------------------------------------
   const eerdere = await one<{ n: number }>(
     client,
     "SELECT count(*)::int AS n FROM scan WHERE domain_id = $1 AND status = 'klaar' AND id <> $2",
@@ -341,7 +347,7 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
   const checklist = await verifyChecklistAfterScan(client, job.organizationId, job.id);
 
   return { assets: assetIds.size, checks: report.checks.length, nieuw, bijgewerkt, opgelost: toResolve.length, urgency: s.urgency,
-    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount, herinneringen, nagemaaktVeranderd,
+    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount, herinneringen, nagemaaktVeranderd, bewaking,
     uitstel: { uitstelVerlopen: checklist.uitstelVerlopen, uitstelBijnaVerlopen: checklist.uitstelBijnaVerlopen } };
 }
 

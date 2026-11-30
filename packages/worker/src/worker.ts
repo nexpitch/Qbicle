@@ -187,6 +187,7 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
     const result = await withTransaction(ctx.pool, (client) => storeScanReport(client, job, report));
     log(`${job.checkKeys ? 'Hercontrole' : 'Scan'} ${job.domainName} klaar: urgentie ${result.urgency}, ${result.nieuw} nieuw, ${result.opgelost} opgelost.`);
     if (result.eerste) await mailFirstScan(ctx, job, result);
+    else if (result.bewaking.melden.length) await mailSignalen(ctx, job, result);
     if (result.herinneringen.length) await mailHerinneringen(ctx, job, result.herinneringen);
     if (result.nagemaaktVeranderd?.length) await mailNagemaaktVeranderd(ctx, job, result.nagemaaktVeranderd);
     if (result.uitstel?.uitstelVerlopen.length || result.uitstel?.uitstelBijnaVerlopen.length) await mailUitstel(ctx, job, result.uitstel);
@@ -342,6 +343,47 @@ async function mailNagemaaktVeranderd(ctx: WorkerContext, job: ScanJob, lijst: {
     } catch {
       // LoggingMailer legt de fout al vast in de cockpit.
     }
+  }
+}
+
+/**
+ * Bewaking: er is iets veranderd dat de klant moet zien. Eén mail per scan, ook
+ * als er meer signalen zijn. Normale veranderingen (info) mailen we nooit.
+ */
+async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): Promise<void> {
+  if (!ctx.mailer) return;
+  const melden = r.bewaking.melden;
+  const to = await many<{ email: string }>(
+    ctx.pool,
+    `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') ORDER BY u.email LIMIT 10`,
+    [job.organizationId],
+  );
+  const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/bewaking`;
+  const urgent = melden.some((m) => m.ernst === 'crit');
+  const subject = urgent
+    ? `Belangrijk: er is iets veranderd aan ${job.domainName} dat je moet nakijken`
+    : `Er is iets veranderd aan ${job.domainName}`;
+  const regels = melden.slice(0, 5).map((m) => `- ${m.ernst === 'crit' ? '[Direct nakijken] ' : ''}${m.titel}`).join('\n');
+  const meer = melden.length > 5 ? `\n- en nog ${melden.length - 5} meer` : '';
+  let verstuurd = false;
+  for (const { email } of to) {
+    try {
+      await ctx.mailer.send({
+        to: email,
+        subject,
+        text:
+          `Bij de controle van ${job.domainName} zagen we iets anders dan normaal:\n\n${regels}${meer}\n\n` +
+          `Was dit een bewuste wijziging van jou, je IT-partner of webbouwer? Klik dan op "Dit klopt". ` +
+          `Herken je het niet, klik dan op "Dit herken ik niet" en volg de stappen.\n\n${link}`,
+      });
+      verstuurd = true;
+    } catch {
+      // LoggingMailer legt de fout al vast in de cockpit.
+    }
+  }
+  if (verstuurd) {
+    await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [melden.map((m) => m.id)]);
   }
 }
 

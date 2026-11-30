@@ -825,3 +825,12 @@ body.audit { --p-audit: #9D95E0; }
 .cloud-assets { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
 .cloud-assets li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
 .cloud-assets .grow { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+/* Bewaking: agents en signalen */
+.mono-wrap { font-family: var(--f-mono); font-size: .86rem; overflow-wrap: anywhere; }
+.agent-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.agent-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: .85rem; background: var(--surface); }
+.agent-chip .dot { margin-top: 0; }
+.agent-chip.niet_actief { border-style: dashed; color: var(--muted); background: var(--surface-2); }
+.agent-chip.niet_actief .dot { background: transparent; border: 1.5px solid var(--st-unk-dot); }
+.finding.lvl-info { border-left-color: var(--st-ok-dot); }
+.melding.crit ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }

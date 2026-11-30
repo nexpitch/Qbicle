@@ -80,6 +80,7 @@ export type AuditAction =
   | `assistent.${string}`
   | 'koppeling.beta_toestemming'
   | 'koppeling.beta_ingetrokken'
+  | 'bewaking.beoordeeld'
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
   | `cockpit.${string}`
   | `ops.${string}`
