@@ -1,3 +1,4 @@
+import { herinneringDagen } from '@qbicle/score';
 import type { Asset } from '@qbicle/score';
 import type { HttpResponse } from '../net.ts';
 import type { Check, CheckContext, FindingDraft } from '../types.ts';
@@ -416,8 +417,11 @@ export const securityTxtCheck: Check = {
     const contact = /^contact:\s*\S+/im.test(res.body);
     const evidence = { url: res.url, status: res.status, contentType: res.headers['content-type'] ?? null, delegatedTo: delegated };
     if (res.status === 200 && isText && contact) {
-      const exp = res.body.match(/^expires:\s*(.+)$/im)?.[1];
-      if (exp && !Number.isNaN(Date.parse(exp)) && new Date(exp) < ctx.now) {
+      const exp = res.body.match(/^expires:\s*(.+)$/im)?.[1]?.trim();
+      const vervalt = exp && !Number.isNaN(Date.parse(exp)) ? new Date(exp) : null;
+      if (vervalt) Object.assign(evidence, { expires: vervalt.toISOString() });
+      const datum = vervalt?.toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+      if (vervalt && vervalt < ctx.now) {
         return {
           outcome: 'finding',
           evidence,
@@ -425,8 +429,25 @@ export const securityTxtCheck: Check = {
             {
               key: 'web.securitytxt_expired',
               certainty: 'vastgesteld',
-              title: 'Het meldpunt voor beveiligingsproblemen is verlopen',
-              detail: `security.txt op ${host} heeft als vervaldatum ${exp.trim()}. Melders weten dan niet of de gegevens nog kloppen.`,
+              title: `Het meldpunt voor beveiligingsproblemen op ${host} is verlopen`,
+              detail: `security.txt op ${host} is verlopen op ${datum}. Melders weten dan niet of de gegevens nog kloppen.`,
+            },
+          ],
+        };
+      }
+      // Herinnering: zoveel dagen van tevoren als de klant wil (standaard twee weken).
+      const dagen = herinneringDagen('securitytxt', ctx.herinneringDagen);
+      if (vervalt && vervalt.getTime() - ctx.now.getTime() <= dagen * 86_400_000) {
+        const over = Math.max(0, Math.ceil((vervalt.getTime() - ctx.now.getTime()) / 86_400_000));
+        return {
+          outcome: 'finding',
+          evidence,
+          findings: [
+            {
+              key: 'web.securitytxt_bijna_verlopen',
+              certainty: 'vastgesteld',
+              title: `security.txt op ${host} verloopt op ${datum}`,
+              detail: `Het meldpunt voor beveiligingsproblemen op ${host} verloopt over ${over} ${over === 1 ? 'dag' : 'dagen'}. Zet er een nieuwe vervaldatum in, dan blijft het geldig.`,
             },
           ],
         };

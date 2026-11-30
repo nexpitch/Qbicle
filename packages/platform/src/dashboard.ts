@@ -10,6 +10,8 @@ import {
   type ScoreResult,
   type Source,
   type Visibility,
+  herinneringVoor,
+  WEIGHTS,
   metNamen,
   naamLijst,
 } from '@qbicle/score';
@@ -563,9 +565,17 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   if (current.bandRaisedByKev) {
     meldingen.push({ level: 'crit', text: 'Er draait software met een lek dat nu actief wordt misbruikt. Pak dit vandaag op.', href: `${base}/overzicht#acties`, linkText: 'Naar de acties' });
   }
-  const expiring = openFindings.filter((f) => f.finding_key === 'cert.expires_14d');
-  for (const f of expiring.slice(0, 2)) {
-    meldingen.push({ level: 'warn', text: `Het certificaat van ${ref(f).label} verloopt binnen 14 dagen.`, href: `${base}/assets/${f.asset_id}`, linkText: 'Bekijken' });
+  // Herinneringen: iets met een vervaldatum (security.txt, certificaat) verloopt binnenkort of is
+  // verlopen. Bovenaan, met een directe link naar de stappen. Geen agenda nodig.
+  const herinneringen = openFindings.filter((f) => herinneringVoor(f.finding_key));
+  for (const f of herinneringen.slice(0, 3)) {
+    const actie = WEIGHTS[f.finding_key]?.action;
+    meldingen.push({
+      level: 'warn',
+      text: `Herinnering: ${f.title}.`,
+      href: `${base}/assets/${f.asset_id}${actie ? `?uitleg=${encodeURIComponent(actie)}#uitleg` : ''}`,
+      linkText: 'Zo los je het op',
+    });
   }
   if (lastScanAt && current.coverageWarning) {
     meldingen.push({ level: 'unk', text: current.coverageWarning });

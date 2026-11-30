@@ -4,6 +4,7 @@ import type pg from 'pg';
 import { many, one, withTransaction, type Mailer, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
 import { CHECKS, DomainNotFoundError, OptOutError, scanDomain, type Check, type CheckResult, type Net, type ScanReport } from '@qbicle/scanner';
+import { WEIGHTS, type HerinneringDagen } from '@qbicle/score';
 import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from './store.ts';
 
 /**
@@ -145,10 +146,10 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
   const log = ctx.log ?? (() => {});
   try {
     // Opnieuw controleren op het moment van scannen: bevestiging kan vervallen zijn.
-    const d = await one<{ verified_at: Date | null; opted_out: boolean }>(
+    const d = await one<{ verified_at: Date | null; opted_out: boolean; herinnering_dagen: HerinneringDagen | null }>(
       ctx.pool,
-      `SELECT d.verified_at, EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name) AS opted_out
-         FROM domain d WHERE d.id = $1`,
+      `SELECT d.verified_at, EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name) AS opted_out, o.herinnering_dagen
+         FROM domain d JOIN organization o ON o.id = d.organization_id WHERE d.id = $1`,
       [job.domainId],
     );
     if (!d?.verified_at) throw new ExpectedScanError('Het domein is niet (meer) bevestigd als van deze klant. We scannen het niet.');
@@ -163,6 +164,7 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
         maxLevel: job.maxLevel,
         optOut: ctx.optOut,
         onCheck: (r) => progress.checkDone(r),
+        herinneringDagen: d.herinnering_dagen ?? {},
         ...(job.checkKeys ? { checks: checksFor(job) } : {}),
       }),
       ctx.timeoutMinutes,
@@ -171,6 +173,7 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
     const result = await withTransaction(ctx.pool, (client) => storeScanReport(client, job, report));
     log(`${job.checkKeys ? 'Hercontrole' : 'Scan'} ${job.domainName} klaar: urgentie ${result.urgency}, ${result.nieuw} nieuw, ${result.opgelost} opgelost.`);
     if (result.eerste) await mailFirstScan(ctx, job, result);
+    if (result.herinneringen.length) await mailHerinneringen(ctx, job, result.herinneringen);
     return { status: 'klaar', result };
   } catch (err) {
     if (err instanceof StaleScanError) {
@@ -219,6 +222,44 @@ async function mailFirstScan(ctx: WorkerContext, job: ScanJob, r: StoreResult): 
       });
     } catch {
       // LoggingMailer legt de fout al vast in de cockpit.
+    }
+  }
+}
+
+/**
+ * Herinnering per mail: iets met een vervaldatum (security.txt, certificaat) verloopt
+ * binnenkort of is verlopen. Eén keer per bevinding, want alleen nieuwe bevindingen komen hier.
+ * Naar het contact bij een urgent lek, het algemene contact en de eigenaren en beheerders.
+ */
+async function mailHerinneringen(ctx: WorkerContext, job: ScanJob, items: StoreResult['herinneringen']): Promise<void> {
+  if (!ctx.mailer) return;
+  const to = await many<{ email: string }>(
+    ctx.pool,
+    `SELECT DISTINCT email::text AS email FROM (
+       SELECT c.email FROM org_contact c WHERE c.organization_id = $1 AND c.kind IN ('security', 'algemeen') AND c.email IS NOT NULL
+       UNION
+       SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
+        WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder')
+     ) x ORDER BY email LIMIT 10`,
+    [job.organizationId],
+  );
+  const origin = ctx.appOrigin ?? 'http://localhost:3000';
+  for (const h of items) {
+    const actie = WEIGHTS[h.key]?.action;
+    const link = `${origin}/o/${job.organizationId}/assets/${h.assetId}${actie ? `?uitleg=${encodeURIComponent(actie)}#uitleg` : ''}`;
+    for (const { email } of to) {
+      try {
+        await ctx.mailer.send({
+          to: email,
+          subject: `Herinnering: ${h.title}`,
+          text:
+            `${h.detail}\n\n` +
+            `In Qbicle staat het bij je acties, met de stappen om het op te lossen:\n${link}\n\n` +
+            'Je krijgt deze herinnering omdat Qbicle vervaldatums voor je bijhoudt. Hoeveel dagen van tevoren stel je in bij Account, Herinneringen.',
+        });
+      } catch {
+        // LoggingMailer legt de fout al vast in de cockpit.
+      }
     }
   }
 }
