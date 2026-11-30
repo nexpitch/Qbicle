@@ -1,4 +1,4 @@
-import { BrevoMailer, createPool, describeMailer, DEFAULT_CONFIG, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
+import { aanmeldConfigFromEnv, BrevoMailer, createPool, describeMailer, DEFAULT_CONFIG, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
 import { LoggingMailer, loadUsageConfig } from '@qbicle/ops';
 import { anthropicClient, assistentConfigFromEnv, laadKennisbank, type Assistent } from '@qbicle/assistent';
 
@@ -27,6 +27,7 @@ export function platformFromEnv(env = process.env): Platform & { assistent: Assi
     payments: paymentProviderFromEnv(appOrigin, env, pool),
     vies: viesFromEnv(env),
     assistent: assistentFromEnv(env),
+    aanmelden: aanmeldConfigFromEnv(env),
   };
 }
 

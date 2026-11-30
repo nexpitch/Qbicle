@@ -113,6 +113,16 @@
     var form = e.target;
     if (!(form instanceof HTMLFormElement) || !form.dataset.api) return;
     e.preventDefault();
+    // Knop met formnovalidate (bijv. "Microsoft" bij registreren): controleer alleen de velden die
+    // hij nodig heeft (data-velden), zoals de bedrijfsnaam en het vinkje voor de voorwaarden.
+    var sub = e.submitter;
+    if (sub && sub.dataset && sub.dataset.velden) {
+      var velden = sub.dataset.velden.split(' ');
+      for (var i = 0; i < velden.length; i++) {
+        var veld = form.elements.namedItem(velden[i]);
+        if (veld && veld.reportValidity && !veld.reportValidity()) return;
+      }
+    }
     if (form.dataset.bevestig && !window.confirm(form.dataset.bevestig)) return;
     if (form.dataset.bezigMet) return; // al bezig: niet twee keer versturen
     form.dataset.bezigMet = '1';

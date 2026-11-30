@@ -1,4 +1,8 @@
 import {
+  finishOidc,
+  isOidcProvider,
+  oidcMode,
+  startOidc,
   getChecklist,
   updateTask,
   USER_TASK_STATUSES,
@@ -128,6 +132,9 @@ type Env = { Variables: Vars };
 
 export const SESSION_COOKIE = '__Host-qbicle_sessie';
 const DEV_SESSION_COOKIE = 'qbicle_sessie';
+/** Koppelt een aanmelding bij Microsoft/Google aan deze browser (state, 10 minuten). */
+export const OIDC_COOKIE = '__Host-qbicle_aanmelden';
+const DEV_OIDC_COOKIE = 'qbicle_aanmelden';
 
 const id = z.uuid();
 const email = z.string().max(254);
@@ -147,8 +154,11 @@ const schemas = {
   emailVerify: z.object({ address: z.string().max(320), eigenAdres: z.string().max(320).optional() }),
   scan: z.object({ maxLevel: z.union([z.literal(0), z.literal(1)]).optional() }),
   signup: z.object({
-    email,
+    // Leeg bij registreren met Microsoft of Google: het adres komt dan van dat account.
+    email: email.optional().default(''),
     organisatie: z.string().max(200),
+    akkoord: z.union([z.boolean(), z.string().max(10)]).optional(),
+    provider: z.enum(['microsoft', 'google', 'email', '']).optional(),
     pakket: z.string().max(40),
     interval: z.enum(BILLING_INTERVALS).default('jaar'),
     // Land en btw-nummer vragen we niet meer bij registreren, maar pas bij het afrekenen.
@@ -265,6 +275,10 @@ const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht'])
 export function createApi(p: Platform & { assistent?: Assistent | null }, opts: ApiOptions): Hono<Env> {
   const app = new Hono<Env>();
   const cookieName = opts.secureCookies ? SESSION_COOKIE : DEV_SESSION_COOKIE;
+  const oidcCookieName = opts.secureCookies ? OIDC_COOKIE : DEV_OIDC_COOKIE;
+  // Lax: de cookie gaat mee als Microsoft/Google de browser terugstuurt (gewone link, GET).
+  const setOidcCookie = (c: Context, state: string) =>
+    setCookie(c, oidcCookieName, state, { httpOnly: true, secure: opts.secureCookies, sameSite: 'Lax', path: '/', maxAge: 600 });
   const allowedOrigin = new URL(p.config.appOrigin).origin;
 
   app.use('*', secureHeaders({ crossOriginResourcePolicy: 'same-origin' }));
@@ -364,6 +378,56 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const u = result.session.user;
     const registratie = await completeSignup(p, { ...c.get('actor'), userId: u.id, email: u.email });
     return c.json({ gebruiker: u, nieuw: result.isNewUser, registratie: registratie ?? null });
+  });
+
+  // Inloggen met Microsoft of Google: stap 1 (doorsturen) en stap 2 (terugkomen).
+  v1.post('/auth/:provider/start', async (c) => {
+    const provider = c.req.param('provider');
+    if (!isOidcProvider(provider)) throw new PlatformError('niet_gevonden', 'Onbekend adres.');
+    const r = await startOidc(p, { provider, mode: 'inloggen' }, c.get('actor'));
+    setOidcCookie(c, r.state);
+    return c.json({ doorsturen: r.url });
+  });
+
+  v1.get('/auth/:provider/terug', async (c) => {
+    const provider = c.req.param('provider');
+    if (!isOidcProvider(provider)) return c.redirect('/inloggen', 302);
+    const state = c.req.query('state') ?? '';
+    const cookieState = getCookie(c, oidcCookieName);
+    deleteCookie(c, oidcCookieName, { path: '/', secure: opts.secureCookies });
+    const terug = async (fout: string) => {
+      const mode = await oidcMode(p, state).catch(() => undefined);
+      return c.redirect(`${mode === 'registreren' ? '/aanmelden' : '/inloggen'}?fout=${fout}`, 302);
+    };
+    // Geannuleerd of geweigerd bij Microsoft/Google.
+    if (c.req.query('error')) return terug('geannuleerd');
+    const code = c.req.query('code') ?? '';
+    const test =
+      code === 'test'
+        ? { email: c.req.query('test_email') ?? '', verified: c.req.query('test_geverifieerd') === 'aan', name: c.req.query('test_naam') || 'Test Gebruiker' }
+        : undefined;
+    let r: Awaited<ReturnType<typeof finishOidc>>;
+    try {
+      if (!code || code.length > 4000) throw new PlatformError('verlopen', 'Aanmelden is niet gelukt.');
+      r = await finishOidc(p, { provider, code, state, cookieState, test }, c.get('actor'));
+    } catch (err) {
+      if (err instanceof PlatformError) {
+        if (err.code === 'te_veel_verzoeken') return terug('te-veel');
+        if (err.code === 'ongeldige_invoer' && /e-mailadres/.test(err.message)) return terug('geen-adres');
+        return terug('verlopen');
+      }
+      if (err instanceof MailError) return terug('mail');
+      throw err;
+    }
+    if (r.soort === 'geen_account') return c.redirect('/aanmelden?melding=geen-account', 302);
+    if (r.soort === 'check_mail') return c.redirect(r.mode === 'registreren' ? '/aanmelden/check-je-mail' : '/inloggen/check-je-mail', 302);
+    setCookie(c, cookieName, r.sessionToken, { httpOnly: true, secure: opts.secureCookies, sameSite: 'Lax', path: '/', expires: r.session.expiresAt });
+    const reg = r.registratie;
+    if (reg) {
+      const dest = reg.product === 'audit' ? 'audit/bestellen' : reg.bestaand ? 'overzicht?al-bekend' : 'welkom';
+      return c.redirect(`/o/${reg.organizationId}/${dest}`, 302);
+    }
+    return c.redirect('/overzicht', 302);
   });
 
   v1.post('/auth/uitloggen', requireUser, async (c) => {
@@ -585,9 +649,25 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
 
   v1.post('/registratie', async (c) => {
     const input = await body(c, schemas.signup);
+    // Met Microsoft of Google: eerst het vinkje en het pakket controleren, dan doorsturen.
+    if (input.provider === 'microsoft' || input.provider === 'google') {
+      const r = await startOidc(
+        p,
+        { provider: input.provider, mode: 'registreren', signup: { organizationName: input.organisatie, plan: input.pakket, interval: input.interval, akkoord: input.akkoord } },
+        c.get('actor'),
+      );
+      setOidcCookie(c, r.state);
+      return c.json({ doorsturen: r.url });
+    }
     await registerSignup(
       p,
-      { email: input.email, organizationName: input.organisatie, plan: input.pakket, interval: input.interval },
+      {
+        email: input.email,
+        organizationName: input.organisatie,
+        plan: input.pakket,
+        interval: input.interval,
+        akkoord: input.akkoord,
+      },
       c.get('actor'),
     );
     return c.json({ bericht: 'Check je mail: daar staat een link om je account te bevestigen en in te loggen.' }, 202);

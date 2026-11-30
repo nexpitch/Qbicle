@@ -35,7 +35,7 @@ describe.skipIf(!hasDb)('dubbele organisaties bij registratie', () => {
   afterAll(async () => p?.close());
 
   async function aanmelden(email: string, naam: string) {
-    await registerSignup(p, { email, organizationName: naam, plan: 'mkb', interval: 'jaar' }, { userId: null, ip: `198.51.100.${ip++}` });
+    await registerSignup(p, { email, organizationName: naam, plan: 'mkb', interval: 'jaar', akkoord: true }, { userId: null, ip: `198.51.100.${ip++}` });
   }
   async function inloggenMetLaatsteLink(email: string) {
     const token = extractToken(p.mailer.last(email)!.text, 'qbl_')!;

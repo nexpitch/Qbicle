@@ -22,7 +22,7 @@ describe.skipIf(!hasDb)('koppelingen (testmodus)', () => {
   beforeAll(async () => {
     p = await createTestPlatform();
     web = createWeb(p, { secureCookies: true, trustProxy: false });
-    await json('/api/v1/registratie', { email: 'kop@test.nl', organisatie: 'Koppel BV', pakket: 'mkb', interval: 'jaar' }, '');
+    await json('/api/v1/registratie', { email: 'kop@test.nl', organisatie: 'Koppel BV', pakket: 'mkb', interval: 'jaar', akkoord: 'aan' }, '');
     const token = extractToken(p.mailer.last('kop@test.nl')!.text, 'qbl_')!;
     const login = await json('/api/v1/auth/inloggen', { token }, '');
     org = ((await login.json()) as any).registratie.organizationId;
