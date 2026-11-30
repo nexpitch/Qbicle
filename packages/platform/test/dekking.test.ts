@@ -19,6 +19,21 @@ describe('eerlijke dekking per onderdeel', () => {
     expect(mailDienstVoor([])).toBeNull();
   });
 
+  it('mislukte MX-opvraging zegt nooit "geen mailservers" (bug nexpitch.com, 30-11)', () => {
+    const onbekend = dekkingVoor({ ...dash([]), mailMx: 'onbekend' }, [], '/o/x').onderdelen.find((o) => o.key === 'mail')!;
+    expect(onbekend.dekking).toBe('niet');
+    expect(onbekend.gekeken).toMatch(/niet opzoeken/);
+    expect(onbekend.gekeken).not.toMatch(/geen mailservers/);
+    // Oude scan, nog zonder MX-controle: ook niet gecontroleerd.
+    const oud = dekkingVoor({ ...dash([]), mailMx: null }, [], '/o/x').onderdelen.find((o) => o.key === 'mail')!;
+    expect(oud.dekking).toBe('niet');
+    expect(oud.gekeken).toMatch(/volgende scan/);
+    // Alleen als de DNS zeker geen MX gaf.
+    const geen = dekkingVoor({ ...dash([]), mailMx: 'geen' }, [], '/o/x').onderdelen.find((o) => o.key === 'mail')!;
+    expect(geen.dekking).toBe('deels');
+    expect(geen.gekeken).toMatch(/geen mailservers/);
+  });
+
   it('zonder scan is niets gecontroleerd', () => {
     const r = dekkingVoor(dash([], false), [], '/o/x');
     expect(r.volledig).toBe(0);
@@ -34,6 +49,7 @@ describe('eerlijke dekking per onderdeel', () => {
     const r = dekkingVoor(d, [], '/o/x');
     const mail = r.onderdelen.find((o) => o.key === 'mail')!;
     expect(mail.dekking).toBe('deels');
+    expect(mail.gekeken).toMatch(/^Je mail loopt via Google Workspace./);
     expect(mail.nietGekeken).toMatch(/Google Workspace/);
     expect(mail.actie).toEqual({ label: 'Koppel Google Workspace', href: '/o/x/koppelingen/google-workspace' });
     // Geen servers gevonden betekent niet "in orde": niet gecontroleerd, met uitnodiging.

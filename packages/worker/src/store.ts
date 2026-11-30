@@ -99,6 +99,18 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
     );
   }
 
+  // Mailservers die niet meer in de MX staan: verdwenen. Alleen als de MX-opvraging
+  // deze keer echt lukte (ok of zeker geen MX); bij een storing weten we het niet.
+  const mx = report.checks.find((c) => c.checkKey === 'mail.mx');
+  if (!partial && mx && (mx.outcome === 'ok' || mx.outcome === 'not_applicable')) {
+    await client.query(
+      `UPDATE asset SET status = 'verdwenen'
+        WHERE organization_id = $1 AND domain_id = $2 AND source = 'scanner' AND type = 'mailserver'
+          AND status = 'actief' AND NOT (id = ANY($3::uuid[]))`,
+      [job.organizationId, job.domainId, [...assetIds.values()]],
+    );
+  }
+
   // 2. Checks ----------------------------------------------------------------------
   await client.query('DELETE FROM check_run WHERE scan_id = $1', [job.id]);
   const completed = new Set<string>();

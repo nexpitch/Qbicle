@@ -161,6 +161,13 @@ export interface Dashboard {
   urgencyBefore: number | null;
   coverage: { pct: number; warning: string | null } | null;
   lastScanAt: Date | null;
+  /**
+   * Uitkomst van de MX-opvraging in de laatste volledige scans: gevonden, zeker
+   * geen MX, of onbekend (opvraging mislukt). null = nog geen scan met deze
+   * controle (scans van vóór 30-11). Nodig om "geen mailservers" niet te zeggen
+   * als we het gewoon niet weten.
+   */
+  mailMx: 'gevonden' | 'geen' | 'onbekend' | null;
   scanPlan: ScanPlan;
   domains: { total: number; verified: number };
   counts: {
@@ -334,6 +341,14 @@ function scoreAt(l: Loaded, byId: Map<string, AssetRow>, t: Date | null, outcome
   });
 }
 
+/** Samenvatting van de MX-controles over alle domeinen: één gevonden is genoeg. */
+export function mailMxUit(outcomes: Outcome[]): Dashboard['mailMx'] {
+  if (!outcomes.length) return null;
+  if (outcomes.includes('ok') || outcomes.includes('finding')) return 'gevonden';
+  if (outcomes.every((o) => o === 'not_applicable')) return 'geen';
+  return 'onbekend';
+}
+
 const ACTIVITY_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   'org.aangemaakt': () => 'Organisatie aangemaakt',
   'domein.toegevoegd': (d) => `Domein ${d.domein ?? ''} toegevoegd`,
@@ -371,11 +386,11 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
       ORDER BY s.domain_id, s.finished_at DESC`,
     [organizationId],
   );
-  const outcomes = scans.length
-    ? (await many<{ outcome: Outcome }>(p.pool, 'SELECT outcome FROM check_run WHERE scan_id = ANY($1::uuid[])', [scans.map((s) => s.id)])).map(
-        (r) => r.outcome,
-      )
+  const runs = scans.length
+    ? await many<{ outcome: Outcome; check_key: string }>(p.pool, 'SELECT outcome, check_key FROM check_run WHERE scan_id = ANY($1::uuid[])', [scans.map((s) => s.id)])
     : [];
+  const outcomes = runs.map((r) => r.outcome);
+  const mailMx = mailMxUit(runs.filter((r) => r.check_key === 'mail.mx').map((r) => r.outcome));
   const lastScanAt = scans.reduce<Date | null>((m, s) => (!m || s.finished_at > m ? s.finished_at : m), null);
 
   const current = scoreAt(l, byId, null, outcomes);
@@ -575,6 +590,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     urgencyBefore,
     coverage: lastScanAt ? { pct: current.coverage.pct, warning: current.coverageWarning } : null,
     lastScanAt,
+    mailMx,
     scanPlan: await scanPlanFor(p, organizationId, domains),
     domains,
     counts,

@@ -3,6 +3,7 @@ import { score, type ScoreResult } from '@qbicle/score';
 import { caaCheck, dnssecCheck } from './checks/dns.ts';
 import { dkimCheck } from './checks/dkim.ts';
 import { dmarcCheck } from './checks/dmarc.ts';
+import { mxCheck } from './checks/mx.ts';
 import { spfCheck } from './checks/spf.ts';
 import { softwareCheck } from './checks/software.ts';
 import { certificateCheck } from './checks/tls.ts';
@@ -22,6 +23,7 @@ import type { Check, CheckContext, CheckOutput, CheckResult, Level } from './typ
 
 /** Alle checks in deze versie, in rapportvolgorde. */
 export const CHECKS: Check[] = [
+  mxCheck,
   spfCheck,
   dmarcCheck,
   dkimCheck,
@@ -231,6 +233,7 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     ),
   );
   const findings = results.flatMap((r) => r.findings);
+  const mailAssets = mailserverAssets(results);
   const verwanteDomeinen = maxLevel >= 1 && webAssets.length > 0 && !bogus
     ? await vindVerwanteDomeinen(opts.net, domain, results).catch(() => undefined)
     : undefined;
@@ -241,13 +244,21 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     startedAt,
     finishedAt: new Date().toISOString(),
     maxLevel,
-    assets: [domainAsset, ...webAssets],
+    assets: [domainAsset, ...webAssets, ...mailAssets],
     websites,
     checks: results,
     findings,
     score: score({ findings, outcomes: results.map((r) => r.outcome) }),
     ...(verwanteDomeinen ? { verwanteDomeinen } : {}),
   };
+}
+
+/** Elke gevonden mailserver (MX) wordt een asset, zodat het overzicht je mail kent. */
+function mailserverAssets(results: CheckResult[]): Asset[] {
+  const mx = results.find((r) => r.checkKey === 'mail.mx' && r.outcome === 'ok')?.evidence.mx;
+  if (!Array.isArray(mx)) return [];
+  const hosts = [...new Set(mx.map((h) => String(h).toLowerCase().replace(/\.$/, '')).filter(Boolean))];
+  return hosts.map((h) => ({ type: 'mailserver', value: h, source: 'dns', visibility: 'primair' }));
 }
 
 function bogusResult(check: Check, asset: Asset): CheckResult {

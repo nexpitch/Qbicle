@@ -9,3 +9,4 @@ export { fingerprint } from './fingerprint.ts';
 export * from './profiel.ts';
 export { detectHosting } from './hosting.ts';
 export * from './verwant.ts';
+export { mxCheck, mailProviderFor, type MailProvider } from './checks/mx.ts';
