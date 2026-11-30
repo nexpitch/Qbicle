@@ -1,4 +1,4 @@
-import { mailDienstVoor, type Dashboard, type NagemaaktBeoordeling, type NagemaaktOverzicht } from '@qbicle/platform';
+import { mailDienstVoor, mailHostsVan, nagemaaktUitleg, type Dashboard, type NagemaaktBeoordeling, type NagemaaktOverzicht } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
 import { beoordeelMailbescherming, samenvattingMailbescherming, type MailbeschermingRegel } from '@qbicle/koppelingen';
 import { datum, datumTijd, FormError } from '../layout.tsx';
@@ -145,7 +145,7 @@ export function NagemaaktKeuze(props: { x: NagemaaktDomein; orgId: string; oorde
 
 export function MailbeschermingSectie(props: { d: Pick<Dashboard, 'assets' | 'mailMx'>; base: string; google?: { gekoppeld: boolean; regels?: MailbeschermingRegel[] }; nagemaakt: NagemaaktOverzicht[]; oordelen?: Map<string, NagemaaktBeoordeling>; orgId?: string }) {
   // Hoofdserver eerst: aspmx.l.google.com vóór alt1.aspmx.l.google.com.
-  const hosts = props.d.assets.filter((a) => a.type === 'mailserver').map((a) => a.label).sort((x, y) => x.split('.').length - y.split('.').length || x.localeCompare(y));
+  const hosts = [...new Set(mailHostsVan(props.d.assets))].sort((x, y) => x.split('.').length - y.split('.').length || x.localeCompare(y));
   const dienst = mailDienstVoor(hosts);
   const google = dienst?.id === 'google-workspace';
   // Zonder koppeling: dezelfde regels, allemaal "niet gecontroleerd", zodat de klant ziet wat we zouden bekijken.
@@ -232,22 +232,32 @@ export function MailbeschermingSectie(props: { d: Pick<Dashboard, 'assets' | 'ma
                     <li class={`mb-regel ${bekend ? 'mb-aan' : 'mb-uit'}`}>
                       <div class="row between">
                         <strong class="mono">{x.domein}</strong>
-                        {bekend ? <span class="status st-unk"><i />{o!.oordeel === 'van_ons' ? 'Van ons' : 'Bekend'}</span> : <span class="status st-warn"><i />Kan mailen</span>}
+                        {x.eigen ? (
+                          <span class="status st-ok"><i />Eigen domein</span>
+                        ) : bekend ? (
+                          <span class="status st-unk"><i />{o!.oordeel === 'van_ons' ? 'Van ons' : 'Bekend'}</span>
+                        ) : (
+                          <span class={`status st-${nagemaaktUitleg(x).soort}`}><i />{nagemaaktUitleg(x).label}</span>
+                        )}
                       </div>
-                      <p class="small">
-                        {x.mx.length ? `Heeft mailservers (${x.mx.slice(0, 2).join(', ')}).` : 'Heeft een SPF-regel om mee te versturen.'} {x.adres ? 'Er draait ook een website of server.' : ''}
-                      </p>
-                      {props.orgId ? <NagemaaktKeuze x={x} orgId={props.orgId} oordeel={o} next={`${props.base}/assets?soort=mail`} /> : null}
+                      <p class="small">{nagemaaktUitleg(x).zinnen.join(' ')}</p>
+                      {x.eigen ? (
+                        <p class="small">
+                          Dit domein staat bij je <a href={`${props.base}/domeinen#domein-${x.domein}`}>domeinen</a>
+                          {x.eigen === 'bevestigd' ? ' en is bevestigd. We controleren het als eigen domein.' : ', maar is nog niet bevestigd. Bevestig het daar via DNS of mail, dan controleren we het als eigen domein.'}
+                        </p>
+                      ) : null}
+                      {props.orgId && (!x.eigen || o) ? <NagemaaktKeuze x={x} orgId={props.orgId} oordeel={o} next={`${props.base}/assets?soort=mail`} /> : null}
                     </li>
                   );
                 })}
               </ul>
             ) : (
               <p>
-                <span class="status st-ok"><i />Geen gevonden</span> Geen van deze varianten kan mailen.
+                <span class="status st-ok"><i />Geen gevonden</span> Geen van deze varianten is makkelijk te misbruiken voor mail.
               </p>
             )}
-            {zonderMail.length ? <p class="small muted">Nog {zonderMail.length} met alleen een website of zonder mail: {zonderMail.slice(0, 5).map((x) => x.domein).join(', ')}{zonderMail.length > 5 ? ', …' : ''}. Daarmee kan niet gemaild worden.</p> : null}
+            {zonderMail.length ? <p class="small muted">Nog {zonderMail.length} in gebruik, maar niet makkelijk te misbruiken voor mail (alleen een website, of strenge SPF of DMARC): {zonderMail.slice(0, 5).map((x) => x.domein).join(', ')}{zonderMail.length > 5 ? ', …' : ''}.</p> : null}
           </>
         )}
       </div>

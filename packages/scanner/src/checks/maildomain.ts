@@ -44,6 +44,8 @@ export function measuredOnNote(domain: string, t: MailTarget): string {
 export interface MailProfile {
   /** MX-records, of null als de opvraging mislukte. */
   mx: string[] | null;
+  /** Dezelfde MX-records met prioriteit (laag = eerst), of null als de opvraging mislukte. */
+  mxRecords: { host: string; priority: number }[] | null;
   /** "Null MX" (RFC 7505): het domein zegt officieel geen mail te ontvangen. */
   nullMx: boolean;
   /** SPF noemt servers die mogen versturen (meer dan alleen "-all"). null = onbekend. */
@@ -69,6 +71,7 @@ export function mailProfile(net: Net, name: string, memo: CheckContext['memo']):
       memo(`dkim:${name}`, () => probeDkim(net, name)),
     ]);
     const nullMx = mxRecs !== null && isNullMx(mxRecs);
+    const mxRecords = mxRecs === null ? null : nullMx ? [] : mxRecs.map((m) => ({ host: m.exchange.toLowerCase().replace(/\.$/, ''), priority: m.priority }));
     const mx = mxRecs === null ? null : nullMx ? [] : mxRecs.map((m) => m.exchange);
     let spfSenders: boolean | null = null;
     if (txt !== null) {
@@ -77,6 +80,6 @@ export function mailProfile(net: Net, name: string, memo: CheckContext['memo']):
     }
     const hasDkim = dkim.active.length > 0;
     const noMail = mx !== null && mx.length === 0 && spfSenders === false && !hasDkim;
-    return { mx, nullMx, spfSenders, dkim: hasDkim, noMail };
+    return { mx, mxRecords, nullMx, spfSenders, dkim: hasDkim, noMail };
   });
 }

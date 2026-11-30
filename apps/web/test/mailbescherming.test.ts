@@ -53,7 +53,8 @@ describe.skipIf(!hasDb)('e-mailbescherming in de klantomgeving', () => {
       expect(html).toContain('Koppel Google Workspace');
       expect(html).not.toContain('Staat aan');
       expect(html).toContain('nexpitch-voorbeeld.com');
-      expect(html).toContain('Kan mailen');
+      expect(html).toContain('Makkelijk te misbruiken');
+      expect(html).toContain('Of er echt een mailbox is, kunnen we van buitenaf niet zien');
       const k = teststandVoor(p);
       k.starten(a.org, 'google-workspace', 'business', 'erik');
       k.testToestemming(a.org, 'google-workspace', 'gelukt');

@@ -22,9 +22,62 @@ export function mailProviderFor(mxHosts: string[]): MailProvider | null {
   return { id: 'anders', naam: 'een andere maildienst' };
 }
 
+export interface MxRecord {
+  host: string;
+  priority: number | null;
+}
+
+/** Eén maildienst van een domein, met de MX-records die erbij horen. */
+export interface MailGroep {
+  /** Id van de dienst (google-workspace, microsoft365) of het hoofddomein van de server (secureserver.net). */
+  key: string;
+  naam: string;
+  records: MxRecord[];
+}
+
+/** Hoofddomein van een server: mailstore1.secureserver.net -> secureserver.net. */
+function serverBasis(host: string): string {
+  const delen = host.split('.').filter(Boolean);
+  const kort = /^(co|com|org|net|ac|gov)$/.test(delen[delen.length - 2] ?? '') && delen.length > 2;
+  return delen.slice(kort ? -3 : -2).join('.');
+}
+
+/**
+ * MX-records gegroepeerd per maildienst (30-11, Erik: vijf Google-records zijn
+ * één mailomgeving, geen vijf losse assets). Alleen echt verschillende diensten
+ * (bijv. Google plus een oude server bij een hoster) worden aparte groepen.
+ */
+export function mailGroepen(records: MxRecord[]): MailGroep[] {
+  const groepen = new Map<string, MailGroep>();
+  const schoon = records.map((r) => ({ host: r.host.toLowerCase().replace(/\.$/, ''), priority: r.priority })).filter((r) => r.host);
+  for (const r of schoon) {
+    const p = PROVIDERS.find((x) => x.mx.test(r.host));
+    const key = p?.id ?? serverBasis(r.host);
+    const g = groepen.get(key) ?? { key, naam: p?.naam ?? key, records: [] };
+    if (!g.records.some((x) => x.host === r.host)) g.records.push(r);
+    groepen.set(key, g);
+  }
+  for (const g of groepen.values()) g.records.sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999) || a.host.localeCompare(b.host));
+  return [...groepen.values()];
+}
+
+/** Naam van een maildienst bij een groepssleutel (voor labels). */
+export function mailGroepNaam(key: string): string {
+  return PROVIDERS.find((p) => p.id === key)?.naam ?? key;
+}
+
+/** Waarde van het e-mailasset: één per domein en maildienst. */
+export const mailAssetValue = (domein: string, key: string) => `e-mail:${domein}:${key}`;
+
+/** Leest domein en dienst uit de waarde; null voor oude assets (één per MX-server). */
+export function mailAssetDeel(value: string): { domein: string; key: string; naam: string } | null {
+  const m = /^e-mail:([^:]+):(.+)$/.exec(value);
+  return m ? { domein: m[1]!, key: m[2]!, naam: mailGroepNaam(m[2]!) } : null;
+}
+
 /**
  * Welke mailservers heeft het domein? Geen bevinding, wel de basis voor het
- * overzicht: de scanner maakt van elke MX een asset "mailserver".
+ * overzicht: de scanner maakt per maildienst één asset "mailserver" (E-mail), met de MX-records als detail.
  *
  * Eerlijk onderscheid (30-11, bug "we vonden geen mailservers" bij nexpitch.com):
  * - ok:             MX gevonden;
@@ -60,7 +113,7 @@ export const mxCheck: Check = {
     const provider = mailProviderFor(profile.mx);
     return {
       outcome: 'ok',
-      evidence: { measuredOn: target.name, mx: profile.mx, provider: provider?.id ?? null },
+      evidence: { measuredOn: target.name, mx: profile.mx, mxRecords: profile.mxRecords, provider: provider?.id ?? null },
       message: `Je mail loopt via ${provider?.naam ?? 'een maildienst'} (${profile.mx.join(', ')}).${note}`,
     };
   },

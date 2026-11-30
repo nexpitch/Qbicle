@@ -9,6 +9,6 @@ export { fingerprint } from './fingerprint.ts';
 export * from './profiel.ts';
 export { detectHosting } from './hosting.ts';
 export * from './verwant.ts';
-export { mxCheck, mailProviderFor, type MailProvider } from './checks/mx.ts';
-export { lookalikeCheck, varianten, type NagemaaktDomein } from './checks/nagemaakt.ts';
+export { mxCheck, mailProviderFor, mailGroepen, mailGroepNaam, mailAssetValue, mailAssetDeel, type MailProvider, type MailGroep, type MxRecord } from './checks/mx.ts';
+export { lookalikeCheck, varianten, nagemaaktUitleg, makkelijkNamaakbaar, spfStandVan, dmarcStandVan, type NagemaaktDomein, type SpfStand, type DmarcStand } from './checks/nagemaakt.ts';
 export * from './rdap.ts';

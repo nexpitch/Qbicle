@@ -662,7 +662,7 @@ function VervalCard(props: { d: Dashboard; base: string }) {
  * Wat een asset is, in één korte regel. Zo lijken "nexpitch.com" (het domein: DNS en
  * e-mailinstellingen) en "nexpitch.com" (de website erop) niet meer op een dubbele regel.
  */
-export function assetUitleg(a: { type: string; label: string; ookAls?: string[] | undefined }): string {
+export function assetUitleg(a: { type: string; label: string; ookAls?: string[] | undefined; mx?: { host: string }[] | undefined }): string {
   if (a.type === 'website' && a.ookAls?.length) {
     return `De website op https://${a.label}. Ook bereikbaar als ${a.ookAls.join(', ')}: die naam stuurt door naar hier, dus we tellen alles één keer.`;
   }
@@ -676,7 +676,9 @@ export function assetUitleg(a: { type: string; label: string; ookAls?: string[] 
     case 'certificaat':
       return 'Het beveiligingscertificaat (slotje) van deze naam';
     case 'mailserver':
-      return 'De server die mail voor je domein ontvangt';
+      return a.mx?.length
+        ? `De maildienst van je domein, met ${a.mx.length === 1 ? 'één mailserver' : `${a.mx.length} mailservers`} (MX-records)`
+        : 'De server die mail voor je domein ontvangt';
     case 'host':
       return 'Een server of adres dat bij je domein hoort';
     case 'dienst':
@@ -1091,6 +1093,30 @@ export function AssetPage(
               <dd>{a.asset.source === 'demo' ? 'Voorbeelddata' : a.asset.source}</dd>
             </dl>
           </section>
+          {a.asset.mx?.length ? (
+            <section class="card" aria-labelledby="mx-kop">
+              <h2 id="mx-kop">Mailservers (MX-records)</h2>
+              <p class="small">Eén maildienst, met {a.asset.mx.length === 1 ? 'één record' : `${a.asset.mx.length} records`} in de DNS. Lage prioriteit = eerste keus; de rest is reserve.</p>
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th class="num">Prioriteit</th>
+                      <th>Server</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {a.asset.mx.map((r) => (
+                      <tr>
+                        <td class="num">{r.priority ?? '–'}</td>
+                        <td class="mono break">{r.host}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          ) : null}
           {a.components.length ? (
             <section class="card" aria-labelledby="software-kop">
               <h2 id="software-kop">Software en firmware</h2>
