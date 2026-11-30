@@ -26,9 +26,9 @@ import { OplosBlok } from './oplossen.tsx';
 import { ChecklistVoortgang } from './acties.tsx';
 import type { Checklist } from '@qbicle/platform';
 import { WebProfielSectie } from './webprofiel.tsx';
-import { WordPressPluginSectie } from './wpplugin.tsx';
+import { WordPressPluginSectie, WpKoppelSectie } from './wpplugin.tsx';
 import { MailbeschermingSectie, NagemaaktKeuze } from './mailbescherming.tsx';
-import type { NagemaaktBeoordeling, NagemaaktOverzicht } from '@qbicle/platform';
+import type { NagemaaktBeoordeling, NagemaaktOverzicht, WpKoppeling } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
 import type { MailbeschermingRegel } from '@qbicle/koppelingen';
 
@@ -1033,7 +1033,13 @@ export function nagemaaktDomeinUitTitel(title: string): string | null {
 }
 
 export function AssetPage(
-  props: Ctx & { a: AssetDetail; opl?: AssetOplossingen; uitleg?: string; nagemaakt?: Map<string, { x: NagemaaktDomein; oordeel?: NagemaaktBeoordeling }> },
+  props: Ctx & {
+    a: AssetDetail;
+    opl?: AssetOplossingen;
+    uitleg?: string;
+    nagemaakt?: Map<string, { x: NagemaaktDomein; oordeel?: NagemaaktBeoordeling }>;
+    wp?: { k: WpKoppeling; magBeheren: boolean };
+  },
 ) {
   const { a, org } = props;
   // Vanuit "Direct aandacht" (?uitleg=actie): die bevinding staat open, anders de eerste.
@@ -1079,6 +1085,7 @@ export function AssetPage(
             )}
           </section>
           {a.wordpress ? <WordPressPluginSectie w={a.wordpress} /> : null}
+          {props.wp ? <WpKoppelSectie orgId={org.id} assetId={a.asset.id} site={a.asset.label} k={props.wp.k} magBeheren={props.wp.magBeheren} /> : null}
           {a.webProfiel ? <WebProfielSectie
               p={a.webProfiel}
               metPlugin={!!a.wordpress}

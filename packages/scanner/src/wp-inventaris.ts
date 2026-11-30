@@ -240,7 +240,7 @@ export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = s
   if (inv.database) {
     regels.push({
       soort: 'database',
-      naam: inv.database.soort,
+      naam: ({ mariadb: 'MariaDB', mysql: 'MySQL' } as Record<string, string>)[inv.database.soort.toLowerCase()] ?? inv.database.soort,
       versie: inv.database.versie,
       veilig: 'onbekend',
       lekken: [],

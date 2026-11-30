@@ -153,7 +153,22 @@
       if (form.dataset.toonVeld) {
         // Toon een waarde uit het antwoord (bijv. een deellink) in plaats van te herladen.
         var out = document.getElementById(form.dataset.toonIn || '');
-        if (out) { out.value = String(pick(r.json, form.dataset.toonVeld) ?? ''); out.hidden = false; out.focus(); out.select(); }
+        var waarde = String(pick(r.json, form.dataset.toonVeld) ?? '');
+        if (out) { out.value = waarde; out.hidden = false; }
+        // Sjablonen naast het formulier (bijv. het bericht voor de webbouwer) met de waarde invullen.
+        var blok = form.closest('[data-code-blok]');
+        if (blok) {
+          var tot = form.dataset.toonTot ? pick(r.json, form.dataset.toonTot) : null;
+          var totTekst = tot ? new Date(tot).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Amsterdam' }) : '';
+          var vul = function (s, enc) {
+            var f = enc ? encodeURIComponent : function (x) { return x; };
+            return s.replace(/\{code\}|%7Bcode%7D/g, f(waarde)).replace(/\{tot\}|%7Btot%7D/g, f(totTekst)).replace(/\{origin\}|%7Borigin%7D/g, f(location.origin));
+          };
+          blok.querySelectorAll('[data-met-code]').forEach(function (el) { el.hidden = false; });
+          blok.querySelectorAll('[data-kopieer-sjabloon]').forEach(function (el) { el.setAttribute('data-kopieer', vul(el.getAttribute('data-kopieer-sjabloon'), false)); });
+          blok.querySelectorAll('[data-href-sjabloon]').forEach(function (el) { el.setAttribute('href', vul(el.getAttribute('data-href-sjabloon'), true)); });
+        }
+        if (out) { out.focus(); out.select(); }
         return;
       }
       blijft = true;

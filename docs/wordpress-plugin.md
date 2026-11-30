@@ -1,7 +1,22 @@
-# Qbicle-plug-in voor WordPress (ontwerp, bèta na versie 1.0)
+# Qbicle-plug-in voor WordPress (bèta in versie 1.0)
 
-Status: het **scherm** staat er (voorbeelddata, `wp.inventaris` op de website), de **plug-in zelf** nog niet.
-Erik koos op 30-11-2026: in 1.0 alleen van buitenaf, de plug-in als bèta na 1.0 (na de pentest).
+Status: **gebouwd als bèta** (updates en versies, nog zonder lekbron). Erik besloot op 30-11-2026 de plug-in als bèta in
+1.0 op te nemen; de routerbèta (UniFi/Meraki) schuift naar 1.1. Getest tegen een echte WordPress 6.8 (Docker).
+
+## Hoe het werkt
+
+1. Op de pagina van een website op WordPress staat het blok *Qbicle-plug-in voor WordPress* (bèta).
+2. Download: `/downloads/qbicle-wordpress.zip` (openbaar, zodat ook de webbouwer hem kan halen). Bron: `wordpress-plugin/qbicle/`.
+3. *Koppelcode maken* (recht `domeinen:beheren`): code `QB-XXXXX-XXXXX`, 7 dagen geldig, werkt één keer en alleen voor
+   die website (host moet kloppen, `www.` telt niet). We bewaren alleen een hash en tonen de code één keer.
+4. In WordPress: *Extra > Qbicle*, code invullen. De plug-in krijgt een eigen sleutel (`qbw_…`, bij ons alleen als hash) en
+   stuurt meteen het eerste overzicht; daarna dagelijks via WP-Cron. Onder *Extra > Qbicle* staat precies wat hij verstuurt.
+5. Ontkoppelen kan in Qbicle (sleutel ingetrokken, overzicht weg) en in WordPress. Verwijderen ruimt alle opties op.
+
+Ontvangstpunten (zonder cookie/Origin, eigen rate limits): `POST /api/v1/wp/koppelen`, `POST /api/v1/wp/overzicht`
+(Bearer-sleutel, max. 256 kB, hooguit eens per 10 minuten). Alles wat binnenkomt gaat door een witte lijst
+(`schoonInventaris`); lekken en voorbeeld-vlaggen van de plug-in worden genegeerd. Audit: `wordpress.koppelcode_gemaakt`,
+`wordpress.gekoppeld`, `wordpress.ingetrokken`. Test lokaal met `define('QBICLE_API', 'http://…/api/v1');` in wp-config.php.
 
 ## Wat de klant ziet
 
@@ -50,9 +65,10 @@ Hij verandert niets. Vorm: `WpInventaris` in `packages/scanner/src/wp-inventaris
 Veel MKB-klanten kunnen niet zelf in WordPress, of mogen het niet van hun webbouwer. Daarom twee routes:
 
 - **Zelf**: kan de klant inloggen als beheerder, dan installeert hij de plug-in (zip of WordPress.org) en plakt de koppelcode.
-- **Via de webbouwer**: de knop *Stuur naar je webbouwer* maakt een deellink (zelfde aanpak als `/it/:token` bij Koppelingen)
-  met uitleg in gewone taal, de installatiestappen, de koppelcode en een mailtekst. Status op de website:
-  *Wacht op webbouwer*, met een herinnering na 7 en 14 dagen (in Qbicle, geen agenda).
+- **Via de webbouwer**: na *Koppelcode maken* opent *Stuur naar je webbouwer* een kant-en-klare e-mail (of *Kopieer het
+  bericht*) met uitleg in gewone taal, de downloadlink, de stappen en de koppelcode. Status op de website: *Wacht op
+  installatie* tot de code gebruikt is. Komt er 2 dagen of langer niets binnen, dan zegt Qbicle dat.
+  Later (na de bèta): deellink zoals `/it/:token` en een herinnering na 7 en 14 dagen.
 
 **Werkt de webbouwer niet mee**, dan:
 - blijft de check van buitenaf gewoon draaien (WordPress-versie meestal, zichtbare plug-ins, soms PHP);

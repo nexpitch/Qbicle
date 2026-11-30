@@ -198,7 +198,7 @@ export function WordPressKaart(props: { p: Profiel }) {
         <p>
           <b>Volledig zicht op je WordPress</b>
         </p>
-        <span class="badge">Binnenkort</span>
+        <span class="badge">Bèta</span>
       </div>
       <div class="stack-xs">
         <p class="small">
@@ -210,7 +210,8 @@ export function WordPressKaart(props: { p: Profiel }) {
       </div>
       <p class="small">
         Met de Qbicle-plug-in voor WordPress zien we dat wel. Hij kijkt alleen mee en verandert niets. Kun je zelf inloggen in WordPress,
-        dan installeer je hem in een paar minuten. Anders stuur je je webbouwer een kant-en-klaar verzoek vanuit Qbicle.
+        dan installeer je hem in een paar minuten. Anders stuur je je webbouwer een kant-en-klaar verzoek. Hoe: zie{' '}
+        <a href="#wpk-kop">Qbicle-plug-in voor WordPress</a>.
       </p>
     </div>
   );

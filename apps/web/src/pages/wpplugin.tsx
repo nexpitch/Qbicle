@@ -1,4 +1,4 @@
-import type { AssetDetail } from '@qbicle/platform';
+import type { AssetDetail, WpKoppeling } from '@qbicle/platform';
 import { Controle, datum, datumTijd, Status } from '../layout.tsx';
 
 /**
@@ -147,6 +147,148 @@ export function WordPressPluginSectie(props: { w: Overzicht }) {
         "Geen bekend lek" betekent dat onze lekbron niets meldt voor die versie. Dat is geen garantie dat het veilig is; bijwerken blijft de
         beste bescherming.
       </p>
+    </section>
+  );
+}
+
+/** Waar klanten en webbouwers de plug-in downloaden (zip met de map qbicle/). */
+export const WP_PLUGIN_DOWNLOAD = '/downloads/qbicle-wordpress.zip';
+
+const DAG_MS = 86_400_000;
+
+function host(site: string): string {
+  try {
+    return new URL(site).hostname;
+  } catch {
+    return site;
+  }
+}
+
+/** Kant-en-klaar bericht voor de webbouwer. {code}, {tot} en {origin} vult de browser in zodra de code er is. */
+export function webbouwerBericht(site: string): { onderwerp: string; tekst: string } {
+  const h = host(site);
+  return {
+    onderwerp: `Verzoek: Qbicle-plug-in installeren op ${h}`,
+    tekst: [
+      'Hoi,',
+      '',
+      `Wij gebruiken Qbicle om bij te houden welke updates onze website nodig heeft. Wil je de Qbicle-plug-in voor WordPress installeren op ${h}?`,
+      '',
+      `1. Download de plug-in: {origin}${WP_PLUGIN_DOWNLOAD}`,
+      '2. Ga in WordPress naar Plugins > Nieuwe plug-in > Plug-in uploaden, kies het zip-bestand en activeer de plug-in.',
+      `3. Ga naar Extra > Qbicle en vul deze koppelcode in: {code} (geldig tot {tot}, werkt één keer en alleen voor ${h}).`,
+      '',
+      "De plug-in is alleen-lezen. Hij geeft één keer per dag de versies van WordPress, PHP, plug-ins en thema's door, leest nooit inhoud, gebruikers of wachtwoorden en verandert niets. Onder Extra > Qbicle staat precies wat hij verstuurt.",
+      '',
+      'Alvast bedankt!',
+    ].join('\n'),
+  };
+}
+
+/**
+ * Koppelen van de Qbicle-plug-in voor WordPress (bèta): koppelcode maken, zelf installeren of het kant-en-klare
+ * verzoek naar de webbouwer sturen, status (wacht / gekoppeld / laatst doorgegeven) en ontkoppelen.
+ */
+export function WpKoppelSectie(props: { orgId: string; assetId: string; site: string; k: WpKoppeling; magBeheren: boolean; now?: Date }) {
+  const { k, site } = props;
+  const now = props.now ?? new Date();
+  const api = `/api/v1/organisaties/${props.orgId}/assets/${props.assetId}/wordpress`;
+  const h = host(site);
+  const bericht = webbouwerBericht(site);
+  const stil = k.status === 'gekoppeld' && k.laatstGezien ? Math.floor((now.getTime() - new Date(k.laatstGezien).getTime()) / DAG_MS) : 0;
+
+  const codeBlok = (
+    <div class="stack-sm" data-code-blok>
+      <form data-api={`${api}/koppelcode`} data-toon-veld="code" data-toon-in="wp-code" data-toon-tot="verlooptOp">
+        <button class={k.status === 'wacht' ? 'btn secondary' : 'btn'} type="submit" data-bezig="Code maken…">
+          {k.status === 'wacht' ? 'Nieuwe koppelcode maken' : 'Koppelcode maken'}
+        </button>
+      </form>
+      <div class="stack-xs" data-met-code hidden>
+        <label class="small" for="wp-code">
+          Koppelcode voor {h} (werkt één keer, 7 dagen geldig)
+        </label>
+        <div class="row">
+          <input id="wp-code" class="mono" readonly hidden />
+          <button type="button" class="btn secondary klein" data-kopieer-sjabloon="{code}">
+            Kopieer code
+          </button>
+        </div>
+        <p class="small">Bewaar of verstuur hem nu: we tonen de code maar één keer.</p>
+        <div class="row">
+          <a class="btn" data-href-sjabloon={`mailto:?subject=${encodeURIComponent(bericht.onderwerp)}&body=${encodeURIComponent(bericht.tekst)}`} href="#">
+            Stuur naar je webbouwer
+          </a>
+          <button type="button" class="btn secondary klein" data-kopieer-sjabloon={bericht.tekst}>
+            Kopieer het bericht
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <section class="card stack" aria-labelledby="wpk-kop" data-wp-koppel={k.status}>
+      <div class="stack-xs">
+        <div class="row">
+          <h2 id="wpk-kop">Qbicle-plug-in voor WordPress</h2>
+          <span class="badge">Bèta</span>
+          {k.status === 'gekoppeld' ? <span class="badge">Gekoppeld</span> : k.status === 'wacht' ? <span class="badge">Wacht op installatie</span> : null}
+        </div>
+        <p class="small">
+          De plug-in geeft één keer per dag de versies van WordPress, PHP, plug-ins en thema's door. Hij leest nooit inhoud, gebruikers of
+          wachtwoorden, en verandert niets.
+        </p>
+      </div>
+
+      {k.status === 'gekoppeld' ? (
+        <div class="stack-sm">
+          {stil >= 2 ? (
+            <p class="melding">
+              We hebben al {stil} dagen niets van de plug-in ontvangen. Staat hij nog aan? WordPress voert de dagelijkse taak alleen uit als de
+              site bezoekers heeft; onder Extra &gt; Qbicle kun je hem ook met de hand laten versturen.
+            </p>
+          ) : null}
+          <p class="small">
+            Gekoppeld op {datumTijd(k.gekoppeldOp)}
+            {k.laatstGezien ? ` · laatst doorgegeven ${datumTijd(k.laatstGezien)}` : ' · nog niets ontvangen'}
+            {k.pluginVersie ? ` · plug-in ${k.pluginVersie}` : ''}.
+          </p>
+          {props.magBeheren ? (
+            <form
+              data-api={api}
+              data-method="DELETE"
+              data-bevestig={`Plug-in ontkoppelen? Qbicle neemt dan niets meer aan van ${h} en het WordPress-overzicht verdwijnt. De plug-in zelf verwijder je in WordPress.`}
+            >
+              <button class="linkbtn small" type="submit">
+                Ontkoppelen
+              </button>
+            </form>
+          ) : null}
+        </div>
+      ) : (
+        <div class="stack-sm">
+          {k.status === 'wacht' ? (
+            <p class="melding">
+              Er staat een koppelcode klaar tot {datum(k.codeVerlooptOp)}. Zodra de plug-in op {h} is geïnstalleerd en de code is ingevuld, zie je
+              hier alles. Code kwijt? Maak een nieuwe; de oude vervalt dan.
+            </p>
+          ) : k.status === 'ingetrokken' ? (
+            <p class="small">De plug-in is ontkoppeld. Wil je weer meekijken, maak dan een nieuwe koppelcode.</p>
+          ) : null}
+          <ol class="stack-xs small">
+            <li>
+              <a href={WP_PLUGIN_DOWNLOAD} download>
+                Download de plug-in
+              </a>{' '}
+              en installeer hem in WordPress (Plugins &gt; Nieuwe plug-in &gt; Plug-in uploaden).
+            </li>
+            <li>Maak hieronder een koppelcode en vul die in WordPress in onder Extra &gt; Qbicle.</li>
+          </ol>
+          <p class="small">Geen toegang tot WordPress? Maak de code en stuur je webbouwer het kant-en-klare verzoek.</p>
+          {props.magBeheren ? codeBlok : <p class="small">Een beheerder van je organisatie kan de koppelcode maken.</p>}
+        </div>
+      )}
     </section>
   );
 }
