@@ -56,6 +56,13 @@ export const DEFAULT_CONFIG: PlatformConfig = {
 export interface Platform {
   pool: pg.Pool;
   mailer: Mailer;
+  /**
+   * Waar de mail heen gaat. 'console' = lokale testmodus: links staan in de Terminal en er gaat
+   * geen echte mail uit. De web-app zegt dat er dan bij, zodat "verstuurd" niet misleidt.
+   */
+  mailMode?: 'brevo' | 'console';
+  /** Eén regel voor de opstartlog (zonder sleutel), zie describeMailer. */
+  mailDescription?: string;
   dns: TxtResolver;
   config: PlatformConfig;
   /** Prijzen en pakketten (config/abonnementen.json). */

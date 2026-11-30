@@ -70,6 +70,7 @@ import {
   SYSTEEM_UPDATES,
   ORG_KINDS,
   PARTNER_ACCESS,
+  MailError,
   PlatformError,
   removeDomain,
   renameDomain,
@@ -281,6 +282,15 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   app.onError((err, c) => {
     if (err instanceof PlatformError) {
       return c.json({ fout: err.code, bericht: err.message }, err.status as 400);
+    }
+    if (err instanceof MailError) {
+      // Niet stil slikken: de gebruiker ziet dat er geen mail is gekomen, de reden staat in de
+      // log en in de cockpit (mail_event + foutenlijst via LoggingMailer).
+      console.error(`Mail niet verstuurd: ${err.message}`);
+      return c.json(
+        { fout: 'mail_mislukt', bericht: 'De mail kon niet worden verstuurd. Probeer het over een paar minuten opnieuw; lukt het dan nog niet, neem contact met ons op.' },
+        502,
+      );
     }
     console.error(err);
     return c.json({ fout: 'serverfout', bericht: 'Er ging iets mis. Probeer het later opnieuw.' }, 500);

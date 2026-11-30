@@ -212,7 +212,7 @@ export function AanmeldenPage(props: {
   );
 }
 
-export function CheckMailPage(props: { title?: string }) {
+export function CheckMailPage(props: { title?: string; testMail?: boolean }) {
   return (
     <Layout title={props.title ?? 'Check je mail'} minimal>
       <div class="card narrow">
@@ -221,6 +221,11 @@ export function CheckMailPage(props: { title?: string }) {
         <p>
           We hebben je een link gestuurd. Klik erop om je account te bevestigen en in te loggen. De link werkt 15 minuten en één keer.
         </p>
+        {props.testMail ? (
+          <p class="melding warn">
+            Testmodus: er is geen echte mail verstuurd. De link staat in het Terminal-venster waarin je Qbicle hebt gestart.
+          </p>
+        ) : null}
         <p class="small">
           Niets ontvangen? Kijk in je map met ongewenste mail, of <a href="/inloggen">vraag een nieuwe link aan</a>.
         </p>

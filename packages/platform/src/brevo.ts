@@ -89,16 +89,28 @@ export class BrevoMailer implements Mailer {
         continue;
       }
       // Alleen status en Brevo-foutcode; geen headers of verzoek (daar zit de sleutel in).
+      // Brevo's eigen melding (bijv. "unrecognised IP address" of "sender not valid") helpt bij
+      // de diagnose en bevat nooit de sleutel; voor de zekerheid toch gefilterd.
       let code = '';
       try {
-        const j = (await res.json()) as { code?: unknown };
+        const j = (await res.json()) as { code?: unknown; message?: unknown };
         if (typeof j.code === 'string') code = ` (${j.code.slice(0, 60)})`;
+        if (typeof j.message === 'string') code += `: ${j.message.replace(/xkeysib-[A-Za-z0-9-]+/g, '<sleutel>').slice(0, 200)}`;
       } catch {
         /* geen JSON */
       }
       throw new MailError(`Brevo weigerde de mail: HTTP ${res.status}${code}`);
     }
   }
+}
+
+/** Eén regel voor de opstartlog: waar gaat de mail heen? Zonder sleutel. */
+export function describeMailer(mailer: Mailer): string {
+  if (mailer instanceof BrevoMailer) {
+    const j = mailer.toJSON();
+    return `mail via Brevo, afzender ${String(j.afzender)}${j.sandbox ? ' (SANDBOX: Brevo bezorgt niets)' : ''}`;
+  }
+  return 'mail NIET via Brevo: links verschijnen in de Terminal (echte mail: QBICLE_ECHTE_MAIL=aan bash scripts/klantomgeving.sh)';
 }
 
 /**
