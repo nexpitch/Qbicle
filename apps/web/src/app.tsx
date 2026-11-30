@@ -173,6 +173,9 @@ const CSP = [
   "base-uri 'none'",
 ].join('; ');
 
+/** Geen camera, microfoon, locatie, betaal-API e.d.: de klantomgeving heeft ze niet nodig. */
+export const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()';
+
 type Vars = { session: Session | undefined };
 
 export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars }> {
@@ -215,6 +218,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     c.header('X-Content-Type-Options', 'nosniff');
     if (!c.res.headers.has('referrer-policy')) c.header('Referrer-Policy', 'same-origin');
     c.header('X-Frame-Options', 'DENY');
+    c.header('Permissions-Policy', PERMISSIONS_POLICY);
+    c.header('Cross-Origin-Opener-Policy', 'same-origin');
+    // Alleen via https: de browser onthoudt een jaar lang dat Qbicle nooit via http mag.
+    if (opts.secureCookies) c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     if (!c.res.headers.has('cache-control')) c.header('Cache-Control', 'no-store');
   });
 

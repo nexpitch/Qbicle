@@ -1,5 +1,5 @@
 import { keyRingFromEnv, SecretBox } from '@qbicle/devices';
-import { platformFromEnv } from '@qbicle/api/src/platform-from-env.ts';
+import { assertProductionSafe, platformFromEnv } from '@qbicle/api/src/platform-from-env.ts';
 import { createHash } from 'node:crypto';
 import { DEFAULT_COCKPIT_CONFIG, type Cockpit } from './core/staff.ts';
 
@@ -8,13 +8,14 @@ import { DEFAULT_COCKPIT_CONFIG, type Cockpit } from './core/staff.ts';
  * beheer-CLI.
  */
 export function cockpitFromEnv(env = process.env): { cockpit: Cockpit; secureCookies: boolean; trustProxy: boolean; allowIps: string[] } {
+  assertProductionSafe(env);
   const secureCookies = env.QBICLE_SECURE_COOKIES !== 'uit';
   const origin = env.QBICLE_COCKPIT_ORIGIN ?? DEFAULT_COCKPIT_CONFIG.origin;
   return {
     cockpit: {
       p: platformFromEnv(env),
       config: { ...DEFAULT_COCKPIT_CONFIG, origin },
-      box: new SecretBox(keyRing(env, secureCookies)),
+      box: new SecretBox(keyRing(env)),
     },
     secureCookies,
     trustProxy: env.QBICLE_TRUST_PROXY === 'aan',
@@ -22,9 +23,10 @@ export function cockpitFromEnv(env = process.env): { cockpit: Cockpit; secureCoo
   };
 }
 
-function keyRing(env: NodeJS.ProcessEnv, secureCookies: boolean) {
+function keyRing(env: NodeJS.ProcessEnv) {
   if (env.QBICLE_SECRETS_KEYS) return keyRingFromEnv(env.QBICLE_SECRETS_KEYS);
-  if (env.NODE_ENV === 'production' && secureCookies) {
+  // In productie nooit de vaste ontwikkelsleutel, ook niet als iemand https-cookies uitzet.
+  if (env.NODE_ENV === 'production') {
     console.error('Zet QBICLE_SECRETS_KEYS (zie .env.example): nodig om MFA-geheimen versleuteld op te slaan.');
     process.exit(1);
   }

@@ -2,6 +2,7 @@ import type { CockpitModule } from '../module.ts';
 import { abonnementen } from './abonnementen.tsx';
 import { agents } from './agents.tsx';
 import { audit } from './audit.tsx';
+import { beveiliging } from './beveiliging.tsx';
 import { facturen } from './facturen.tsx';
 import { gebruik } from './gebruik.tsx';
 import { gebruikers } from './gebruikers.tsx';
@@ -38,6 +39,7 @@ export const MODULES: CockpitModule[] = [
   status,
   support,
   agents,
+  beveiliging,
 
   // Beheer
   audit,

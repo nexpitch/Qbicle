@@ -20,7 +20,8 @@ services:
       POSTGRES_PASSWORD: qbicle
       POSTGRES_DB: qbicle
     ports:
-      - "5432:5432"
+      # Alleen op je eigen computer bereikbaar, niet voor anderen op hetzelfde (wifi-)netwerk.
+      - "127.0.0.1:5432:5432"
     volumes:
       - qbicle-db:/var/lib/postgresql/data
     healthcheck:
@@ -84,7 +85,7 @@ services:
       QBICLE_HANDELSNAAM: ${QBICLE_HANDELSNAAM:-}
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
-    entrypoint: ["npx", "--no-install", "tsx", "packages/ops/src/cli.ts"]
+    entrypoint: ["node_modules/.bin/tsx", "packages/ops/src/cli.ts"]
 
   # Scan-worker met planner: zet scans van bevestigde domeinen in de wachtrij (eerste scan
   # meteen, daarna wekelijks), draait de passieve scanner en slaat het resultaat op voor het
@@ -121,7 +122,24 @@ services:
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
     restart: unless-stopped
-    entrypoint: ["npx", "--no-install", "tsx", "packages/worker/src/cli.ts"]
+    entrypoint: ["node_modules/.bin/tsx", "packages/worker/src/cli.ts"]
+
+  # Beveiligingstest van Qbicle zelf (packages/pentest). Alleen doelen uit config/pentest-scope.json.
+  # Lokaal:   docker compose run --rm pentest --omgeving lokaal
+  # Gepland:  dagelijks tegen staging en eigen domeinen, met --opslaan (cockpit) en mail bij kritiek/hoog.
+  pentest:
+    build: .
+    profiles: ["tools"]
+    network_mode: host
+    environment:
+      DATABASE_URL: ${QBICLE_PENTEST_DATABASE_URL:-}
+      QBICLE_COCKPIT_ORIGIN: ${QBICLE_COCKPIT_ORIGIN:-http://localhost:3100}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      QBICLE_MAIL_FROM: ${QBICLE_MAIL_FROM:-}
+      NODE_ENV: development
+      # Noodrem: 'uit' stopt de test direct.
+      QBICLE_PENTEST: ${QBICLE_PENTEST:-}
+    entrypoint: ["node_modules/.bin/tsx", "packages/pentest/src/cli.ts"]
 
   api:
     build: .
@@ -152,8 +170,8 @@ services:
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
     ports:
-      - "8080:8080"
-    entrypoint: ["npx", "--no-install", "tsx", "apps/api/src/server.ts"]
+      - "127.0.0.1:8080:8080"
+    entrypoint: ["node_modules/.bin/tsx", "apps/api/src/server.ts"]
 
   # Klantomgeving (registreren, abonnement, dashboard) met de API erin onder /api/v1.
   web:
@@ -222,8 +240,8 @@ services:
       QBICLE_AZURE_CLIENT_SECRET: ${QBICLE_AZURE_CLIENT_SECRET:-}
     ports:
       # Andere poort op je computer: QBICLE_WEB_PORT=3300 (scripts/klantomgeving.sh kiest zelf een vrije).
-      - "${QBICLE_WEB_PORT:-3000}:3000"
-    entrypoint: ["npx", "--no-install", "tsx", "apps/web/src/server.ts"]
+      - "127.0.0.1:${QBICLE_WEB_PORT:-3000}:3000"
+    entrypoint: ["node_modules/.bin/tsx", "apps/web/src/server.ts"]
 
   # Interne cockpit voor Qbicle-medewerkers (klanten, abonnementen, incasso's, gebruik, support, agents).
   cockpit:
@@ -260,8 +278,8 @@ services:
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
     ports:
-      - "${QBICLE_COCKPIT_PORT:-3100}:3100"
-    entrypoint: ["npx", "--no-install", "tsx", "apps/cockpit/src/server.ts"]
+      - "127.0.0.1:${QBICLE_COCKPIT_PORT:-3100}:3100"
+    entrypoint: ["node_modules/.bin/tsx", "apps/cockpit/src/server.ts"]
 
 volumes:
   qbicle-db:

@@ -46,7 +46,7 @@ echo "3/5 Cockpit bouwen (de eerste keer duurt dit een paar minuten)..."
 docker compose --profile cockpit build cockpit
 
 beheer() {
-  docker compose --profile cockpit run --rm --no-deps --entrypoint npx cockpit --no-install tsx apps/cockpit/src/cli.ts "$@"
+  docker compose --profile cockpit run --rm --no-deps --entrypoint node_modules/.bin/tsx cockpit apps/cockpit/src/cli.ts "$@"
 }
 
 if ! beheer heeft-medewerkers >/dev/null 2>&1; then

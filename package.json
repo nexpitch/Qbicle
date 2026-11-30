@@ -28,12 +28,15 @@
     "cockpit:beheer": "tsx apps/cockpit/src/cli.ts",
     "google": "tsx packages/koppelingen/src/google/cli.ts",
     "kennis:bijwerken": "tsx packages/scanner/src/kennis/bijwerken.ts",
-    "kennis:wordpress": "tsx packages/scanner/src/kennis/wordpress-bijwerken.ts"
+    "kennis:wordpress": "tsx packages/scanner/src/kennis/wordpress-bijwerken.ts",
+    "pentest": "tsx packages/pentest/src/cli.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
-    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "tsx": "^4.23.15"
   }
 }

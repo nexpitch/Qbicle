@@ -1,0 +1,29 @@
+# Secret-scan (gitleaks) in .github/workflows/security.yml.
+# Standaardregels van gitleaks, plus: onze eigen tokenvoorvoegsels herkennen
+# en testbestanden/voorbeelden met nep-waarden negeren.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "qbicle-token"
+description = "Qbicle-sessie-, inlog- of uitnodigingstoken (echte tokens horen nooit in de repository)"
+regex = '''\bq(?:bs|bl|bu|bd|cl|cs)_[A-Za-z0-9_-]{43}\b'''
+keywords = ["qbs_", "qbl_", "qbu_", "qbd_", "qcl_", "qcs_"]
+
+[[rules]]
+id = "brevo-api-key"
+description = "Brevo API-sleutel"
+regex = '''xkeysib-[a-f0-9]{64}-[A-Za-z0-9]{16}'''
+keywords = ["xkeysib-"]
+
+[allowlist]
+description = "Nep-waarden in tests en documentatie"
+paths = [
+  '''(^|/)test/''',
+  '''\.test\.ts$''',
+  '''package-lock\.json$''',
+]
+regexes = [
+  '''qbs_A{43}''',
+  '''xkeysib-\.\.\.''',
+]

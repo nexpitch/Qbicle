@@ -1,0 +1,21 @@
+# Wekelijks updates voor afhankelijkheden, GitHub Actions en de basisimage.
+# Beveiligingsupdates komen los daarvan direct (zet "Dependabot security updates" aan in de repo-instellingen).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      ontwikkeltools:
+        dependency-type: development
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
