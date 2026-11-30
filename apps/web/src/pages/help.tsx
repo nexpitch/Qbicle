@@ -100,7 +100,8 @@ export function HelpArtikelPage(props: { a: Artikel; user?: PageUser | undefined
         <article class="card help-artikel">
           <h1>{a.titel}</h1>
           <p class="help-kort">{a.samenvatting}</p>
-          <div class="help-tekst">{raw(naarHtml(a.tekst)) /* nosemgrep: qbicle-geen-raw-html -- eigen kennisbank, naarHtml escapet alles eerst en staat alleen /- en https-links toe */}</div>
+          {/* Eigen kennisbank; naarHtml escapet alles eerst en staat alleen eigen paden en https-links toe. */}
+          <div class="help-tekst">{raw(naarHtml(a.tekst)) /* nosemgrep: qbicle-geen-raw-html */}</div>
         </article>
         <aside class="help-zij">
           {k.length > 1 ? (
