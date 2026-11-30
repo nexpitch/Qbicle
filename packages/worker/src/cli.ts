@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { BrevoMailer, createPool, mailerFromEnv, type Mailer } from '@qbicle/platform';
+import { BrevoMailer, checkPendingDomains, createPool, DEFAULT_CONFIG, mailerFromEnv, reverifyDomains, systemTxtResolver, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, loadOptOut } from '@qbicle/scanner';
 import { DEFAULT_PLANNER, planScans } from './planner.ts';
@@ -15,7 +15,11 @@ import { drainQueue, heartbeat, newWorkerId, type WorkerContext } from './worker
  *
  * Instellingen (omgeving): QBICLE_SCAN_INTERVAL_DAGEN (7), QBICLE_SCAN_TIMEOUT_MINUTEN (10),
  * QBICLE_WORKER_PAUZE_SECONDEN (60, plannen),
- * QBICLE_WORKER_WACHTRIJ_SECONDEN (3, hoe vaak de wachtrij bekeken wordt), QBICLE_DOH_URL, QBICLE_SCANNER_INFO_URL, QBICLE_OPTOUT_FILE.
+ * QBICLE_WORKER_WACHTRIJ_SECONDEN (3, hoe vaak de wachtrij bekeken wordt), QBICLE_DOH_URL, QBICLE_SCANNER_INFO_URL, QBICLE_OPTOUT_FILE,
+ * QBICLE_DNS_SERVERS (optioneel, voor de DNS-controle van domeinverificaties).
+ *
+ * Bij elke planronde controleert de worker ook de DNS-regel van nog niet bevestigde domeinen
+ * (eerste 14 dagen elke 10 minuten), en eens per dag of bevestigde domeinen hun regel nog hebben.
  */
 const { values } = parseArgs({ options: { eenmalig: { type: 'boolean', default: false } } });
 
@@ -47,6 +51,7 @@ const ctx: WorkerContext = {
   appOrigin: process.env.QBICLE_APP_ORIGIN || 'http://localhost:3000',
   log: (m) => console.log(`[worker] ${new Date().toISOString()} ${m}`),
 };
+const domainDeps = { pool, dns: systemTxtResolver(process.env.QBICLE_DNS_SERVERS?.split(',').filter(Boolean)), config: DEFAULT_CONFIG };
 const planner = { ...DEFAULT_PLANNER, intervalDays: num('QBICLE_SCAN_INTERVAL_DAGEN', DEFAULT_PLANNER.intervalDays) };
 const pause = num('QBICLE_WORKER_PAUZE_SECONDEN', 60);
 /** Een scan die de klant zelf start, moet binnen een paar seconden beginnen; niet pas bij de volgende planronde. */
@@ -60,6 +65,13 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => (stoppin
 async function plan(): Promise<void> {
   const planned = await planScans(pool, planner);
   for (const s of planned) ctx.log!(`Ingepland: ${s.domain} (${s.reason})`);
+}
+
+async function checkDomains(): Promise<void> {
+  const pending = await checkPendingDomains(domainDeps);
+  if (pending.verified) ctx.log!(`DNS-controle: ${pending.verified} domein(en) automatisch bevestigd.`);
+  const re = await reverifyDomains(domainDeps);
+  if (re.lapsed) ctx.log!(`DNS-controle: ${re.lapsed} bevestiging(en) vervallen.`);
 }
 
 async function work(): Promise<void> {
@@ -88,6 +100,7 @@ try {
     if (Date.now() - lastPlan >= pause * 1000) {
       lastPlan = Date.now();
       await safely('Plannen', plan);
+      await safely('DNS-controle', checkDomains);
     }
     await safely('Wachtrij', work);
     if (values.eenmalig) break;

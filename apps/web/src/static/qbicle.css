@@ -27,8 +27,16 @@
   --line: #D9E5E3;
   --line-strong: #C3D4D4;
   --petrol: var(--q-petrol);
-  --petrol-hover: #023B54;
-  --accent: #1E7F79;         /* links en accenten op licht, 4,9:1 */
+  --petrol-hover: var(--q-nacht);
+  --accent: #19736E;         /* links en accenten: 5,6:1 op wit, 5,1:1 op Mist */
+
+  /* Knoppen: elke staat heeft een eigen, leesbare combinatie (minimaal 4,5:1).
+     Hover en ingedrukt worden Nacht met witte tekst (16:1), duidelijk anders dan Petrol (9,2:1). */
+  --btn-bg: var(--petrol);           --btn-fg: #fff;
+  --btn-bg-hover: var(--q-nacht);    --btn-fg-hover: #fff;
+  --btn2-bg: var(--surface);         --btn2-fg: var(--petrol);   /* secundair */
+  --btn2-bg-hover: #E3EFF3;          --btn2-fg-hover: var(--petrol); --btn2-line-hover: var(--petrol); /* 7,9:1 */
+  --btn-uit-bg: #E8EFEF;             --btn-uit-fg: var(--muted); /* uitgeschakeld, 5,4:1 */
 
   /* Status: alleen voor bevindingen, nooit als merkkleur */
   --st-crit-bg: #FBE7E8; --st-crit: #9E2F3C; --st-crit-dot: #C8414F;
@@ -55,7 +63,9 @@ body { background: var(--bg); font-feature-settings: "cv11", "ss01"; }
 h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); letter-spacing: -.025em; }
 h2 { font-size: 1.28rem; letter-spacing: -.012em; }
 a { color: var(--accent); text-underline-offset: .18em; text-decoration-thickness: 1px; }
-a:hover { color: var(--petrol); }
+/* Alleen gewone tekstlinks: :where() houdt dit zwak, zodat een link die eruitziet als knop (a.btn)
+   nooit Petrol-tekst op een Petrol-knop krijgt. */
+:where(a:not(.btn)):hover { color: var(--petrol); }
 :focus-visible { outline: 2.5px solid var(--petrol); outline-offset: 3px; border-radius: 3px; }
 
 /* ── Labels: gewone zinnen, geen hoofdletters ───────────────────── */
@@ -96,9 +106,24 @@ a:hover { color: var(--petrol); }
 .melding, .form-fout, .contact, .dekking { border-radius: var(--r-tegel); }
 
 /* ── Knoppen ────────────────────────────────────────────────────── */
-.btn { border-radius: var(--r-knop); font-weight: 700; letter-spacing: -.005em; transition: background-color .15s var(--ease), transform .15s var(--ease); }
+.btn { border-radius: var(--r-knop); font-weight: 700; letter-spacing: -.005em; transition: background-color .15s var(--ease), border-color .15s var(--ease), transform .15s var(--ease); }
+/* Staten met a.btn erbij, zodat linkregels (a:hover, .melding a, ...) de knoptekst nooit overschrijven. */
+.btn, a.btn, a.btn:visited { background: var(--btn-bg); color: var(--btn-fg); }
+.btn:hover, a.btn:hover, .btn:active, a.btn:active, .btn:focus-visible, a.btn:focus-visible { background: var(--btn-bg-hover); color: var(--btn-fg-hover); }
 .btn:active { transform: translateY(1px); }
-.btn.secondary { border-color: var(--line-strong); }
+.btn.secondary, a.btn.secondary { background: var(--btn2-bg); color: var(--btn2-fg); border-color: var(--line-strong); }
+.btn.secondary:hover, a.btn.secondary:hover, .btn.secondary:active, a.btn.secondary:active, .btn.secondary:focus-visible, a.btn.secondary:focus-visible {
+  background: var(--btn2-bg-hover); color: var(--btn2-fg-hover); border-color: var(--btn2-line-hover);
+}
+.btn.danger, a.btn.danger { background: var(--surface); color: var(--st-crit); }
+.btn.danger:hover, a.btn.danger:hover, .btn.danger:active, a.btn.danger:active, .btn.danger:focus-visible, a.btn.danger:focus-visible {
+  background: var(--st-crit-bg); color: var(--st-crit); border-color: var(--st-crit-dot);
+}
+/* Uitgeschakeld: geen doorzichtigheid (dan zakt wit op Petrol onder 4,5:1), maar een eigen rustige kleur. */
+.btn:disabled, .btn[aria-disabled="true"], .btn:disabled:hover, .btn[aria-disabled="true"]:hover {
+  opacity: 1; background: var(--btn-uit-bg); color: var(--btn-uit-fg); border-color: var(--line); transform: none;
+}
+.btn[aria-disabled="true"] { cursor: not-allowed; }
 
 /* ── Het tegelteken (status) ────────────────────────────────────── */
 .status { font: 600 .8rem/1 var(--f-ui); white-space: nowrap; gap: 7px; padding: 5px 9px 5px 8px; border-radius: var(--r-label); }
@@ -130,13 +155,22 @@ a.tag:hover { border-color: var(--accent); color: var(--accent); }
 .stand-tekst p { color: var(--muted); max-width: 62ch; }
 .stand-tekst .btn { justify-self: start; margin-top: 4px; }
 .stand-band { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.stand-voet {
-  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 28px; padding-top: 18px; margin-top: 2px;
-  border-top: 1px solid var(--line); font-size: .92rem; color: var(--muted);
+/* Kerncijfers onder de ring: vier getallen, elk een doorklik. */
+.kerncijfers {
+  grid-column: 1 / -1; list-style: none; margin: 2px 0 0; padding: 18px 0 0; border-top: 1px solid var(--line);
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
 }
-.stand-voet a { color: var(--fg); text-decoration: none; }
-.stand-voet a b { font: 800 1.05rem var(--f-display); font-variant-numeric: tabular-nums; margin-right: 4px; }
-.stand-voet a:hover { color: var(--accent); }
+.kerncijfers a {
+  display: grid; gap: 1px; padding: 10px 12px; border-radius: var(--r-tegel); color: var(--fg); text-decoration: none;
+  background: var(--surface-2); transition: background .15s var(--ease);
+}
+.kerncijfers a:hover { background: #E3EFF3; color: var(--fg); }
+.kerncijfers b { font: 800 1.6rem/1.1 var(--f-display); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.kerncijfers b.kc-crit { color: var(--st-crit); }
+.kerncijfers b.kc-unk { color: var(--st-unk); }
+.kerncijfers span { font-weight: 600; font-size: .9rem; }
+.kerncijfers small { color: var(--muted); font-size: .8rem; }
+@media (max-width: 760px) { .kerncijfers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) {
   .stand { grid-template-columns: minmax(0, 1fr); justify-items: start; }
 }
@@ -198,28 +232,63 @@ a.tag:hover { border-color: var(--accent); color: var(--accent); }
 .dekking-legenda .lg-deels { background: repeating-linear-gradient(45deg, var(--st-unk-dot) 0 1.5px, #E3EAEC 1.5px 3.5px); }
 .dekking-legenda .lg-niet { background: repeating-linear-gradient(45deg, var(--line-strong) 0 1.2px, #F5F9F8 1.2px 3.5px); outline: 1px dashed var(--line-strong); }
 
-/* ── Geschiedenis: diepte op aanvraag ───────────────────────────── */
-.historie { background: var(--surface); border-radius: var(--r-plaat); box-shadow: 0 1px 0 var(--line); }
-.historie > summary {
-  list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: clamp(16px, 2.6vw, 22px) clamp(18px, 3vw, 26px); border-radius: var(--r-plaat);
+/* ── Overzicht: rijen met kaarten ────────────────────────────────── */
+.ov-rij { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
+.ov-rij.drie { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+@media (max-width: 980px) { .ov-rij.drie { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+@media (max-width: 860px) { .ov-rij, .ov-rij.drie { grid-template-columns: minmax(0, 1fr); } }
+.ov-rij > .card { align-content: start; }
+
+/* Waarschuwingen: één rustige strook, één regel per melding. */
+.waarschuwingen { background: var(--surface); border-radius: var(--r-plaat); box-shadow: 0 1px 0 var(--line); padding: 6px clamp(16px, 3vw, 26px); }
+.waarschuwingen ul { list-style: none; margin: 0; padding: 0; }
+.waarschuwingen li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--line); font-size: .94rem; }
+.waarschuwingen li:first-child { border-top: 0; }
+.waarschuwingen .dot { margin-top: 0; align-self: center; }
+.waarschuwingen li a { white-space: nowrap; font-weight: 600; }
+@media (max-width: 520px) { .waarschuwingen li { grid-template-columns: 14px minmax(0, 1fr); } .waarschuwingen li a { grid-column: 2; } }
+
+/* Wat nu aandacht vraagt: korte regels, de hele regel is de link. */
+.kort-lijst { list-style: none; margin: 0; padding: 0; display: grid; }
+.kort-lijst li { border-top: 1px solid var(--line); }
+.kort-lijst li:first-child { border-top: 0; }
+.kort-lijst a {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; align-items: center;
+  padding: 11px 8px; margin: 0 -8px; border-radius: var(--r-knop); color: var(--fg); text-decoration: none;
 }
-.historie > summary::-webkit-details-marker { display: none; }
-.historie > summary::after {
-  content: ""; width: 9px; height: 9px; flex: none; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
-  transform: rotate(45deg) translate(-2px, -2px); transition: transform .2s var(--ease);
+.kort-lijst a:hover { background: var(--surface-2); color: var(--fg); }
+.kort-lijst .status { grid-row: 1 / span 2; align-self: start; margin-top: 1px; min-width: 88px; }
+.kort-titel { font-weight: 600; line-height: 1.3; }
+.kort-meta { font-size: .84rem; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.kort-asset { font-family: var(--f-mono); font-size: .8rem; color: var(--fg); }
+.aandacht-kort > .btn { justify-self: start; }
+@media (max-width: 480px) {
+  .kort-lijst a { grid-template-columns: minmax(0, 1fr); }
+  .kort-lijst .status { grid-row: auto; justify-self: start; min-width: 0; }
 }
-.historie[open] > summary::after { transform: rotate(225deg) translate(-2px, -2px); }
-.historie > summary span { display: grid; gap: 2px; }
-.historie > summary small { color: var(--muted); font-size: .9rem; }
-.historie > .dash-cols { padding: 0 clamp(10px, 2vw, 14px) clamp(10px, 2vw, 14px); }
-.historie .card { box-shadow: none; border: 1px solid var(--line); border-radius: var(--r-tegel); }
-@media (prefers-reduced-motion: no-preference) {
-  .historie[open] > .dash-cols { animation: open-in .25s var(--ease); }
-  @keyframes open-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+/* Verloop: twee kleine grafieken onder elkaar, elk met een eigen as. */
+.grafiek { margin: 0; display: grid; gap: 4px; }
+.grafiek figcaption { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: .92rem; }
+.staaf-vul { fill: var(--q-petrol); opacity: .35; }
+.staaf-vul.nu { opacity: 1; }
+.staaf:hover .staaf-vul { opacity: .8; }
+/* Op een smal scherm krimpt de grafiek; de assen groeien mee zodat ze leesbaar blijven. */
+@media (max-width: 600px) {
+  .verloop .trend-axis { font-size: 20px; }
+  .verloop .trend-endlabel { font-size: 22px; }
+}
+.leeg-grafiek {
+  color: var(--muted); font-size: .92rem; padding: 28px 18px; border: 1.5px dashed var(--line-strong); border-radius: var(--r-tegel); text-align: center;
 }
 
 /* ── Overig ─────────────────────────────────────────────────────── */
 .subnav a[aria-current="page"], .filters a[aria-current="page"] { background: var(--q-petrol); border-color: var(--q-petrol); color: #fff; }
 .timeline li::before { border-radius: 2px; transform: rotate(45deg); width: 9px; height: 9px; }
 .foot { color: var(--muted); }
+
+/* ── Focus op keuzes (tabbladen, segmenten, pakketten) ─────────── */
+/* Aqua haalt geen 3:1 tegen wit; de focusring is overal Petrol. */
+.tabs label:has(input:focus-visible), .seg label:has(input:focus-visible), .plan:has(input:focus-visible) {
+  outline: 2.5px solid var(--petrol); outline-offset: 2px;
+}

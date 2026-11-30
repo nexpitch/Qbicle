@@ -65,6 +65,10 @@ export interface DomainOverview {
   summaries: Map<string, DomainSummary>;
   /** Andere domeinen die aantoonbaar bij de klant horen en nog niet in de lijst staan. */
   suggesties: DomeinSuggestie[];
+  /** Domeinen waarvan de klant zei: niet van ons (nagemaakt of afgewezen suggestie). */
+  nietVanOns: { domein: string; bron: 'nagemaakt' | 'suggestie'; op: Date }[];
+  /** Eigen domeinen die Qbicle als nagemaakt vond en die de klant "van ons" noemde. */
+  gevondenDoorQbicle: Set<string>;
 }
 
 export interface DomeinSuggestie {
@@ -151,7 +155,7 @@ export async function domainOverview(p: Platform, userId: string, organizationId
             (SELECT count(*)::int FROM asset a WHERE a.domain_id = d.id AND a.status = 'actief') AS assets,
             (SELECT count(*)::int FROM finding f JOIN asset a ON a.id = f.asset_id
               WHERE a.domain_id = d.id AND f.resolved_at IS NULL AND f.accepted_at IS NULL) AS open_findings,
-            (SELECT max(s.finished_at) FROM scan s WHERE s.domain_id = d.id AND s.status = 'klaar') AS last_scan_at
+            (SELECT max(s.finished_at) FROM scan s WHERE s.domain_id = d.id AND s.status = 'klaar' AND s.check_keys IS NULL) AS last_scan_at
        FROM domain d WHERE d.organization_id = $1`,
     [organizationId],
   );
@@ -166,11 +170,23 @@ export async function domainOverview(p: Platform, userId: string, organizationId
       WHERE a.organization_id = $1 AND aa.key = 'domein.verwant'`,
     [organizationId],
   );
-  const afgewezen = await many<{ domein: string }>(p.pool, 'SELECT domein FROM domein_suggestie_afgewezen WHERE organization_id = $1', [organizationId]);
+  const afgewezen = await many<{ domein: string; afgewezen_op: Date }>(p.pool, 'SELECT domein, afgewezen_op FROM domein_suggestie_afgewezen WHERE organization_id = $1', [organizationId]);
+  const oordelen = await many<{ domein: string; oordeel: string; beoordeeld_op: Date }>(
+    p.pool,
+    'SELECT domein, oordeel, beoordeeld_op FROM nagemaakt_beoordeling WHERE organization_id = $1 ORDER BY domein',
+    [organizationId],
+  );
+  const nietVanOns = [
+    ...oordelen.filter((o) => o.oordeel === 'niet_van_ons').map((o) => ({ domein: o.domein, bron: 'nagemaakt' as const, op: o.beoordeeld_op })),
+    ...afgewezen.map((a) => ({ domein: a.domein, bron: 'suggestie' as const, op: a.afgewezen_op })),
+  ];
+  const gevondenDoorQbicle = new Set(oordelen.filter((o) => o.oordeel === 'van_ons').map((o) => o.domein));
   const suggesties = kiesSuggesties(
     domains,
     gevonden.map((g) => ({ bronDomein: g.bron, verwant: Array.isArray(g.value) ? g.value : [] })),
     afgewezen.map((a) => a.domein),
   );
-  return { limiet: limits.domeinen, plan: limits.plan, extra: Math.max(0, domains.length - limits.domeinen), extraDomeinCenten: p.catalog.extraDomeinCenten, gebruikt: domains.length, summaries, suggesties };
+  // Alleen bevestigde domeinen tellen mee voor het pakket (Erik, 30-11).
+  const bevestigd = domains.filter((d) => d.verifiedAt).length;
+  return { limiet: limits.domeinen, plan: limits.plan, extra: Math.max(0, bevestigd - limits.domeinen), extraDomeinCenten: p.catalog.extraDomeinCenten, gebruikt: bevestigd, summaries, suggesties, nietVanOns, gevondenDoorQbicle };
 }

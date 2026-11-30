@@ -3,7 +3,8 @@ import { hostname } from 'node:os';
 import type pg from 'pg';
 import { many, one, withTransaction, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
-import { CHECKS, DomainNotFoundError, OptOutError, scanDomain, type CheckResult, type Net, type ScanReport } from '@qbicle/scanner';
+import { CHECKS, DomainNotFoundError, OptOutError, scanDomain, type Check, type CheckResult, type Net, type ScanReport } from '@qbicle/scanner';
+import { WEIGHTS, type HerinneringDagen } from '@qbicle/score';
 import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from './store.ts';
 
 /**
@@ -40,7 +41,7 @@ export function newWorkerId(): string {
 
 /** Pakt de oudste scan uit de wachtrij; twee workers pakken nooit dezelfde. */
 export async function claimNextScan(pool: pg.Pool, workerId: string): Promise<ScanJob | null> {
-  const r = await one<{ id: string; domain_id: string; domain_name: string; organization_id: string; max_level: number; attempts: number }>(
+  const r = await one<{ id: string; domain_id: string; domain_name: string; organization_id: string; max_level: number; attempts: number; check_keys: string[] | null }>(
     pool,
     `WITH next AS (
        SELECT id FROM scan WHERE status = 'wachtrij' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
@@ -48,7 +49,7 @@ export async function claimNextScan(pool: pg.Pool, workerId: string): Promise<Sc
      UPDATE scan s SET status = 'bezig', started_at = now(), finished_at = NULL, claimed_by = $1
        FROM next, domain d
       WHERE s.id = next.id AND d.id = s.domain_id
-     RETURNING s.id, s.domain_id, d.name AS domain_name, d.organization_id, s.max_level, s.attempts`,
+     RETURNING s.id, s.domain_id, d.name AS domain_name, d.organization_id, s.max_level, s.attempts, s.check_keys`,
     [workerId],
   );
   if (!r) return null;
@@ -60,6 +61,7 @@ export async function claimNextScan(pool: pg.Pool, workerId: string): Promise<Sc
     maxLevel: r.max_level === 0 ? 0 : 1,
     attempts: r.attempts,
     claimedBy: workerId,
+    checkKeys: r.check_keys?.length ? r.check_keys : null,
   };
 }
 
@@ -78,7 +80,7 @@ class ProgressWriter {
     private readonly pool: pg.Pool,
     private readonly job: ScanJob,
   ) {
-    for (const c of CHECKS.filter((c) => c.level <= job.maxLevel)) {
+    for (const c of checksFor(job)) {
       if (!this.totals.has(c.group)) this.totals.set(c.group, new Set());
       this.totals.get(c.group)!.add(c.key);
       this.done.set(c.group, new Set());
@@ -122,6 +124,12 @@ class ProgressWriter {
   }
 }
 
+/** De checks voor deze scan: alles, of bij een hercontrole alleen de genoemde. */
+export function checksFor(job: Pick<ScanJob, 'maxLevel' | 'checkKeys'>): Check[] {
+  const all = CHECKS.filter((c) => c.level <= job.maxLevel);
+  return job.checkKeys ? all.filter((c) => job.checkKeys!.includes(c.key)) : all;
+}
+
 /** Fout die we aan de klant kunnen uitleggen; geen storing van Qbicle zelf. */
 class ExpectedScanError extends Error {}
 
@@ -147,10 +155,10 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
   const log = ctx.log ?? (() => {});
   try {
     // Opnieuw controleren op het moment van scannen: bevestiging kan vervallen zijn.
-    const d = await one<{ verified_at: Date | null; opted_out: boolean }>(
+    const d = await one<{ verified_at: Date | null; opted_out: boolean; herinnering_dagen: HerinneringDagen | null }>(
       ctx.pool,
-      `SELECT d.verified_at, EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name) AS opted_out
-         FROM domain d WHERE d.id = $1`,
+      `SELECT d.verified_at, EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name) AS opted_out, o.herinnering_dagen
+         FROM domain d JOIN organization o ON o.id = d.organization_id WHERE d.id = $1`,
       [job.domainId],
     );
     if (!d?.verified_at) throw new ExpectedScanError('Het domein is niet (meer) bevestigd als van deze klant. We scannen het niet.');
@@ -160,13 +168,22 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
     const progress = new ProgressWriter(ctx.pool, job);
     await progress.start();
     const report: ScanReport = await withTimeout(
-      run(job.domainName, { net: ctx.net, maxLevel: job.maxLevel, optOut: ctx.optOut, onCheck: (r) => progress.checkDone(r) }),
+      run(job.domainName, {
+        net: ctx.net,
+        maxLevel: job.maxLevel,
+        optOut: ctx.optOut,
+        onCheck: (r) => progress.checkDone(r),
+        herinneringDagen: d.herinnering_dagen ?? {},
+        ...(job.checkKeys ? { checks: checksFor(job) } : {}),
+      }),
       ctx.timeoutMinutes,
     );
     await progress.saving();
     const result = await withTransaction(ctx.pool, (client) => storeScanReport(client, job, report));
-    log(`Scan ${job.domainName} klaar: urgentie ${result.urgency}, ${result.nieuw} nieuw, ${result.opgelost} opgelost.`);
+    log(`${job.checkKeys ? 'Hercontrole' : 'Scan'} ${job.domainName} klaar: urgentie ${result.urgency}, ${result.nieuw} nieuw, ${result.opgelost} opgelost.`);
     if (result.eerste) await mailFirstScan(ctx, job, result);
+    if (result.herinneringen.length) await mailHerinneringen(ctx, job, result.herinneringen);
+    if (result.nagemaaktVeranderd?.length) await mailNagemaaktVeranderd(ctx, job, result.nagemaaktVeranderd);
     return { status: 'klaar', result };
   } catch (err) {
     if (err instanceof StaleScanError) {
@@ -212,6 +229,71 @@ async function mailFirstScan(ctx: WorkerContext, job: ScanJob, r: StoreResult): 
           `We hebben ${job.domainName} voor het eerst bekeken, zoals een gewone bezoeker dat doet. ${wat}\n\n` +
           `Bekijk het overzicht:\n${link}\n\n` +
           `Vanaf nu kijken we elke week opnieuw en laten we zien wat er veranderd is.`,
+      });
+    } catch {
+      // LoggingMailer legt de fout al vast in de cockpit.
+    }
+  }
+}
+
+/**
+ * Herinnering per mail: iets met een vervaldatum (security.txt, certificaat) verloopt
+ * binnenkort of is verlopen. Eén keer per bevinding, want alleen nieuwe bevindingen komen hier.
+ * Naar het contact bij een urgent lek, het algemene contact en de eigenaren en beheerders.
+ */
+async function mailHerinneringen(ctx: WorkerContext, job: ScanJob, items: StoreResult['herinneringen']): Promise<void> {
+  if (!ctx.mailer) return;
+  const to = await many<{ email: string }>(
+    ctx.pool,
+    `SELECT DISTINCT email::text AS email FROM (
+       SELECT c.email FROM org_contact c WHERE c.organization_id = $1 AND c.kind IN ('security', 'algemeen') AND c.email IS NOT NULL
+       UNION
+       SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
+        WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder')
+     ) x ORDER BY email LIMIT 10`,
+    [job.organizationId],
+  );
+  const origin = ctx.appOrigin ?? 'http://localhost:3000';
+  for (const h of items) {
+    const actie = WEIGHTS[h.key]?.action;
+    const link = `${origin}/o/${job.organizationId}/assets/${h.assetId}${actie ? `?uitleg=${encodeURIComponent(actie)}#uitleg` : ''}`;
+    for (const { email } of to) {
+      try {
+        await ctx.mailer.send({
+          to: email,
+          subject: `Herinnering: ${h.title}`,
+          text:
+            `${h.detail}\n\n` +
+            `In Qbicle staat het bij je acties, met de stappen om het op te lossen:\n${link}\n\n` +
+            'Je krijgt deze herinnering omdat Qbicle vervaldatums voor je bijhoudt. Hoeveel dagen van tevoren stel je in bij Account, Herinneringen.',
+        });
+      } catch {
+        // LoggingMailer legt de fout al vast in de cockpit.
+      }
+    }
+  }
+}
+
+/** Een domein dat de klant "niet van ons" noemde, kan nu meer (mailen, website): melden. */
+async function mailNagemaaktVeranderd(ctx: WorkerContext, job: ScanJob, lijst: { domein: string; verandering: string }[]): Promise<void> {
+  if (!ctx.mailer) return;
+  const to = await many<{ email: string }>(
+    ctx.pool,
+    `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') ORDER BY u.email LIMIT 10`,
+    [job.organizationId],
+  );
+  const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/assets?soort=mail`;
+  const regels = lijst.map((x) => `- ${x.domein}: ${x.verandering}`).join('\n');
+  for (const { email } of to) {
+    try {
+      await ctx.mailer.send({
+        to: email,
+        subject: `Er veranderde iets bij een domein dat op ${job.domainName} lijkt`,
+        text:
+          `Je gaf aan dat deze domeinen niet van jullie zijn. Sindsdien is er iets veranderd:\n${regels}\n\n` +
+          `Dat kan betekenen dat iemand ze klaarmaakt om mail te sturen die op die van jullie lijkt. ` +
+          `Waarschuw collega's die facturen betalen, en bekijk wat je kunt doen:\n${link}`,
       });
     } catch {
       // LoggingMailer legt de fout al vast in de cockpit.

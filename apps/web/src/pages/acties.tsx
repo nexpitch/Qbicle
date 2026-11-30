@@ -135,6 +135,13 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
         ))}
         {i.assets.length > 3 ? <span class="small">en {i.assets.length - 3} meer</span> : null}
       </div>
+      {i.assets[0] && !klaar ? (
+        <p>
+          <a class="btn secondary klein" href={`/o/${orgId}/assets/${i.assets[0].id}?uitleg=${encodeURIComponent(i.key)}#uitleg`}>
+            Zo los je het op →
+          </a>
+        </p>
+      ) : null}
       <Stand i={i} />
       {i.note ? <p class="small notitie">Notitie: {i.note}</p> : null}
 
@@ -209,7 +216,7 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
             </label>
             <label>
               Naam van wie het oppakt (optioneel)
-              <input name="assigneeName" maxlength={200} value={i.assigneeName ?? ''} placeholder="Bijvoorbeeld: Jan, IT-Bedrijf BV" />
+              <input type="text" name="assigneeName" maxlength={200} value={i.assigneeName ?? ''} placeholder="Bijvoorbeeld: Jan, IT-Bedrijf BV" />
             </label>
             <label>
               Notitie (optioneel)

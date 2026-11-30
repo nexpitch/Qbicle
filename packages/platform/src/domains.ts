@@ -2,10 +2,11 @@ import type pg from 'pg';
 import { DomainInputError, isSameOrSubdomain, normalizeDomain } from '@qbicle/scanner';
 import { audit, SYSTEM_ACTOR, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
-import { isUniqueViolation, many, one, withTransaction } from './db.ts';
+import { isUniqueViolation, many, one, withTransaction, type Queryable } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { hit, LIMITS } from './ratelimit.ts';
+import { workerActive } from './scanstatus.ts';
 import { hashToken, looksLikeToken, newToken, newVerificationCode } from './tokens.ts';
 
 /**
@@ -73,6 +74,10 @@ export interface Domain {
   verificationMethod: 'dns-txt' | 'email' | null;
   createdAt: Date;
   instructions: VerificationInstructions;
+  /** Laatste DNS-controle (door de klant of automatisch); null = nog nooit gecontroleerd. */
+  lastDnsCheck: { at: Date; result: DnsUitkomst } | null;
+  /** Verstuurde bevestigingsmail die nog niet gebruikt is (alleen gevuld door listDomains). */
+  pendingEmail?: { address: string; sentAt: Date; expiresAt: Date } | null;
 }
 
 export interface VerificationInstructions {
@@ -88,9 +93,11 @@ interface DomainRow {
   verification_method: 'dns-txt' | 'email' | null;
   verification_token: string;
   created_at: Date;
+  dns_check_at: Date | null;
+  dns_check_result: DnsUitkomst | null;
 }
 
-const COLS = 'id, organization_id, name, verified_at, verification_method, verification_token, created_at';
+const COLS = 'id, organization_id, name, verified_at, verification_method, verification_token, created_at, dns_check_at, dns_check_result';
 
 export function instructionsFor(name: string, code: string): VerificationInstructions {
   return {
@@ -109,6 +116,7 @@ function toDomain(r: DomainRow): Domain {
     verificationMethod: r.verification_method,
     createdAt: r.created_at,
     instructions: instructionsFor(r.name, r.verification_token),
+    lastDnsCheck: r.dns_check_at && r.dns_check_result ? { at: r.dns_check_at, result: r.dns_check_result } : null,
   };
 }
 
@@ -137,9 +145,40 @@ async function loadDomain(p: Platform, organizationId: string, domainId: string)
   return row;
 }
 
+const AL_BEVESTIGD_ELDERS =
+  'Dit domein is al bevestigd door een andere organisatie in Qbicle. Is het van jullie? Neem contact op met support, dan zoeken we het samen uit.';
+
+/**
+ * Eén domeinnaam, één plek (Erik, 30-11-2026). Een domein mag niet in een tweede
+ * organisatie van dezelfde gebruiker komen (dubbele aanmelding), en niet bij een
+ * andere organisatie zodra iemand het bevestigd heeft: niemand claimt zomaar
+ * andermans domein. Een nog niet bevestigd domein van een vreemde blokkeert niet,
+ * zodat niemand een domein kan "bezetten" zonder het te bewijzen.
+ */
+async function assertDomeinVrij(q: Queryable, name: string, organizationId: string, userId: string | null): Promise<void> {
+  const eigen = userId
+    ? await one<{ org: string }>(
+        q,
+        `SELECT o.name AS org FROM domain d JOIN organization o ON o.id = d.organization_id
+           JOIN membership m ON m.organization_id = o.id AND m.user_id = $3
+          WHERE d.name = $1 AND d.organization_id <> $2 LIMIT 1`,
+        [name, organizationId, userId],
+      )
+    : undefined;
+  if (eigen) {
+    throw new PlatformError(
+      'conflict',
+      `${name} staat al in je organisatie "${eigen.org}". Een domein kan maar in één organisatie staan. Gebruik die organisatie, of verwijder het domein daar eerst.`,
+    );
+  }
+  const elders = await one(q, 'SELECT 1 FROM domain WHERE name = $1 AND organization_id <> $2 AND verified_at IS NOT NULL LIMIT 1', [name, organizationId]);
+  if (elders) throw new PlatformError('conflict', AL_BEVESTIGD_ELDERS);
+}
+
 export async function addDomain(p: Platform, actor: UserActor, organizationId: string, input: { name: string }): Promise<Domain> {
   await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
   const name = withoutWww(parseDomain(input.name));
+  await assertDomeinVrij(p.pool, name, organizationId, actor.userId);
   await hit(p.pool, LIMITS.domeinPerOrg, organizationId);
   try {
     const row = await one<DomainRow>(
@@ -158,7 +197,17 @@ export async function addDomain(p: Platform, actor: UserActor, organizationId: s
 export async function listDomains(p: Platform, userId: string, organizationId: string): Promise<Domain[]> {
   await authorize(p.pool, userId, organizationId, 'domeinen:lezen');
   const rows = await many<DomainRow>(p.pool, `SELECT ${COLS} FROM domain WHERE organization_id = $1 ORDER BY name`, [organizationId]);
-  return rows.map(toDomain);
+  // Laatste openstaande bevestigingsmail per domein: zo ziet de klant dat er een link onderweg is.
+  const mails = await many<{ domain_id: string; address: string; created_at: Date; expires_at: Date }>(
+    p.pool,
+    `SELECT DISTINCT ON (c.domain_id) c.domain_id, c.address, c.created_at, c.expires_at
+       FROM domain_email_challenge c JOIN domain d ON d.id = c.domain_id
+      WHERE d.organization_id = $1 AND c.used_at IS NULL AND c.expires_at > now()
+      ORDER BY c.domain_id, c.created_at DESC`,
+    [organizationId],
+  );
+  const perDomain = new Map(mails.map((m) => [m.domain_id, { address: m.address, sentAt: m.created_at, expiresAt: m.expires_at }]));
+  return rows.map((r) => ({ ...toDomain(r), pendingEmail: perDomain.get(r.id) ?? null }));
 }
 
 export async function getDomain(p: Platform, userId: string, organizationId: string, domainId: string): Promise<Domain> {
@@ -237,13 +286,14 @@ export async function renameDomain(p: Platform, actor: UserActor, organizationId
   const row = await loadDomain(p, organizationId, domainId);
   const name = withoutWww(parseDomain(input.name));
   if (name === row.name) return toDomain(row);
+  await assertDomeinVrij(p.pool, name, organizationId, actor.userId);
   try {
     return await withTransaction(p.pool, async (q) => {
       const gearchiveerd = await archiveAssets(q, row.id);
       await q.query('DELETE FROM domain_email_challenge WHERE domain_id = $1 AND used_at IS NULL', [row.id]);
       const updated = await one<DomainRow>(
         q,
-        `UPDATE domain SET name = $2, verified_at = NULL, verification_method = NULL, verified_by = NULL, verification_checked_at = NULL, verification_token = $3
+        `UPDATE domain SET name = $2, verified_at = NULL, verification_method = NULL, verified_by = NULL, verification_checked_at = NULL, verification_token = $3, dns_check_at = NULL, dns_check_result = NULL
           WHERE id = $1 RETURNING ${COLS}`,
         [row.id, name, newVerificationCode()],
       );
@@ -261,19 +311,102 @@ export async function renameDomain(p: Platform, actor: UserActor, organizationId
   }
 }
 
-/** Staat het juiste TXT-record er? Kijkt op _qbicle-verificatie.<domein> en op het domein zelf. */
-export async function txtRecordPresent(p: Platform, name: string, code: string): Promise<boolean> {
+/** Uitkomst van één DNS-controle van de verificatieregel. */
+export type DnsUitkomst = 'gevonden' | 'niet_gevonden' | 'andere_code' | 'fout';
+
+/** Hoe vaak de worker een nog niet bevestigd domein vanzelf controleert (eerste 14 dagen; daarna dagelijks). */
+export const AUTO_DNS_CHECK_MINUTES = 10;
+const AUTO_DNS_CHECK_DAYS = 14;
+
+/**
+ * Zoekt de verificatieregel. Kijkt op _qbicle-verificatie.<domein>, op het domein zelf, en
+ * op de "dubbele" naam _qbicle-verificatie.<domein>.<domein>: die ontstaat als je de
+ * volledige naam invult bij een provider die het domein er zelf achter zet. Ook die naam
+ * staat in de zone van het domein, dus bewijst hij evengoed dat je het domein beheert.
+ * Aanhalingstekens rond de waarde (sommige beheerpanelen tonen of bewaren die) tellen niet mee.
+ */
+export async function checkTxtRecord(p: Pick<Platform, 'dns'>, name: string, code: string): Promise<{ uitkomst: DnsUitkomst; host?: string }> {
   const expected = `${TXT_PREFIX}${code}`;
-  for (const host of [`${TXT_LABEL}.${name}`, name]) {
+  const primary = `${TXT_LABEL}.${name}`;
+  let andereCode = false;
+  let primaryFailed = false;
+  for (const host of [primary, name, `${primary}.${name}`]) {
     let records: string[];
     try {
-      records = await p.dns.resolveTxt(host);
+      records = await p.dns.resolveTxt(host, name);
     } catch {
-      continue; // DNS-fout telt als "niet gevonden", nooit als geslaagd
+      if (host === primary) primaryFailed = true;
+      continue; // DNS-fout telt nooit als geslaagd
     }
-    if (records.some((r) => r.trim() === expected)) return true;
+    for (const r of records) {
+      const clean = r.trim().replace(/^"+|"+$/g, '').trim();
+      if (clean === expected) return { uitkomst: 'gevonden', host };
+      if (clean.startsWith(TXT_PREFIX)) andereCode = true;
+    }
   }
-  return false;
+  if (andereCode) return { uitkomst: 'andere_code' };
+  return { uitkomst: primaryFailed ? 'fout' : 'niet_gevonden' };
+}
+
+/** Staat het juiste TXT-record er? */
+export async function txtRecordPresent(p: Pick<Platform, 'dns'>, name: string, code: string): Promise<boolean> {
+  return (await checkTxtRecord(p, name, code)).uitkomst === 'gevonden';
+}
+
+/**
+ * Wat de klant direct na een controle ziet: altijd een uitkomst met tijdstip, nooit stilte.
+ * stand ok = gelukt, nog_niet = gecontroleerd maar (nog) niet gevonden, fout = controle lukte niet.
+ */
+export interface Controle {
+  stand: 'ok' | 'nog_niet' | 'fout';
+  titel: string;
+  tekst: string;
+  gecontroleerdOp: string;
+}
+
+/** Tekst bij een DNS-uitkomst; ook gebruikt op de domeinenpagina voor de laatste (automatische) controle. */
+export function dnsControleTekst(uitkomst: DnsUitkomst, opts: { autoActief: boolean; host?: string; domein: string }): Omit<Controle, 'gecontroleerdOp'> {
+  const verder = opts.autoActief
+    ? `We blijven automatisch controleren, elke ${AUTO_DNS_CHECK_MINUTES} minuten. Je krijgt het hier te zien zodra hij er is.`
+    : 'Probeer het over een tijdje opnieuw.';
+  switch (uitkomst) {
+    case 'gevonden':
+      return {
+        stand: 'ok',
+        titel: 'Gevonden. Het domein is bevestigd.',
+        tekst:
+          opts.host && opts.host !== `${TXT_LABEL}.${opts.domein}` && opts.host !== opts.domein
+            ? `De regel staat op ${opts.host}: je provider zette de domeinnaam er zelf achter. Dat is goed zo, laat hem staan.`
+            : 'Laat de TXT-regel staan: we controleren af en toe of hij er nog is.',
+      };
+    case 'andere_code':
+      return {
+        stand: 'nog_niet',
+        titel: 'Wel een Qbicle-regel gevonden, maar met een andere code.',
+        tekst: 'Kopieer de waarde hierboven opnieuw en vervang de oude regel. ' + verder,
+      };
+    case 'fout':
+      return {
+        stand: 'fout',
+        titel: `We konden de DNS van ${opts.domein} nu niet opvragen.`,
+        tekst: 'Dat ligt meestal aan een tijdelijke storing bij de domeinbeheerder. ' + verder,
+      };
+    default:
+      return {
+        stand: 'nog_niet',
+        titel: 'Nog niet gevonden.',
+        tekst: 'Een nieuwe DNS-regel is soms pas na een uur zichtbaar. ' + verder,
+      };
+  }
+}
+
+async function recordDnsCheck(p: Pick<Platform, 'pool'>, domainId: string, uitkomst: DnsUitkomst): Promise<Date> {
+  const r = await one<{ at: Date }>(
+    p.pool,
+    'UPDATE domain SET dns_check_at = now(), dns_check_result = $2 WHERE id = $1 RETURNING dns_check_at AS at',
+    [domainId, uitkomst],
+  );
+  return r?.at ?? new Date();
 }
 
 export async function verifyDomainByDns(
@@ -281,21 +414,22 @@ export async function verifyDomainByDns(
   actor: UserActor,
   organizationId: string,
   domainId: string,
-): Promise<{ verified: boolean; domain: Domain; message: string }> {
+): Promise<{ verified: boolean; domain: Domain; message: string; controle: Controle }> {
   await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
   const row = await loadDomain(p, organizationId, domainId);
   await hit(p.pool, LIMITS.dnsCheckPerDomein, row.id);
 
-  const found = await txtRecordPresent(p, row.name, row.verification_token);
-  if (!found) {
-    await audit(p.pool, actor, { organizationId, action: 'domein.verificatie_mislukt', subject: row.id, detail: { methode: 'dns-txt' } });
-    return {
-      verified: row.verified_at !== null,
-      domain: toDomain(row),
-      message:
-        'Het TXT-record is (nog) niet gevonden. Een nieuw DNS-record kan tot een paar uur nodig hebben voordat het overal zichtbaar is.',
-    };
+  const check = await checkTxtRecord(p, row.name, row.verification_token);
+  const at = await recordDnsCheck(p, row.id, check.uitkomst);
+  const autoActief = !row.verified_at && (await workerActive(p));
+  const tekst = dnsControleTekst(check.uitkomst, { autoActief, domein: row.name, ...(check.host ? { host: check.host } : {}) });
+  const controle: Controle = { ...tekst, gecontroleerdOp: at.toISOString() };
+  if (check.uitkomst !== 'gevonden') {
+    await audit(p.pool, actor, { organizationId, action: 'domein.verificatie_mislukt', subject: row.id, detail: { methode: 'dns-txt', uitkomst: check.uitkomst } });
+    const fresh = await loadDomain(p, organizationId, domainId);
+    return { verified: fresh.verified_at !== null, domain: toDomain(fresh), message: `${tekst.titel} ${tekst.tekst}`, controle };
   }
+  if (!row.verified_at) await assertDomeinVrij(p.pool, row.name, organizationId, null);
   const updated = await one<DomainRow>(
     p.pool,
     `UPDATE domain SET verified_at = COALESCE(verified_at, now()), verification_method = COALESCE(verification_method, 'dns-txt'),
@@ -306,7 +440,52 @@ export async function verifyDomainByDns(
   if (!row.verified_at) {
     await audit(p.pool, actor, { organizationId, action: 'domein.geverifieerd', subject: row.id, detail: { methode: 'dns-txt', domein: row.name } });
   }
-  return { verified: true, domain: toDomain(updated!), message: 'Het domein is geverifieerd.' };
+  return { verified: true, domain: toDomain(updated!), message: 'Het domein is geverifieerd.', controle };
+}
+
+/**
+ * Automatische controle door de worker: nog niet bevestigde domeinen de eerste 14 dagen
+ * elke 10 minuten, daarna één keer per dag. Zo hoeft de klant niet steeds op de knop te
+ * drukken, en ziet hij op de domeinenpagina wanneer we het laatst gekeken hebben.
+ */
+export async function checkPendingDomains(p: Pick<Platform, 'pool' | 'dns'>): Promise<{ checked: number; verified: number }> {
+  const rows = await many<DomainRow>(
+    p.pool,
+    `SELECT ${COLS} FROM domain
+      WHERE verified_at IS NULL
+        AND (dns_check_at IS NULL
+             OR (created_at > now() - make_interval(days => $1) AND dns_check_at < now() - make_interval(mins => $2))
+             OR dns_check_at < now() - interval '1 day')
+      ORDER BY dns_check_at NULLS FIRST
+      LIMIT 200`,
+    [AUTO_DNS_CHECK_DAYS, AUTO_DNS_CHECK_MINUTES],
+  );
+  let verified = 0;
+  for (const r of rows) {
+    const check = await checkTxtRecord(p, r.name, r.verification_token);
+    await recordDnsCheck(p, r.id, check.uitkomst);
+    if (check.uitkomst !== 'gevonden') continue;
+    // Al bevestigd door een andere organisatie: niet automatisch overnemen (de klant ziet de melding bij de knop).
+    const res = await p.pool.query(
+      `UPDATE domain SET verified_at = now(), verification_method = 'dns-txt', verification_checked_at = now()
+        WHERE id = $1 AND verified_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM domain o WHERE o.name = domain.name AND o.id <> domain.id AND o.verified_at IS NOT NULL)`,
+      [r.id],
+    ).catch((err) => {
+      if (isUniqueViolation(err)) return { rowCount: 0 };
+      throw err;
+    });
+    if (res.rowCount) {
+      verified++;
+      await audit(p.pool, SYSTEM_ACTOR, {
+        organizationId: r.organization_id,
+        action: 'domein.geverifieerd',
+        subject: r.id,
+        detail: { methode: 'dns-txt', domein: r.name, automatisch: true },
+      });
+    }
+  }
+  return { checked: rows.length, verified };
 }
 
 export async function startEmailVerification(
@@ -356,6 +535,8 @@ export async function confirmEmailVerification(p: Platform, token: string, actor
       [hashToken(token)],
     );
     if (!ch) throw invalid;
+    const doel = await one<{ name: string; organization_id: string; verified_at: Date | null }>(q, 'SELECT name, organization_id, verified_at FROM domain WHERE id = $1', [ch.domain_id]);
+    if (doel && !doel.verified_at) await assertDomeinVrij(q, doel.name, doel.organization_id, null);
     const d = await one<{ name: string; organization_id: string; verified_at: Date | null }>(
       q,
       `UPDATE domain SET verified_at = COALESCE(verified_at, now()), verification_method = COALESCE(verification_method, 'email'),
@@ -379,7 +560,7 @@ export async function confirmEmailVerification(p: Platform, token: string, actor
  * record al `dnsReverifyDays` niet meer gevonden is, vervalt. E-mailverificatie
  * vervalt na een jaar (moet dan opnieuw).
  */
-export async function reverifyDomains(p: Platform): Promise<{ checked: number; lapsed: number }> {
+export async function reverifyDomains(p: Pick<Platform, 'pool' | 'dns' | 'config'>): Promise<{ checked: number; lapsed: number }> {
   const rows = await many<DomainRow & { verification_checked_at: Date | null }>(
     p.pool,
     `SELECT ${COLS}, verification_checked_at FROM domain

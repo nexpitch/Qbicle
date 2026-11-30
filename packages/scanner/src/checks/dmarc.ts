@@ -57,7 +57,7 @@ export const dmarcCheck: Check = {
         certainty: 'vastgesteld',
         title: 'DMARC staat niet aan',
         detail: profile.noMail
-          ? `Er is geen DMARC-record op ${where}, en we zien geen tekenen dat er vanaf ${target.name} gemaild wordt. Verstuur je vanaf dit domein echt geen mail? Dan laat "v=DMARC1; p=reject" ontvangers nepmail uit jouw naam weigeren. Twijfel je, begin dan met "p=none" en een rapportage-adres.${note}`
+          ? `Er is geen DMARC-record op ${where}, en we zien geen tekenen dat er vanaf ${target.name} gemaild wordt. Verstuur je vanaf ${target.name} echt geen mail? Dan laat "v=DMARC1; p=reject" ontvangers nepmail uit jouw naam weigeren. Twijfel je, begin dan met "p=none" en een rapportage-adres.${note}`
           : `Er is geen DMARC-record op ${where}. Ontvangers weten dan niet wat ze moeten doen met mail die zich voordoet als ${target.name}. ` +
             `Begin veilig met "v=DMARC1; p=none; rua=mailto:" plus een eigen adres: dan verandert er nog niets aan je mail, maar zie je wie er namens jou mailt. Zet het na een paar weken rapporten stap voor stap op "quarantine" en daarna "reject".${note}`,
       });

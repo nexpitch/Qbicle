@@ -5,6 +5,7 @@
  *   npm run scan -- voorbeeld.nl            samenvatting in gewone taal
  *   npm run scan -- voorbeeld.nl --json     volledig rapport als JSON
  *   npm run scan -- voorbeeld.nl --niveau 0 alleen openbare bronnen, geen verbinding met de site
+ *   npm run scan -- voorbeeld.nl --mail     maildiagnose: wat ziet deze computer/container van je mailservers (MX)
  *   npm run scan -- --bestand testset.txt --uit resultaten
  *                                           testset: één domein per regel, per domein een JSON-rapport
  *   ... --verwacht testset/verwacht.csv     vergelijk met de verwachte band per domein (kwaliteitsmeting)
@@ -17,6 +18,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DomainInputError } from './domain.ts';
 import { createNodeNet } from './net.ts';
+import { mailDiagnose } from './maildiagnose.ts';
 import { loadOptOut } from './optout.ts';
 import { formatReport } from './report.ts';
 import { DnsUnavailableError, DomainNotFoundError, OptOutError, scanDomain } from './scan.ts';
@@ -25,6 +27,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     json: { type: 'boolean', default: false },
+    mail: { type: 'boolean', default: false },
     niveau: { type: 'string', default: '1' },
     bestand: { type: 'string' },
     uit: { type: 'string' },
@@ -52,6 +55,11 @@ const opts = {
   maxLevel: (values.niveau === '0' ? 0 : 1) as 0 | 1,
   optOut: loadOptOut(process.env.QBICLE_OPTOUT_FILE || undefined),
 };
+
+if (values.mail) {
+  console.log(await mailDiagnose(positionals[0]!, opts.net, process.env.QBICLE_DOH_URL || undefined));
+  process.exit(0);
+}
 
 const isExpected = (e: unknown) =>
   e instanceof DomainInputError || e instanceof OptOutError || e instanceof DomainNotFoundError || e instanceof DnsUnavailableError;

@@ -1,3 +1,4 @@
+import { mailProviderFor } from '@qbicle/scanner';
 import type { AssetGroupKey, Dashboard } from './dashboard.ts';
 
 /**
@@ -40,18 +41,9 @@ export interface DekkingOverzicht {
   mailDienst: MailDienst | null;
 }
 
-const MAIL_DIENSTEN: { id: MailDienst['id']; naam: string; mx: RegExp }[] = [
-  { id: 'google-workspace', naam: 'Google Workspace', mx: /(^|\.)(google|googlemail)\.com$/ },
-  { id: 'microsoft365', naam: 'Microsoft 365', mx: /(^|\.)(outlook\.com|protection\.outlook\.com|office365\.us)$/ },
-];
-
-/** Herken de maildienst aan de mailservers (MX). */
+/** Herken de maildienst aan de mailservers (MX); zelfde regels als de scanner. */
 export function mailDienstVoor(mxHosts: string[]): MailDienst | null {
-  if (!mxHosts.length) return null;
-  for (const d of MAIL_DIENSTEN) {
-    if (mxHosts.some((h) => d.mx.test(h.toLowerCase().replace(/\.$/, '')))) return { id: d.id, naam: d.naam };
-  }
-  return { id: 'anders', naam: 'een andere maildienst' };
+  return mailProviderFor(mxHosts);
 }
 
 const CLOUD_KOPPELINGEN = ['microsoft365', 'google-workspace', 'aws', 'azure', 'google-cloud'];
@@ -61,11 +53,12 @@ const NETWERK_KOPPELINGEN = ['unifi', 'meraki', 'connector'];
  * @param d          het dashboard (assets per soort, laatste scan)
  * @param gekoppeld  ids van actieve koppelingen (bijv. "microsoft365", "unifi")
  */
-export function dekkingVoor(d: Pick<Dashboard, 'groups' | 'assets' | 'lastScanAt'>, gekoppeld: string[], base: string): DekkingOverzicht {
+export function dekkingVoor(d: Pick<Dashboard, 'groups' | 'assets' | 'lastScanAt'> & Partial<Pick<Dashboard, 'mailMx'>>, gekoppeld: string[], base: string): DekkingOverzicht {
   const scanned = Boolean(d.lastScanAt);
   const has = (ids: string[]) => ids.some((id) => gekoppeld.includes(id));
   const count = (k: AssetGroupKey) => d.groups.find((g) => g.key === k)?.count ?? 0;
-  const mailDienst = mailDienstVoor(d.assets.filter((a) => a.type === 'mailserver').map((a) => a.label));
+  const mailHosts = d.assets.filter((a) => a.type === 'mailserver').map((a) => a.label);
+  const mailDienst = mailDienstVoor(mailHosts);
   const k = (id: string) => `${base}/koppelingen/${id}`;
   const nogNiet = 'Nog niet gescand. De eerste scan start zodra je domein is bevestigd.';
 
@@ -88,7 +81,27 @@ export function dekkingVoor(d: Pick<Dashboard, 'groups' | 'assets' | 'lastScanAt
       case 'mail': {
         if (!scanned) return { key: g.key, dekking: 'niet', gekeken: nogNiet, nietGekeken: null, actie: null };
         if (!count('mail')) {
-          return { key: g.key, dekking: 'deels', gekeken: 'We vonden geen mailservers bij je domein.', nietGekeken: 'Gebruik je wel mail op dit domein? Controleer dan de MX-instelling.', actie: null };
+          // Alleen "geen mailservers" zeggen als de DNS dat zeker zei. Mislukte de
+          // opvraging, of is er nog geen scan met de MX-controle, dan weten we het niet.
+          if (d.mailMx === 'geen') {
+            return {
+              key: g.key,
+              dekking: 'deels',
+              gekeken: 'Je domein heeft geen mailservers (MX) in de DNS, dus het ontvangt geen mail. We keken wel of anderen namens je domein kunnen mailen.',
+              nietGekeken: 'Gebruik je wel mail op dit domein? Dan staat de MX-regel bij je DNS-partij niet goed.',
+              actie: null,
+            };
+          }
+          return {
+            key: g.key,
+            dekking: 'niet',
+            gekeken:
+              d.mailMx === 'onbekend'
+                ? 'We konden je mailservers bij de laatste scan niet opzoeken. Dat ligt aan onze kant, niet aan je domein.'
+                : 'Je mailservers zijn nog niet gecontroleerd. Dat gebeurt bij de volgende scan.',
+            nietGekeken: 'Je mail is dus nog niet gecontroleerd. Dat betekent niet dat alles in orde is.',
+            actie: null,
+          };
         }
         const dienst = mailDienst!;
         const koppelbaar = dienst.id !== 'anders';
@@ -98,7 +111,7 @@ export function dekkingVoor(d: Pick<Dashboard, 'groups' | 'assets' | 'lastScanAt
         return {
           key: g.key,
           dekking: 'deels',
-          gekeken: 'Alleen de DNS-instellingen van je mail: MX, SPF, DKIM en DMARC.',
+          gekeken: `Je mail loopt via ${dienst.naam}${dienst.id === 'anders' ? ` (${mailHosts.slice(0, 2).join(', ')})` : ''}. We bekeken alleen de DNS-instellingen: MX, SPF, DKIM en DMARC.`,
           nietGekeken: koppelbaar
             ? `Niet de instellingen in ${dienst.naam} zelf, zoals tweestapsverificatie, beheerders en automatisch doorsturen.`
             : 'Niet de instellingen van je maildienst zelf, zoals tweestapsverificatie en beheerders.',
@@ -110,9 +123,11 @@ export function dekkingVoor(d: Pick<Dashboard, 'groups' | 'assets' | 'lastScanAt
           ? {
               key: g.key,
               dekking: 'deels',
-              gekeken: 'Van buiten: welke poorten open staan en welke software erop draait.',
-              nietGekeken: 'Niet de instellingen en updates op de server zelf, en geen servers die niet aan je domein hangen.',
-              actie: { label: 'Server toevoegen', href: k('connector') },
+              // Eerlijk (27-11): de scanner kijkt van buiten alleen naar de websites (poort 80 en 443).
+              // Andere open poorten zien we alleen via de router- of firewallkoppeling.
+              gekeken: 'Van buiten: alleen de websites op poort 80 en 443, en de software die daar zichtbaar is.',
+              nietGekeken: 'Niet of er andere poorten open staan, zoals extern bureaublad of een camera. Dat lezen we uit je router of firewall. Ook niet de instellingen en updates op de server zelf.',
+              actie: { label: 'Router koppelen', href: `${base}/koppelingen` },
             }
           : {
               key: g.key,

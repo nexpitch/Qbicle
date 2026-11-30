@@ -117,3 +117,36 @@ export function Status(props: { kind: 'ok' | 'warn' | 'crit' | 'unk'; children: 
     </span>
   );
 }
+
+/** "vandaag om 09:56" of "op 29 november om 09:56" (Nederlandse tijd). */
+export function controleTijd(d: Date | string, now: Date = new Date()): string {
+  const dag = (x: Date | string) => new Date(x).toLocaleDateString('nl-NL', { timeZone: 'Europe/Amsterdam' });
+  if (dag(d) === dag(now)) return `vandaag om ${tijd(d)}`;
+  const opDag = new Date(d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', timeZone: 'Europe/Amsterdam' });
+  return `op ${opDag} om ${tijd(d)}`;
+}
+
+export type ControleStand = 'bezig' | 'ok' | 'nog_niet' | 'fout' | 'niet';
+
+/**
+ * Eén vaste plek die zegt óf en wanneer we iets gecontroleerd hebben, en met welke uitkomst.
+ * Nooit stilte: "niet" = nog niet gecontroleerd, "bezig" = we controleren nu,
+ * "nog_niet" = gecontroleerd maar nog niet gevonden, "ok" en "fout" spreken voor zich.
+ * app.js vult hetzelfde blok live bij een knop met data-controle.
+ */
+export function Controle(props: { stand: ControleStand; titel: string; tekst?: string | undefined; op?: Date | string | null | undefined; id?: string }) {
+  return (
+    <div class={`controle cs-${props.stand}`} role="status" aria-live="polite" data-controle-uitslag id={props.id}>
+      <span class="controle-icoon" aria-hidden="true"></span>
+      <div class="stack-xs">
+        <p class="controle-titel">{props.titel}</p>
+        {props.op || props.tekst ? (
+          <p class="controle-tekst">
+            {props.op ? <span class="controle-tijd">Gecontroleerd {controleTijd(props.op)}. </span> : null}
+            {props.tekst}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}

@@ -65,7 +65,7 @@ export function DomeinScanBlok(props: { orgId: string; domainId: string; info: D
         ) : props.magScannen ? (
           <form data-api={`/api/v1/organisaties/${orgId}/domeinen/${props.domainId}/scans`} data-next={`/o/${orgId}/scans/{id}`}>
             <FormError />
-            <button class="btn" type="submit" disabled={Boolean(info.canStartAt)}>
+            <button class="btn" type="submit" disabled={Boolean(info.canStartAt)} data-bezig="Scan wordt gestart…">
               Scan nu starten
             </button>
             {info.canStartAt ? <span class="hint">Net gescand. Vanaf {tijdstip(info.canStartAt).split(' om ')[1]} kun je opnieuw scannen.</span> : null}

@@ -12,7 +12,7 @@ import {
   type VoorbeeldBevinding,
 } from '@qbicle/koppelingen';
 import type { CloudPartijenOverzicht, GeregistreerdePartij } from '@qbicle/platform';
-import { datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { Controle, datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 type Ctx = { user: PageUser; org: NavOrg };
 
@@ -398,6 +398,9 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
           <section class="card">
             <h2>Status</h2>
             {s.melding ? <p class={`melding ${s.status === 'fout' ? 'crit' : 'warn'}`}>{s.melding}</p> : null}
+            {s.status === 'wacht_op_it' ? (
+              <Controle stand="niet" titel="Nog niets uitgelezen: we wachten op toestemming." tekst="Zodra je IT-beheerder de stappen heeft doorlopen, lezen we direct uit en zie je hier de uitkomst." />
+            ) : null}
             <dl class="kv">
               {s.gestartOp ? (
                 <>
@@ -434,6 +437,20 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
           {actief ? (
             <section class="card">
               <h2>Wat we vonden</h2>
+              {s.laatsteRonde ? (
+                s.bevindingen.length ? (
+                  <Controle
+                    stand="nog_niet"
+                    op={s.laatsteRonde}
+                    titel={`${s.bevindingen.length} ${s.bevindingen.length === 1 ? 'punt vraagt' : 'punten vragen'} aandacht.`}
+                    tekst="We lezen elke dag opnieuw."
+                  />
+                ) : (
+                  <Controle stand="ok" op={s.laatsteRonde} titel="Niets gevonden dat aandacht nodig heeft." tekst="We lezen elke dag opnieuw." />
+                )
+              ) : (
+                <Controle stand="bezig" titel="Gekoppeld. We lezen nu voor het eerst uit." tekst="Dat kan een paar minuten duren. Ververs de pagina straks." />
+              )}
               <ul class="bevindingen">
                 {s.bevindingen.map((b) => (
                   <li>

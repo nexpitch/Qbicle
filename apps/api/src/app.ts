@@ -29,6 +29,8 @@ import {
   requestInvoicePayment,
   removeContact,
   setContact,
+  getHerinneringen,
+  setHerinneringen,
   BILLING_INTERVALS,
   acceptInvitation,
   addDomain,
@@ -37,6 +39,7 @@ import {
   confirmEmailVerification,
   createClientForPartner,
   createOrganization,
+  deleteOrganization,
   getDomain,
   getOrganization,
   grantPartnerAccess,
@@ -72,6 +75,7 @@ import {
   SYSTEEM_UPDATES,
   ORG_KINDS,
   PARTNER_ACCESS,
+  MailError,
   PlatformError,
   removeDomain,
   renameDomain,
@@ -80,6 +84,8 @@ import {
   renameOrganization,
   requestLoginLink,
   requestScan,
+  requestRecheck,
+  getRecheck,
   getScan,
   revokeInvitation,
   revokePartnerAccess,
@@ -90,7 +96,7 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
+import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -134,6 +140,7 @@ const schemas = {
   renameOrg: z.object({ name: z.string().max(200) }),
   changeRole: z.object({ role }),
   invite: z.object({ email, role: role.default('lezer') }),
+  herinneringen: z.record(z.string().max(40), z.union([z.number(), z.string().max(4), z.null()])),
   contact: z.object({ naam: z.string().max(200).nullish(), email: z.string().max(320).nullish(), telefoon: z.string().max(40).nullish() }),
   createClient: z.object({ name: z.string().max(200) }),
   grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer') }),
@@ -290,6 +297,15 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     if (err instanceof PlatformError) {
       return c.json({ fout: err.code, bericht: err.message }, err.status as 400);
     }
+    if (err instanceof MailError) {
+      // Niet stil slikken: de gebruiker ziet dat er geen mail is gekomen, de reden staat in de
+      // log en in de cockpit (mail_event + foutenlijst via LoggingMailer).
+      console.error(`Mail niet verstuurd: ${err.message}`);
+      return c.json(
+        { fout: 'mail_mislukt', bericht: 'De mail kon niet worden verstuurd. Probeer het over een paar minuten opnieuw; lukt het dan nog niet, neem contact met ons op.' },
+        502,
+      );
+    }
     console.error(err);
     return c.json({ fout: 'serverfout', bericht: 'Er ging iets mis. Probeer het later opnieuw.' }, 500);
   });
@@ -362,6 +378,14 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     return c.json(await renameOrganization(p, user(c), param(c, 'org'), name));
   });
 
+  // Lege of dubbele organisatie opruimen: alleen de eigenaar, alleen zonder betaalgeschiedenis
+  // en zonder andere gebruikers, en alleen na het intypen van de naam (zie orgbeheer.ts).
+  v1.delete('/organisaties/:org', requireUser, async (c) => {
+    const input = await body(c, z.object({ bevestiging: z.string().max(300) }));
+    const r = await deleteOrganization(p, user(c), param(c, 'org'), input.bevestiging);
+    return c.json({ verwijderd: r.name });
+  });
+
   // Leden en uitnodigingen ----------------------------------------------------------
   v1.get('/organisaties/:org/leden', requireUser, async (c) => c.json(await listMembers(p, user(c).userId, param(c, 'org'))));
   v1.patch('/organisaties/:org/leden/:user', requireUser, async (c) => {
@@ -378,6 +402,12 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   v1.put('/organisaties/:org/contactpersonen/:soort', requireUser, async (c) => {
     const input = await body(c, schemas.contact);
     return c.json(await setContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '', input));
+  });
+  // Herinneringen: hoeveel dagen van tevoren (security.txt, certificaat).
+  v1.get('/organisaties/:org/herinneringen', requireUser, async (c) => c.json(await getHerinneringen(p, user(c).userId, param(c, 'org'))));
+  v1.put('/organisaties/:org/herinneringen', requireUser, async (c) => {
+    const input = await body(c, schemas.herinneringen);
+    return c.json(await setHerinneringen(p, user(c), param(c, 'org'), input));
   });
   v1.delete('/organisaties/:org/contactpersonen/:soort', requireUser, async (c) => {
     await removeContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '');
@@ -436,6 +466,16 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     await wijsSuggestieAf(p, user(c), param(c, 'org'), input.domein);
     return c.json({ ok: true });
   });
+  // Nagemaakte domeinen: "van ons" (komt onbevestigd bij de eigen domeinen) of "niet van ons".
+  v1.post('/organisaties/:org/nagemaakt/beoordelen', requireUser, async (c) => {
+    const input = await body(c, z.object({ domein: z.string().min(3).max(300), oordeel: z.enum(['van_ons', 'niet_van_ons']) }));
+    return c.json(await beoordeelNagemaakt(p, user(c), param(c, 'org'), input));
+  });
+  v1.post('/organisaties/:org/nagemaakt/herzien', requireUser, async (c) => {
+    const input = await body(c, z.object({ domein: z.string().min(3).max(300) }));
+    await herzieNagemaakt(p, user(c), param(c, 'org'), input);
+    return c.json({ ok: true });
+  });
   v1.get('/organisaties/:org/domeinen/:dom', requireUser, async (c) =>
     c.json(await getDomain(p, user(c).userId, param(c, 'org'), param(c, 'dom'))),
   );
@@ -475,6 +515,12 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     const opts = input.maxLevel === undefined ? {} : { maxLevel: input.maxLevel };
     return c.json(await requestScan(p, user(c), param(c, 'org'), param(c, 'dom'), opts), 202);
   });
+
+  // "Ik heb het gedaan, controleer nu": alleen de check van deze ene bevinding opnieuw.
+  v1.post('/organisaties/:org/bevindingen/:finding/hercontrole', requireUser, async (c) =>
+    c.json(await requestRecheck(p, user(c), param(c, 'org'), param(c, 'finding')), 202),
+  );
+  v1.get('/organisaties/:org/hercontroles/:scan', requireUser, async (c) => c.json(await getRecheck(p, user(c).userId, param(c, 'org'), param(c, 'scan'))));
 
   // Live voortgang van één scan (de scanpagina vraagt dit elke paar seconden op).
   v1.get('/organisaties/:org/scans/:scan', requireUser, async (c) => c.json(await getScan(p, user(c).userId, param(c, 'org'), param(c, 'scan'))));

@@ -14,7 +14,7 @@ describe.skipIf(!hasDb)('add-on extra domeinen', () => {
     org = (await createOrganization(p, eigenaar, { name: 'Kapsalon Lisa', kind: 'klant' })).id;
     await startSubscription(p, eigenaar, org, { plan: 'mkb', interval: 'maand' }); // 3 domeinen
     for (const n of ['a', 'b', 'c', 'd', 'e']) {
-      await p.pool.query(`INSERT INTO domain (organization_id, name, verification_token) VALUES ($1, $2, 'tok-' || $2)`, [org, `kapsalon-${n}.nl`]);
+      await p.pool.query(`INSERT INTO domain (organization_id, name, verification_token, verified_at, verification_method) VALUES ($1, $2, 'tok-' || $2, now(), 'dns-txt')`, [org, `kapsalon-${n}.nl`]);
     }
   });
   afterAll(async () => p?.close());

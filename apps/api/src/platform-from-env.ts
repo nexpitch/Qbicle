@@ -1,4 +1,4 @@
-import { BrevoMailer, createPool, DEFAULT_CONFIG, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
+import { BrevoMailer, createPool, describeMailer, DEFAULT_CONFIG, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 
 /**
@@ -18,6 +18,8 @@ export function platformFromEnv(env = process.env): Platform {
     pool,
     // Elke mail komt in mail_event (bezorging zichtbaar in de cockpit).
     mailer: new LoggingMailer(mailer, pool, mailer instanceof BrevoMailer ? 'brevo' : 'console'),
+    mailMode: mailer instanceof BrevoMailer ? 'brevo' : 'console',
+    mailDescription: describeMailer(mailer),
     dns: systemTxtResolver(env.QBICLE_DNS_SERVERS?.split(',').filter(Boolean)),
     config: { ...DEFAULT_CONFIG, appOrigin, supplier: supplierFromEnv(env) },
     catalog: loadCatalog(),
