@@ -546,3 +546,4 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .badge.zelf { background: var(--petrol); color: #fff; }
 .binnenkort { border-left: 3px solid var(--petrol); padding: 6px 10px; background: var(--surface-2); border-radius: 0 4px 4px 0; }
 #uitleg { scroll-margin-top: 16px; }
+.adres-uitleg { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; background: var(--surface); }
