@@ -244,6 +244,8 @@ describe('stappenplan Google Workspace', () => {
   it('verdieping heeft per korte stap uitleg, en een mail met plek voor de link', () => {
     for (const k of KOPPELINGEN.filter((x) => x.verdieping)) {
       expect(k.verdieping!.perStap.length, k.id).toBe(k.stappen.length);
+      if (k.verdieping!.schermen) expect(k.verdieping!.schermen.length, k.id).toBe(k.stappen.length);
+      for (const sc of k.verdieping!.schermen ?? []) expect(sc.elementen.some((e) => e.klik), `${k.id}: ${sc.app}`).toBe(true);
       expect(k.verdieping!.mail.tekst, k.id).toContain('[link]');
       expect(k.verdieping!.fouten.length, k.id).toBeGreaterThan(2);
     }

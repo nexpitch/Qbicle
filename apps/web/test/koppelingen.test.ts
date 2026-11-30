@@ -69,6 +69,8 @@ describe.skipIf(!hasDb)('koppelingen (testmodus)', () => {
     expect(detail).toContain('Meer uitleg per stap');
     expect(detail).toContain('admin.directory.user.readonly,https://');
     expect(detail).toContain('Kopieer mail');
+    expect(detail.match(/class="mini-scherm"/g)?.length).toBe(5);
+    expect(detail).toContain('geen schermafbeeldingen');
     expect(detail).not.toMatch(/<details[^>]*open/);
     const base = `/api/v1/organisaties/${org}/koppelingen/google-workspace`;
     expect((await json(`${base}/starten`, {})).status).toBe(200);

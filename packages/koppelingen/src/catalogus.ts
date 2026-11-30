@@ -51,7 +51,19 @@ export interface VoorbeeldBevinding {
  * Optionele verdieping onder het korte stappenplan ("Meer uitleg per stap"), voor wie
  * geen IT-achtergrond heeft. De korte stappen blijven de standaard.
  */
+/** Schematisch scherm bij een stap: waar je klikt. Geen echte schermafbeelding van de dienst. */
+export interface StapScherm {
+  icoon: 'kopieer' | 'inloggen' | 'menu' | 'delegatie' | 'toevoegen' | 'controleren';
+  /** Waar het scherm bij hoort, bijv. "Google Admin-console". */
+  app: string;
+  /** Kruimelpad bovenin, bijv. ["Beveiliging", "Toegangs- en gegevensbeheer"]. */
+  pad?: string[];
+  elementen: { tekst: string; soort: 'knop' | 'veld' | 'blok' | 'tekst'; klik?: boolean }[];
+}
+
 export interface Verdieping {
+  /** Per korte stap een icoon en schematisch scherm (zelfde volgorde als stappen). Altijd zichtbaar. */
+  schermen?: StapScherm[];
   /** Om te kopiëren in de klantomgeving en op de IT-pagina. waarde null = nog niet beschikbaar (met uitleg). */
   kopieer: { label: string; waarde: string | null; uitleg: string }[];
   /** Begrippen in gewone taal. */
@@ -191,6 +203,53 @@ export const KOPPELINGEN: Koppeling[] = [
           label: 'Vier leesrechten (OAuth-scopes)',
           waarde: GOOGLE_WORKSPACE_SCOPES_REGEL,
           uitleg: 'Plak deze regel in zijn geheel, met de komma’s ertussen. Alle vier eindigen op "readonly": alleen bekijken.',
+        },
+      ],
+      schermen: [
+        {
+          icoon: 'kopieer',
+          app: 'Qbicle',
+          elementen: [
+            { tekst: 'Nummer van Qbicle (Client-ID)', soort: 'veld' },
+            { tekst: 'Vier leesrechten (OAuth-scopes)', soort: 'veld' },
+            { tekst: 'Kopieer', soort: 'knop', klik: true },
+          ],
+        },
+        {
+          icoon: 'inloggen',
+          app: 'admin.google.com',
+          elementen: [
+            { tekst: 'E-mailadres van de superbeheerder', soort: 'veld' },
+            { tekst: 'Volgende', soort: 'knop', klik: true },
+          ],
+        },
+        {
+          icoon: 'menu',
+          app: 'Google Admin-console',
+          pad: ['☰ Menu', 'Beveiliging', 'Toegangs- en gegevensbeheer', 'API-besturingselementen'],
+          elementen: [
+            { tekst: 'Domeinbrede delegatie', soort: 'tekst' },
+            { tekst: 'Beheer domeinbrede delegatie', soort: 'knop', klik: true },
+          ],
+        },
+        {
+          icoon: 'toevoegen',
+          app: 'Google Admin-console',
+          pad: ['API-besturingselementen', 'Domeinbrede delegatie'],
+          elementen: [
+            { tekst: 'Nieuw toevoegen', soort: 'knop', klik: true },
+            { tekst: 'Client-ID: plak het nummer', soort: 'veld' },
+            { tekst: 'OAuth-scopes: plak de regel met rechten', soort: 'veld' },
+            { tekst: 'Autoriseren', soort: 'knop', klik: true },
+          ],
+        },
+        {
+          icoon: 'controleren',
+          app: 'Qbicle',
+          elementen: [
+            { tekst: 'E-mailadres van de superbeheerder', soort: 'veld' },
+            { tekst: 'Controleren', soort: 'knop', klik: true },
+          ],
         },
       ],
       begrippen: [

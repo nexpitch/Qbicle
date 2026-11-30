@@ -9,6 +9,7 @@ import {
   type Koppeling,
   type KoppelingStand,
   type KoppelingStatus,
+  type StapScherm,
   type Verdieping,
   type VoorbeeldBevinding,
 } from '@qbicle/koppelingen';
@@ -120,6 +121,83 @@ function VerdiepingUitklap(props: { k: Koppeling; v: Verdieping; metMail: boolea
       ) : null}
       <p class="small gecontroleerd">{v.gecontroleerd}</p>
     </details>
+  );
+}
+
+const ICOON_PAD: Record<StapScherm['icoon'], string> = {
+  kopieer: 'M9 9h10v10H9z M5 15V5h10',
+  inloggen: 'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4 M10 17l5-5-5-5 M15 12H3',
+  menu: 'M4 6h16 M4 12h16 M4 18h16',
+  delegatie: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
+  toevoegen: 'M12 5v14 M5 12h14',
+  controleren: 'M20 6L9 17l-5-5',
+};
+
+function Icoon(props: { naam: StapScherm['icoon'] }) {
+  return (
+    <svg class="stap-icoon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d={ICOON_PAD[props.naam]} />
+    </svg>
+  );
+}
+
+/** Schematische weergave van het scherm: waar je klikt. Bewust geen kopie van het echte scherm. */
+function MiniScherm(props: { sc: StapScherm }) {
+  const { sc } = props;
+  return (
+    <div class="mini-scherm" role="img" aria-label={`Schets van ${sc.app}: ${sc.elementen.filter((e) => e.klik).map((e) => `klik op ${e.tekst}`).join(', ')}`}>
+      <div class="mini-balk">
+        <span class="mini-stip" />
+        <span class="mini-stip" />
+        <span class="mini-stip" />
+        <span class="mini-app">{sc.app}</span>
+      </div>
+      {sc.pad?.length ? (
+        <div class="mini-pad">
+          {sc.pad.map((x, i) => (
+            <>
+              {i ? <span class="mini-pijl">›</span> : null}
+              <span class={i === sc.pad!.length - 1 ? 'huidig' : ''}>{x}</span>
+            </>
+          ))}
+        </div>
+      ) : null}
+      <div class="mini-inhoud">
+        {sc.elementen.map((e) => (
+          <span class={`mini-${e.soort}${e.klik ? ' klik' : ''}`}>
+            {e.tekst}
+            {e.klik ? <span class="mini-hier">klik</span> : null}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Korte stappen; met schermen erbij per stap een icoon en een schets van waar je klikt. */
+function StappenLijst(props: { k: Koppeling }) {
+  const sch = props.k.verdieping?.schermen;
+  return (
+    <>
+      <ol class={sch ? 'steps met-scherm' : 'steps'}>
+        {props.k.stappen.map((st, i) => (
+          <li>
+            {sch?.[i] ? (
+              <span class="stap-met-scherm">
+                <span class="stap-tekst">
+                  <Icoon naam={sch[i]!.icoon} />
+                  <span>{st}</span>
+                </span>
+                <MiniScherm sc={sch[i]!} />
+              </span>
+            ) : (
+              <span>{st}</span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {sch ? <p class="small">De schetsen zijn schematisch en geen schermafbeeldingen van {props.k.naam}. Bij jullie kan het er iets anders uitzien.</p> : null}
+    </>
   );
 }
 
@@ -554,13 +632,7 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
           <section class="card">
             <h2>Stappenplan voor je IT-beheerder</h2>
             {k.verdieping ? <KopieerBlok v={k.verdieping} /> : null}
-            <ol class="steps">
-              {k.stappen.map((st) => (
-                <li>
-                  <span>{st}</span>
-                </li>
-              ))}
-            </ol>
+            <StappenLijst k={k} />
             {k.verdieping ? <VerdiepingUitklap k={k} v={k.verdieping} metMail /> : null}
             <p class="small">Intrekken bij de dienst zelf: {k.intrekkenBijDienst}</p>
           </section>
@@ -644,13 +716,7 @@ export function ItStappenplanPage(props: { k: Koppeling; verlooptOp: Date }) {
               Nodig: {k.wie}. Duurt {k.duur}.
             </p>
             {k.verdieping ? <KopieerBlok v={k.verdieping} /> : null}
-            <ol class="steps">
-              {k.stappen.map((st) => (
-                <li>
-                  <span>{st}</span>
-                </li>
-              ))}
-            </ol>
+            <StappenLijst k={k} />
             {k.verdieping ? <VerdiepingUitklap k={k} v={k.verdieping} metMail={false} /> : null}
             <p class="small">Weer intrekken: {k.intrekkenBijDienst}</p>
           </section>
