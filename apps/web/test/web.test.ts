@@ -225,6 +225,10 @@ describe.skipIf(!hasDb)('web-app', () => {
 
       let html = await get(pagina);
       expect(html).toContain('Qbicle-plug-in voor WordPress');
+      // Voorbeelddata: de zes controles, met een open AVG-verzoek als risico.
+      expect(html).toContain('2 van de 6 in orde, 1 met voorrang.');
+      expect(html).toContain('data-wp-controle="avg"');
+      expect(html).toContain('WP File Manager staat uit');
       expect(html).toContain('data-wp-koppel="geen"');
       expect(html).toContain('href="/downloads/qbicle-wordpress.zip"');
       expect(html).toContain('Stuur naar je webbouwer');
@@ -262,6 +266,9 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toContain('plug-in 0.1.0');
       expect(html).toContain('Akismet Anti-spam');
       expect(html).not.toContain('Dit is voorbeelddata');
+      // Oude plug-in zonder extra controles: eerlijk niet gecontroleerd.
+      expect(html).toContain('Controles via de plug-in');
+      expect(html).toContain('0 van de 6 in orde');
       expect(html).not.toContain('Persoonsgegevens op je website');
 
       const del = await web.request(`/api/v1/organisaties/${org}/assets/${rows[0]!.id}/wordpress`, {
