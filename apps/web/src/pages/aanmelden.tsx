@@ -59,7 +59,15 @@ function AuditCard(props: { pkg: AuditPackage; checked: boolean }) {
 }
 
 /** Pakket kiezen en registreren. Werkt zonder JavaScript voor het kiezen (CSS :has). */
-export function AanmeldenPage(props: { catalog: Catalog; product: ProductKey; plan?: string | undefined; interval: 'maand' | 'jaar'; user?: PageUser | undefined }) {
+export function AanmeldenPage(props: {
+  catalog: Catalog;
+  product: ProductKey;
+  plan?: string | undefined;
+  interval: 'maand' | 'jaar';
+  user?: PageUser | undefined;
+  /** Al ingelogd: de organisaties die er al zijn, zodat niemand per ongeluk een tweede aanmaakt. */
+  orgs?: { id: string; name: string; aantalDomeinen: number }[] | undefined;
+}) {
   const { catalog } = props;
   const mkb = catalog.plans.filter((p) => p.product === 'mkb');
   const corp = catalog.plans.filter((p) => p.product === 'corporate');
@@ -84,6 +92,28 @@ export function AanmeldenPage(props: { catalog: Catalog; product: ProductKey; pl
           om iets op te pakken, in gewone taal.
         </p>
       </div>
+
+      {props.user && props.orgs && props.orgs.length ? (
+        <section class="card stack-sm al-account" aria-labelledby="al-kop">
+          <h2 id="al-kop">Je bent al ingelogd</h2>
+          <p class="small">
+            Als {props.user.email} heb je al {props.orgs.length === 1 ? 'een organisatie' : `${props.orgs.length} organisaties`}. Wil je je pakket wijzigen, doe
+            dat dan bij Abonnement van die organisatie. Meld je hieronder alleen opnieuw aan voor een ander bedrijf.
+          </p>
+          <ul class="stack-xs">
+            {props.orgs.slice(0, 5).map((o) => (
+              <li>
+                <a href={`/o/${o.id}/overzicht`}>{o.name}</a>
+                <span class="small muted"> · {o.aantalDomeinen === 0 ? 'geen domeinen' : `${o.aantalDomeinen} ${o.aantalDomeinen === 1 ? 'domein' : 'domeinen'}`}</span>
+                {' · '}
+                <a class="small" href={`/o/${o.id}/abonnement`}>
+                  Abonnement
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <form
         class="stack"

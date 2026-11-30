@@ -99,7 +99,7 @@ export interface DashSection {
   eenheid: [string, string];
 }
 
-export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[] }) {
+export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean }) {
   const { d, org, b } = props;
   const base = `/o/${org.id}`;
   const dek = dekkingVoor(d, props.gekoppeld ?? [], base);
@@ -115,6 +115,13 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
           </p>
         </div>
       </div>
+
+      {props.alBekend ? (
+        <p class="melding ok" role="status">
+          Je had al een organisatie met de naam <b class="break">{org.name}</b>. We hebben geen tweede aangemaakt: je werkt gewoon verder in deze. Je pakket
+          wijzig je bij <a href={`${base}/abonnement`}>Abonnement</a>.
+        </p>
+      ) : null}
 
       {b?.toegang === 'betaling_nodig' ? (
         <p class="melding warn">
@@ -541,6 +548,33 @@ function ActivityCard(props: { d: Dashboard }) {
   );
 }
 
+/**
+ * Wat een asset is, in één korte regel. Zo lijken "nexpitch.com" (het domein: DNS en
+ * e-mailinstellingen) en "nexpitch.com" (de website erop) niet meer op een dubbele regel.
+ */
+export function assetUitleg(a: { type: string; label: string }): string {
+  switch (a.type) {
+    case 'domein':
+      return 'Het domein zelf: DNS, e-mailbeveiliging en registratie';
+    case 'website':
+      return `De website op ${/^https?:\/\//.test(a.label) ? a.label : `https://${a.label}`}`;
+    case 'subdomein':
+      return 'Een naam onder je domein';
+    case 'certificaat':
+      return 'Het beveiligingscertificaat (slotje) van deze naam';
+    case 'mailserver':
+      return 'De server die mail voor je domein ontvangt';
+    case 'host':
+      return 'Een server of adres dat bij je domein hoort';
+    case 'dienst':
+      return 'Een dienst die vanaf internet bereikbaar is';
+    default:
+      return '';
+  }
+}
+
+const TYPE_ICOON: Record<string, string> = { domein: 'domeinen', subdomein: 'domeinen', website: 'websites', certificaat: 'websites', mailserver: 'mail', host: 'servers', dienst: 'servers' };
+
 function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
   return (
     <div class="table-wrap">
@@ -559,8 +593,14 @@ function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
             <tr>
               <td>
                 <a href={`${props.base}/assets/${a.id}`}>{a.label}</a>
+                {assetUitleg(a) ? <span class="asset-uitleg">{assetUitleg(a)}</span> : null}
               </td>
-              <td>{a.typeLabel}</td>
+              <td>
+                <span class="asset-soort">
+                  <TileIcon name={TYPE_ICOON[a.type] ?? a.group} />
+                  {a.typeLabel}
+                </span>
+              </td>
               <td class="hide-sm">{EXPOSURE_LABEL[a.exposure] ?? a.exposure}</td>
               <td class="num">{a.openFindings}</td>
               <td>
