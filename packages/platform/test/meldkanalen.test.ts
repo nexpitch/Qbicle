@@ -66,7 +66,7 @@ describe.skipIf(!hasDb)('Teams en Slack koppelen en melden', () => {
 
   it('koppelen stuurt een testbericht en bewaart het adres versleuteld', async () => {
     const k = await addMeldkanaal(p, eigenaar, org, { soort: 'slack', adres: SLACK, naam: 'IT-partner', drempel: 'crit' }, { fetch: fakeFetch });
-    expect(k).toMatchObject({ naam: 'IT-partner', adresEind: SLACK.slice(-6), drempel: 'crit', actief: true });
+    expect(k).toMatchObject({ naam: 'IT-partner', adresEind: `…${SLACK.slice(-6)}`, drempel: 'crit', actief: true });
     expect(posts.at(-1)!.url).toBe(SLACK);
     const row = await one<{ url_versleuteld: string }>(p.pool, 'SELECT url_versleuteld FROM meldkanaal WHERE id = $1', [k.id]);
     expect(row!.url_versleuteld).not.toContain('hooks.slack.com');
@@ -85,10 +85,10 @@ describe.skipIf(!hasDb)('Teams en Slack koppelen en melden', () => {
   it('melden volgt de drempel; fouten tellen op tot het kanaal uitgaat', async () => {
     posts.length = 0;
     const m = { titel: 'Er is iets veranderd', regels: ['x'], link: 'https://app.qbicle.test' };
-    expect(await meldViaKanalen(p.pool, p.kluis, org, { ...m, ernst: 'warn' }, { fetch: fakeFetch })).toEqual({ verstuurd: 0, mislukt: 0 });
-    expect(await meldViaKanalen(p.pool, p.kluis, org, { ...m, ernst: 'crit' }, { fetch: fakeFetch })).toEqual({ verstuurd: 1, mislukt: 0 });
+    expect(await meldViaKanalen(p.pool, p.kluis, org, { ...m, ernst: 'warn' }, { fetch: fakeFetch })).toEqual({ verstuurd: 0, mislukt: 0, overgeslagen: 0 });
+    expect(await meldViaKanalen(p.pool, p.kluis, org, { ...m, ernst: 'crit' }, { fetch: fakeFetch })).toEqual({ verstuurd: 1, mislukt: 0, overgeslagen: 0 });
     antwoord = 500;
-    for (let i = 0; i < MAX_FOUTEN; i++) await meldViaKanalen(p.pool, p.kluis, org, { ...m, ernst: 'crit' }, { fetch: fakeFetch });
+    for (let i = 0; i < MAX_FOUTEN; i++) await meldViaKanalen(p.pool, p.kluis, org, { ...m, titel: `Fout ${i}`, ernst: 'crit' }, { fetch: fakeFetch });
     antwoord = 200;
     const [k] = (await listMeldkanalen(p, eigenaar.userId, org)).kanalen;
     expect(k).toMatchObject({ actief: false, laatsteFout: 'HTTP 500' });

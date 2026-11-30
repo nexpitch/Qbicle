@@ -82,6 +82,8 @@ export interface Platform {
   oidcFetch?: typeof fetch;
   /** Kluis voor geheimen die we terug moeten lezen (webhook-adressen). Zonder: geen Teams/Slack. */
   kluis?: Kluis;
+  /** Algemene webhook (Zapier, Make, eigen systeem) aan? Feature-vlag QBICLE_WEBHOOK_AAN, uit tot na de pentest. */
+  webhookAan?: boolean;
   /** Taalmodel voor Vraag Qbicle (alleen-lezen uitleg). Zonder: Vraag Qbicle staat uit. */
   vraag?: VraagClient;
 }

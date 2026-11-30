@@ -121,7 +121,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { setStartgidsStap } from '@qbicle/platform';
-import { addDomains, addMeldkanaal, removeMeldkanaal, vraagQbicle, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
+import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, vraagQbicle, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
 import {
@@ -147,6 +147,7 @@ import {
   qbicleSleutels,
   teststandVoor,
   TokenCloudFout,
+  vindIntegratie,
   verifieerCloudflareToken,
   vindTokenCloud,
   type KoppelingId,
@@ -270,9 +271,14 @@ const schemas = {
   }),
   cloudPartijAfwijzen: z.object({ partijId: z.string().max(40) }),
   meldkanaal: z.object({
-    soort: z.enum(['teams', 'slack']),
+    soort: z.enum(['teams', 'slack', 'webhook', 'email']),
     naam: z.string().trim().max(80).optional(),
-    adres: z.string().trim().min(10).max(2000),
+    adres: z.string().trim().min(6).max(2000),
+    drempel: z.enum(['crit', 'warn']).optional(),
+  }),
+  ontvangerToken: z.object({ token: z.string().trim().min(20).max(64) }),
+  meldkanaalWijzig: z.object({
+    gepauzeerd: z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]).optional(),
     drempel: z.enum(['crit', 'warn']).optional(),
   }),
   vraag: z.object({ vraag: z.string().trim().min(3).max(500) }),
@@ -934,6 +940,35 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.delete('/organisaties/:org/meldkanalen/:kanaal', requireUser, async (c) => {
     await removeMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal'));
     return c.body(null, 204);
+  });
+  v1.patch('/organisaties/:org/meldkanalen/:kanaal', requireUser, async (c) => {
+    const input = await body(c, schemas.meldkanaalWijzig);
+    return c.json(await wijzigMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal'), input));
+  });
+  v1.post('/organisaties/:org/meldkanalen/:kanaal/test', requireUser, async (c) => {
+    return c.json(await testMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal')));
+  });
+  // Interesse in een integratie die nog komt (Jira, Linear, ...): telt mee bij het kiezen wat eerst komt.
+  v1.post('/organisaties/:org/integraties/:integratie/interesse', requireUser, async (c) => {
+    const org = param(c, 'org');
+    const i = vindIntegratie(param(c, 'integratie'));
+    if (!i || i.fase === 'nu') throw new PlatformError('niet_gevonden', 'Deze integratie bestaat niet.');
+    await authorize(p.pool, user(c).userId, org, 'org:lezen');
+    await audit(p.pool, user(c), { organizationId: org, action: 'integratie.interesse', subject: i.id });
+    return c.json({ ok: true, bericht: 'Genoteerd, dank je. Dit telt mee bij wat we eerst bouwen.' });
+  });
+  // Ontvanger van een e-mailkanaal: bevestigen of afmelden. Openbaar; de code uit de mail is de toegang.
+  v1.post('/meldingen/bevestigen', async (c) => {
+    const { token } = await body(c, schemas.ontvangerToken);
+    const r = await bevestigEmailKanaal(p, token);
+    if (!r) throw new PlatformError('niet_gevonden', 'Deze link is verlopen of al gebruikt.');
+    return c.json(r);
+  });
+  v1.post('/meldingen/afmelden', async (c) => {
+    const { token } = await body(c, schemas.ontvangerToken);
+    const r = await afmeldenEmailKanaal(p, token);
+    if (!r) throw new PlatformError('niet_gevonden', 'Je bent al afgemeld, of de link is niet geldig.');
+    return c.json(r);
   });
 
   // Vraag Qbicle: uitleg in gewone taal, alleen-lezen ---------------------------------

@@ -131,6 +131,7 @@ import { loadUsageConfig, statusJson, systeemStatus, type SysteemStatus, type Us
 import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
 import { KOPPELINGEN } from '@qbicle/koppelingen';
 import { CloudAssetsSectie, CloudKiezenPage, type CloudKoppelInfo } from './pages/cloud.tsx';
+import { MeldingenKaart, MeldkanalenPage, OntvangerPage } from './pages/meldkanalen.tsx';
 
 /**
  * De web-app voor klanten (Licht-stijl). Server-side gerenderde pagina's;
@@ -696,8 +697,36 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const standen = koppelingen.lijst(ctx.org.id);
     const actief = new Set<string>(standen.filter((s) => s.status === 'actief' || s.status === 'let_op').map((s) => s.id));
     const partijen = await listCloudPartijen(p, ctx.s.user.id, ctx.org.id, actief);
-    return c.html(<KoppelingenPage user={ctx.user} org={ctx.org} standen={standen} plan={await huidigPakket(ctx.org.id)} partijen={partijen} />);
+    const info = await listMeldkanalen(p, ctx.s.user.id, ctx.org.id);
+    return c.html(
+      <KoppelingenPage
+        user={ctx.user}
+        org={ctx.org}
+        standen={standen}
+        plan={await huidigPakket(ctx.org.id)}
+        partijen={partijen}
+        meldingen={<MeldingenKaart orgId={ctx.org.id} info={info} />}
+      />,
+    );
   });
+
+  // Meldingen en tickets: één plek voor alle integraties die iets naar de klant sturen.
+  // Staat vóór /koppelingen/:koppeling, anders telt "meldingen" als koppeling.
+  app.get('/o/:org/koppelingen/meldingen', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    return c.html(<MeldkanalenPage user={ctx.user} org={ctx.org} info={await listMeldkanalen(p, ctx.s.user.id, ctx.org.id)} />);
+  });
+
+  // Ontvanger van een e-mailkanaal: eerst een pagina met een knop, zodat linkscanners in mailprogramma's
+  // niet per ongeluk bevestigen of afmelden.
+  for (const soort of ['bevestigen', 'afmelden'] as const) {
+    app.get(`/meldingen/${soort}/:token`, (c) => {
+      c.header('X-Robots-Tag', 'noindex');
+      c.header('Referrer-Policy', 'no-referrer');
+      return c.html(<OntvangerPage soort={soort} token={c.req.param('token')} klaar={c.req.query('klaar') ?? null} />);
+    });
+  }
 
   // Wizard "Cloud koppelen": stap 1 kiest de cloud, daarna de koppelpagina van die cloud.
   app.get('/o/:org/koppelingen/cloud', async (c) => {
