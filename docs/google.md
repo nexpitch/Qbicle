@@ -78,6 +78,8 @@ beoordeling op dezelfde voorbeelddata.
 
 ## Testen met je eigen Google-omgeving (stap voor stap)
 
+Korte versie voor wie geen IT-achtergrond heeft: [google-testplan.md](google-testplan.md). Wat er nodig is om live te gaan: [google-live.md](google-live.md).
+
 Je maakt een eigen test-serviceaccount aan dat de rol van het Qbicle-serviceaccount speelt. Het sleutelbestand
 blijft op je laptop, in de map `geheim` (staat in `.gitignore`). Plak het nooit in een chat of mail.
 

@@ -81,3 +81,20 @@ describe('teststand', () => {
     expect(t.get(org, 'azure').interesse).toBe(false);
   });
 });
+
+describe('vlag echte koppelingen', () => {
+  it('standaard uit, alleen aan voor genoemde koppeling en organisatie', async () => {
+    const { echteKoppelingAan } = await import('../src/index.ts');
+    expect(echteKoppelingAan('google-workspace', 'org-1', {})).toBe(false);
+    const env = { QBICLE_ECHTE_KOPPELINGEN: 'google-workspace', QBICLE_ECHTE_KOPPELINGEN_ORGS: 'org-qbicle' };
+    expect(echteKoppelingAan('google-workspace', 'org-qbicle', env)).toBe(true);
+    expect(echteKoppelingAan('google-workspace', 'org-klant', env)).toBe(false);
+    expect(echteKoppelingAan('google-cloud', 'org-qbicle', env)).toBe(false);
+  });
+  it('"*" (iedereen) nooit in productie', async () => {
+    const { echteKoppelingAan } = await import('../src/index.ts');
+    const env = { QBICLE_ECHTE_KOPPELINGEN: 'google-workspace', QBICLE_ECHTE_KOPPELINGEN_ORGS: '*' };
+    expect(echteKoppelingAan('google-workspace', 'x', { ...env, NODE_ENV: 'development' })).toBe(true);
+    expect(echteKoppelingAan('google-workspace', 'x', { ...env, NODE_ENV: 'production' })).toBe(false);
+  });
+});
