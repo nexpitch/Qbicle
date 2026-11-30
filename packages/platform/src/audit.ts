@@ -81,6 +81,11 @@ export type AuditAction =
   | 'koppeling.beta_toestemming'
   | 'koppeling.beta_ingetrokken'
   | 'bewaking.beoordeeld'
+  | 'meldkanaal.toegevoegd'
+  | 'meldkanaal.verwijderd'
+  | 'scanopdracht.getekend'
+  | 'scanopdracht.ingetrokken'
+  | 'vraag.gesteld'
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
   | `cockpit.${string}`
   | `ops.${string}`

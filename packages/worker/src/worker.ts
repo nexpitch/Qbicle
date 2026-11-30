@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type pg from 'pg';
-import { datumKort, many, one, withTransaction, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
+import { ctFeiten, datumKort, many, meldViaKanalen, one, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
-import { CHECKS, DomainNotFoundError, OptOutError, scanDomain, type Check, type CheckResult, type Net, type ScanReport } from '@qbicle/scanner';
+import { CHECKS, DomainNotFoundError, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
 import { ACTIONS, WEIGHTS } from '@qbicle/score';
 import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from './store.ts';
 
@@ -12,7 +12,7 @@ import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from 
  * draait de passieve scanner en slaat het resultaat op.
  *
  * Scangrenzen: alleen de bestaande scanner (niveau 0 en 1: DNS, één TLS-verbinding,
- * de homepage en security.txt). Geen poortscans, geen kwetsbaarheden uitproberen.
+ * de homepage en security.txt) en openbare certificaatlogboeken. Geen poortscans, geen kwetsbaarheden uitproberen.
  * Actief scannen van een netwerk vraagt een getekende scanopdracht en zit hier
  * bewust niet in. Een domein wordt alleen gescand als het op dat moment nog
  * bevestigd is en niet op de opt-outlijst staat.
@@ -34,7 +34,11 @@ export interface WorkerContext {
    * Openbare certificaatlogboeken voor de bewaking (nieuwe namen en uitgevers onder het domein).
    * Zonder deze functie slaan we dat over; null = logboek gaf geen antwoord.
    */
-  ct?: (domein: string) => Promise<{ namen: string[] } | null>;
+  ct?: (domein: string) => Promise<CtWaarneming | null>;
+  /** Kluis met de webhook-adressen van Teams/Slack. Zonder: alleen mail. */
+  kluis?: Kluis;
+  /** Voor tests: fetch voor Teams/Slack. */
+  kanaalFetch?: typeof fetch;
   /** Voor tests: een andere scanner. */
   scan?: typeof scanDomain;
   log?: (msg: string) => void;
@@ -170,6 +174,14 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
     if (d.opted_out || ctx.optOut?.has(job.domainName)) throw new ExpectedScanError('Voor dit domein is gevraagd het niet te scannen.');
 
     const run = ctx.scan ?? scanDomain;
+    // Certificaatlogboek één keer per scan opvragen: voor subdomeinen (scanner) én voor de bewaking.
+    const ctCache = new Map<string, Promise<CtWaarneming | null>>();
+    const ctEenmaal = ctx.ct
+      ? (dom: string) => {
+          if (!ctCache.has(dom)) ctCache.set(dom, ctx.ct!(dom).catch(() => null));
+          return ctCache.get(dom)!;
+        }
+      : undefined;
     const progress = new ProgressWriter(ctx.pool, job);
     await progress.start();
     const report: ScanReport = await withTimeout(
@@ -178,13 +190,15 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
         maxLevel: job.maxLevel,
         optOut: ctx.optOut,
         onCheck: (r) => progress.checkDone(r),
-        ...(ctx.ct ? { ct: ctx.ct } : {}),
+        ...(ctEenmaal ? { ct: ctEenmaal } : {}),
         ...(job.checkKeys ? { checks: checksFor(job) } : {}),
       }),
       ctx.timeoutMinutes,
     );
+    // Buiten de transactie: een trage of haperende zoekdienst houdt de database niet vast.
+    const ct = ctEenmaal ? await ctEenmaal(organizationalDomain(job.domainName) ?? job.domainName) : null;
     await progress.saving();
-    const result = await withTransaction(ctx.pool, (client) => storeScanReport(client, job, report));
+    const result = await withTransaction(ctx.pool, (client) => storeScanReport(client, job, report, { domeinFeiten: ctFeiten(ct) }));
     log(`${job.checkKeys ? 'Hercontrole' : 'Scan'} ${job.domainName} klaar: urgentie ${result.urgency}, ${result.nieuw} nieuw, ${result.opgelost} opgelost.`);
     if (result.eerste) await mailFirstScan(ctx, job, result);
     else if (result.bewaking.melden.length) await mailSignalen(ctx, job, result);
@@ -351,8 +365,14 @@ async function mailNagemaaktVeranderd(ctx: WorkerContext, job: ScanJob, lijst: {
  * als er meer signalen zijn. Normale veranderingen (info) mailen we nooit.
  */
 async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): Promise<void> {
-  if (!ctx.mailer) return;
   const melden = r.bewaking.melden;
+  await meldKanalen(ctx, job.organizationId, {
+    ernst: melden.some((m) => m.ernst === 'crit') ? 'crit' : 'warn',
+    titel: `Er is iets veranderd aan ${job.domainName}`,
+    regels: melden.map((m) => m.titel),
+    link: `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/bewaking`,
+  });
+  if (!ctx.mailer) return;
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
@@ -384,6 +404,16 @@ async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): P
   }
   if (verstuurd) {
     await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [melden.map((m) => m.id)]);
+  }
+}
+
+/** Teams en Slack, naast de mail. Fouten komen bij het kanaal te staan en stoppen de worker niet. */
+export async function meldKanalen(ctx: WorkerContext, organizationId: string, m: Parameters<typeof meldViaKanalen>[3]): Promise<void> {
+  if (!ctx.kluis) return;
+  try {
+    await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, m, { fetch: ctx.kanaalFetch });
+  } catch (err) {
+    ctx.log?.(`Teams/Slack-melding mislukt: ${err instanceof Error ? err.message : err}`);
   }
 }
 

@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { BewakingAgent, BewakingOverzicht, BewakingRonde, BewakingSignaal, FeitWaarde } from '@qbicle/platform';
+import type { BewakingAgent, BewakingOverzicht, BewakingRonde, BewakingSignaal, FeitWaarde, Meldkanaal, NieuwsItem } from '@qbicle/platform';
 import { FormError, Layout, Status, tijd, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -78,6 +78,11 @@ export function BewakingKaart(props: { b: BewakingOverzicht; base: string }) {
       ) : (
         <p class="melding ok">Rustig: niets afwijkends sinds de vorige controle.</p>
       )}
+      {b.nieuws.stand ? (
+        <p class="small">
+          <a href={`${base}/bewaking#nieuws`}>Dreigingsnieuws</a>: {nieuwsZin(b.nieuws.items)}
+        </p>
+      ) : null}
       <ul class="agent-chips" aria-label="Je agents">
         {b.agents.map((a) => (
           <li class={`agent-chip ${a.status}`}>
@@ -99,6 +104,178 @@ export function BewakingKaart(props: { b: BewakingOverzicht; base: string }) {
   );
 }
 
+
+// Dreigingsnieuws ---------------------------------------------------------------------------
+
+const NIEUWS_LABEL = { geraakt: 'Raakt jullie', mogelijk: 'Laat nakijken', niet_geraakt: 'Raakt jullie niet', niet_gezien: 'Niet bij jullie gezien' } as const;
+const NIEUWS_KIND = { geraakt: 'crit', mogelijk: 'warn', niet_geraakt: 'ok', niet_gezien: 'unk' } as const;
+
+/** Eén zin voor bovenaan: het antwoord op "Raakt dit nieuws jou?". */
+export function nieuwsZin(items: NieuwsItem[]): string {
+  const ja = items.filter((i) => i.uitkomst === 'geraakt').length;
+  const misschien = items.filter((i) => i.uitkomst === 'mogelijk').length;
+  if (!items.length) return 'Geen nieuwe actief misbruikte lekken in software die we van buiten herkennen, de afgelopen 30 dagen.';
+  const n = `${items.length} ${items.length === 1 ? 'nieuw lek' : 'nieuwe lekken'} in het nieuws`;
+  if (ja) return `${n}. ${ja === 1 ? 'Eén raakt' : `${ja} raken`} jullie: pak ${ja === 1 ? 'het' : 'ze'} vandaag op.`;
+  if (misschien) return `${n}. Bij ${misschien === 1 ? 'één' : misschien} kunnen we van buiten niet zien of jullie versie kwetsbaar is: laat dat nakijken.`;
+  return `${n}. Geen ervan raakt de software die we bij jullie zien.`;
+}
+
+function NieuwsSectie(props: { b: BewakingOverzicht }) {
+  const { nieuws } = props.b;
+  const relevant = nieuws.items.filter((i) => i.uitkomst === 'geraakt' || i.uitkomst === 'mogelijk');
+  const rest = nieuws.items.filter((i) => i.uitkomst !== 'geraakt' && i.uitkomst !== 'mogelijk');
+  return (
+    <section class="stack" id="nieuws" aria-labelledby="nieuws-kop">
+      <h2 id="nieuws-kop">Raakt dit nieuws jou?</h2>
+      {!nieuws.stand ? (
+        <p class="melding">De dagelijkse controle op nieuwe lekken is nog niet gelukt. Zodra die draait, zie je hier het antwoord.</p>
+      ) : (
+        <p class={`melding ${relevant.some((i) => i.uitkomst === 'geraakt') ? 'crit' : relevant.length ? '' : 'ok'}`}>{nieuwsZin(nieuws.items)}</p>
+      )}
+      {relevant.length ? (
+        <ul class="list">
+          {relevant.map((i) => (
+            <li class="list-item">
+              <span class={`dot lvl-${NIEUWS_KIND[i.uitkomst]}`} aria-hidden="true"></span>
+              <div class="stack-xs">
+                <p>
+                  <strong>{i.productNaam}</strong> · <Status kind={NIEUWS_KIND[i.uitkomst]}>{NIEUWS_LABEL[i.uitkomst]}</Status>
+                </p>
+                <p class="small">{i.assets.filter((a) => a.uitkomst === i.uitkomst).map((a) => `${a.label} (${a.software})`).join(', ')}</p>
+                <details class="small">
+                  <summary>Technisch</summary>
+                  <p class="mono-wrap">
+                    {i.cveId} · {i.naam} · op de CISA-lijst sinds {i.toegevoegd}
+                    {i.epss !== null ? ` · EPSS ${i.epss.toFixed(2)}` : ''}
+                    {i.ransomware ? ' · gebruikt bij gijzelsoftware' : ''}
+                  </p>
+                </details>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {rest.length ? (
+        <details class="small">
+          <summary>Bekijk de {rest.length} lekken die jullie niet raken</summary>
+          <ul class="list">
+            {rest.map((i) => (
+              <li class="list-item">
+                <span class="check" aria-hidden="true">✓</span>
+                <div class="stack-xs">
+                  <p>
+                    {i.productNaam}: {NIEUWS_LABEL[i.uitkomst].toLowerCase()}
+                  </p>
+                  <p class="small mono-wrap">
+                    {i.cveId} · sinds {i.toegevoegd}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p class="small">"Niet bij jullie gezien" is geen garantie: software kan verborgen zijn, of draaien op een plek die wij van buiten niet zien.</p>
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
+// Meldingen ------------------------------------------------------------------------------------
+
+export interface KanalenInfo {
+  kanalen: Meldkanaal[];
+  kanMaken: boolean;
+  kluis: boolean;
+}
+
+function MeldingenSectie(props: { org: string; k: KanalenInfo }) {
+  const { k, org } = props;
+  const api = `/api/v1/organisaties/${org}/meldkanalen`;
+  return (
+    <section class="card stack-sm" id="meldingen" aria-labelledby="meldingen-kop">
+      <h2 id="meldingen-kop">Meldingen</h2>
+      <p class="small">
+        Mail aan eigenaren en beheerders staat altijd aan. Werken jullie of je IT-partner in Teams of Slack? Dan kan Qbicle daar ook melden. We sturen
+        alleen de titel en een link, nooit technische details.
+      </p>
+      {k.kanalen.length ? (
+        <ul class="list">
+          {k.kanalen.map((c) => (
+            <li class="list-item">
+              <span class={`dot ${c.actief && !c.laatsteFout ? 'lvl-ok' : 'lvl-warn'}`} aria-hidden="true"></span>
+              <div class="stack-xs">
+                <p>
+                  <strong>{c.naam}</strong> · {c.soort === 'teams' ? 'Teams' : 'Slack'} · {c.drempel === 'crit' ? 'alleen direct nakijken' : 'aandacht en direct nakijken'}
+                </p>
+                <p class="small">
+                  {!c.actief
+                    ? `Uitgezet na herhaalde fouten (${c.laatsteFout ?? 'onbekend'}). Verwijder en koppel opnieuw.`
+                    : c.laatsteFout
+                      ? `Laatste bericht kwam niet aan: ${c.laatsteFout}.`
+                      : c.laatstOkAt
+                        ? `Werkt · laatst ${wanneer(c.laatstOkAt)} · adres eindigt op …${c.adresEind}`
+                        : `Adres eindigt op …${c.adresEind}`}
+                </p>
+              </div>
+              {k.kanMaken ? (
+                <form data-api={`${api}/${c.id}`} data-method="DELETE" data-bevestig="Dit kanaal ontkoppelen?">
+                  <button class="btn secondary small-btn" type="submit">
+                    Ontkoppelen
+                  </button>
+                </form>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {!k.kanMaken ? (
+        <p class="small">Een eigenaar of beheerder kan Teams of Slack koppelen.</p>
+      ) : !k.kluis ? (
+        <p class="small">Teams en Slack zijn op deze server nog niet ingeschakeld.</p>
+      ) : (
+        <details>
+          <summary>Teams of Slack koppelen</summary>
+          <form class="stack-sm" data-api={api}>
+            <FormError />
+            <fieldset class="row">
+              <legend class="small">Waar</legend>
+              <label>
+                <input type="radio" name="soort" value="teams" checked /> Teams
+              </label>
+              <label>
+                <input type="radio" name="soort" value="slack" /> Slack
+              </label>
+            </fieldset>
+            <label class="stack-xs">
+              Webhook-adres
+              <input id="kanaal-adres" name="adres" type="url" required autocomplete="off" placeholder="https://..." />
+              <span class="small">
+                Teams: maak in het kanaal een workflow "Post to a channel when a webhook request is received". Slack: maak een Incoming Webhook. Plak het
+                adres hier. We sturen meteen een testbericht.
+              </span>
+            </label>
+            <label class="stack-xs">
+              Naam (optioneel)
+              <input id="kanaal-naam" name="naam" maxlength={80} placeholder="Bijvoorbeeld: IT-partner" />
+            </label>
+            <label class="stack-xs">
+              Wat melden
+              <select id="kanaal-drempel" name="drempel">
+                <option value="warn">Aandacht en direct nakijken</option>
+                <option value="crit">Alleen direct nakijken</option>
+              </select>
+            </label>
+            <button class="btn small-btn" type="submit">
+              Koppelen en testbericht sturen
+            </button>
+          </form>
+        </details>
+      )}
+    </section>
+  );
+}
+
 // Pagina ----------------------------------------------------------------------------------
 
 function SignaalKaart(props: { s: BewakingSignaal; org: string; magBeoordelen: boolean }) {
@@ -116,9 +293,13 @@ function SignaalKaart(props: { s: BewakingSignaal; org: string; magBeoordelen: b
         <dd>
           <a href={`/o/${props.org}/assets/${s.asset.id}`}>{s.asset.label}</a>
         </dd>
-        <dt>Was</dt>
-        <dd class="mono-wrap">{waarde(s.voor)}</dd>
-        <dt>Nu</dt>
+        {s.voor === null ? null : (
+          <>
+            <dt>Was</dt>
+            <dd class="mono-wrap">{waarde(s.voor)}</dd>
+          </>
+        )}
+        <dt>{s.feit.startsWith('nieuws.') ? 'Gezien' : 'Nu'}</dt>
         <dd class="mono-wrap">{waarde(s.na)}</dd>
         <dt>Gezien</dt>
         <dd>{wanneer(s.createdAt)}</dd>
@@ -203,7 +384,46 @@ function rondeTekst(r: BewakingRonde): string {
   return `${delen}. ${n === 1 ? '1 afwijking' : `${n} afwijkingen`} gemeld${crit ? `, waarvan ${crit} direct nakijken` : ''}.`;
 }
 
-export function BewakingPage(props: Ctx & { b: BewakingOverzicht }) {
+/** Vraag Qbicle: uitleg in gewone taal over je eigen situatie. Alleen-lezen. */
+function VraagSectie(props: { org: string; aan: boolean }) {
+  const voorbeelden = ['Wat moet ik deze week als eerste doen?', 'Waarom staat mijn score zo hoog?', 'Raakt het laatste nieuws ons?'];
+  return (
+    <section class="card stack-sm" id="vraag" aria-labelledby="vraag-kop">
+      <h2 id="vraag-kop">Vraag Qbicle</h2>
+      {!props.aan ? (
+        <p class="small">Vraag Qbicle staat op deze server nog niet aan.</p>
+      ) : (
+        <>
+          <p class="small">
+            Stel een vraag over je eigen situatie. Qbicle antwoordt in gewone taal, alleen op basis van wat we bij jullie zagen. Het kan niets
+            wijzigen, en we bewaren je vraag niet.
+          </p>
+          <form class="stack-sm" data-api={`/api/v1/organisaties/${props.org}/vraag`} data-toon-veld="tekst" data-toon-in="vraag-antwoord" data-bezig="Even nadenken…">
+            <FormError />
+            <label class="stack-xs">
+              Je vraag
+              <input name="vraag" type="text" required minlength={3} maxlength={500} autocomplete="off" placeholder={voorbeelden[0]} list="vraag-voorbeelden" />
+            </label>
+            <datalist id="vraag-voorbeelden">
+              {voorbeelden.map((v) => (
+                <option value={v} />
+              ))}
+            </datalist>
+            <div>
+              <button class="btn" type="submit">
+                Vraag
+              </button>
+            </div>
+          </form>
+          <p id="vraag-antwoord" class="melding vraag-antwoord" aria-live="polite" hidden></p>
+          <p class="small muted">Antwoorden worden gemaakt door een AI-model. Twijfel je, vraag het dan je IT-partner.</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function BewakingPage(props: Ctx & { b: BewakingOverzicht; kanalen?: KanalenInfo; vraagAan?: boolean }) {
   const { b, org } = props;
   const base = `/o/${org.id}`;
   const laatst = laatsteRonde(b);
@@ -234,6 +454,10 @@ export function BewakingPage(props: Ctx & { b: BewakingOverzicht }) {
           b.open.map((s) => <SignaalKaart s={s} org={org.id} magBeoordelen={b.magBeoordelen} />)
         )}
       </section>
+
+      <VraagSectie org={org.id} aan={Boolean(props.vraagAan)} />
+
+      <NieuwsSectie b={b} />
 
       <section class="stack" aria-labelledby="agents-kop">
         <h2 id="agents-kop">Je agents</h2>
@@ -288,6 +512,7 @@ export function BewakingPage(props: Ctx & { b: BewakingOverzicht }) {
           )}
         </section>
       </div>
+      {props.kanalen ? <MeldingenSectie org={org.id} k={props.kanalen} /> : null}
     </Layout>
   );
 }

@@ -1,5 +1,5 @@
-import { aanmeldConfigFromEnv, BrevoMailer, createPool, describeMailer, DEFAULT_CONFIG, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
-import { LoggingMailer, loadUsageConfig } from '@qbicle/ops';
+import { aanmeldConfigFromEnv, BrevoMailer, createPool, describeMailer, DEFAULT_CONFIG, kluisFromEnv, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, vraagClientFromEnv, type Platform } from '@qbicle/platform';
+import { LoggingMailer, loadUsageConfig, meteredAiCall } from '@qbicle/ops';
 import { anthropicClient, assistentConfigFromEnv, laadKennisbank, type Assistent } from '@qbicle/assistent';
 
 /**
@@ -14,6 +14,7 @@ export function platformFromEnv(env = process.env): Platform & { assistent: Assi
   }
   const appOrigin = env.QBICLE_APP_ORIGIN ?? DEFAULT_CONFIG.appOrigin;
   const pool = createPool(databaseUrl);
+  let gebruik: ReturnType<typeof loadUsageConfig> | undefined;
   const mailer = mailerFromEnv();
   return {
     pool,
@@ -28,6 +29,9 @@ export function platformFromEnv(env = process.env): Platform & { assistent: Assi
     vies: viesFromEnv(env),
     assistent: assistentFromEnv(env),
     aanmelden: aanmeldConfigFromEnv(env),
+    kluis: kluisFromEnv(env),
+    // Elke vraag telt mee in het AI-gebruik per klant (cockpit, budget).
+    vraag: vraagClientFromEnv(env, (meta, call) => meteredAiCall({ pool, config: (gebruik ??= loadUsageConfig()) }, meta, call)),
   };
 }
 

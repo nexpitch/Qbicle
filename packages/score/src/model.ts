@@ -56,7 +56,13 @@ export const COVERAGE_WARN_PCT = 80;
  * - nieuw: web.plugin_update_achter, één bevinding per website als zichtbare plug-ins of thema's
  *   ouder zijn dan de nieuwste versie op WordPress.org (snapshot). Altijd "mogelijk" (versie uit ?ver=),
  *   licht gewicht; actie software-bijwerken (webbouwer).
+ *
+ * v0.7, dreigingsnieuws (29-11-2026):
+ * - de KEV-lijst (actief misbruikt) en EPSS (kans op misbruik) worden dagelijks ververst,
+ *   zodat een bestaand lek direct zwaarder weegt zodra criminelen het gaan gebruiken;
+ * - nieuwe trap in de misbruikfactor: EPSS vanaf EPSS_HOOG telt 1,75 (tussen 1,5 en KEV 2,0).
  */
+export const EPSS_HOOG = 0.5;
 
 /** Bevindingen die samen één probleem zijn: een certificaat dat browsers weigeren. */
 export const CERT_BROKEN_KEYS = new Set([

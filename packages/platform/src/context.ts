@@ -5,6 +5,8 @@ import type { Catalog } from './catalog.ts';
 import type { PaymentProvider } from './payments.ts';
 import type { ViesClient } from './btw.ts';
 import type { AanmeldConfig } from './oidc.ts';
+import type { Kluis } from './kluis.ts';
+import type { VraagClient } from './vraag.ts';
 
 export interface PlatformConfig {
   /** Basisadres van de web-app, bijv. https://app.qbicle.nl (voor links in e-mails). */
@@ -78,4 +80,8 @@ export interface Platform {
   aanmelden?: AanmeldConfig;
   /** Alleen voor tests: vervangt fetch naar het token-endpoint van Microsoft/Google. */
   oidcFetch?: typeof fetch;
+  /** Kluis voor geheimen die we terug moeten lezen (webhook-adressen). Zonder: geen Teams/Slack. */
+  kluis?: Kluis;
+  /** Taalmodel voor Vraag Qbicle (alleen-lezen uitleg). Zonder: Vraag Qbicle staat uit. */
+  vraag?: VraagClient;
 }

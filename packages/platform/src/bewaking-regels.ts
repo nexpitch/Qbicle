@@ -1,4 +1,4 @@
-import type { ScanReport } from '@qbicle/scanner';
+import type { CtWaarneming, ScanReport } from '@qbicle/scanner';
 
 /**
  * Bewaking, het rekenwerk (pure functies, geen database).
@@ -14,7 +14,8 @@ import type { ScanReport } from '@qbicle/scanner';
  *    ernstig, wat er gebeurde, en wat de klant nu moet doen.
  *
  * Grenzen: dit werkt alleen op wat de passieve scan van buitenaf ziet (DNS, één
- * TLS-verbinding, de homepage). Geen poortscans, geen inlogpogingen.
+ * TLS-verbinding, de homepage) en op openbare certificaatlogboeken. Geen poortscans,
+ * geen inlogpogingen.
  */
 
 export type FeitWaarde = string | string[];
@@ -112,6 +113,16 @@ export function waarnemingen(report: ScanReport): Waarneming[] {
     }
   }
   return [...per.values()].filter((w) => Object.keys(w.feiten).length > 0);
+}
+
+/**
+ * Feiten uit de openbare certificaatlogboeken, voor het domein-asset: welke namen
+ * onder het domein een geldig certificaat hebben, en wie die uitgaf. Geen antwoord
+ * van het logboek = geen feit (dus nooit een vals "verdwenen").
+ */
+export function ctFeiten(ct: CtWaarneming | null | undefined): Feiten {
+  if (!ct) return {};
+  return { 'ct.namen': uniekGesorteerd(ct.namen), 'ct.uitgevers': uniekGesorteerd(ct.uitgevers) };
 }
 
 const sleutel = (v: FeitWaarde) => JSON.stringify(v);
@@ -285,6 +296,30 @@ export function beoordeel(
       const weg = eraf(voor, na);
       if (weg.length) return s('warn', `${naam} mist beveiligingsinstellingen die er eerst wel waren`, `Verdwenen: ${weg.join(', ')}. Dat gebeurt bij een nieuwe site of hosting, maar soms ook als een site is vervangen.`, `${WEL_HERKEND} Anders: vraag je webbouwer wat er veranderd is.`);
       return s('info', `${naam} heeft extra beveiligingsinstellingen`, `Erbij: ${erbij(voor, na).join(', ')}.`, 'Niets te doen.');
+    }
+    case 'ct.namen': {
+      const nieuw = erbij(voor, na);
+      if (!nieuw.length) return null; // verlopen certificaten zijn geen nieuws
+      const een = nieuw.length === 1;
+      const opsomming = nieuw.slice(0, 5).join(', ') + (nieuw.length > 5 ? ` en nog ${nieuw.length - 5}` : '');
+      return s(
+        'warn',
+        een ? `Nieuw certificaat voor ${nieuw[0]}` : `Nieuwe certificaten voor ${nieuw.length} namen onder ${naam}`,
+        `In de openbare certificaatlogboeken staat ${een ? 'een nieuw certificaat' : 'nieuwe certificaten'} voor ${opsomming}. ` +
+          `Iemand heeft dus een beveiligde verbinding voor ${een ? 'deze naam' : 'deze namen'} aangevraagd. Dat hoort meestal bij een nieuwe website, webshop of dienst. ` +
+          'Deed niemand van jullie dit, dan kan iemand anders controle hebben over (een deel van) je domein.',
+        `Is dit van jullie? ${WEL_HERKEND} ${NIET_HERKEND}`,
+      );
+    }
+    case 'ct.uitgevers': {
+      const nieuw = erbij(voor, na);
+      if (!nieuw.length) return null;
+      const caa = context.caa ? lijst(context.caa) : [];
+      const verboden = nieuw.filter((u) => uitgeverNietToegestaan(u, caa));
+      if (verboden.length) {
+        return s('crit', `Certificaat voor ${naam} van een uitgever die niet is toegestaan`, `In de openbare logboeken staat een certificaat van ${verboden.join(', ')}. Volgens jullie CAA-regel mogen alleen ${caa.join(', ')} certificaten uitgeven.`, `Laat je IT-partner dit vandaag uitzoeken. ${NIET_HERKEND}`);
+      }
+      return s('info', `Nieuwe certificaatuitgever voor ${naam}: ${nieuw.join(', ')}`, `Er is een certificaat uitgegeven door een partij die we eerder niet zagen. Was: ${tekst(voor)}. Dat gebeurt vaak bij een nieuwe dienst of hostingpartij.`, 'Niets te doen als je de dienst kent.');
     }
     case 'web.software': {
       const nieuw = erbij(voor, na);

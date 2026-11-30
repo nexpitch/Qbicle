@@ -5,6 +5,7 @@ import {
   CERTAINTY_FACTOR,
   CERT_BROKEN_KEYS,
   COVERAGE_WARN_PCT,
+  EPSS_HOOG,
   REPEAT_FACTOR,
   DIVISOR,
   FALLBACK_WEIGHT,
@@ -86,6 +87,8 @@ export interface ScoreInput {
 export function exploitFactor(vulns: LinkedVuln[] | undefined): number {
   if (!vulns || vulns.length === 0) return 1.0;
   if (vulns.some((v) => v.inKev)) return 2.0;
+  // v0.6: grote kans op misbruik binnen 30 dagen (EPSS) weegt bijna zo zwaar als bewezen misbruik.
+  if (vulns.some((v) => (v.epss ?? 0) >= EPSS_HOOG)) return 1.75;
   if (vulns.some((v) => (v.epss ?? 0) > 0.1 || v.ncscHigh || v.dtcWarning)) return 1.5;
   return 1.0;
 }

@@ -183,11 +183,15 @@
     if (box) toonControle(box, { stand: 'bezig', titel: form.dataset.controle || 'Bezig met controleren…', tekst: form.dataset.controleTekst || '' });
     var begin = Date.now();
     var blijft = false; // true als we naar een andere pagina gaan: knop dan bezig laten
+    // Optioneel: laat zien dat we bezig zijn (bijv. "Even nadenken...") op de plek van het antwoord.
+    var bezigIn = form.dataset.bezig && document.getElementById(form.dataset.toonIn || '');
+    if (bezigIn && !('value' in bezigIn)) { bezigIn.textContent = form.dataset.bezig; bezigIn.hidden = false; }
     try {
       var r = await send(form.dataset.api, form.dataset.method || 'POST', formToJson(form, e.submitter));
       if (box && Date.now() - begin < MIN_BEZIG_MS) await wacht(MIN_BEZIG_MS - (Date.now() - begin));
       if (!r.ok) {
         if (r.status === 401) { blijft = true; location.href = inlogPad(); return; }
+        if (bezigIn) bezigIn.hidden = true;
         var tekst = r.json.bericht || 'Er ging iets mis. Probeer het opnieuw.';
         if (box) toonControle(box, { stand: 'fout', titel: 'De controle lukte niet.', tekst: tekst });
         else showError(form, tekst);
@@ -206,7 +210,8 @@
         // Toon een waarde uit het antwoord (bijv. een deellink) in plaats van te herladen.
         var out = document.getElementById(form.dataset.toonIn || '');
         var waarde = String(pick(r.json, form.dataset.toonVeld) ?? '');
-        if (out) { out.value = waarde; out.hidden = false; }
+        if (out && 'value' in out) { out.value = waarde; out.hidden = false; }
+        else if (out) { out.textContent = waarde; out.hidden = false; }
         // Sjablonen naast het formulier (bijv. het bericht voor de webbouwer) met de waarde invullen.
         var blok = form.closest('[data-code-blok]');
         if (blok) {
@@ -220,7 +225,7 @@
           blok.querySelectorAll('[data-kopieer-sjabloon]').forEach(function (el) { el.setAttribute('data-kopieer', vul(el.getAttribute('data-kopieer-sjabloon'), false)); });
           blok.querySelectorAll('[data-href-sjabloon]').forEach(function (el) { el.setAttribute('href', vul(el.getAttribute('data-href-sjabloon'), true)); });
         }
-        if (out) { out.focus(); out.select(); }
+        if (out && 'value' in out) { out.focus(); out.select(); }
         return;
       }
       blijft = true;
@@ -231,6 +236,7 @@
       if (form.dataset.next) { location.href = nextUrl(form.dataset.next, r.json); return; }
       location.reload();
     } catch (x) {
+      if (bezigIn) bezigIn.hidden = true;
       var geenVerbinding = 'Geen verbinding met Qbicle. Controleer je internet en probeer het opnieuw.';
       if (box) toonControle(box, { stand: 'fout', titel: 'De controle lukte niet.', tekst: geenVerbinding });
       else showError(form, geenVerbinding);

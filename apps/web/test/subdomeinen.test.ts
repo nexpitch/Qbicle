@@ -30,7 +30,7 @@ export async function subdomeinKlant(p: any, web: any, D = 'bakkerij-voorbeeld.n
     [`https://vpn.${D}/remote/login?lang=nl`]: { status: 200, body: '<title>Inloggen</title>' },
     [`https://shop.${D}/`]: { status: 200, body: '<title>Webshop</title>' },
   };
-  const ct = async () => ({ namen: [`actie.${D}`, `shop.${D}`, `*.${D}`] });
+  const ct = async () => ({ namen: [`actie.${D}`, `shop.${D}`, `*.${D}`], uitgevers: [], recent: [] });
   await drainQueue({ pool: p.pool, net: fakeNet(cfg), workerId: 'w', timeoutMinutes: 1, ct });
   return { org, cookie, D };
 }

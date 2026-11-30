@@ -130,7 +130,7 @@ describe.skipIf(!hasDb)('scan-worker', () => {
   it('subdomeinen: asset onder het domein met bron, inlogpagina onthouden, verdwenen als het logboek ze niet meer kent', async () => {
     cfg.addresses = { ...cfg.addresses, [`portaal.${D}`]: ['203.0.114.32'] };
     cfg.http = { ...cfg.http, [`https://portaal.${D}/`]: { status: 200, body: '<title>phpMyAdmin</title>' } };
-    const ct = async () => ({ namen: [`portaal.${D}`] });
+    const ct = async () => ({ namen: [`portaal.${D}`], uitgevers: [], recent: [] });
     await queue();
     await drainQueue(ctx({ ct }));
     const sub = await one<{ id: string; domain_id: string; status: string }>(p.pool, `SELECT id, domain_id, status FROM asset WHERE type = 'subdomein' AND value = $1`, [`portaal.${D}`]);
@@ -143,7 +143,7 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     // Weg uit DNS en logboek: verdwenen, bevindingen blijven tot de controle het zeker weet.
     cfg.addresses = { ...cfg.addresses, [`portaal.${D}`]: [] };
     await queue();
-    await drainQueue(ctx({ ct: async () => ({ namen: [] }) }));
+    await drainQueue(ctx({ ct: async () => ({ namen: [], uitgevers: [], recent: [] }) }));
     expect(await one(p.pool, `SELECT status FROM asset WHERE id = $1`, [sub!.id])).toEqual({ status: 'verdwenen' });
   });
 

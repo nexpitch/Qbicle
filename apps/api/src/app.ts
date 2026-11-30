@@ -121,7 +121,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { setStartgidsStap } from '@qbicle/platform';
-import { addDomains, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
+import { addDomains, addMeldkanaal, removeMeldkanaal, vraagQbicle, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
 import {
@@ -269,6 +269,13 @@ const schemas = {
     herkend: z.string().max(5).optional(),
   }),
   cloudPartijAfwijzen: z.object({ partijId: z.string().max(40) }),
+  meldkanaal: z.object({
+    soort: z.enum(['teams', 'slack']),
+    naam: z.string().trim().max(80).optional(),
+    adres: z.string().trim().min(10).max(2000),
+    drempel: z.enum(['crit', 'warn']).optional(),
+  }),
+  vraag: z.object({ vraag: z.string().trim().min(3).max(500) }),
   testPayment: z.object({ uitkomst: z.enum(['betaald', 'mislukt', 'geannuleerd']) }),
   systeem: z.object({
     naam: z.string().max(120),
@@ -917,6 +924,22 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/organisaties/:org/bewaking/:signaal', requireUser, async (c) => {
     const { oordeel } = await body(c, schemas.signaalOordeel);
     return c.json(await beoordeelSignaal(p, user(c), param(c, 'org'), param(c, 'signaal'), oordeel));
+  });
+
+  // Meldingen in Teams of Slack -------------------------------------------------------
+  v1.post('/organisaties/:org/meldkanalen', requireUser, async (c) => {
+    const input = await body(c, schemas.meldkanaal);
+    return c.json(await addMeldkanaal(p, user(c), param(c, 'org'), input), 201);
+  });
+  v1.delete('/organisaties/:org/meldkanalen/:kanaal', requireUser, async (c) => {
+    await removeMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal'));
+    return c.body(null, 204);
+  });
+
+  // Vraag Qbicle: uitleg in gewone taal, alleen-lezen ---------------------------------
+  v1.post('/organisaties/:org/vraag', requireUser, async (c) => {
+    const { vraag } = await body(c, schemas.vraag);
+    return c.json(await vraagQbicle(p, user(c), param(c, 'org'), vraag));
   });
 
   // Koppelingen (testmodus) ---------------------------------------------------------
