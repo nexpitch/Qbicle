@@ -25,10 +25,25 @@ Basis: merkidentiteit v0.1 (Licht-variant voor het platform) en de acht ontwerpr
 | Vlak | wit |
 | Tekst / gedempt | `#0B2A3B` / `#4A6472` (6,1:1 op wit) |
 | Knop | Petrol `#034D6C` |
-| Link en accent | `#1E7F79` |
+| Link en accent | `#19736E` (5,6:1 op wit, 5,1:1 op Mist) |
 | Status (alleen bevindingen) | urgent `#C8414F`, aandacht `#C27A17`, in orde `#2E8A5F`, onbekend `#7D909A` |
 | Afronding | plaat 16px, tegel 10px, knop 9px, label 5px |
 | Letters | Manrope (koppen en getallen), Inter (tekst), mono alleen voor technische namen (`.tag`, `code`) |
+
+## Staten van knoppen en links
+
+Elke staat heeft een eigen tokenpaar in `qbicle.css` (`--btn-*`), dus nooit losse kleuren per pagina. Alles haalt minimaal 4,5:1.
+
+| Knop | Normaal | Muis erop / ingedrukt / focus | Uitgeschakeld |
+| --- | --- | --- | --- |
+| Gewoon (`.btn`) | wit op Petrol (9,2:1) | wit op Nacht `#0A2233` (16:1) | `#4A6472` op `#E8EFEF` (5,4:1), niet doorzichtig |
+| Secundair (`.btn.secondary`) | Petrol op wit | Petrol op `#E3EFF3` met Petrol-rand (7,9:1) | idem |
+| Gevaar (`.btn.danger`) | rood op wit | rood op lichtrood met rode rand (6:1) | idem |
+
+- Een link die eruitziet als knop (`<a class="btn">`) volgt de knopregels; de algemene linkregel (`a:hover`) geldt alleen voor gewone tekstlinks.
+- Uitgeschakeld nooit met `opacity`: wit op half-doorzichtig Petrol zakt onder 4,5:1.
+- Focusring overal Petrol (op de Nacht-kop salie), ook rond tabbladen en pakketkeuzes. Aqua haalt geen 3:1 op wit en is geen focuskleur.
+- De cockpit gebruikt dezelfde hoverkleur (Nacht), focusring (Petrol) en uitgeschakelde stijl.
 
 ## Regels
 
