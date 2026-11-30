@@ -39,6 +39,17 @@ describe.skipIf(!hasDb)('cloud-, hosting- en opslagpartijen', () => {
       signalen: { cnames: [], ptrs: ['web01.transip.net'], ip: '203.0.113.5', asn: 20857 },
     };
     await p.pool.query(`INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'web.profiel', $2, now(), 'vastgesteld')`, [a.rows[0].id, JSON.stringify(profiel)]);
+    // Tweede website op Wix, dat zelf Cloudflare gebruikt: Cloudflare hoort niet bij de klant.
+    const w = await p.pool.query(
+      `INSERT INTO asset (organization_id, type, value, source, visibility) VALUES ($1, 'website', 'https://winkel.partijen.nl', 'dns', 'primair') RETURNING id`,
+      [org],
+    );
+    const wix = {
+      versie: 1, website: 'https://winkel.partijen.nl', onderdelen: [], maatregelen: [],
+      hosting: { naam: 'Wix', soort: 'platform', zekerheid: 'zeker', bron: 'kenmerken van het platform in de website zelf', uitleg: '' },
+      signalen: { cnames: ['cdn3.wixdns.net'], ptrs: [], ip: '203.0.113.6', asn: 13335 },
+    };
+    await p.pool.query(`INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'web.profiel', $2, now(), 'vastgesteld')`, [w.rows[0].id, JSON.stringify(wix)]);
   });
   afterAll(async () => p?.close());
 
