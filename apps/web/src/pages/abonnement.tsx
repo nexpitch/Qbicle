@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import { supplierLines, type AuditPackage, type BillingOverview, type Catalog, type Invoice, type Payment } from '@qbicle/platform';
 import { datum, euro, euroKort, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { LandEnBtw } from './afrekenen.tsx';
 
 type Ctx = { user: PageUser; org: NavOrg };
 
@@ -14,14 +15,12 @@ function StatusBadge(props: { b: BillingOverview }) {
   return <Status kind="unk">Geen abonnement</Status>;
 }
 
+/** Naar de afrekenstap: daar bevestig je land en btw-nummer en zie je het bedrag met btw. */
 function PayButton(props: { orgId: string; label: string; secondary?: boolean }) {
   return (
-    <form data-api={`/api/v1/organisaties/${props.orgId}/abonnement/betalen`} data-next-veld="betaalpagina">
-      <FormError />
-      <button class={`btn${props.secondary ? ' secondary' : ''}`} type="submit">
-        {props.label}
-      </button>
-    </form>
+    <a class={`btn${props.secondary ? ' secondary' : ''}`} href={`/o/${props.orgId}/abonnement/afrekenen`}>
+      {props.label}
+    </a>
   );
 }
 
@@ -201,7 +200,7 @@ export function FactuurPage(props: Ctx & { inv: Invoice }) {
   );
 }
 
-export function AuditBestellenPage(props: Ctx & { packages: AuditPackage[]; catalog: Catalog; magBestellen: boolean }) {
+export function AuditBestellenPage(props: Ctx & { packages: AuditPackage[]; catalog: Catalog; magBestellen: boolean; land: string; btwNummer: string | null }) {
   const bestelbaar = props.packages.filter((p) => p.bestelbaar);
   return (
     <Layout title="Qbicle Audit bestellen" user={props.user} org={props.org}>
@@ -238,10 +237,12 @@ export function AuditBestellenPage(props: Ctx & { packages: AuditPackage[]; cata
             <span class="hint">Eén per regel, bijvoorbeeld doelbedrijf.nl</span>
             <textarea name="domeinen" data-lijst required></textarea>
           </label>
+          <h2>Je bedrijf</h2>
+          <LandEnBtw land={props.land} btwNummer={props.btwNummer} btwPercentage={props.catalog.btwPercentage} />
           <button class="btn wide" type="submit">
             Naar betalen
           </button>
-          <p class="small">Na betaling ontvang je binnen 5 werkdagen het rapport.</p>
+          <p class="small">Op de volgende stap zie je het bedrag met btw voordat je betaalt. Na betaling ontvang je binnen 5 werkdagen het rapport.</p>
         </form>
       ) : (
         <p class="melding">Alleen de eigenaar van het account kan een Audit bestellen.</p>

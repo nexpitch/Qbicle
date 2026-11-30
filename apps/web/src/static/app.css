@@ -576,6 +576,12 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .binnenkort { border-left: 3px solid var(--petrol); padding: 6px 10px; background: var(--surface-2); border-radius: 0 4px 4px 0; }
 #uitleg { scroll-margin-top: 16px; }
 
+/* Afrekenen: uitleg bij het btw-nummer hangt af van het gekozen land (zonder JavaScript, via :has) */
+.land-btw .alleen-eu { display: none; }
+.land-btw:has(select[name=land] option:checked:not([value=NL])) .alleen-eu { display: block; }
+.land-btw:has(select[name=land] option:checked:not([value=NL])) .alleen-nl { display: none; }
+.afreken-overzicht dd b { font-size: 1.05rem; }
+
 /* E-mailbescherming (30-11) */
 .mailbescherming .mb-blok { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; display: grid; gap: 10px; }
 .mailbescherming h3 { font-size: 1rem; margin: 0; }

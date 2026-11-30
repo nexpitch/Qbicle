@@ -64,6 +64,7 @@ import type { NagemaaktBeoordeling } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TokenPage } from './pages/aanmelden.tsx';
 import { AbonnementPage, OpzeggenPage, WijzigenPage } from './pages/abonnement-beheer.tsx';
+import { AfrekenenPage } from './pages/afrekenen.tsx';
 import {
   AuditBestellenPage,
   BetalingPage,
@@ -445,6 +446,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<WijzigenPage user={ctx.user} org={ctx.org} w={w} magBeheren={b.magBeheren} proefTot={proefTot} />);
   });
 
+  app.get('/o/:org/abonnement/afrekenen', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const [b, details] = await Promise.all([getBilling(p, ctx.s.user.id, ctx.org.id), getBillingDetails(p, ctx.s.user.id, ctx.org.id)]);
+    return c.html(<AfrekenenPage user={ctx.user} org={ctx.org} b={b} details={details} catalog={p.catalog} herberekend={c.req.query('herberekend') === '1'} />);
+  });
+
   app.get('/o/:org/abonnement/opzeggen', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
@@ -494,8 +502,17 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     const b = await getBilling(p, ctx.s.user.id, ctx.org.id).catch(() => null);
+    const details = b ? await getBillingDetails(p, ctx.s.user.id, ctx.org.id).catch(() => null) : null;
     return c.html(
-      <AuditBestellenPage user={ctx.user} org={ctx.org} packages={p.catalog.auditPackages} catalog={p.catalog} magBestellen={Boolean(b?.magBeheren)} />,
+      <AuditBestellenPage
+        user={ctx.user}
+        org={ctx.org}
+        packages={p.catalog.auditPackages}
+        catalog={p.catalog}
+        magBestellen={Boolean(b?.magBeheren)}
+        land={details?.land ?? 'NL'}
+        btwNummer={details?.btwNummer ?? null}
+      />,
     );
   });
 

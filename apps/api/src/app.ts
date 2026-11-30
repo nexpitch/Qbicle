@@ -17,6 +17,7 @@ import {
   startSubscription,
   syncPayment,
   updateBillingDetails,
+  setVatDetails,
   recheckVatNumber,
   listContacts,
   changePlan,
@@ -153,9 +154,9 @@ const schemas = {
     organisatie: z.string().max(200),
     pakket: z.string().max(40),
     interval: z.enum(BILLING_INTERVALS).default('jaar'),
-    land: z.string().max(2).nullish(),
-    btwNummer: z.string().max(30).nullish(),
+    // Land en btw-nummer vragen we niet meer bij registreren, maar pas bij het afrekenen.
   }),
+  checkout: z.object({ land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
   subscription: z.object({ pakket: z.string().max(40), interval: z.enum(BILLING_INTERVALS) }),
   cancel: z.object({ reden: z.string().max(40).nullish(), toelichting: z.string().max(1000).nullish() }),
   invoiceRequest: z.object({ toelichting: z.string().max(600) }),
@@ -163,6 +164,8 @@ const schemas = {
     pakket: z.string().max(40),
     doelbedrijf: z.string().max(200),
     domeinen: z.array(z.string().max(300)).min(1).max(100),
+    land: z.string().max(2).nullish(),
+    btwNummer: z.string().max(30).nullish(),
   }),
   billingDetails: z.object({
     naam: z.string().max(200).nullish(),
@@ -593,7 +596,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const input = await body(c, schemas.signup);
     await registerSignup(
       p,
-      { email: input.email, organizationName: input.organisatie, plan: input.pakket, interval: input.interval, country: input.land ?? null, vatNumber: input.btwNummer ?? null },
+      { email: input.email, organizationName: input.organisatie, plan: input.pakket, interval: input.interval },
       c.get('actor'),
     );
     return c.json({ bericht: 'Check je mail: daar staat een link om je account te bevestigen en in te loggen.' }, 202);
@@ -623,6 +626,16 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const r = await checkoutSubscription(p, user(c), param(c, 'org'));
     return c.json({ betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
   });
+  // Afrekenen: eerst land en btw-nummer bevestigen. Verandert het btw-tarief daardoor, dan
+  // eerst terug naar de afrekenpagina met het nieuwe bedrag; anders meteen naar betalen.
+  v1.post('/organisaties/:org/abonnement/afrekenen', requireUser, async (c) => {
+    const input = await body(c, schemas.checkout);
+    const org = param(c, 'org');
+    const v = await setVatDetails(p, user(c), org, { land: input.land ?? null, btwNummer: input.btwNummer ?? null });
+    if (v.tariefGewijzigd) return c.json({ herberekend: true, btw: v.btw, betaalpagina: `/o/${org}/abonnement/afrekenen?herberekend=1` });
+    const r = await checkoutSubscription(p, user(c), org);
+    return c.json({ herberekend: false, betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
+  });
   v1.post('/organisaties/:org/abonnement/opzeggen', requireUser, async (c) => {
     const input = await body(c, schemas.cancel);
     return c.json(await cancelSubscription(p, user(c), param(c, 'org'), input));
@@ -630,6 +643,9 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
 
   v1.post('/organisaties/:org/audit-opdrachten', requireUser, async (c) => {
     const input = await body(c, schemas.auditOrder);
+    if (input.land !== undefined || input.btwNummer !== undefined) {
+      await setVatDetails(p, user(c), param(c, 'org'), { land: input.land ?? null, btwNummer: input.btwNummer ?? null });
+    }
     const r = await createAuditOrder(p, user(c), param(c, 'org'), { package: input.pakket, targetName: input.doelbedrijf, domains: input.domeinen });
     return c.json({ opdracht: r.orderId, betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
   });
