@@ -3,6 +3,7 @@ import { buildCpe, compareVersions, type VulnDb } from '@qbicle/devices';
 import type { HttpResponse } from './net.ts';
 import { CONDITIONAL, PRODUCTS, productByKey, type EolCycleDef, type ProductDef } from './kennis/software.ts';
 import { cyclesFor, eolSnapshot, eolSource, newestOverall, type EolCycle } from './kennis/eol.ts';
+import { beoordeelWp, type WpBeoordeling, type WpSoort } from './kennis/wordpress-org.ts';
 import { detectStack, type Categorie, type StackHit, type Zekerheid } from './stack.ts';
 
 /**
@@ -231,12 +232,26 @@ export interface Beoordeling {
   laatsteInReeks?: string;
   /** Nieuwste versie van het product. */
   nieuwste?: string;
+  /** Alleen bij WordPress-plug-ins en -thema's die op WordPress.org staan. */
+  wp?: WpBeoordeling & { soort: WpSoort; slug: string };
+}
+
+/** "stack:plugin:contact-form-7" -> { soort: 'plugin', slug: 'contact-form-7' } */
+export function wpSlug(sw: DetectedSoftware): { soort: WpSoort; slug: string } | null {
+  const m = sw.source.match(/^stack:(plugin|thema):(.+)$/);
+  return m ? { soort: m[1] as WpSoort, slug: m[2]! } : null;
 }
 
 /** Einde ondersteuning plus: mist deze versie updates die er al zijn? */
 export function beoordeel(sw: DetectedSoftware, now: Date): Beoordeling {
   const p = sw.product;
   if (p?.wie === 'leverancier') return { status: 'beheerd', eol: null };
+  const wp = !p ? wpSlug(sw) : null;
+  if (wp) {
+    const w = beoordeelWp(wp.soort, wp.slug, sw.version, now);
+    if (!w) return { status: 'onbekend', eol: null };
+    return { status: w.status, eol: null, ...(w.nieuwste ? { nieuwste: w.nieuwste } : {}), wp: { ...w, ...wp } };
+  }
   if (!p || !sw.version) return { status: 'onbekend', eol: null };
   const eol = assessEol(sw, now);
   const src = productCycles(p);

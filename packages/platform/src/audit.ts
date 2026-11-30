@@ -14,12 +14,16 @@ export interface Actor {
 export const SYSTEM_ACTOR: Actor = { userId: null };
 
 export type AuditAction =
+  | 'wordpress.koppelcode_gemaakt'
+  | 'wordpress.gekoppeld'
+  | 'wordpress.ingetrokken'
   | 'auth.inloglink_aangevraagd'
   | 'auth.ingelogd'
   | 'auth.uitgelogd'
   | 'auth.account_aangemaakt'
   | 'org.aangemaakt'
   | 'org.gewijzigd'
+  | 'org.verwijderd'
   | 'lid.rol_gewijzigd'
   | 'lid.verwijderd'
   | 'uitnodiging.verstuurd'
@@ -35,9 +39,14 @@ export type AuditAction =
   | 'domein.verificatie_vervallen'
   | 'domein.verwijderd'
   | 'domein.gewijzigd'
+  | 'domein.suggestie_afgewezen'
+  | 'domein.nagemaakt_beoordeeld'
+  | 'domein.nagemaakt_herzien'
   | 'scan.aangevraagd'
+  | 'scan.hercontrole'
   | 'registratie.aangevraagd'
   | 'registratie.afgerond'
+  | 'registratie.bestaande_organisatie'
   | 'abonnement.gestart'
   | 'abonnement.gewijzigd'
   | 'abonnement.opgezegd'
@@ -48,6 +57,7 @@ export type AuditAction =
   | 'factuurgegevens.gewijzigd'
   | 'btw.gecontroleerd'
   | 'contactpersoon.gewijzigd'
+  | 'herinneringen.gewijzigd'
   | 'contactpersoon.verwijderd'
   | 'mandaat.afgegeven'
   | 'mandaat.ingetrokken'
@@ -56,6 +66,12 @@ export type AuditAction =
   | 'systeem.toegevoegd'
   | 'systeem.gewijzigd'
   | 'systeem.verwijderd'
+  | 'actie.bijgewerkt'
+  | 'cloudpartij.toegevoegd'
+  | 'cloudpartij.verwijderd'
+  | 'cloudpartij.afgewezen'
+  // Qbicle Assistent (packages/assistent): vraag, uitleg, naar support, instellingen.
+  | `assistent.${string}`
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
   | `cockpit.${string}`
   | `ops.${string}`;

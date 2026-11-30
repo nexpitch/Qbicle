@@ -1,4 +1,4 @@
-import { HEADER_MAATREGELEN, MAATREGEL_TEKST, detectHosting, kennisStand, onderdelenUitAntwoord, type WebProfiel } from '@qbicle/scanner';
+import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, detectHosting, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
 import type { Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { withTransaction } from './db.ts';
@@ -52,6 +52,7 @@ const ASSETS: DemoAsset[] = [
   { key: 'mail', type: 'mailserver', value: 'voorbeeldbedrijf-example.mail.protection.outlook.com', visibility: 'primair', exposure: 'internet', days: 84 },
   { key: 'shop-sub', type: 'subdomein', value: `webshop.${D}`, visibility: 'subdomein', exposure: 'internet', days: 84 },
   { key: 'shop', type: 'website', value: `https://webshop.${D}`, visibility: 'subdomein', exposure: 'internet', days: 84 },
+  { key: 'nieuws', type: 'website', value: `https://nieuws.${D}`, visibility: 'subdomein', exposure: 'internet', days: 30 },
   { key: 'oud', type: 'subdomein', value: `oud.${D}`, visibility: 'alleen-ct', exposure: 'internet', days: 84 },
   { key: 'vpn', type: 'host', value: `vpn.${D}`, visibility: 'subdomein', exposure: 'internet', category: 'firewall', days: 70 },
   { key: 'm365', type: 'cloudresource', value: `Microsoft 365 (${D})`, visibility: null, exposure: 'cloud', managed: 'ja', days: 56 },
@@ -172,6 +173,75 @@ const FINDINGS: DemoFinding[] = [
 
 const VULNS = [{ cve: 'CVE-2024-21762', cvss: 9.8, kev: true }];
 
+/** Nieuwste versie van Yoast SEO uit de WordPress.org-gegevens, zodat die in de voorbeelddata "Actueel" is. */
+const YOAST_NIEUWSTE = wpSnapshot()?.plugins['wordpress-seo']?.versie ?? '26.4';
+
+/**
+ * Wat de Qbicle-plug-in voor WordPress zou doorgeven voor de voorbeeldwebsite (de plug-in is nog in ontwikkeling).
+ * "Voorbeeld Galerij" en het lek daarin zijn verzonnen, zodat het scherm laat zien hoe een bekend lek eruitziet.
+ */
+/** Voorbeeld: aantallen per jaar, met "ouder dan" grof afgeleid (jaren helemaal vóór de grens). */
+function demoBron(bron: PgBronKey, perJaarTerug: number[], opschonen?: number | null): PgBronIn {
+  const nu = new Date().getUTCFullYear();
+  const perJaar: Record<string, number> = {};
+  perJaarTerug.forEach((n, i) => {
+    if (n) perJaar[String(nu - i)] = n;
+  });
+  const ouder = (jaren: number) => perJaarTerug.reduce((s, n, i) => s + (i >= jaren ? n : 0), 0);
+  const eerste = Math.max(...perJaarTerug.map((n, i) => (n ? i : 0)));
+  return {
+    bron,
+    perJaar,
+    oudste: `${nu - eerste}-03-14`,
+    ouderDan: { '6': ouder(1) + Math.round(perJaarTerug[0]! / 3), '12': ouder(1), '24': ouder(2), '84': ouder(7) },
+    ...(opschonen !== undefined ? { opschonen } : {}),
+  };
+}
+
+export function demoWpInventaris(site: string): WpInventaris {
+  return {
+    persoonsgegevens: {
+      bronnen: [
+        demoBron('flamingo', [64, 131, 118, 97, 88, 71, 40, 22]),
+        demoBron('elementor', [210, 186, 95]),
+        demoBron('woocommerce', [412, 530, 488, 301, 260, 199, 140, 96, 41], null),
+        demoBron('gebruikers', [88, 120, 104, 77, 60, 31]),
+        demoBron('reacties', [3, 12, 25, 48, 30, 16, 9]),
+      ],
+    },
+    versie: 1,
+    site,
+    voorbeeld: true,
+    wordpress: '6.8.2',
+    php: '8.1.31',
+    database: { soort: 'MariaDB', versie: '10.6.20' },
+    server: { webserver: 'nginx', webserverVersie: '1.18.0', os: 'ubuntu', osVersie: '22.04', openssl: '3.0.2' },
+    autoUpdatesKern: false,
+    plugins: [
+      { slug: 'woocommerce', naam: 'WooCommerce', versie: '9.8.5', actief: true },
+      { slug: 'contact-form-7', naam: 'Contact Form 7', versie: '6.0.6', actief: true },
+      { slug: 'elementor', naam: 'Elementor', versie: '3.28.0', actief: true },
+      { slug: 'elementor-pro', naam: 'Elementor Pro', versie: '3.30.0', actief: true, update: '3.33.0' },
+      { slug: 'wordpress-seo', naam: 'Yoast SEO', versie: YOAST_NIEUWSTE, actief: true, autoUpdate: true },
+      { slug: 'voorbeeld-galerij', naam: 'Voorbeeld Galerij', versie: '1.2.0', actief: false },
+    ],
+    themas: [
+      { slug: 'astra', naam: 'Astra', versie: '4.11.1', actief: true },
+      { slug: 'twentytwentyfour', naam: 'Twenty Twenty-Four', versie: '1.3', actief: false },
+    ],
+    lekken: [
+      {
+        soort: 'plugin',
+        slug: 'voorbeeld-galerij',
+        id: 'VOORBEELD-2026-001',
+        titel: 'Iedereen kan zonder in te loggen bestanden uploaden',
+        opgelostIn: '1.2.4',
+        bron: { name: 'Voorbeeld: lekbron volgt (Wordfence, WPScan of Patchstack)', url: 'https://www.wordfence.com/threat-intel/' },
+      },
+    ],
+  };
+}
+
 /** Wat de voorbeeldwebsites laten zien, zodat het profiel "Software en server" met de echte herkenning wordt gevuld. */
 const DEMO_SITES: { asset: string; ptr: string; headers: Record<string, string>; setCookies?: string[]; body: string; tls: string; ok: Record<string, boolean | null> }[] = [
   {
@@ -186,6 +256,10 @@ const DEMO_SITES: { asset: string; ptr: string; headers: Record<string, string>;
       '<script src="/wp-content/plugins/contact-form-7/includes/js/index.js?ver=6.0.6"></script>',
       '<link rel="stylesheet" href="/wp-content/plugins/elementor/assets/css/frontend.min.css?ver=6.8.2">',
       '<link rel="stylesheet" href="/wp-content/themes/astra/style.css?ver=4.11.1">',
+      // Betaalde plug-in (niet op WordPress.org): "niet te beoordelen".
+      '<link rel="stylesheet" href="/wp-content/plugins/elementor-pro/assets/css/frontend.min.css?ver=3.30.0">',
+      // Bijgewerkte plug-in: krijgt bij het vullen de nieuwste versie uit de WordPress.org-gegevens.
+      `<script src="/wp-content/plugins/wordpress-seo/js/dist/index.js?ver=${YOAST_NIEUWSTE}"></script>`,
     ].join('\n'),
     tls: 'TLSv1.3',
     ok: { https: true, hsts: true, csp: false, framing: true, xcto: true, referrer: true, versies: true, cookies: true, securitytxt: false },
@@ -199,6 +273,15 @@ const DEMO_SITES: { asset: string; ptr: string; headers: Record<string, string>;
     tls: 'TLSv1.2',
     ok: { https: true, hsts: false, csp: false, framing: false, xcto: false, referrer: false, versies: false, cookies: true, securitytxt: false },
   },
+  {
+    // Websiteplatform: Wix werkt alles zelf bij (label "Wix", geen updates voor de klant).
+    asset: 'nieuws',
+    ptr: 'unalocated.63.wixsite.com',
+    headers: { server: 'Pepyaka', 'x-wix-request-id': 'demo' },
+    body: '<img src="https://static.wixstatic.com/media/voorbeeld.jpg">',
+    tls: 'TLSv1.3',
+    ok: { https: true, hsts: true, csp: false, framing: true, xcto: true, referrer: true, versies: true, cookies: true, securitytxt: false },
+  },
 ];
 
 const MAATREGEL_LABELS: Record<string, { label: string; uitleg: string }> = {
@@ -206,12 +289,18 @@ const MAATREGEL_LABELS: Record<string, { label: string; uitleg: string }> = {
   ...Object.fromEntries(HEADER_MAATREGELEN.map((m) => [m.key, { label: m.label, uitleg: m.uitleg }])),
 };
 
+function platformVan(onderdelen: WebProfiel['onderdelen']): { naam: string; categorie: 'platform' | 'cdn' } | null {
+  const o = onderdelen.find((x) => x.categorie === 'platform');
+  return o ? { naam: o.naam, categorie: 'platform' } : null;
+}
+
 export function demoWebProfiel(site: (typeof DEMO_SITES)[number], value: string, now: Date): WebProfiel {
   const onderdelen = onderdelenUitAntwoord({ url: `${value}/`, status: 200, headers: site.headers, setCookies: site.setCookies ?? [], body: site.body }, now);
   return {
     versie: 1,
     website: value,
     kennisStand: kennisStand(),
+    wpStand: wpStand(),
     onderdelen,
     maatregelen: [
       ...Object.entries(site.ok).map(([key, ok]) => ({ key, ...MAATREGEL_LABELS[key]!, ok })),
@@ -219,8 +308,45 @@ export function demoWebProfiel(site: (typeof DEMO_SITES)[number], value: string,
     ],
     tls: site.tls,
     achterCdn: false,
-    hosting: detectHosting({ cnames: [], ptrs: [site.ptr] }),
+    hosting: detectHosting({ cnames: [], ptrs: [site.ptr], platform: platformVan(onderdelen) }),
   };
+}
+
+/**
+ * Plug-ins en thema's die achterlopen, zoals de scanner ze meldt (één bevinding per website).
+ * Uit het profiel afgeleid, zodat het klopt met de WordPress.org-gegevens van dit moment.
+ */
+export function pluginBevinding(asset: string, website: string, profiel: WebProfiel): DemoFinding | null {
+  const achter = profiel.onderdelen.filter((o) => (o.categorie === 'plugin' || o.categorie === 'thema') && o.status === 'achter');
+  if (!achter.length) return null;
+  const host = new URL(website).hostname;
+  const een = achter[0]!;
+  return {
+    asset,
+    check: 'web.software',
+    key: 'web.plugin_update_achter',
+    certainty: 'mogelijk',
+    days: 14,
+    title:
+      achter.length === 1
+        ? `${een.categorie === 'thema' ? 'Thema' : 'Plug-in'} ${een.naam} heeft een nieuwere versie`
+        : `${achter.length} plug-ins of thema's hebben een nieuwere versie`,
+    detail: `Op ${host} zien we WordPress-onderdelen met een oudere versie dan op WordPress.org: ${achter
+      .map((o) => `${o.naam} ${o.versie} (nieuwste ${o.nieuwste})`)
+      .join('; ')}. Updates dichten vaak lekken. De versie lezen we af uit de adressen van de bestanden (?ver=); dat is meestal, maar niet altijd, de echte versie.`,
+    sources: achter.slice(0, 5).flatMap((o) => o.bronnen.filter((b) => b.name === 'WordPress.org')),
+  };
+}
+
+/** Haalt alleen de voorbeelddata weg (voorbeeldbedrijf.example en alles wat erbij hoort); eigen domeinen blijven staan. */
+export async function removeDemoData(p: Platform, actor: Actor & { userId: string }, organizationId: string): Promise<{ verwijderd: number }> {
+  if (!demoDataAllowed()) throw new PlatformError('geen_toegang', 'Voorbeelddata staat hier uit.');
+  await authorize(p.pool, actor.userId, organizationId, 'org:wijzigen');
+  return withTransaction(p.pool, async (q) => {
+    const r = await q.query(`DELETE FROM asset WHERE organization_id = $1 AND source = 'demo'`, [organizationId]);
+    await q.query(`DELETE FROM domain WHERE organization_id = $1 AND name = $2`, [organizationId, DEMO_DOMAIN]);
+    return { verwijderd: r.rowCount ?? 0 };
+  });
 }
 
 export async function seedDemoData(p: Platform, actor: Actor & { userId: string }, organizationId: string, now = new Date()): Promise<{ assets: number; findings: number }> {
@@ -253,18 +379,28 @@ export async function seedDemoData(p: Platform, actor: Actor & { userId: string 
     await q.query(`INSERT INTO component (asset_id, kind, vendor, product, version) VALUES ($1, 'firmware', 'TP-Link', 'Deco X20 firmware', '1.1.6')`, [ids.get('deco')!]);
     await q.query(`INSERT INTO component (asset_id, kind, vendor, product, version, eol_date) VALUES ($1, 'software', 'PHP Group', 'PHP', '7.4.33', '2022-11-28')`, [ids.get('shop')!]);
 
+    const extra: DemoFinding[] = [];
     for (const site of DEMO_SITES) {
       const a = ASSETS.find((x) => x.key === site.asset)!;
+      const profiel = demoWebProfiel(site, a.value, now);
       await q.query(
         `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'web.profiel', $2, $3, 'vastgesteld')`,
-        [ids.get(site.asset)!, JSON.stringify(demoWebProfiel(site, a.value, now)), ago(1)],
+        [ids.get(site.asset)!, JSON.stringify(profiel), ago(1)],
       );
+      if (site.asset === 'www') {
+        await q.query(
+          `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'wp.inventaris', $2, $3, 'vastgesteld')`,
+          [ids.get(site.asset)!, JSON.stringify(demoWpInventaris(a.value)), ago(0)],
+        );
+      }
+      const f = pluginBevinding(site.asset, a.value, profiel);
+      if (f) extra.push(f);
     }
 
     for (const v of VULNS) {
       await q.query(`INSERT INTO vuln (cve_id, cvss, in_kev) VALUES ($1, $2, $3) ON CONFLICT (cve_id) DO NOTHING`, [v.cve, v.cvss, v.kev]);
     }
-    for (const f of FINDINGS) {
+    for (const f of [...FINDINGS, ...extra]) {
       const assetId = ids.get(f.asset)!;
       const r = await q.query<{ id: string }>(
         `INSERT INTO finding (asset_id, check_key, finding_key, fingerprint, certainty, title, detail, sources, first_seen, last_seen, resolved_at)
@@ -295,7 +431,16 @@ export async function seedDemoData(p: Platform, actor: Actor & { userId: string 
       ['vpn', 'software', 'finding'], ['oud', 'dns', 'unknown'], ['vpn', 'tls', 'ok'],
     ];
     for (const [asset, check, outcome] of checks) {
-      await q.query(`INSERT INTO check_run (scan_id, asset_id, check_key, level, outcome) VALUES ($1, $2, $3, 0, $4)`, [last, ids.get(asset)!, check, outcome]);
+      // Zoals de scanner het opschrijft, zodat het overzicht de einddatum van het certificaat kent.
+      const geldigTot = new Date(ago(-71)).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' });
+      const message = check === 'tls' && outcome === 'ok' ? `Geldig tot ${geldigTot}, uitgegeven door Let's Encrypt.` : null;
+      await q.query(`INSERT INTO check_run (scan_id, asset_id, check_key, level, outcome, message) VALUES ($1, $2, $3, 0, $4, $5)`, [
+        last,
+        ids.get(asset)!,
+        check,
+        outcome,
+        message,
+      ]);
     }
     await q.query(
       `INSERT INTO audit_log (organization_id, actor, action, subject, detail, at) VALUES
@@ -303,6 +448,6 @@ export async function seedDemoData(p: Platform, actor: Actor & { userId: string 
          ($1, 'demo', 'domein.geverifieerd', $2, $3, $5)`,
       [organizationId, domainId, JSON.stringify({ domein: DEMO_DOMAIN }), ago(85), ago(84)],
     );
-    return { assets: ASSETS.length, findings: FINDINGS.length };
+    return { assets: ASSETS.length, findings: FINDINGS.length + extra.length };
   });
 }

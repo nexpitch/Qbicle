@@ -9,7 +9,7 @@
  * de versie, zodat oude rapporten niet veranderen.
  */
 
-export const MODEL_VERSION = 'light-2026.11-v0.5';
+export const MODEL_VERSION = 'light-2026.11-v0.6';
 
 /**
  * v0.2, na de eerste testset (22 domeinen, 26-11-2026):
@@ -49,6 +49,13 @@ export const COVERAGE_WARN_PCT = 80;
  * - nieuw: ontbrekende updates binnen een ondersteunde reeks (*_update_achter) en
  *   bibliotheken in de browser zonder updates (web.bibliotheek_einde, lichter);
  * - einde-ondersteuning en laatste versies komen uit een snapshot van endoflife.date.
+ */
+
+/**
+ * v0.6, WordPress-plug-ins en -thema's (30-11-2026):
+ * - nieuw: web.plugin_update_achter, één bevinding per website als zichtbare plug-ins of thema's
+ *   ouder zijn dan de nieuwste versie op WordPress.org (snapshot). Altijd "mogelijk" (versie uit ?ver=),
+ *   licht gewicht; actie software-bijwerken (webbouwer).
  */
 
 /** Bevindingen die samen één probleem zijn: een certificaat dat browsers weigeren. */
@@ -110,6 +117,11 @@ export const ACTIONS: Record<string, ActionDef> = {
   'dmarc-instellen': {
     title: 'Zet DMARC aan, zodat anderen niet uit jouw naam kunnen mailen',
     why: 'DMARC vertelt ontvangers wat ze moeten doen met nepmail uit jouw naam. Nu staat het niet aan. Begin met meekijken (p=none) en zet het stap voor stap strenger, dan loopt je eigen mail geen risico.',
+    forWho: 'it-partner',
+  },
+  'nagemaakt-domein': {
+    title: 'Let op domeinen die op het jouwe lijken',
+    why: 'Iemand heeft een domeinnaam die bijna hetzelfde is als die van jou, en kan daarmee mailen. Zo komen nepfacturen bij je klanten terecht. Waarschuw collega’s en vaste klanten, en zet de waarschuwing voor nagemaakte afzenders in je mail aan.',
     forWho: 'it-partner',
   },
   'dmarc-aanscherpen': {
@@ -248,6 +260,8 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'dmarc.partial': { b: 5, action: 'dmarc-aanscherpen', voorlopig: true },
   'dmarc.sp_none': { b: 5, action: 'dmarc-aanscherpen', voorlopig: true },
   'dmarc.no_rua': { b: 2, action: 'dmarc-aanscherpen', voorlopig: true },
+  // Nagemaakte domeinen: zekerheid "mogelijk" (kan ook een eerlijk ander bedrijf zijn).
+  'lookalike.mail': { b: 8, action: 'nagemaakt-domein', voorlopig: true },
 
   // Domein
   'dnssec.missing': { b: 3, action: 'dnssec-aanzetten' },
@@ -273,6 +287,7 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'web.software_einde_distro': { b: 0, action: 'software-bijwerken', voorlopig: true },
   'web.software_update_achter': { b: 5, action: 'software-bijwerken', voorlopig: true },
   'web.bibliotheek_einde': { b: 5, action: 'software-bijwerken', voorlopig: true },
+  'web.plugin_update_achter': { b: 4, action: 'software-bijwerken', voorlopig: true },
   // Zelfde gewichten voor de server, maar de actie gaat naar de hostingpartij.
   'web.server_kwetsbaar': { b: 25, action: 'server-bijwerken', voorlopig: true },
   'web.server_einde_ondersteuning': { b: 15, action: 'server-bijwerken', voorlopig: true },
@@ -281,6 +296,7 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'web.server_update_achter': { b: 1, action: 'server-bijwerken', voorlopig: true },
   'web.securitytxt_missing': { b: 3, action: 'securitytxt-plaatsen' },
   'web.securitytxt_expired': { b: 2, action: 'securitytxt-plaatsen', voorlopig: true },
+  'web.securitytxt_bijna_verlopen': { b: 1, action: 'securitytxt-plaatsen', voorlopig: true },
 
   // Infra-inventaris. Tellen alleen mee als de inventaris bevindingen aanlevert;
   // Light-rapporten veranderen er niet door. Kalibratie in de pilot, daarna eigen modelversie (infra-2027.x).

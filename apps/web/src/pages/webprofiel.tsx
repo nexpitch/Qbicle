@@ -1,5 +1,5 @@
 import type { AssetDetail } from '@qbicle/platform';
-import { datum, datumTijd, Status } from '../layout.tsx';
+import { Controle, datum, datumTijd, Status } from '../layout.tsx';
 
 /**
  * Sectie "Software en server" op de detailpagina van een website: wat draait er,
@@ -66,8 +66,26 @@ function Zekerheid(props: { o: Onderdeel }) {
   return <span class="badge" title={`De website meldt dit zelf (${o.bron}).`}>Zeker</span>;
 }
 
-function Regel(props: { o: Onderdeel; eigenServer?: boolean }) {
+function Regel(props: { o: Onderdeel; eigenServer?: boolean; viaPlugin?: string | undefined }) {
   const { o } = props;
+  if (props.viaPlugin !== undefined) {
+    // Van buitenaf niet te zien, maar de WordPress-plug-in heeft het vastgesteld: verwijs daarheen.
+    return (
+      <li class="list-item">
+        <span class="dot lvl-unk" aria-hidden="true"></span>
+        <div class="stack-xs">
+          <div class="row">
+            <p>
+              <b>{o.naam}</b> {props.viaPlugin ? <code>{props.viaPlugin}</code> : null}
+            </p>
+            <span class="badge">Verborgen voor buitenstaanders</span>
+            <span class="badge">Vastgesteld via de plug-in</span>
+          </div>
+          <p class="small">Aanvallers zien de versie niet; de Qbicle-plug-in wel. De beoordeling staat bij WordPress hierboven.</p>
+        </div>
+      </li>
+    );
+  }
   const kind = onderdeelKind(o);
   return (
     <li class="list-item">
@@ -90,7 +108,7 @@ function Regel(props: { o: Onderdeel; eigenServer?: boolean }) {
   );
 }
 
-function Groep(props: { titel: string; items: Onderdeel[]; eigenServer?: boolean }) {
+function Groep(props: { titel: string; items: Onderdeel[]; eigenServer?: boolean; viaPlugin?: Record<string, string> }) {
   if (!props.items.length) return null;
   const order: Record<Kind, number> = { crit: 0, warn: 1, unk: 3, ok: 2 };
   const items = [...props.items].sort((a, b) => order[onderdeelKind(a)] - order[onderdeelKind(b)]);
@@ -99,14 +117,107 @@ function Groep(props: { titel: string; items: Onderdeel[]; eigenServer?: boolean
       <h3>{props.titel}</h3>
       <ul class="list">
         {items.map((o) => (
-          <Regel o={o} eigenServer={props.eigenServer} />
+          <Regel o={o} eigenServer={props.eigenServer} viaPlugin={!o.versie ? props.viaPlugin?.[o.key] : undefined} />
         ))}
       </ul>
     </div>
   );
 }
 
-export function WebProfielSectie(props: { p: Profiel }) {
+/** Altijd een expliciete uitkomst met tijdstip, ook als er niets bij te werken is. */
+function UpdatesControle(props: { p: Profiel; viaPlugin?: Record<string, string> }) {
+  const p = { ...props.p, onderdelen: props.p.onderdelen.filter((o) => o.versie || !props.viaPlugin?.[o.key]) };
+  const n = p.onderdelen.length;
+  const aandacht = p.onderdelen.filter((o) => {
+    const k = onderdeelKind(o);
+    return k === 'crit' || k === 'warn';
+  }).length;
+  const onbekend = p.onderdelen.filter((o) => onderdeelKind(o) === 'unk').length;
+  if (!n) {
+    return <Controle stand="niet" op={p.gezienOp} titel="Geen software zichtbaar, dus niet te beoordelen." tekst="Niet te zien is niet hetzelfde als bijgewerkt. We kijken bij elke scan opnieuw." />;
+  }
+  if (onbekend === n) {
+    return (
+      <Controle
+        stand="niet"
+        op={p.gezienOp}
+        titel={`${n} ${n === 1 ? 'onderdeel' : 'onderdelen'} gevonden, maar niet te beoordelen.`}
+        tekst="De versie is niet te zien. Niet te beoordelen is niet hetzelfde als bijgewerkt: vraag het na bij je webbouwer of hostingpartij."
+      />
+    );
+  }
+  if (aandacht) {
+    return (
+      <Controle
+        stand="nog_niet"
+        op={p.gezienOp}
+        titel={`${aandacht} van ${n} onderdelen ${aandacht === 1 ? 'heeft' : 'hebben'} een update nodig of een bekend lek.`}
+        tekst="Hieronder staat welke, en wie het moet bijwerken."
+      />
+    );
+  }
+  return (
+    <Controle
+      stand="ok"
+      op={p.gezienOp}
+      titel={`Geen updates nodig gevonden in ${n - onbekend} ${n - onbekend === 1 ? 'onderdeel' : 'onderdelen'}.`}
+      tekst={
+        onbekend
+          ? `Bij ${onbekend} ${onbekend === 1 ? 'onderdeel' : 'onderdelen'} konden we het niet beoordelen; dat betekent niet dat het in orde is. We kijken bij elke scan opnieuw.`
+          : 'Ook geen bekende lekken. We kijken bij elke scan opnieuw.'
+      }
+    />
+  );
+}
+
+/**
+ * Alleen bij een website op WordPress zonder gekoppelde plug-in: eerlijk wat we van buitenaf wel en
+ * niet zien ("niet gecontroleerd" is nooit "in orde"), en hoe je volledig zicht krijgt.
+ */
+export function WordPressKaart(props: { p: Profiel }) {
+  const { p } = props;
+  const wp = p.onderdelen.find((o) => o.key === 'wordpress');
+  if (!wp) return null;
+  const n = p.onderdelen.filter((o) => o.categorie === 'plugin' || o.categorie === 'thema').length;
+  const php = p.onderdelen.find((o) => o.key === 'php');
+  const wel: string[] = [
+    wp.versie ? `WordPress-versie (${wp.versie}, afgeleid uit de pagina)` : '',
+    n ? `${n} ${n === 1 ? 'plug-in of thema' : "plug-ins en thema's"} die je voorpagina laadt` : '',
+    php?.versie ? `PHP-versie (${php.versie})` : '',
+  ].filter(Boolean);
+  const niet: string[] = [
+    wp.versie ? '' : 'WordPress-versie (verborgen)',
+    "plug-ins en thema's die niet op de voorpagina laden, ook uitgeschakelde",
+    php?.versie ? '' : 'PHP-versie (de server laat die niet zien)',
+    'bekende lekken in plug-ins',
+    'of automatische updates aan staan',
+  ].filter(Boolean);
+  return (
+    <div class="todo stack-sm" data-wordpress-kaart>
+      <div class="row">
+        <p>
+          <b>Volledig zicht op je WordPress</b>
+        </p>
+        <span class="badge">Bèta</span>
+      </div>
+      <div class="stack-xs">
+        <p class="small">
+          <b>Van buitenaf gecontroleerd:</b> {wel.length ? wel.join(', ') : 'niets dat we kunnen beoordelen'}.
+        </p>
+        <p class="small">
+          <b>Niet gecontroleerd</b> (dat betekent niet dat het in orde is): {niet.join(', ')}.
+        </p>
+      </div>
+      <p class="small">
+        Met de Qbicle-plug-in voor WordPress zien we dat wel. Hij kijkt alleen mee en verandert niets. Kun je zelf inloggen in WordPress,
+        dan installeer je hem in een paar minuten. Anders stuur je je webbouwer een kant-en-klaar verzoek. Hoe: zie{' '}
+        <a href="#wpk-kop">Qbicle-plug-in voor WordPress</a>.
+      </p>
+    </div>
+  );
+}
+
+export function WebProfielSectie(props: { p: Profiel; metPlugin?: boolean; viaPlugin?: Record<string, string> }) {
   const { p } = props;
   const server = p.onderdelen.filter((o) => SERVER.has(o.categorie));
   const site = p.onderdelen.filter((o) => !SERVER.has(o.categorie));
@@ -120,12 +231,21 @@ export function WebProfielSectie(props: { p: Profiel }) {
   return (
     <section class="card stack" aria-labelledby="sw-kop">
       <div class="stack-xs">
-        <h2 id="sw-kop">Software en server</h2>
+        <div class="row">
+          <h2 id="sw-kop">Software en server</h2>
+          {props.metPlugin ? <span class="badge">Van buitenaf</span> : null}
+        </div>
         <p class="small">
           Wat iedere bezoeker van {host} kan zien, laatst bekeken {datumTijd(p.gezienOp)}.
-          {p.kennisStand ? ` Gegevens over updates: endoflife.date, stand ${datum(p.kennisStand)}.` : ''}
+          {p.kennisStand ? ` Gegevens over updates: endoflife.date, stand ${datum(p.kennisStand)}` : ''}
+          {p.wpStand && p.onderdelen.some((o) => o.categorie === 'plugin' || o.categorie === 'thema')
+            ? `${p.kennisStand ? ';' : ' Gegevens over updates:'} plug-ins en thema's van WordPress.org, stand ${datum(p.wpStand)}.`
+            : p.kennisStand
+              ? '.'
+              : ''}
         </p>
       </div>
+      <UpdatesControle p={p} viaPlugin={props.viaPlugin} />
       {p.hosting ? (
         <div class="todo">
           <p class="kpi-label">
@@ -154,8 +274,10 @@ export function WebProfielSectie(props: { p: Profiel }) {
         titel={p.hosting?.soort === 'cloud' ? 'Server · bij een eigen server je IT-partner of webbouwer' : 'Server · meestal je hostingpartij'}
         items={server}
         eigenServer={p.hosting?.soort === 'cloud'}
+        viaPlugin={props.viaPlugin}
       />
-      <Groep titel="Website · meestal je webbouwer" items={site} />
+      <Groep titel="Website · meestal je webbouwer" items={site} viaPlugin={props.viaPlugin} />
+      {props.metPlugin ? null : <WordPressKaart p={p} />}
 
       {p.maatregelen.length ? (
         <div class="stack-sm">

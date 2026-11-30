@@ -47,6 +47,11 @@ function startServer(answer: (name: string, qtype: number) => Answer): Promise<{
 }
 
 const CNAME = (target: string): Answer => ({ type: 5, data: encodeName(target) });
+const MX = (prio: number, host: string): Answer => {
+  const p = Buffer.alloc(2);
+  p.writeUInt16BE(prio);
+  return { type: 15, data: Buffer.concat([p, encodeName(host)]) };
+};
 const A = (ip: string): Answer => ({ type: 1, data: Buffer.from(ip.split('.').map(Number)) });
 
 describe('DNS-opzoeking met echte resolver', () => {
@@ -60,7 +65,7 @@ describe('DNS-opzoeking met echte resolver', () => {
       if (name === 'bestaatniet.test') return 'nxdomain';
       return qtype === 1 ? A('93.184.216.34') : 'nxdomain';
     });
-    backup = await startServer((name, qtype) => (name === 'kapot.test' && qtype === 1 ? A('93.184.216.34') : name === 'kapot.test' ? CNAME('x.test') : 'nxdomain'));
+    backup = await startServer((name, qtype) => (name === 'mail.test' && qtype === 15 ? MX(1, 'aspmx.l.google.com') : name === 'kapot.test' && qtype === 1 ? A('93.184.216.34') : name === 'kapot.test' ? CNAME('x.test') : 'nxdomain'));
   });
   afterAll(() => {
     primary?.close();
@@ -81,6 +86,20 @@ describe('DNS-opzoeking met echte resolver', () => {
 
   it('zonder werkende resolver: een DNS-fout, geen "bestaat niet"', async () => {
     await expect(net(false).domainExists('kapot.test')).rejects.toMatchObject({ code: 'ESERVFAIL' });
+  });
+
+  it('MX: zegt de eigen resolver "niet gevonden", dan vragen we het na bij een publieke (bug nexpitch.com)', async () => {
+    expect(await net(true).resolveMx('mail.test')).toEqual([{ exchange: 'aspmx.l.google.com', priority: 1 }]);
+  });
+
+  it('MX: zeggen beide resolvers "niet gevonden", dan is er echt geen MX', async () => {
+    expect(await net(true).resolveMx('bestaatniet.test')).toEqual([]);
+    expect(await net(false).resolveMx('bestaatniet.test')).toEqual([]);
+  });
+
+  it('MX: lukt de navraag niet, dan is het "kon niet controleren" (fout), niet "geen MX"', async () => {
+    const n = createNodeNet({ dnsServers: [`127.0.0.1:${primary.port}`], fallbackDns: ['127.0.0.1:9'], dohUrl: 'http://127.0.0.1:9/dns', timeoutMs: 300 });
+    await expect(n.resolveMx('mail.test')).rejects.toBeTruthy();
   });
 
   it('echt niet-bestaand domein blijft "bestaat niet"', async () => {

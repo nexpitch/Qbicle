@@ -39,6 +39,17 @@ describe.skipIf(!hasDb)('web-app', () => {
     expect((await web.request('/static/../package.json')).status).toBe(404);
   });
 
+  it('de WordPress-plug-in is als zip te downloaden, met de map qbicle/ erin', async () => {
+    const res = await web.request('/downloads/qbicle-wordpress.zip');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/zip');
+    const buf = Buffer.from(await res.arrayBuffer());
+    expect(buf.readUInt32LE(0)).toBe(0x04034b50);
+    const tekst = buf.toString('latin1');
+    for (const f of ['qbicle/qbicle.php', 'qbicle/readme.txt', 'qbicle/uninstall.php']) expect(tekst).toContain(f);
+    expect(tekst).toContain('Plugin Name:       Qbicle');
+  });
+
   it('zonder inloggen naar de inlogpagina; onbekende pagina 404', async () => {
     expect((await web.request('/overzicht')).headers.get('location')).toBe('/inloggen');
     expect((await web.request('/bestaat-niet')).status).toBe(404);
@@ -144,6 +155,78 @@ describe.skipIf(!hasDb)('web-app', () => {
     expect(await bad.text()).toContain('begint met BE');
   });
 
+  it('WordPress-plug-in koppelen: code maken, wacht op installatie, gekoppeld, echte gegevens, ontkoppelen', async () => {
+    process.env.QBICLE_DEMODATA = 'aan';
+    try {
+      expect((await json('/api/v1/registratie', { email: 'wpk@test.nl', organisatie: 'WPK BV', pakket: 'business', interval: 'jaar' })).status).toBe(202);
+      const login = await json('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('wpk@test.nl')!.text, 'qbl_')! });
+      const org = ((await login.json()) as any).registratie.organizationId as string;
+      const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+      const get = async (path: string) => (await web.request(path, { headers: { cookie } })).text();
+      expect((await json(`/api/v1/organisaties/${org}/demodata`, {}, cookie)).status).toBe(201);
+      const { rows } = await p.pool.query<{ id: string }>(
+        `SELECT id FROM asset WHERE organization_id = $1 AND type = 'website' AND value LIKE '%www.voorbeeldbedrijf.example%'`,
+        [org],
+      );
+      const pagina = `/o/${org}/assets/${rows[0]!.id}`;
+
+      let html = await get(pagina);
+      expect(html).toContain('Qbicle-plug-in voor WordPress');
+      expect(html).toContain('data-wp-koppel="geen"');
+      expect(html).toContain('href="/downloads/qbicle-wordpress.zip"');
+      expect(html).toContain('Stuur naar je webbouwer');
+      expect(html).toContain('data-href-sjabloon="mailto:?subject=Verzoek%3A%20Qbicle-plug-in%20installeren%20op%20www.voorbeeldbedrijf.example');
+      expect(html).not.toMatch(/style="/);
+      // Persoonsgegevens per jaar (voorbeeld): tabel, termijn kiezen en het verzoek aan de webbouwer.
+      expect(html).toContain('Persoonsgegevens op je website');
+      expect(html).toContain('ouder dan je bewaartermijn');
+      expect(html).toContain('Vraag je webbouwer een bewaartermijn van 1 jaar in te stellen');
+      expect(html).toContain('geen juridisch advies');
+      expect(await get(`${pagina}?pg=6`)).toContain('Vraag je webbouwer een bewaartermijn van 6 maanden in te stellen');
+      expect(await get(`${pagina}?pg=999`)).toContain('bewaartermijn van 1 jaar');
+
+      const code = (await (await json(`/api/v1/organisaties/${org}/assets/${rows[0]!.id}/wordpress/koppelcode`, {}, cookie)).json()) as any;
+      expect(code.code).toMatch(/^QB-[2-9A-Z]{5}-[2-9A-Z]{5}$/);
+      html = await get(pagina);
+      expect(html).toContain('data-wp-koppel="wacht"');
+      expect(html).toContain('Wacht op installatie');
+
+      // De plug-in koppelt zonder cookie of Origin, en stuurt daarna het overzicht.
+      const plug = (path: string, body: unknown, sleutel?: string) =>
+        web.request(path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...(sleutel ? { authorization: `Bearer ${sleutel}` } : {}) },
+          body: JSON.stringify(body),
+        });
+      const k = await plug('/api/v1/wp/koppelen', { code: code.code, site: 'https://www.voorbeeldbedrijf.example/', pluginVersie: '0.1.0' });
+      expect(k.status).toBe(201);
+      const { sleutel } = (await k.json()) as any;
+      const inv = { wordpress: '6.8.3', php: '8.3.14', plugins: [{ slug: 'akismet', naam: 'Akismet Anti-spam', versie: '5.4', actief: true, update: '5.5' }], themas: [] };
+      expect((await plug('/api/v1/wp/overzicht', inv, sleutel)).status).toBe(200);
+
+      html = await get(pagina);
+      expect(html).toContain('data-wp-koppel="gekoppeld"');
+      expect(html).toContain('plug-in 0.1.0');
+      expect(html).toContain('Akismet Anti-spam');
+      expect(html).not.toContain('Dit is voorbeelddata');
+      expect(html).not.toContain('Persoonsgegevens op je website');
+
+      const del = await web.request(`/api/v1/organisaties/${org}/assets/${rows[0]!.id}/wordpress`, {
+        method: 'DELETE',
+        headers: { origin: ORIGIN, 'content-type': 'application/json', cookie },
+      });
+      expect(del.status).toBeLessThan(300);
+      html = await get(pagina);
+      expect(html).toContain('data-wp-koppel="ingetrokken"');
+      expect(html).not.toContain('Akismet Anti-spam');
+      expect((await plug('/api/v1/wp/overzicht', inv, sleutel)).status).toBe(401);
+      // Voorbeelddata weer weg: het voorbeelddomein mag maar bij één organisatie bevestigd zijn.
+      await web.request(`/api/v1/organisaties/${org}/demodata`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie } });
+    } finally {
+      delete process.env.QBICLE_DEMODATA;
+    }
+  });
+
   it('dashboard: lege staat, voorbeelddata, assets, detail per asset en domeinen', async () => {
     process.env.QBICLE_DEMODATA = 'aan';
     try {
@@ -168,15 +251,52 @@ describe.skipIf(!hasDb)('web-app', () => {
 
       expect((await json(`/api/v1/organisaties/${org}/demodata`, {}, cookie)).status).toBe(201);
       html = await (await get(`/o/${org}/overzicht`)).text();
-      expect(html).toContain('Direct aandacht');
+      // Overzicht: totaalbeeld met kerncijfers, korte aandachtlijst (max. 5), verloop en vervaldatums.
+      expect(html).toContain('Wat nu aandacht vraagt');
+      expect(html).not.toContain('Direct aandacht');
+      // De korte aandachtlijst linkt naar uitleg, maar heeft zelf geen uitlegknoppen (herinneringen bij Waarschuwingen mogen dat wel).
+      expect(html.match(/<section class="card aandacht-kort".*?<\/section>/s)![0]).not.toContain('Zo los je het op');
+      expect(html.match(/<ol class="kort-lijst">.*?<\/ol>/s)![0].match(/<li>/g)!.length).toBeLessThanOrEqual(5);
+      expect(html).toContain('class="kerncijfers"');
+      expect(html).toContain('Open acties');
+      expect(html).toContain('Binnenkort verlopen');
+      expect(html).toMatch(/Verloopt over \d+ dagen/);
+      expect(html).toContain(`href="/o/${org}/acties"`);
+      // Kerncijfer dekking zegt wat het telt en klikt door naar de lijst met dezelfde aantallen (Erik 30-11).
+      const kc = html.match(/<ul class="kerncijfers".*?<\/ul>/s)![0];
+      expect(kc).toContain('onderdelen volledig gecontroleerd');
+      expect(kc).toContain(`href="/o/${org}/dekking"`);
+      const getal = kc.match(/<b[^>]*>(\d+)\/(\d+)<\/b>/)!;
+      expect(getal[2]).toBe('7');
+      const dekking = await (await get(`/o/${org}/dekking`)).text();
+      expect(dekking).toContain(`${getal[1]} van de 7 onderdelen volledig gecontroleerd`);
+      expect(dekking.match(/<article class="card dekking-kaart/g)?.length).toBe(7);
+      expect(dekking.match(/dekking-kaart dk-volledig/g)?.length ?? 0).toBe(Number(getal[1]));
+      expect(dekking).toContain('Wat ontbreekt:');
+      expect(dekking).toContain('Koppel Microsoft 365');
+      expect(dekking).toContain('tellen niet mee');
+      expect(dekking).not.toMatch(/style="/);
+      // Alle acties met uitleg staan op een eigen pagina.
+      const acties = await (await get(`/o/${org}/acties`)).text();
+      // De pagina Acties is de checklist: afvinken, voortgang en per actie de uitleg.
+      expect(acties).toContain('Checklist');
+      expect(acties).toContain('acties gedaan');
+      expect(acties).toContain('Zo los je het op');
+      expect(acties).not.toMatch(/style="/);
       expect(html).toContain('id="tegel-koppelingen"');
+      // Scanring: één boog per onderdeel; niet gecontroleerd is nooit groen.
+      const ring = html.match(/<div class="ring">.*?<\/svg>/s)![0];
+      expect(ring.match(/class="ring-boog/g)?.length).toBe(7);
+      expect(ring).toMatch(/aria-label="Urgentie \d+ van 100/);
+      expect(ring).toContain('E-mail: Gedeeltelijk');
+      expect(ring).not.toMatch(/ring-boog lvl-ok[^>]*>\s*<title>[^<]*(Gedeeltelijk|Niet gecontroleerd)/);
       // Mail via Microsoft 365, alleen DNS bekeken: gedeeltelijk, met de juiste koppeling als knop.
       const mail = html.match(/id="tegel-mail".*?<\/article>/s)![0];
       expect(mail).toContain('Gedeeltelijk');
       expect(mail).toContain('Koppel Microsoft 365');
       const soort = await (await get(`/o/${org}/assets?soort=servers`)).text();
       expect(soort).toContain('Wat we gecontroleerd hebben');
-      expect(html).toContain('Urgentie over tijd');
+      expect(html).toContain('Verloop');
       expect(html).toContain('Netwerkapparatuur');
       expect(html).not.toMatch(/style="/);
 
@@ -189,7 +309,19 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(detail.status).toBe(200);
       expect(await detail.text()).toContain('Bevindingen');
 
-      expect(await (await get(`/o/${org}/domeinen`)).text()).toContain('voorbeeldbedrijf.example');
+      // Kop van het overzicht: één zin met één link, geen lijst met domeinnamen of "en 1 meer".
+      const kop = html.match(/<p class="kop-domeinen">.*?<\/p>/s)![0];
+      expect(kop).toMatch(/domein(en)? (vraagt|vragen) aandacht|in orde|nog niet gecontroleerd/);
+      expect(kop).toContain(`href="/o/${org}/domeinen"`);
+      expect(kop).not.toContain('voorbeeldbedrijf.example');
+      expect(html).not.toMatch(/en \d+ meer<\/p>/);
+      const domHtml = await (await get(`/o/${org}/domeinen`)).text();
+      expect(domHtml).toContain('voorbeeldbedrijf.example');
+      // Domeinoverzicht bovenaan: per domein status en wat aandacht nodig heeft.
+      const tabel = domHtml.match(/<section class="card domein-overzicht".*?<\/section>/s)![0];
+      expect(tabel).toContain('Wat aandacht nodig heeft');
+      expect(tabel).toContain('voorbeeldbedrijf.example');
+      expect(tabel).toMatch(/Urgent|Aandacht/);
       await json(`/api/v1/organisaties/${org}/domeinen/lijst`, { domeinen: 'kopieer-test.nl' }, cookie);
       const dom = await (await get(`/o/${org}/domeinen`)).text();
       expect(dom).toContain('data-kopieer="_qbicle-verificatie.kopieer-test.nl"');

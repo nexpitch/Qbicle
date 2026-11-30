@@ -58,7 +58,24 @@ updates), websitelevering (Netlify, Vercel), beschermlaag. Niet herkend: dat zeg
 - Lekken: dezelfde VulnDb als voorheen (startset met bron, plus NVD/KEV/EPSS-snapshots via `QBICLE_VULN_DIR`).
 - Tests en meetset gebruiken een vaste kopie (`packages/scanner/test/fixtures/eol-snapshot.json`), zodat een nieuwe stand geen tests breekt.
 
-## Score en acties (model v0.5)
+## WordPress-plug-ins en -thema's (WordPress.org)
+
+Zichtbare plug-ins en thema's (uit `/wp-content/plugins/<naam>/` en `/wp-content/themes/<naam>/`) vergelijken we met de
+nieuwste versie op WordPress.org. Ook hier haalt de scanner tijdens een scan niets op: hij leest een snapshot
+(`packages/scanner/src/kennis/wordpress-org-snapshot.json`, of `QBICLE_WP_FILE`) met de populairste 1000 plug-ins en 300 thema's.
+
+- Verversen (op de laptop, met Docker): `bash scripts/wordpress-kennis.sh`, daarna het bestand committen. In productie wekelijks.
+  Zonder node: het script draait `wordpress-bijwerken.ts` in de scannercontainer. Vanuit de cloudomgeving is WordPress.org geblokkeerd.
+- Zonder snapshot verandert er niets: plug-ins blijven "niet te beoordelen".
+- Ouder dan WordPress.org: status "Updates beschikbaar"; alle achterlopers samen geven één bevinding `web.plugin_update_achter`,
+  altijd **mogelijk** (de versie komt uit `?ver=`, wat meestal maar niet altijd de echte versie is).
+- `?ver=` hoger dan de nieuwste versie of geen gewoon versienummer: we zeggen niets.
+- Niet op WordPress.org (betaald of zelfgemaakt, zoals Elementor Pro): "niet te beoordelen", met uitleg.
+- Twee jaar geen update van de maker: dat staat in de uitleg (vraag naar een onderhouden alternatief), geen aparte bevinding.
+- Bij een WordPress-site staat onderaan de kaart "Volledig zicht op je WordPress · Binnenkort": de alleen-lezen
+  Qbicle-plug-in voor WordPress, gepland als bèta na versie 1.0.
+
+## Score en acties (model v0.6)
 
 | Sleutel | Gewicht | Actie |
 |---|---|---|
@@ -68,10 +85,21 @@ updates), websitelevering (Netlify, Vercel), beschermlaag. Niet herkend: dat zeg
 | `web.software_update_achter` (CMS mist patches binnen ondersteunde reeks) | 5 | software-bijwerken |
 | `web.server_update_achter` (server mist patches, zonder bekend lek) | 1 | server-bijwerken |
 | `web.bibliotheek_einde` (jQuery 1/2, AngularJS ...) | 5 | software-bijwerken |
+| `web.plugin_update_achter` (zichtbare plug-ins/thema's ouder dan WordPress.org, één per website) | 4 | software-bijwerken |
 
 Alle gewichten zijn voorlopig en worden in de pilot gekalibreerd.
 
 ## Nog niet
 
-- Of plug-ins en thema's achterlopen (vraagt een plug-inbron, bijvoorbeeld de WordPress.org-API of Wordfence Intelligence).
+- Bekende lekken in plug-ins (vraagt een lekbron zoals Wordfence Intelligence, WPScan of Patchstack; licentie eerst nagaan).
+- Plug-ins die niet op de voorpagina laden, PHP-versie achter de schermen: komt met de Qbicle-plug-in voor WordPress (na 1.0).
 - Of oude TLS-versies (1.0/1.1) nog aan staan; nu zien we alleen de versie die de server met ons afsprak.
+
+## Platform per website (label)
+
+Bij elke website staat een label met het platform: in de websitelijst en in de kop van de websitepagina
+(`packages/platform/src/websiteplatform.ts`). Volgorde: websiteplatform (Wix, Squarespace, Shopify, Webflow,
+Lightspeed, Jimdo: "updates doet het platform zelf"), dan CMS/webwinkel (WordPress, Joomla, Drupal, TYPO3,
+Magento, PrestaShop, Shopware: "zelf of webbouwer bijwerken"), dan hosting speciaal voor WordPress
+("Waarschijnlijk WordPress"). Herkend uit paden of DNS = "Waarschijnlijk …". Niets gezien = "Platform onbekend";
+nog niet gescand = "Nog niet bekeken". Nooit gokken. Werkt op bestaande scans (uit `web.profiel`), geen migratie.

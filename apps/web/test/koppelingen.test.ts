@@ -63,6 +63,24 @@ describe.skipIf(!hasDb)('koppelingen (testmodus)', () => {
     expect((await page(new URL(link.link).pathname, '')).status).toBe(404);
   });
 
+  it('Google Workspace: korte stappen, rechten om te kopiëren en "Meer uitleg per stap" met mail', async () => {
+    const detail = await (await page(`/o/${org}/koppelingen/google-workspace`)).text();
+    expect(detail).toContain('API-besturingselementen');
+    expect(detail).toContain('Meer uitleg per stap');
+    expect(detail).toContain('admin.directory.user.readonly,https://');
+    expect(detail).toContain('Kopieer mail');
+    expect(detail.match(/class="mini-scherm"/g)?.length).toBe(5);
+    expect(detail).toContain('geen schermafbeeldingen');
+    expect(detail).not.toMatch(/<details[^>]*open/);
+    const base = `/api/v1/organisaties/${org}/koppelingen/google-workspace`;
+    expect((await json(`${base}/starten`, {})).status).toBe(200);
+    const link = (await (await json(`${base}/deellink`, {})).json()) as any;
+    const itHtml = await (await page(new URL(link.link).pathname, '')).text();
+    expect(itHtml).toContain('Meer uitleg per stap');
+    expect(itHtml).toContain('Beheer domeinbrede delegatie');
+    expect(itHtml).not.toContain('Kopieer mail');
+  });
+
   it('MKB kan geen Business-koppeling starten; onbekende koppeling 404', async () => {
     const r = await json(`/api/v1/organisaties/${org}/koppelingen/aws/starten`, {});
     expect(r.status).toBe(403);
@@ -80,5 +98,19 @@ describe.skipIf(!hasDb)('koppelingen (testmodus)', () => {
       body: '{}',
     });
     expect(vreemd.status).toBe(403);
+  });
+  it('andere partijen: catalogus met lokale partijen, "Anders, namelijk" en eerlijke status', async () => {
+    let html = await (await page(`/o/${org}/koppelingen`)).text();
+    expect(html).toContain('Andere partijen, ook lokaal');
+    for (const n of ['TransIP', 'Leaseweb', 'Hostnet', 'Hetzner', 'Synology NAS', 'Anders, namelijk']) expect(html).toContain(n);
+    const api = `/api/v1/organisaties/${org}/cloudpartijen`;
+    expect((await json(api, { partijId: 'leaseweb', waarvoor: 'servers', eigenNaam: '', soort: 'hosting' })).status).toBe(201);
+    expect((await json(api, { partijId: 'anders', eigenNaam: 'Serverhuis Zwolle', soort: 'datacenter' })).status).toBe(201);
+    const dubbel = await json(api, { partijId: 'leaseweb' });
+    expect(dubbel.status).toBe(409);
+    html = await (await page(`/o/${org}/koppelingen`)).text();
+    expect(html).toContain('Serverhuis Zwolle');
+    expect(html).toContain('Niet gecontroleerd');
+    expect(html).not.toMatch(/Leaseweb[^<]*<\/b>\s*<span[^>]*>In orde/);
   });
 });

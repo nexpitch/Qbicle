@@ -1,0 +1,207 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  addDomain,
+  checkoutSubscription,
+  completeSignup,
+  createOrganization,
+  deleteOrganization,
+  extractToken,
+  inviteMember,
+  listOrganizationChoices,
+  listOrganizationsForUser,
+  login,
+  markOrganizationUsed,
+  naamSleutel,
+  organizationDeleteInfo,
+  registerSignup,
+} from '../src/index.ts';
+import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
+import { loginAs } from './support/users.ts';
+
+describe('naamSleutel', () => {
+  it('hoofdletters en spaties maken niet uit', () => {
+    expect(naamSleutel('  Nexpitch ')).toBe(naamSleutel('nexpitch'));
+    expect(naamSleutel('Bakker  Bouw')).toBe(naamSleutel('bakker bouw'));
+    expect(naamSleutel('Nexpitch BV')).not.toBe(naamSleutel('Nexpitch'));
+  });
+});
+
+describe.skipIf(!hasDb)('dubbele organisaties bij registratie', () => {
+  let p: TestPlatform;
+  let ip = 1;
+  beforeAll(async () => {
+    p = await createTestPlatform();
+  });
+  afterAll(async () => p?.close());
+
+  async function aanmelden(email: string, naam: string) {
+    await registerSignup(p, { email, organizationName: naam, plan: 'mkb', interval: 'jaar' }, { userId: null, ip: `198.51.100.${ip++}` });
+  }
+  async function inloggenMetLaatsteLink(email: string) {
+    const token = extractToken(p.mailer.last(email)!.text, 'qbl_')!;
+    const r = await login(p, token, { userId: null });
+    const u = { userId: r.session.user.id, email: r.session.user.email };
+    return { u, reg: await completeSignup(p, u) };
+  }
+
+  it('drie keer aanmelden en drie keer inloggen geeft één organisatie (Eriks geval)', async () => {
+    const email = 'erik@drie-keer.nl';
+    await aanmelden(email, 'nexpitch');
+    await aanmelden(email, 'nexpitch');
+    await aanmelden(email, 'Nexpitch');
+    const eerste = await inloggenMetLaatsteLink(email);
+    expect(eerste.reg).toMatchObject({ plan: 'mkb' });
+    expect(eerste.reg!.bestaand).toBeUndefined();
+    // De oudere aanmeldingen staan niet meer open: volgende inlogs maken niets aan.
+    for (let i = 0; i < 2; i++) {
+      await loginAs(p, email);
+      expect(await completeSignup(p, eerste.u)).toBeUndefined();
+    }
+    expect(await listOrganizationsForUser(p, eerste.u.userId)).toHaveLength(1);
+  });
+
+  it('opnieuw aanmelden met dezelfde naam (andere hoofdletters) gebruikt de bestaande organisatie', async () => {
+    const email = 'eigenaar@bakkerij.nl';
+    await aanmelden(email, 'Bakkerij de Korst');
+    const a = await inloggenMetLaatsteLink(email);
+    await aanmelden(email, '  bakkerij DE korst ');
+    const b = await inloggenMetLaatsteLink(email);
+    expect(b.reg).toMatchObject({ organizationId: a.reg!.organizationId, bestaand: true });
+    const orgs = await listOrganizationsForUser(p, a.u.userId);
+    expect(orgs).toHaveLength(1);
+    // De lopende proef blijft gewoon staan, geen tweede abonnement.
+    const subs = await p.pool.query('SELECT count(*)::int AS n FROM subscription WHERE organization_id = $1', [a.reg!.organizationId]);
+    expect(subs.rows[0].n).toBe(1);
+  });
+
+  it('een andere bedrijfsnaam is een nieuwe organisatie (bijvoorbeeld een tweede bedrijf)', async () => {
+    const email = 'ondernemer@twee-bv.nl';
+    await aanmelden(email, 'Eerste BV');
+    const a = await inloggenMetLaatsteLink(email);
+    await aanmelden(email, 'Tweede BV');
+    const b = await inloggenMetLaatsteLink(email);
+    expect(b.reg!.organizationId).not.toBe(a.reg!.organizationId);
+    expect(await listOrganizationsForUser(p, a.u.userId)).toHaveLength(2);
+  });
+});
+
+describe.skipIf(!hasDb)('organisatiekeuze en opruimen', () => {
+  let p: TestPlatform;
+  let eigenaar: Awaited<ReturnType<typeof loginAs>>;
+  let oud: string;
+  let actueel: string;
+  let leeg: string;
+
+  beforeAll(async () => {
+    p = await createTestPlatform();
+    eigenaar = await loginAs(p, 'erik@keuze.nl');
+    oud = (await createOrganization(p, eigenaar, { name: 'nexpitch', kind: 'klant' })).id;
+    actueel = (await createOrganization(p, eigenaar, { name: 'nexpitch', kind: 'klant' })).id;
+    leeg = (await createOrganization(p, eigenaar, { name: 'Nexpitch', kind: 'klant' })).id;
+    // Oude data van vóór de domeinregel: hetzelfde domein in twee organisaties.
+    await addDomain(p, eigenaar, actueel, { name: 'nexpitch.com' });
+    await addDomain(p, eigenaar, actueel, { name: 'qbicle.nl' });
+    await p.pool.query("INSERT INTO domain (organization_id, name, verification_token) VALUES ($1, 'nexpitch.com', 'oud')", [oud]);
+    const d = await p.pool.query('SELECT id, organization_id FROM domain');
+    for (const r of d.rows) {
+      const at = r.organization_id === oud ? "now() - interval '3 days'" : "now() - interval '5 minutes'";
+      await p.pool.query(`INSERT INTO scan (domain_id, trigger, status, finished_at, created_at) VALUES ($1, 'handmatig', 'klaar', ${at}, ${at})`, [r.id]);
+    }
+  });
+  afterAll(async () => p?.close());
+
+  it('laat zien wat elke organisatie onderscheidt en zet de laatst gebruikte bovenaan', async () => {
+    await markOrganizationUsed(p, eigenaar.userId, oud);
+    await p.pool.query("UPDATE org_laatst_gebruikt SET at = now() - interval '2 days'");
+    await markOrganizationUsed(p, eigenaar.userId, actueel);
+    const lijst = await listOrganizationChoices(p, eigenaar.userId);
+    expect(lijst.map((o) => o.id)).toEqual([actueel, oud, leeg]);
+    expect(lijst[0]).toMatchObject({ domeinen: ['nexpitch.com', 'qbicle.nl'], aantalDomeinen: 2, zelfdeNaam: true });
+    expect(lijst[0]!.laatsteScan).toBeInstanceOf(Date);
+    expect(lijst[2]).toMatchObject({ aantalDomeinen: 0, laatsteScan: null, laatstGebruikt: null, zelfdeNaam: true });
+  });
+
+  it('zonder gebruiksgegevens: de organisatie met de nieuwste scan eerst', async () => {
+    await p.pool.query('DELETE FROM org_laatst_gebruikt');
+    const lijst = await listOrganizationChoices(p, eigenaar.userId);
+    expect(lijst.map((o) => o.id)).toEqual([actueel, oud, leeg]);
+  });
+
+  it('een lege organisatie verwijderen kan alleen met de juiste naam', async () => {
+    const info = await organizationDeleteInfo(p, eigenaar.userId, leeg);
+    expect(info.blokkades).toEqual([]);
+    expect(info.zelfdeNaam.map((z) => z.id).sort()).toEqual([oud, actueel].sort());
+    await expect(deleteOrganization(p, eigenaar, leeg, 'iets anders')).rejects.toMatchObject({ code: 'ongeldige_invoer' });
+    await deleteOrganization(p, eigenaar, leeg, ' nexpitch ');
+    expect((await listOrganizationsForUser(p, eigenaar.userId)).map((o) => o.id)).not.toContain(leeg);
+    const log = await p.pool.query("SELECT detail FROM audit_log WHERE action = 'org.verwijderd' AND organization_id = $1", [leeg]);
+    expect(log.rows).toHaveLength(1);
+  });
+
+  it('een oude testorganisatie met domeinen en scans kan weg; de andere houdt haar domein', async () => {
+    const info = await organizationDeleteInfo(p, eigenaar.userId, oud);
+    expect(info.blokkades).toEqual([]);
+    expect(info.gevolgen).toMatchObject({ domeinen: ['nexpitch.com'], scans: 1 });
+    await deleteOrganization(p, eigenaar, oud, 'nexpitch');
+    const rest = await listOrganizationChoices(p, eigenaar.userId);
+    expect(rest.map((o) => o.id)).toEqual([actueel]);
+    expect(rest[0]!.domeinen).toContain('nexpitch.com');
+  });
+
+  it('hetzelfde domein kan niet in een tweede organisatie van dezelfde gebruiker', async () => {
+    const nieuw = (await createOrganization(p, eigenaar, { name: 'Nog een', kind: 'klant' })).id;
+    await expect(addDomain(p, eigenaar, nieuw, { name: 'WWW.Qbicle.nl' })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/staat al in je organisatie "nexpitch"/) });
+  });
+
+  it('niet bij betalingen, andere gebruikers of als je geen eigenaar bent', async () => {
+    const betaald = (await createOrganization(p, eigenaar, { name: 'Met betaling', kind: 'klant' })).id;
+    const { startSubscription } = await import('../src/index.ts');
+    await startSubscription(p, eigenaar, betaald, { plan: 'mkb', interval: 'jaar' });
+    await checkoutSubscription(p, eigenaar, betaald);
+    const i1 = await organizationDeleteInfo(p, eigenaar.userId, betaald);
+    expect(i1.blokkades.join(' ')).toMatch(/betalingen/);
+    await expect(deleteOrganization(p, eigenaar, betaald, 'Met betaling')).rejects.toMatchObject({ code: 'conflict' });
+
+    const gedeeld = (await createOrganization(p, eigenaar, { name: 'Gedeeld', kind: 'klant' })).id;
+    await inviteMember(p, eigenaar, gedeeld, { email: 'collega@keuze.nl', role: 'lezer' });
+    const collega = await loginAs(p, 'collega@keuze.nl');
+    await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'beheerder')", [gedeeld, collega.userId]);
+    expect((await organizationDeleteInfo(p, eigenaar.userId, gedeeld)).blokkades.join(' ')).toMatch(/andere gebruiker/);
+    const alsBeheerder = await organizationDeleteInfo(p, collega.userId, gedeeld);
+    expect(alsBeheerder.blokkades.join(' ')).toMatch(/Alleen de eigenaar/);
+    await expect(deleteOrganization(p, collega, gedeeld, 'Gedeeld')).rejects.toMatchObject({ code: 'conflict' });
+
+    const vreemde = await loginAs(p, 'vreemde@elders.nl');
+    await expect(deleteOrganization(p, vreemde, actueel, 'nexpitch')).rejects.toMatchObject({ code: 'niet_gevonden' });
+  });
+});
+
+describe.skipIf(!hasDb)('één domeinnaam, één bevestigde eigenaar', () => {
+  let p: TestPlatform;
+  beforeAll(async () => {
+    p = await createTestPlatform();
+  });
+  afterAll(async () => p?.close());
+
+  it('een bevestigd domein kan een andere organisatie niet toevoegen of bevestigen', async () => {
+    const a = await loginAs(p, 'a@eigenaar.nl');
+    const b = await loginAs(p, 'b@vreemde.nl');
+    const orgA = (await createOrganization(p, a, { name: 'A', kind: 'klant' })).id;
+    const orgB = (await createOrganization(p, b, { name: 'B', kind: 'klant' })).id;
+    // Nog niet bevestigd: B kan het ook toevoegen (niemand mag een domein bezetten zonder bewijs).
+    const dA = await addDomain(p, a, orgA, { name: 'gedeeld.nl' });
+    const dB = await addDomain(p, b, orgB, { name: 'gedeeld.nl' });
+    // A bevestigt via DNS.
+    p.dns.records.set(`_qbicle-verificatie.gedeeld.nl`, [dA.instructions.dns.value]);
+    const { verifyDomainByDns } = await import('../src/index.ts');
+    expect((await verifyDomainByDns(p, a, orgA, dA.id)).verified).toBe(true);
+    // B kan het nu niet meer bevestigen, ook niet met een geldige regel, en een derde kan het niet toevoegen.
+    p.dns.records.set(`_qbicle-verificatie.gedeeld.nl`, [dB.instructions.dns.value]);
+    await expect(verifyDomainByDns(p, b, orgB, dB.id)).rejects.toMatchObject({ code: 'conflict' });
+    const c = await loginAs(p, 'c@derde.nl');
+    const orgC = (await createOrganization(p, c, { name: 'C', kind: 'klant' })).id;
+    await expect(addDomain(p, c, orgC, { name: 'gedeeld.nl' })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/al bevestigd/) });
+    // De database dwingt het ook af.
+    await expect(p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'dns-txt' WHERE id = $1", [dB.id])).rejects.toThrow(/domain_bevestigd_uniek/);
+  });
+});

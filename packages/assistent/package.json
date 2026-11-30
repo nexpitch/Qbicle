@@ -1,0 +1,19 @@
+{
+  "name": "@qbicle/assistent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Qbicle Assistent: AI-assistent in de klantomgeving die alleen antwoordt uit de eigen gegevens van de klant en de kennisbank, met bron",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@qbicle/koppelingen": "*",
+    "@qbicle/ops": "*",
+    "@qbicle/platform": "*",
+    "@qbicle/score": "*",
+    "pg": "^8.23.1"
+  }
+}

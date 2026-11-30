@@ -1,6 +1,7 @@
 import type { VulnDb } from '@qbicle/devices';
 import { profielOnderdeel, type ProfielOnderdeel } from './checks/software.ts';
 import { eolSnapshot } from './kennis/eol.ts';
+import { wpSnapshot } from './kennis/wordpress-org.ts';
 import { sharedVulnDb } from './kennis/index.ts';
 import type { HttpResponse } from './net.ts';
 import { beoordeel, detectAll, vulnsFor } from './software.ts';
@@ -29,6 +30,8 @@ export interface WebProfiel {
   website: string;
   /** Stand van de kennis over updates (endoflife.date-snapshot), of null. */
   kennisStand: string | null;
+  /** Stand van de WordPress.org-gegevens over plug-ins en thema's, of null. */
+  wpStand?: string | null;
   onderdelen: ProfielOnderdeel[];
   maatregelen: Maatregel[];
   /** Versleuteling zoals de server die met ons afsprak, bijvoorbeeld "TLSv1.3". */
@@ -37,6 +40,8 @@ export interface WebProfiel {
   achterCdn: boolean;
   /** Waar de website draait (platform, hostingpartij, cloud), als we dat herkennen. */
   hosting?: HostingInfo | null;
+  /** Ruwe aanwijzingen (CNAME, servernaam, netwerk) voor de herkenning van cloud- en hostingpartijen. */
+  signalen?: { cnames: string[]; ptrs: string[]; ip: string | null; asn: number | null } | null;
 }
 
 /** Teksten per maatregel (ook voor voorbeelddata). */
@@ -107,11 +112,13 @@ export function buildWebProfiles(checks: CheckResult[]): WebProfiel[] {
       versie: 1,
       website: site,
       kennisStand: (sw?.evidence.kennisStand as string | null | undefined) ?? null,
+      wpStand: (sw?.evidence.wpStand as string | null | undefined) ?? null,
       onderdelen,
       maatregelen,
       tls: protocol,
       achterCdn: onderdelen.some((o) => o.categorie === 'cdn'),
       hosting: (sw?.evidence.hosting as HostingInfo | null | undefined) ?? null,
+      signalen: (sw?.evidence.signalen as WebProfiel['signalen'] | undefined) ?? null,
     });
   }
   return out;
@@ -123,6 +130,10 @@ export function onderdelenUitAntwoord(res: HttpResponse, now: Date, db: VulnDb =
 }
 
 /** Stand van de kennis over updates (datum van de endoflife.date-snapshot). */
+export function wpStand(): string | null {
+  return wpSnapshot()?.stand ?? null;
+}
+
 export function kennisStand(): string | null {
   return eolSnapshot()?.stand ?? null;
 }

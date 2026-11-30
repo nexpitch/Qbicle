@@ -1,4 +1,7 @@
 import {
+  getChecklist,
+  updateTask,
+  USER_TASK_STATUSES,
   cancelSubscription,
   checkoutSubscription,
   completeSignup,
@@ -26,6 +29,8 @@ import {
   requestInvoicePayment,
   removeContact,
   setContact,
+  getHerinneringen,
+  setHerinneringen,
   BILLING_INTERVALS,
   acceptInvitation,
   addDomain,
@@ -34,6 +39,7 @@ import {
   confirmEmailVerification,
   createClientForPartner,
   createOrganization,
+  deleteOrganization,
   getDomain,
   getOrganization,
   grantPartnerAccess,
@@ -52,6 +58,10 @@ import {
   one,
   addSysteem,
   listSystemen,
+  listCloudPartijen,
+  addCloudPartij,
+  removeCloudPartij,
+  wijsCloudPartijAf,
   removeSysteem,
   updateSysteem,
   JA_NEE,
@@ -65,6 +75,7 @@ import {
   SYSTEEM_UPDATES,
   ORG_KINDS,
   PARTNER_ACCESS,
+  MailError,
   PlatformError,
   removeDomain,
   renameDomain,
@@ -73,6 +84,8 @@ import {
   renameOrganization,
   requestLoginLink,
   requestScan,
+  requestRecheck,
+  getRecheck,
   getScan,
   revokeInvitation,
   revokePartnerAccess,
@@ -83,9 +96,10 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
+import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
-import { KoppelingFout, KOPPELINGEN, teststandVoor } from '@qbicle/koppelingen';
+import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
+import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
@@ -127,6 +141,7 @@ const schemas = {
   renameOrg: z.object({ name: z.string().max(200) }),
   changeRole: z.object({ role }),
   invite: z.object({ email, role: role.default('lezer') }),
+  herinneringen: z.record(z.string().max(40), z.union([z.number(), z.string().max(4), z.null()])),
   contact: z.object({ naam: z.string().max(200).nullish(), email: z.string().max(320).nullish(), telefoon: z.string().max(40).nullish() }),
   createClient: z.object({ name: z.string().max(200) }),
   grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer') }),
@@ -160,6 +175,22 @@ const schemas = {
     btwNummer: z.string().max(30).nullish(),
     referentie: z.string().max(100).nullish(),
   }),
+  actie: z.object({
+    status: z.enum(USER_TASK_STATUSES).optional(),
+    note: z.string().max(2000).nullish(),
+    reason: z.string().max(2000).nullish(),
+    // Een leeg keuzeveld in een formulier is "niemand".
+    assignedTo: z.enum(['zelf', 'it-partner', 'webbouwer', 'hosting', '']).nullish(),
+    assigneeName: z.string().max(200).nullish(),
+  }),
+  cloudPartij: z.object({
+    partijId: z.string().max(40).optional(),
+    eigenNaam: z.string().max(120).optional(),
+    soort: z.string().max(20).optional(),
+    waarvoor: z.string().max(200).optional(),
+    herkend: z.string().max(5).optional(),
+  }),
+  cloudPartijAfwijzen: z.object({ partijId: z.string().max(40) }),
   testPayment: z.object({ uitkomst: z.enum(['betaald', 'mislukt', 'geannuleerd']) }),
   systeem: z.object({
     naam: z.string().max(120),
@@ -191,6 +222,18 @@ function clientIp(c: Context, trustProxy: boolean): string | null {
   return incoming?.socket?.remoteAddress ?? null;
 }
 
+/** JSON van de WordPress-plug-in, hooguit 256 kB (een site met 500 plug-ins past daar ruim in). */
+async function wpJson(c: Context): Promise<Record<string, unknown>> {
+  const text = await c.req.text();
+  if (text.length > 256_000) throw new PlatformError('ongeldige_invoer', 'Het overzicht is te groot.');
+  try {
+    const v = JSON.parse(text || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    throw new PlatformError('ongeldige_invoer', 'De aanvraag is geen geldige JSON.');
+  }
+}
+
 async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
   let raw: unknown = {};
   const text = await c.req.text();
@@ -216,7 +259,10 @@ function param(c: Context, name: string): string {
   return v;
 }
 
-export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
+/** Paden die de WordPress-plug-in aanroept: zonder Origin-header en zonder cookie. */
+const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht']);
+
+export function createApi(p: Platform & { assistent?: Assistent | null }, opts: ApiOptions): Hono<Env> {
   const app = new Hono<Env>();
   const cookieName = opts.secureCookies ? SESSION_COOKIE : DEV_SESSION_COOKIE;
   const allowedOrigin = new URL(p.config.appOrigin).origin;
@@ -228,8 +274,9 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   });
 
   // CSRF: wijzigende aanvragen alleen als JSON en vanaf onze eigen app.
+  // Uitzondering: de WordPress-plug-in (server naar server, geen cookie; bewijs is de code of de sleutel).
   app.use('*', async (c, next) => {
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !WP_PLUGIN_PADEN.has(c.req.path)) {
       const origin = c.req.header('origin');
       if (origin !== allowedOrigin) {
         return c.json({ fout: 'geen_toegang', bericht: 'Aanvraag van een onbekende herkomst geweigerd.' }, 403);
@@ -266,6 +313,15 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   app.onError((err, c) => {
     if (err instanceof PlatformError) {
       return c.json({ fout: err.code, bericht: err.message }, err.status as 400);
+    }
+    if (err instanceof MailError) {
+      // Niet stil slikken: de gebruiker ziet dat er geen mail is gekomen, de reden staat in de
+      // log en in de cockpit (mail_event + foutenlijst via LoggingMailer).
+      console.error(`Mail niet verstuurd: ${err.message}`);
+      return c.json(
+        { fout: 'mail_mislukt', bericht: 'De mail kon niet worden verstuurd. Probeer het over een paar minuten opnieuw; lukt het dan nog niet, neem contact met ons op.' },
+        502,
+      );
     }
     console.error(err);
     return c.json({ fout: 'serverfout', bericht: 'Er ging iets mis. Probeer het later opnieuw.' }, 500);
@@ -339,6 +395,14 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     return c.json(await renameOrganization(p, user(c), param(c, 'org'), name));
   });
 
+  // Lege of dubbele organisatie opruimen: alleen de eigenaar, alleen zonder betaalgeschiedenis
+  // en zonder andere gebruikers, en alleen na het intypen van de naam (zie orgbeheer.ts).
+  v1.delete('/organisaties/:org', requireUser, async (c) => {
+    const input = await body(c, z.object({ bevestiging: z.string().max(300) }));
+    const r = await deleteOrganization(p, user(c), param(c, 'org'), input.bevestiging);
+    return c.json({ verwijderd: r.name });
+  });
+
   // Leden en uitnodigingen ----------------------------------------------------------
   v1.get('/organisaties/:org/leden', requireUser, async (c) => c.json(await listMembers(p, user(c).userId, param(c, 'org'))));
   v1.patch('/organisaties/:org/leden/:user', requireUser, async (c) => {
@@ -355,6 +419,12 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   v1.put('/organisaties/:org/contactpersonen/:soort', requireUser, async (c) => {
     const input = await body(c, schemas.contact);
     return c.json(await setContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '', input));
+  });
+  // Herinneringen: hoeveel dagen van tevoren (security.txt, certificaat).
+  v1.get('/organisaties/:org/herinneringen', requireUser, async (c) => c.json(await getHerinneringen(p, user(c).userId, param(c, 'org'))));
+  v1.put('/organisaties/:org/herinneringen', requireUser, async (c) => {
+    const input = await body(c, schemas.herinneringen);
+    return c.json(await setHerinneringen(p, user(c), param(c, 'org'), input));
   });
   v1.delete('/organisaties/:org/contactpersonen/:soort', requireUser, async (c) => {
     await removeContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '');
@@ -408,6 +478,21 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
       resultaten,
     }, 201);
   });
+  v1.post('/organisaties/:org/domeinen/suggesties/afwijzen', requireUser, async (c) => {
+    const input = await body(c, z.object({ domein: z.string().min(3).max(300) }));
+    await wijsSuggestieAf(p, user(c), param(c, 'org'), input.domein);
+    return c.json({ ok: true });
+  });
+  // Nagemaakte domeinen: "van ons" (komt onbevestigd bij de eigen domeinen) of "niet van ons".
+  v1.post('/organisaties/:org/nagemaakt/beoordelen', requireUser, async (c) => {
+    const input = await body(c, z.object({ domein: z.string().min(3).max(300), oordeel: z.enum(['van_ons', 'niet_van_ons']) }));
+    return c.json(await beoordeelNagemaakt(p, user(c), param(c, 'org'), input));
+  });
+  v1.post('/organisaties/:org/nagemaakt/herzien', requireUser, async (c) => {
+    const input = await body(c, z.object({ domein: z.string().min(3).max(300) }));
+    await herzieNagemaakt(p, user(c), param(c, 'org'), input);
+    return c.json({ ok: true });
+  });
   v1.get('/organisaties/:org/domeinen/:dom', requireUser, async (c) =>
     c.json(await getDomain(p, user(c).userId, param(c, 'org'), param(c, 'dom'))),
   );
@@ -448,17 +533,57 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     return c.json(await requestScan(p, user(c), param(c, 'org'), param(c, 'dom'), opts), 202);
   });
 
+  // "Ik heb het gedaan, controleer nu": alleen de check van deze ene bevinding opnieuw.
+  v1.post('/organisaties/:org/bevindingen/:finding/hercontrole', requireUser, async (c) =>
+    c.json(await requestRecheck(p, user(c), param(c, 'org'), param(c, 'finding')), 202),
+  );
+  v1.get('/organisaties/:org/hercontroles/:scan', requireUser, async (c) => c.json(await getRecheck(p, user(c).userId, param(c, 'org'), param(c, 'scan'))));
+
   // Live voortgang van één scan (de scanpagina vraagt dit elke paar seconden op).
   v1.get('/organisaties/:org/scans/:scan', requireUser, async (c) => c.json(await getScan(p, user(c).userId, param(c, 'org'), param(c, 'scan'))));
+
+  // Checklist: acties afvinken (zie packages/platform/src/acties.ts).
+  v1.get('/organisaties/:org/acties', requireUser, async (c) => c.json(await getChecklist(p, user(c).userId, param(c, 'org'))));
+  v1.post('/organisaties/:org/acties/:actie', requireUser, async (c) => {
+    const key = c.req.param('actie');
+    if (!/^[a-z0-9][a-z0-9-]{0,99}$/.test(key)) throw new PlatformError('niet_gevonden', 'Deze actie bestaat niet.');
+    const { assignedTo, ...rest } = await body(c, schemas.actie);
+    await updateTask(p, user(c), param(c, 'org'), key, { ...rest, ...(assignedTo === undefined ? {} : { assignedTo: assignedTo || null }) });
+    return c.json({ ok: true });
+  });
 
   // Dashboard -------------------------------------------------------------------------
   v1.get('/organisaties/:org/dashboard', requireUser, async (c) => c.json(await getDashboard(p, user(c).userId, param(c, 'org'))));
   v1.get('/organisaties/:org/assets/:asset', requireUser, async (c) =>
     c.json(await getAssetDetail(p, user(c).userId, param(c, 'org'), param(c, 'asset'))),
   );
+  // WordPress-plug-in ---------------------------------------------------------------
+  v1.get('/organisaties/:org/assets/:asset/wordpress', requireUser, async (c) =>
+    c.json(await wpKoppeling(p, user(c).userId, param(c, 'org'), param(c, 'asset'))),
+  );
+  v1.post('/organisaties/:org/assets/:asset/wordpress/koppelcode', requireUser, async (c) =>
+    c.json(await maakWpKoppelcode(p, user(c), param(c, 'org'), param(c, 'asset')), 201),
+  );
+  v1.delete('/organisaties/:org/assets/:asset/wordpress', requireUser, async (c) => {
+    await trekWpKoppelingIn(p, user(c), param(c, 'org'), param(c, 'asset'));
+    return c.json({ ok: true });
+  });
+  v1.post('/wp/koppelen', async (c) => {
+    const raw = await wpJson(c);
+    return c.json(await koppelWpPlugin(p, { code: raw.code, site: raw.site, pluginVersie: raw.pluginVersie }, c.get('actor').ip ?? null), 201);
+  });
+  v1.post('/wp/overzicht', async (c) => {
+    const sleutel = c.req.header('authorization')?.replace(/^Bearer\s+/i, '');
+    return c.json(await ontvangWpOverzicht(p, sleutel, await wpJson(c)));
+  });
+
   v1.post('/organisaties/:org/demodata', requireUser, async (c) => {
     if (!demoDataAllowed()) return c.json({ fout: 'niet_gevonden', bericht: 'Deze pagina bestaat niet.' }, 404);
     return c.json(await seedDemoData(p, user(c), param(c, 'org')), 201);
+  });
+  v1.delete('/organisaties/:org/demodata', requireUser, async (c) => {
+    if (!demoDataAllowed()) return c.json({ fout: 'niet_gevonden', bericht: 'Deze pagina bestaat niet.' }, 404);
+    return c.json(await removeDemoData(p, user(c), param(c, 'org')));
   });
 
   // Pakketten, registratie en abonnement ---------------------------------------------
@@ -628,6 +753,86 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'org:lezen');
     return c.json(viaKoppeling(() => koppelingen.interesse(org, k)));
+  });
+
+  // Cloud-, hosting- en opslagpartijen (handmatig of herkend; zonder API "niet gecontroleerd") ----
+  const actieveKoppelingen = (org: string) =>
+    new Set<string>(koppelingen.lijst(org).filter((s) => s.status === 'actief' || s.status === 'let_op').map((s) => s.id));
+  v1.get('/organisaties/:org/cloudpartijen', requireUser, async (c) =>
+    c.json(await listCloudPartijen(p, user(c).userId, param(c, 'org'), actieveKoppelingen(param(c, 'org')))));
+  v1.post('/organisaties/:org/cloudpartijen', requireUser, async (c) => {
+    const b = await body(c, schemas.cloudPartij);
+    const catalogus = b.partijId && b.partijId !== 'anders' ? b.partijId : undefined;
+    const soort = PARTIJ_SOORTEN.find((x) => x === b.soort);
+    return c.json(
+      await addCloudPartij(p, user(c), param(c, 'org'), {
+        partijId: catalogus,
+        eigenNaam: catalogus ? undefined : b.eigenNaam,
+        soort,
+        waarvoor: b.waarvoor,
+        herkend: b.herkend === 'ja',
+      }),
+      201,
+    );
+  });
+  v1.post('/organisaties/:org/cloudpartijen/afwijzen', requireUser, async (c) => {
+    const { partijId } = await body(c, schemas.cloudPartijAfwijzen);
+    await wijsCloudPartijAf(p, user(c), param(c, 'org'), partijId);
+    return c.body(null, 204);
+  });
+  v1.delete('/organisaties/:org/cloudpartijen/:id', requireUser, async (c) => {
+    await removeCloudPartij(p, user(c), param(c, 'org'), param(c, 'id'));
+    return c.body(null, 204);
+  });
+
+
+  // Qbicle Assistent ------------------------------------------------------------------
+  // Alleen-lezen AI-assistent. Zonder ANTHROPIC_API_KEY (of met QBICLE_ASSISTENT=uit)
+  // is p.assistent leeg en zegt de API dat de assistent niet beschikbaar is.
+  const assistent = () => {
+    if (!p.assistent) throw new PlatformError('niet_gevonden', 'De assistent is nog niet beschikbaar.');
+    return p.assistent;
+  };
+  const beurt = z.object({ rol: z.enum(['klant', 'assistent']), tekst: z.string().max(4000) });
+  const assistentSchemas = {
+    vraag: z.object({
+      vraag: z.string().min(1).max(1000),
+      geschiedenis: z.array(beurt).max(12).optional(),
+      plek: z.enum(['overzicht', 'bevinding', 'koppelingen', 'abonnement']).nullish(),
+      assetId: z.uuid().nullish(),
+    }),
+    uitleg: z.object({ findingId: z.uuid() }),
+    support: z.object({ toelichting: z.string().max(2000).nullish() }),
+    feedback: z.object({ duim: z.union([z.literal(1), z.literal(-1)]) }),
+    instelling: z.object({ aan: z.boolean() }),
+  };
+  v1.get('/organisaties/:org/assistent', requireUser, async (c) => {
+    if (!p.assistent) return c.json({ beschikbaar: false });
+    return c.json({ beschikbaar: true, ...(await assistentStatus(p.assistent, p, user(c).userId, param(c, 'org'))) });
+  });
+  v1.post('/organisaties/:org/assistent/vraag', requireUser, async (c) => {
+    const b = await body(c, assistentSchemas.vraag);
+    return c.json(await stelVraag(assistent(), p, user(c), { organizationId: param(c, 'org'), vraag: b.vraag, geschiedenis: b.geschiedenis ?? [], plek: b.plek ?? null, assetId: b.assetId ?? null }));
+  });
+  v1.post('/organisaties/:org/assistent/uitleg', requireUser, async (c) => {
+    const b = await body(c, assistentSchemas.uitleg);
+    return c.json(await legUit(assistent(), p, user(c), { organizationId: param(c, 'org'), findingId: b.findingId }));
+  });
+  v1.get('/organisaties/:org/assistent/gesprekken', requireUser, async (c) => c.json({ gesprekken: await recenteGesprekken(p, user(c).userId, param(c, 'org')) }));
+  v1.delete('/organisaties/:org/assistent/gesprekken', requireUser, async (c) => c.json({ gewist: await wisGesprekken(p, user(c), param(c, 'org')) }));
+  v1.post('/organisaties/:org/assistent/gesprekken/:gesprek/support', requireUser, async (c) => {
+    const b = await body(c, assistentSchemas.support);
+    return c.json(await naarSupport(p, user(c), { organizationId: param(c, 'org'), gesprekId: param(c, 'gesprek'), toelichting: b.toelichting ?? null }), 201);
+  });
+  v1.post('/organisaties/:org/assistent/gesprekken/:gesprek/feedback', requireUser, async (c) => {
+    const b = await body(c, assistentSchemas.feedback);
+    await geefFeedback(p, user(c).userId, { organizationId: param(c, 'org'), gesprekId: param(c, 'gesprek'), duim: b.duim });
+    return c.json({ ok: true });
+  });
+  v1.put('/organisaties/:org/assistent/instelling', requireUser, async (c) => {
+    const b = await body(c, assistentSchemas.instelling);
+    await zetAssistent(assistent(), p, user(c), param(c, 'org'), b.aan);
+    return c.json({ ok: true });
   });
 
   app.route('/api/v1', v1);

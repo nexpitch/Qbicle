@@ -10,12 +10,18 @@ import {
   type ScoreResult,
   type Source,
   type Visibility,
+  herinneringVoor,
+  WEIGHTS,
+  metNamen,
+  naamLijst,
 } from '@qbicle/score';
-import type { WebProfiel } from '@qbicle/scanner';
+import type { WebProfiel, WpOverzicht } from '@qbicle/scanner';
+import { beoordeelInventaris, mailAssetDeel, wpInventarisUit } from '@qbicle/scanner';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { notFound } from './errors.ts';
+import { websitePlatform, type WebsitePlatform } from './websiteplatform.ts';
 import { authorize, isUuid } from './organizations.ts';
 
 /**
@@ -46,7 +52,7 @@ export const TYPE_LABELS: Record<string, string> = {
   domein: 'Domein',
   subdomein: 'Subdomein',
   host: 'Server',
-  mailserver: 'Mailserver',
+  mailserver: 'E-mail',
   website: 'Website',
   certificaat: 'Certificaat',
   dienst: 'Dienst',
@@ -87,6 +93,21 @@ export interface DashboardAction {
   assets: DashboardAssetRef[];
 }
 
+/**
+ * Stand van één domein. 'in_orde' alleen als het domein bevestigd én gescand is
+ * en er geen acties openstaan: niet gecontroleerd is niet hetzelfde als in orde.
+ */
+export interface DomeinStand {
+  id: string;
+  naam: string;
+  stand: 'urgent' | 'aandacht' | 'in_orde' | 'niet_gescand' | 'onbevestigd';
+  /** Open acties die (ook) over dit domein gaan. */
+  acties: number;
+  /** De zwaarste actie voor dit domein, of null. */
+  belangrijkste: { title: string; level: Level; assetId: string | null } | null;
+  lastScanAt: Date | null;
+}
+
 export interface DashboardAsset {
   id: string;
   type: string;
@@ -98,6 +119,17 @@ export interface DashboardAsset {
   exposure: string;
   lastSeen: Date;
   firstSeen: Date;
+  /** Namen die alleen naar deze website doorsturen (bijv. nexpitch.com -> www.nexpitch.com); getoond als één website. */
+  ookAls?: string[];
+  /** E-mail: de MX-records van deze maildienst (één asset per dienst, niet per record). */
+  mx?: { host: string; priority: number | null }[];
+  /** Website: op welk platform hij draait (WordPress, Wix ...), uit de laatste scan. */
+  platform?: WebsitePlatform;
+}
+
+/** Alle mailservers (MX-hosts) uit de e-mailassets; oude assets (één per server) tellen met hun naam. */
+export function mailHostsVan(assets: Pick<DashboardAsset, 'type' | 'label' | 'mx'>[]): string[] {
+  return assets.filter((a) => a.type === 'mailserver').flatMap((a) => (a.mx ? a.mx.map((r) => r.host) : [a.label]));
 }
 
 export interface DashboardAssetGroup {
@@ -113,6 +145,16 @@ export interface TrendPoint {
   /** Begin van de dag (UTC) waarop het punt geldt. */
   at: Date;
   urgency: number;
+  /** Aantal open acties op dat moment (zelfde rekenwijze als de actielijst). */
+  acties: number;
+}
+
+/** Iets met een einddatum dat je op tijd wilt zien aankomen, zoals een certificaat. */
+export interface Vervaldatum {
+  soort: 'certificaat';
+  asset: DashboardAssetRef;
+  /** Dag waarop het verloopt (of verlopen is). */
+  op: Date;
 }
 
 export interface ChangeItem {
@@ -138,6 +180,8 @@ export interface ActivityItem {
 export interface NextStep {
   title: string;
   text: string;
+  /** Over welke domeinen of assets het gaat (met extensie), als dat niet al in de titel staat. */
+  voor?: string;
   href: string;
   label: string;
 }
@@ -161,8 +205,17 @@ export interface Dashboard {
   urgencyBefore: number | null;
   coverage: { pct: number; warning: string | null } | null;
   lastScanAt: Date | null;
+  /**
+   * Uitkomst van de MX-opvraging in de laatste volledige scans: gevonden, zeker
+   * geen MX, of onbekend (opvraging mislukt). null = nog geen scan met deze
+   * controle (scans van vóór 30-11). Nodig om "geen mailservers" niet te zeggen
+   * als we het gewoon niet weten.
+   */
+  mailMx: 'gevonden' | 'geen' | 'onbekend' | null;
   scanPlan: ScanPlan;
-  domains: { total: number; verified: number };
+  domains: { total: number; verified: number; namen: string[]; onbevestigd: string[] };
+  /** Stand per domein (zwaarste eerst), voor het domeinoverzicht en de samenvatting op het overzicht. */
+  perDomein: DomeinStand[];
   counts: {
     assets: number;
     assetsNew: number;
@@ -181,6 +234,8 @@ export interface Dashboard {
   groups: DashboardAssetGroup[];
   assets: DashboardAsset[];
   trend: TrendPoint[];
+  /** Certificaten met hun einddatum, eerstvolgende eerst (uit de laatste scan). */
+  vervaldatums: Vervaldatum[];
   resolved: ChangeItem[];
   added: ChangeItem[];
   meldingen: Melding[];
@@ -196,6 +251,7 @@ interface AssetRow {
   exposure: 'internet' | 'cloud' | 'intern' | 'onbekend';
   managed: 'ja' | 'nee' | 'onbekend';
   status: string;
+  domain_id: string | null;
   first_seen: Date;
   last_seen: Date;
 }
@@ -226,7 +282,18 @@ interface VulnRow {
 }
 
 function assetLabel(a: Pick<AssetRow, 'type' | 'value'>): string {
+  if (a.type === 'mailserver') {
+    const m = mailAssetDeel(a.value);
+    if (m) return `E-mail voor ${m.domein} · ${m.naam}`;
+  }
   return a.type === 'website' ? a.value.replace(/^https?:\/\//, '').replace(/\/$/, '') : a.value;
+}
+
+function mxUit(v: unknown): DashboardAsset['mx'] {
+  if (!Array.isArray(v)) return undefined;
+  return v
+    .filter((r): r is { host: string; priority?: unknown } => typeof r?.host === 'string')
+    .map((r) => ({ host: r.host, priority: typeof r.priority === 'number' ? r.priority : null }));
 }
 
 function zFor(a: AssetRow): number {
@@ -292,7 +359,7 @@ interface Loaded {
 async function load(p: Platform, organizationId: string, historySince: Date): Promise<Loaded> {
   const assets = await many<AssetRow>(
     p.pool,
-    `SELECT id, type, value, visibility, exposure, managed, status, first_seen, last_seen
+    `SELECT id, type, value, visibility, exposure, managed, status, domain_id, first_seen, last_seen
        FROM asset WHERE organization_id = $1 ORDER BY first_seen, value`,
     [organizationId],
   );
@@ -334,6 +401,38 @@ function scoreAt(l: Loaded, byId: Map<string, AssetRow>, t: Date | null, outcome
   });
 }
 
+/** Aantal verschillende acties met gewicht, zoals de actielijst ze telt. */
+function openActies(r: ScoreResult): number {
+  return new Set(r.contributions.filter((c) => c.weight > 0).map((c) => c.action)).size;
+}
+
+const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+
+/**
+ * Einddatum van een certificaat uit wat de scanner opschreef: "Geldig tot 12 maart 2027"
+ * (geslaagde controle), "verloopt op 12 maart 2027" of "verlopen op ..." (bevinding), of
+ * "verloopt over 10 dagen" (gerekend vanaf wanneer we het zagen). Anders null.
+ */
+export function certEinde(tekst: string | null | undefined, gezien: Date): Date | null {
+  if (!tekst) return null;
+  const m = tekst.match(/(?:geldig tot|verloopt op|verlopen op)\s+(\d{1,2})\s+([a-z]+)\s+(\d{4})/i);
+  if (m) {
+    const maand = MAANDEN.indexOf(m[2]!.toLowerCase());
+    if (maand >= 0) return new Date(Date.UTC(Number(m[3]), maand, Number(m[1])));
+  }
+  const n = tekst.match(/verloopt over (\d{1,3}) dag/i);
+  if (n) return new Date(gezien.getTime() + Number(n[1]) * DAY);
+  return null;
+}
+
+/** Samenvatting van de MX-controles over alle domeinen: één gevonden is genoeg. */
+export function mailMxUit(outcomes: Outcome[]): Dashboard['mailMx'] {
+  if (!outcomes.length) return null;
+  if (outcomes.includes('ok') || outcomes.includes('finding')) return 'gevonden';
+  if (outcomes.every((o) => o === 'not_applicable')) return 'geen';
+  return 'onbekend';
+}
+
 const ACTIVITY_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   'org.aangemaakt': () => 'Organisatie aangemaakt',
   'domein.toegevoegd': (d) => `Domein ${d.domein ?? ''} toegevoegd`,
@@ -358,24 +457,27 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   const l = await load(p, organizationId, trendStart);
   const byId = new Map(l.assets.map((a) => [a.id, a]));
 
-  const domains = (await one<{ total: number; verified: number }>(
+  const domains = (await one<{ total: number; verified: number; namen: string[]; onbevestigd: string[] }>(
     p.pool,
-    `SELECT count(*)::int AS total, count(verified_at)::int AS verified FROM domain WHERE organization_id = $1`,
+    `SELECT count(*)::int AS total, count(verified_at)::int AS verified,
+            COALESCE(array_agg(name::text ORDER BY name) FILTER (WHERE name IS NOT NULL), '{}') AS namen,
+            COALESCE(array_agg(name::text ORDER BY name) FILTER (WHERE verified_at IS NULL), '{}') AS onbevestigd
+       FROM domain WHERE organization_id = $1`,
     [organizationId],
   ))!;
   const scans = await many<{ id: string; domain_name: string; finished_at: Date }>(
     p.pool,
     `SELECT DISTINCT ON (s.domain_id) s.id, d.name AS domain_name, s.finished_at
        FROM scan s JOIN domain d ON d.id = s.domain_id
-      WHERE d.organization_id = $1 AND s.status = 'klaar' AND s.finished_at IS NOT NULL
+      WHERE d.organization_id = $1 AND s.status = 'klaar' AND s.finished_at IS NOT NULL AND s.check_keys IS NULL
       ORDER BY s.domain_id, s.finished_at DESC`,
     [organizationId],
   );
-  const outcomes = scans.length
-    ? (await many<{ outcome: Outcome }>(p.pool, 'SELECT outcome FROM check_run WHERE scan_id = ANY($1::uuid[])', [scans.map((s) => s.id)])).map(
-        (r) => r.outcome,
-      )
+  const runs = scans.length
+    ? await many<{ outcome: Outcome; check_key: string }>(p.pool, 'SELECT outcome, check_key FROM check_run WHERE scan_id = ANY($1::uuid[])', [scans.map((s) => s.id)])
     : [];
+  const outcomes = runs.map((r) => r.outcome);
+  const mailMx = mailMxUit(runs.filter((r) => r.check_key === 'mail.mx').map((r) => r.outcome));
   const lastScanAt = scans.reduce<Date | null>((m, s) => (!m || s.finished_at > m ? s.finished_at : m), null);
 
   const current = scoreAt(l, byId, null, outcomes);
@@ -395,9 +497,52 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   const openPerAsset = new Map<string, number>();
   for (const f of openFindings) openPerAsset.set(f.asset_id, (openPerAsset.get(f.asset_id) ?? 0) + 1);
 
+  // Websites die alleen doorsturen naar een andere website van ons (de scanner legt dat vast):
+  // één regel, bij de bestemming, met hun eigen bevindingen (certificaat, https) erbij geteld.
+  const aliasRows = await many<{ asset_id: string; doel: string }>(
+    p.pool,
+    `SELECT aa.asset_id, aa.value #>> '{}' AS doel FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id
+      WHERE a.organization_id = $1 AND aa.key = 'web.zelfde_als' AND a.status = 'actief'`,
+    [organizationId],
+  );
+  const websiteByValue = new Map(activeAssets.filter((a) => a.type === 'website').map((a) => [a.value, a]));
+  const aliasNaar = new Map<string, string>();
+  for (const r of aliasRows) {
+    const doel = websiteByValue.get(r.doel);
+    if (doel && doel.id !== r.asset_id) aliasNaar.set(r.asset_id, doel.id);
+  }
+  for (const [alias, doel] of aliasNaar) {
+    assetLevels.set(doel, [...(assetLevels.get(doel) ?? []), ...(assetLevels.get(alias) ?? [])]);
+    openPerAsset.set(doel, (openPerAsset.get(doel) ?? 0) + (openPerAsset.get(alias) ?? 0));
+  }
+  const ookAls = new Map<string, string[]>();
+  for (const [alias, doel] of aliasNaar) ookAls.set(doel, [...(ookAls.get(doel) ?? []), assetLabel(byId.get(alias)!)]);
+  const zichtbaar = activeAssets.filter((a) => !aliasNaar.has(a.id));
+
+  // E-mail: de MX-records per maildienst.
+  const mxRows = await many<{ asset_id: string; value: unknown }>(
+    p.pool,
+    `SELECT aa.asset_id, aa.value FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id
+      WHERE a.organization_id = $1 AND aa.key = 'mail.mx' AND a.status = 'actief'`,
+    [organizationId],
+  );
+  const mxVan = new Map(mxRows.map((r) => [r.asset_id, mxUit(r.value)]));
+
+  // Websites: het platform (WordPress, Wix ...) uit het opgeslagen webprofiel.
+  const profielRows = await many<{ asset_id: string; key: string; value: unknown; observed_at: Date }>(
+    p.pool,
+    `SELECT aa.asset_id, aa.key, aa.value, aa.observed_at FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id
+      WHERE a.organization_id = $1 AND aa.key = 'web.profiel' AND a.status = 'actief' AND a.type = 'website'`,
+    [organizationId],
+  );
+  const profielVan = new Map(profielRows.map((r) => [r.asset_id, webProfielUit([r])]));
+
   const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, ok: 3 };
-  const assets: DashboardAsset[] = activeAssets
+  const assets: DashboardAsset[] = zichtbaar
     .map((a) => ({
+      ...(ookAls.has(a.id) ? { ookAls: ookAls.get(a.id)!.sort() } : {}),
+      ...(mxVan.get(a.id) ? { mx: mxVan.get(a.id)! } : {}),
+      ...(a.type === 'website' ? { platform: websitePlatform(profielVan.get(a.id)) } : {}),
       id: a.id,
       type: a.type,
       typeLabel: TYPE_LABELS[a.type] ?? a.type,
@@ -432,6 +577,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     g.fps.push(c.fingerprint);
     grouped.set(c.action, g);
   }
+  const domeinenVanActie = new Map<string, Set<string>>();
   const actions: DashboardAction[] = [...grouped.entries()]
     .map(([key, g]) => {
       const def = ACTIONS[key] ?? {
@@ -448,10 +594,17 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
         refs.set(a.id, { id: a.id, label: assetLabel(a) });
         kev ||= f.certainty === 'vastgesteld' && (l.vulns.get(f.id) ?? []).some((v) => v.in_kev);
       }
+      const namen = [...refs.values()].map((r) => r.label);
+      const doms = new Set<string>();
+      for (const r of refs.values()) {
+        const dom = byId.get(r.id)?.domain_id;
+        if (dom) doms.add(dom);
+      }
+      domeinenVanActie.set(key, doms);
       return {
         key,
-        title: def.title,
-        why: def.why,
+        title: metNamen(def.title, namen),
+        why: metNamen(def.why, namen),
         forWho: def.forWho,
         weight: Math.round(g.weight * 10) / 10,
         level: levelFromWeight(g.weight, kev),
@@ -461,6 +614,40 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     })
     .sort((x, y) => y.weight - x.weight);
 
+  // Stand per domein: zwaarste actie die over een asset van dat domein gaat.
+  const domeinRijen = await many<{ id: string; name: string; verified_at: Date | null }>(
+    p.pool,
+    'SELECT id, name::text AS name, verified_at FROM domain WHERE organization_id = $1 ORDER BY name',
+    [organizationId],
+  );
+  const scanVan = new Map(scans.map((s) => [s.domain_name, s.finished_at]));
+  const standOrder: Record<DomeinStand['stand'], number> = { urgent: 0, aandacht: 1, onbevestigd: 2, niet_gescand: 3, in_orde: 4 };
+  const perDomein: DomeinStand[] = domeinRijen
+    .map((r) => {
+      const eigen = actions.filter((a) => domeinenVanActie.get(a.key)?.has(r.id));
+      const top = eigen[0];
+      const lastScan = scanVan.get(r.name) ?? null;
+      const stand: DomeinStand['stand'] = !r.verified_at
+        ? 'onbevestigd'
+        : eigen.some((a) => a.level === 'crit')
+          ? 'urgent'
+          : eigen.length
+            ? 'aandacht'
+            : lastScan
+              ? 'in_orde'
+              : 'niet_gescand';
+      const assetVanTop = top?.assets.find((x) => byId.get(x.id)?.domain_id === r.id) ?? top?.assets[0];
+      return {
+        id: r.id,
+        naam: r.name,
+        stand,
+        acties: eigen.length,
+        belangrijkste: top ? { title: top.title, level: top.level, assetId: assetVanTop?.id ?? null } : null,
+        lastScanAt: lastScan,
+      };
+    })
+    .sort((x, y) => standOrder[x.stand] - standOrder[y.stand] || y.acties - x.acties || x.naam.localeCompare(y.naam));
+
   // Trend: wekelijks punt, teruggerekend uit de geschiedenis van bevindingen.
   const firstKnown = l.assets.reduce<Date | null>((m, a) => (!m || a.first_seen < m ? a.first_seen : m), null);
   const trend: TrendPoint[] = [];
@@ -468,7 +655,8 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     for (let w = TREND_WEEKS; w >= 0; w--) {
       const t = w === 0 ? now : new Date(now.getTime() - w * 7 * DAY);
       if (t < firstKnown) continue;
-      trend.push({ at: t, urgency: w === 0 ? current.urgency : scoreAt(l, byId, t, outcomes).urgency });
+      const r = w === 0 ? current : scoreAt(l, byId, t, outcomes);
+      trend.push({ at: t, urgency: r.urgency, acties: openActies(r) });
     }
   }
   const urgencyBefore = firstKnown && firstKnown <= since ? scoreAt(l, byId, since, outcomes).urgency : null;
@@ -486,9 +674,32 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     .sort((x, y) => y.first_seen.getTime() - x.first_seen.getTime())
     .map((f) => ({ findingId: f.id, asset: ref(f), title: f.title, at: f.first_seen }));
 
+  // Vervaldatums: per certificaat of website de einddatum uit de laatste volledige scan,
+  // anders uit een open bevinding over het verlopen.
+  const certRuns = scans.length
+    ? await many<{ asset_id: string; message: string | null }>(
+        p.pool,
+        `SELECT asset_id, message FROM check_run WHERE scan_id = ANY($1::uuid[]) AND check_key IN ('tls.certificate', 'tls') AND message IS NOT NULL`,
+        [scans.map((s) => s.id)],
+      )
+    : [];
+  const einde = new Map<string, Date>();
+  for (const r of certRuns) {
+    const op = certEinde(r.message, lastScanAt ?? now);
+    if (op && byId.get(r.asset_id)?.status === 'actief') einde.set(r.asset_id, op);
+  }
+  for (const f of openFindings) {
+    if (!/^cert\.(expires|expired)/.test(f.finding_key) || einde.has(f.asset_id)) continue;
+    const op = certEinde(f.detail, f.last_seen);
+    if (op) einde.set(f.asset_id, op);
+  }
+  const vervaldatums: Vervaldatum[] = [...einde.entries()]
+    .map(([id, op]) => ({ soort: 'certificaat' as const, asset: { id, label: assetLabel(byId.get(id)!) }, op }))
+    .sort((x, y) => x.op.getTime() - y.op.getTime());
+
   const counts = {
-    assets: activeAssets.length,
-    assetsNew: activeAssets.filter((a) => a.first_seen > since).length,
+    assets: zichtbaar.length,
+    assetsNew: zichtbaar.filter((a) => a.first_seen > since).length,
     openFindings: openFindings.length,
     vastgesteld: openFindings.filter((f) => f.certainty === 'vastgesteld' || f.certainty === 'opgegeven').length,
     mogelijk: openFindings.filter((f) => f.certainty === 'mogelijk').length,
@@ -507,17 +718,25 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   } else if (unverified > 0) {
     meldingen.push({
       level: 'warn',
-      text: `${unverified === 1 ? 'Eén domein is' : `${unverified} domeinen zijn`} nog niet bevestigd. Pas na bevestiging scannen we ${unverified === 1 ? 'het' : 'ze'}.`,
+      text: `${naamLijst(domains.onbevestigd)} ${unverified === 1 ? 'is' : 'zijn'} nog niet bevestigd. Pas na bevestiging scannen we ${unverified === 1 ? 'het' : 'ze'}.`,
       href: `${base}/domeinen`,
       linkText: 'Bevestigen',
     });
   }
   if (current.bandRaisedByKev) {
-    meldingen.push({ level: 'crit', text: 'Er draait software met een lek dat nu actief wordt misbruikt. Pak dit vandaag op.', href: `${base}/overzicht#acties`, linkText: 'Naar de acties' });
+    meldingen.push({ level: 'crit', text: 'Er draait software met een lek dat nu actief wordt misbruikt. Pak dit vandaag op.', href: `${base}/acties`, linkText: 'Naar de acties' });
   }
-  const expiring = openFindings.filter((f) => f.finding_key === 'cert.expires_14d');
-  for (const f of expiring.slice(0, 2)) {
-    meldingen.push({ level: 'warn', text: `Het certificaat van ${ref(f).label} verloopt binnen 14 dagen.`, href: `${base}/assets/${f.asset_id}`, linkText: 'Bekijken' });
+  // Herinneringen: iets met een vervaldatum (security.txt, certificaat) verloopt binnenkort of is
+  // verlopen. Bovenaan, met een directe link naar de stappen. Geen agenda nodig.
+  const herinneringen = openFindings.filter((f) => herinneringVoor(f.finding_key));
+  for (const f of herinneringen.slice(0, 3)) {
+    const actie = WEIGHTS[f.finding_key]?.action;
+    meldingen.push({
+      level: 'warn',
+      text: `Herinnering: ${f.title}.`,
+      href: `${base}/assets/${f.asset_id}${actie ? `?uitleg=${encodeURIComponent(actie)}#uitleg` : ''}`,
+      linkText: 'Zo los je het op',
+    });
   }
   if (lastScanAt && current.coverageWarning) {
     meldingen.push({ level: 'unk', text: current.coverageWarning });
@@ -535,13 +754,13 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   const finished = await many<{ name: string; finished_at: Date }>(
     p.pool,
     `SELECT d.name, s.finished_at FROM scan s JOIN domain d ON d.id = s.domain_id
-      WHERE d.organization_id = $1 AND s.status = 'klaar' AND s.finished_at IS NOT NULL ORDER BY s.finished_at DESC LIMIT 6`,
+      WHERE d.organization_id = $1 AND s.status = 'klaar' AND s.finished_at IS NOT NULL AND s.check_keys IS NULL ORDER BY s.finished_at DESC LIMIT 6`,
     [organizationId],
   );
   const activity: ActivityItem[] = [
     ...logs.map((r) => ({ at: r.at, text: ACTIVITY_TEXT[r.action]!(r.detail ?? {}).replace(/\s+/g, ' ').trim() })),
     ...finished.map((s) => ({ at: s.finished_at, text: `Scan van ${s.name} afgerond` })),
-    ...resolved.slice(0, 4).map((r) => ({ at: r.at, text: `Opgelost: ${r.title}`, href: `${base}/assets/${r.asset.id}` })),
+    ...resolved.slice(0, 4).map((r) => ({ at: r.at, text: `Opgelost op ${r.asset.label}: ${r.title}`, href: `${base}/assets/${r.asset.id}` })),
   ]
     .sort((x, y) => y.at.getTime() - x.at.getTime())
     .slice(0, 8);
@@ -556,10 +775,12 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     nextStep = { title: 'Je eerste scan komt eraan', text: 'We kijken naar alles wat van buitenaf zichtbaar is. Je krijgt een mail zodra het klaar is.', href: `${base}/domeinen`, label: 'Bekijk je domeinen' };
   } else if (actions[0]) {
     const a = actions[0];
+    const voor = naamLijst(a.assets.map((x) => x.label));
     nextStep = {
       title: a.title,
+      voor: voor && !a.title.includes(a.assets[0]!.label) ? voor : undefined,
       text: `${a.why} ${a.forWho === 'zelf' ? 'Dit kun je zelf doen.' : a.forWho === 'webbouwer' ? 'Stuur dit door naar je webbouwer.' : a.forWho === 'hosting' ? 'Stuur dit door naar je hostingpartij.' : 'Stuur dit door naar je IT-partner.'}`,
-      href: a.assets[0] ? `${base}/assets/${a.assets[0].id}` : `${base}/overzicht#acties`,
+      href: a.assets[0] ? `${base}/assets/${a.assets[0].id}` : `${base}/acties`,
       label: a.assets.length === 1 ? 'Bekijk wat we zagen' : 'Bekijk de details',
     };
   } else {
@@ -575,14 +796,17 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     urgencyBefore,
     coverage: lastScanAt ? { pct: current.coverage.pct, warning: current.coverageWarning } : null,
     lastScanAt,
+    mailMx,
     scanPlan: await scanPlanFor(p, organizationId, domains),
     domains,
+    perDomein,
     counts,
     since,
     actions,
     groups,
     assets,
     trend,
+    vervaldatums,
     resolved,
     added,
     meldingen,
@@ -600,7 +824,7 @@ async function scanPlanFor(p: Platform, organizationId: string, domains: { total
             bool_or(ok.last_ok IS NULL) AS nooit,
             min(ok.last_ok) AS oudste
        FROM domain d
-       LEFT JOIN LATERAL (SELECT max(k.finished_at) AS last_ok FROM scan k WHERE k.domain_id = d.id AND k.status = 'klaar') ok ON true
+       LEFT JOIN LATERAL (SELECT max(k.finished_at) AS last_ok FROM scan k WHERE k.domain_id = d.id AND k.status = 'klaar' AND k.check_keys IS NULL) ok ON true
        LEFT JOIN scan s ON s.domain_id = d.id AND s.status IN ('wachtrij', 'bezig')
       WHERE d.organization_id = $1 AND d.verified_at IS NOT NULL`,
     [organizationId],
@@ -616,6 +840,17 @@ export function webProfielUit(attrs: { key: string; value: unknown; observed_at:
   const v = a?.value as Partial<WebProfiel> | undefined;
   if (!a || !v || v.versie !== 1 || !Array.isArray(v.onderdelen) || !Array.isArray(v.maatregelen)) return null;
   return { ...(v as WebProfiel), gezienOp: a.observed_at };
+}
+
+/** Het overzicht van de WordPress-plug-in, beoordeeld met de kennis van nu. */
+/** Termijnen die de klant kan kiezen voor formulierinzendingen (maanden). */
+export const PG_KEUZE_TERMIJNEN = [6, 12, 24] as const;
+
+export function wordpressUit(attrs: { key: string; value: unknown; observed_at: Date }[], now: Date, pgTermijn = 12): (WpOverzicht & { ontvangenOp: Date }) | null {
+  const a = attrs.find((x) => x.key === 'wp.inventaris');
+  const inv = a ? wpInventarisUit(a.value) : null;
+  const termijn = (PG_KEUZE_TERMIJNEN as readonly number[]).includes(pgTermijn) ? pgTermijn : 12;
+  return a && inv ? { ...beoordeelInventaris(inv, now, undefined, termijn), ontvangenOp: a.observed_at } : null;
 }
 
 // Detail per asset ------------------------------------------------------------------------
@@ -641,11 +876,13 @@ export interface AssetDetail {
   components: { kind: string; vendor: string | null; product: string; version: string | null; eolDate: Date | null }[];
   /** Software en server van een website, uit de laatste scan (zie buildWebProfiles in de scanner). */
   webProfiel: (WebProfiel & { gezienOp: Date }) | null;
+  /** Wat de Qbicle-plug-in voor WordPress doorgeeft, beoordeeld (null als de plug-in niet gekoppeld is). */
+  wordpress: (WpOverzicht & { ontvangenOp: Date }) | null;
   open: AssetFindingDetail[];
   closed: AssetFindingDetail[];
 }
 
-export async function getAssetDetail(p: Platform, userId: string, organizationId: string, assetId: string): Promise<AssetDetail> {
+export async function getAssetDetail(p: Platform, userId: string, organizationId: string, assetId: string, opts: { pgTermijn?: number } = {}): Promise<AssetDetail> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   if (!isUuid(assetId)) throw notFound('Dit asset');
   const a = await one<AssetRow & { source: string }>(
@@ -678,6 +915,7 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
   const scored = score({ findings: openRows.map((f) => toScoreFinding(f, a, vulns.get(f.id) ?? [])), outcomes: [] });
   const contribution = new Map(scored.contributions.map((c) => [c.fingerprint, c]));
 
+  const label = assetLabel(a);
   const detail = (f: FindingRow): AssetFindingDetail => {
     const vs = vulns.get(f.id) ?? [];
     const c = contribution.get(f.fingerprint);
@@ -690,7 +928,7 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       detail: f.detail,
       certainty: f.certainty,
       level: f.resolved_at || f.accepted_at ? 'ok' : levelFromWeight(c ? c.b * c.m * c.z * c.k : 0, kev),
-      action: actionKey && def ? { key: actionKey, title: def.title, why: def.why, forWho: def.forWho } : null,
+      action: actionKey && def ? { key: actionKey, title: metNamen(def.title, [label]), why: metNamen(def.why, [label]), forWho: def.forWho } : null,
       vulns: vs.map((v) => ({ cveId: v.cve_id, cvss: v.cvss === null ? null : Number(v.cvss), inKev: v.in_kev, epss: v.epss === null ? null : Number(v.epss) })),
       sources: sourcesFor(Array.isArray(f.sources) ? f.sources : [], vs),
       firstSeen: f.first_seen,
@@ -729,10 +967,13 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       source: a.source,
       managed: a.managed,
       status: a.status,
+      ...(mxUit(attributes.find((r) => r.key === 'mail.mx')?.value) ? { mx: mxUit(attributes.find((r) => r.key === 'mail.mx')?.value)! } : {}),
+      ...(a.type === 'website' ? { platform: websitePlatform(webProfielUit(attributes)) } : {}),
     },
-    attributes: attributes.filter((r) => r.key !== 'web.profiel').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
+    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
     components: components.map((c) => ({ kind: c.kind, vendor: c.vendor, product: c.product, version: c.version, eolDate: c.eol_date })),
     webProfiel: webProfielUit(attributes),
+    wordpress: wordpressUit(attributes, new Date(), opts.pgTermijn),
     open,
     closed: findings.filter((f) => f.resolved_at || f.accepted_at).map(detail),
   };

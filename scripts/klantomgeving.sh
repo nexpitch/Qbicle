@@ -37,14 +37,25 @@ export QBICLE_WEB_ORIGIN="http://localhost:$PORT_WEB"
 URL="$QBICLE_WEB_ORIGIN"
 [[ "$PORT_WEB" != "3000" ]] && echo "Let op: poort 3000 is bezet door een ander programma (dat is niet Qbicle). Qbicle gebruikt poort $PORT_WEB."
 
-# Mail: standaard verschijnen inloglinks hier in Terminal. Echte mail via Brevo:
-#   QBICLE_ECHTE_MAIL=aan bash scripts/klantomgeving.sh
-if [[ "${QBICLE_ECHTE_MAIL:-}" == "aan" ]]; then
+# Mail: staan BREVO_API_KEY en QBICLE_MAIL_FROM in .env, dan gaat de mail echt via Brevo.
+# Anders verschijnen de links hier in Terminal. Zelf kiezen:
+#   QBICLE_ECHTE_MAIL=aan bash scripts/klantomgeving.sh   (altijd Brevo)
+#   QBICLE_ECHTE_MAIL=uit bash scripts/klantomgeving.sh   (altijd Terminal, er gaat niets de deur uit)
+env_heeft() { [[ -f .env ]] && grep -Eq "^$1=[^[:space:]]+" .env; }
+ECHTE_MAIL="${QBICLE_ECHTE_MAIL:-}"
+if [[ -z "$ECHTE_MAIL" ]]; then
+  if env_heeft BREVO_API_KEY && env_heeft QBICLE_MAIL_FROM; then ECHTE_MAIL=aan; else ECHTE_MAIL=uit; fi
+fi
+if [[ "$ECHTE_MAIL" == "aan" ]]; then
   export QBICLE_MAIL_CONSOLE=""
   echo "Mail gaat via Brevo (instellingen uit .env)."
+  env_heeft BREVO_API_KEY || echo "Let op: BREVO_API_KEY ontbreekt in .env; de mail gaat dan toch naar dit Terminal-venster."
+  env_heeft QBICLE_MAIL_FROM || echo "Let op: QBICLE_MAIL_FROM ontbreekt in .env; de mail gaat dan toch naar dit Terminal-venster."
+  grep -Eq '^QBICLE_MAIL_SANDBOX=aan' .env 2>/dev/null && echo "Let op: QBICLE_MAIL_SANDBOX=aan in .env: Brevo bezorgt dan niets. Haal die regel weg voor echte mail."
+  echo "Komt er geen mail aan? Controleer dan met: bash scripts/mail-test.sh jij@voorbeeld.nl"
 else
   export QBICLE_MAIL_CONSOLE="aan"
-  echo "Mail (inloglinks) verschijnt in dit Terminal-venster; er gaat geen echte mail uit."
+  echo "TESTMODUS MAIL: inloglinks en bevestigingslinks verschijnen in dit Terminal-venster; er gaat geen echte mail uit."
 fi
 
 echo "1/4 Database starten..."
@@ -90,8 +101,12 @@ echo "=================================================="
 echo "  Qbicle draait. Open dit adres in je browser:"
 echo "  $URL"
 echo "=================================================="
-echo "Na het aanmelden verschijnt de inloglink hieronder (regel met 'inloggen/bevestigen')."
-echo "Kopieer die link naar je browser. Regels met 'worker' laten zien wat de scanner doet."
+if [[ "$ECHTE_MAIL" == "aan" ]]; then
+  echo "Mail gaat via Brevo: kijk in je inbox. Mislukt een mail, dan staat de reden hieronder (regel 'Mail niet verstuurd')."
+else
+  echo "Na het aanmelden verschijnt de inloglink hieronder (regel met 'inloggen/bevestigen')."
+fi
+echo "Kopieer links uit dit venster naar je browser. Regels met 'worker' laten zien wat de scanner doet."
 echo "Stoppen: Ctrl+C."
 echo
 command -v open >/dev/null && open $URL/aanmelden || true

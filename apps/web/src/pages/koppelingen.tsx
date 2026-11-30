@@ -1,6 +1,20 @@
 /** @jsxImportSource hono/jsx */
-import { CATEGORIEEN, inPakket, KOPPELINGEN, type Koppeling, type KoppelingStand, type KoppelingStatus, type VoorbeeldBevinding } from '@qbicle/koppelingen';
-import { datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import {
+  CATEGORIEEN,
+  inPakket,
+  KOPPELINGEN,
+  PARTIJ_SOORT_NAAM,
+  PARTIJ_SOORTEN,
+  vindKoppeling,
+  type Koppeling,
+  type KoppelingStand,
+  type KoppelingStatus,
+  type StapScherm,
+  type Verdieping,
+  type VoorbeeldBevinding,
+} from '@qbicle/koppelingen';
+import type { CloudPartijenOverzicht, GeregistreerdePartij } from '@qbicle/platform';
+import { Controle, datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 type Ctx = { user: PageUser; org: NavOrg };
 
@@ -26,6 +40,167 @@ function Urgentie(props: { u: VoorbeeldBevinding['urgentie'] }) {
   return <Status kind="ok">In orde</Status>;
 }
 
+/** Waarden die IT moet kopiëren (Client-ID, rechten). Staat boven het stappenplan. */
+function KopieerBlok(props: { v: Verdieping }) {
+  return (
+    <div class="kopieer-blok">
+      {props.v.kopieer.map((x) => (
+        <div class="kopieer-regel">
+          <div class="row">
+            <b>{x.label}</b>
+            {x.waarde ? (
+              <button type="button" class="btn secondary klein" data-kopieer={x.waarde}>
+                Kopieer
+              </button>
+            ) : null}
+          </div>
+          {x.waarde ? <code class="kopieer-waarde">{x.waarde}</code> : null}
+          <span class="small">{x.uitleg}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Uitklapper "Meer uitleg per stap": standaard dicht, de korte stappen blijven leidend. */
+function VerdiepingUitklap(props: { k: Koppeling; v: Verdieping; metMail: boolean }) {
+  const { k, v } = props;
+  return (
+    <details class="uitklap verdieping">
+      <summary>Meer uitleg per stap</summary>
+      <h3>Eerst een paar woorden uitgelegd</h3>
+      <dl class="begrippen">
+        {v.begrippen.map((b) => (
+          <>
+            <dt>{b.term}</dt>
+            <dd>{b.uitleg}</dd>
+          </>
+        ))}
+      </dl>
+      <h3>Wat je per stap ziet</h3>
+      <ol class="steps verdieping-stappen">
+        {k.stappen.map((st, i) => (
+          <li>
+            <span>
+              <b>{st}</b>
+              <span class="small">{v.perStap[i]?.jeZiet}</span>
+              {v.perStap[i]?.letOp ? <span class="small let-op">Let op: {v.perStap[i]!.letOp}</span> : null}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <h3>Lukt het niet?</h3>
+      <ul class="fouten">
+        {v.fouten.map((f) => (
+          <li>
+            <b>{f.probleem}</b>
+            <span class="small">{f.oplossing}</span>
+          </li>
+        ))}
+      </ul>
+      <h3>Weer intrekken</h3>
+      <ol class="uitleg">
+        {v.intrekken.map((x) => (
+          <li>{x}</li>
+        ))}
+      </ol>
+      {props.metMail ? (
+        <>
+          <h3>Mail voor je IT-beheerder</h3>
+          <p class="small">Doe je het niet zelf? Kopieer deze mail, maak hierboven een link voor IT en plak die op de plek van [link].</p>
+          <div class="mail-voorbeeld">
+            <p>
+              <b>Onderwerp:</b> {v.mail.onderwerp}
+            </p>
+            <pre>{v.mail.tekst}</pre>
+          </div>
+          <button type="button" class="btn secondary klein" data-kopieer={`Onderwerp: ${v.mail.onderwerp}\n\n${v.mail.tekst}`}>
+            Kopieer mail
+          </button>
+        </>
+      ) : null}
+      <p class="small gecontroleerd">{v.gecontroleerd}</p>
+    </details>
+  );
+}
+
+const ICOON_PAD: Record<StapScherm['icoon'], string> = {
+  kopieer: 'M9 9h10v10H9z M5 15V5h10',
+  inloggen: 'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4 M10 17l5-5-5-5 M15 12H3',
+  menu: 'M4 6h16 M4 12h16 M4 18h16',
+  delegatie: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
+  toevoegen: 'M12 5v14 M5 12h14',
+  controleren: 'M20 6L9 17l-5-5',
+};
+
+function Icoon(props: { naam: StapScherm['icoon'] }) {
+  return (
+    <svg class="stap-icoon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d={ICOON_PAD[props.naam]} />
+    </svg>
+  );
+}
+
+/** Schematische weergave van het scherm: waar je klikt. Bewust geen kopie van het echte scherm. */
+function MiniScherm(props: { sc: StapScherm }) {
+  const { sc } = props;
+  return (
+    <div class="mini-scherm" role="img" aria-label={`Schets van ${sc.app}: ${sc.elementen.filter((e) => e.klik).map((e) => `klik op ${e.tekst}`).join(', ')}`}>
+      <div class="mini-balk">
+        <span class="mini-stip" />
+        <span class="mini-stip" />
+        <span class="mini-stip" />
+        <span class="mini-app">{sc.app}</span>
+      </div>
+      {sc.pad?.length ? (
+        <div class="mini-pad">
+          {sc.pad.map((x, i) => (
+            <>
+              {i ? <span class="mini-pijl">›</span> : null}
+              <span class={i === sc.pad!.length - 1 ? 'huidig' : ''}>{x}</span>
+            </>
+          ))}
+        </div>
+      ) : null}
+      <div class="mini-inhoud">
+        {sc.elementen.map((e) => (
+          <span class={`mini-${e.soort}${e.klik ? ' klik' : ''}`}>
+            {e.tekst}
+            {e.klik ? <span class="mini-hier">klik</span> : null}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Korte stappen; met schermen erbij per stap een icoon en een schets van waar je klikt. */
+function StappenLijst(props: { k: Koppeling }) {
+  const sch = props.k.verdieping?.schermen;
+  return (
+    <>
+      <ol class={sch ? 'steps met-scherm' : 'steps'}>
+        {props.k.stappen.map((st, i) => (
+          <li>
+            {sch?.[i] ? (
+              <span class="stap-met-scherm">
+                <span class="stap-tekst">
+                  <Icoon naam={sch[i]!.icoon} />
+                  <span>{st}</span>
+                </span>
+                <MiniScherm sc={sch[i]!} />
+              </span>
+            ) : (
+              <span>{st}</span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {sch ? <p class="small">De schetsen zijn schematisch en geen schermafbeeldingen van {props.k.naam}. Bij jullie kan het er iets anders uitzien.</p> : null}
+    </>
+  );
+}
+
 function Testmodus() {
   return (
     <p class="melding testmodus" role="note">
@@ -35,7 +210,7 @@ function Testmodus() {
   );
 }
 
-export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null }) {
+export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null; partijen?: CloudPartijenOverzicht | undefined }) {
   const { org, plan } = props;
   const byId = new Map(props.standen.map((s) => [s.id, s]));
   const actief = props.standen.filter((s) => s.status === 'actief' || s.status === 'let_op').length;
@@ -94,6 +269,7 @@ export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
                 </a>
               ))}
             </div>
+            {cat.id === 'cloud' && props.partijen ? <AnderePartijen orgId={org.id} o={props.partijen} /> : null}
           </section>
         );
       })}
@@ -109,6 +285,171 @@ export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
         </ul>
       </section>
     </Layout>
+  );
+}
+
+const ZEKERHEID_KIND = { zeker: 'ok', waarschijnlijk: 'warn', mogelijk: 'unk' } as const;
+const LAND: Record<string, string> = { NL: 'Nederland', BE: 'België', DE: 'Duitsland', FR: 'Frankrijk', DK: 'Denemarken', LT: 'Litouwen', US: 'Verenigde Staten', TW: 'Taiwan' };
+
+function PartijControleBadge(props: { g: GeregistreerdePartij }) {
+  const { g } = props;
+  const k = g.partij?.koppeling ? vindKoppeling(g.partij.koppeling) : undefined;
+  if (g.controle === 'via_koppeling') return <Status kind="ok">Gecontroleerd via {k?.naam ?? 'koppeling'}</Status>;
+  if (g.controle === 'koppeling_mogelijk') return <Status kind="unk">Niet gecontroleerd, koppeling mogelijk</Status>;
+  return <Status kind="unk">Niet gecontroleerd</Status>;
+}
+
+/** Lokale en andere partijen: registreren (catalogus of "Anders, namelijk"), plus wat de scan herkende. */
+function AnderePartijen(props: { orgId: string; o: CloudPartijenOverzicht }) {
+  const { orgId, o } = props;
+  const api = `/api/v1/organisaties/${orgId}/cloudpartijen`;
+  const gekozen = new Set(o.geregistreerd.map((g) => g.partij?.id).filter(Boolean));
+  return (
+    <div class="card stack andere-partijen" id="andere-partijen">
+      <div class="stack-tight">
+        <h3>Andere partijen, ook lokaal</h3>
+        <p class="small">
+          Staan je servers, website, back-ups of bestanden ook bij een andere partij, zoals TransIP, Leaseweb, Hetzner of een NAS op kantoor? Leg
+          die hier vast. Voor de meeste partijen bestaat geen koppeling om instellingen te lezen. Dan kijken we alleen van buiten en staat er
+          eerlijk <b>Niet gecontroleerd</b>: dat betekent niet dat het in orde is.
+        </p>
+      </div>
+
+      {o.suggesties.length ? (
+        <div class="stack-sm">
+          <h4>Gezien in je scan</h4>
+          <ul class="partij-lijst">
+            {o.suggesties.map((h) => (
+              <li class="partij-rij">
+                <div class="stack-tight grow">
+                  <div class="row">
+                    <b>{h.partij.naam}</b>
+                    <Status kind={ZEKERHEID_KIND[h.zekerheid]}>{h.zekerheid === 'zeker' ? 'Zeker' : h.zekerheid === 'waarschijnlijk' ? 'Waarschijnlijk' : 'Mogelijk'}</Status>
+                  </div>
+                  <p class="small">Gezien aan: {h.bewijs.join('; ')}.</p>
+                  {h.zekerheid === 'mogelijk' ? (
+                    <p class="small muted">Alleen het netwerk wijst hierop. Je hostingpartij kan ook een ruimte bij {h.partij.naam} huren.</p>
+                  ) : null}
+                </div>
+                {o.magWijzigen ? (
+                  <div class="row">
+                    <form data-api={api}>
+                      <FormError />
+                      <input type="hidden" name="partijId" value={h.partij.id} />
+                      <input type="hidden" name="herkend" value="ja" />
+                      <button class="btn secondary" type="submit">
+                        Ja, gebruiken we
+                      </button>
+                    </form>
+                    <form data-api={`${api}/afwijzen`}>
+                      <FormError />
+                      <input type="hidden" name="partijId" value={h.partij.id} />
+                      <button class="btn secondary" type="submit">
+                        Hoort niet bij ons
+                      </button>
+                    </form>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {o.geregistreerd.length ? (
+        <ul class="partij-lijst">
+          {o.geregistreerd.map((g) => (
+            <li class="partij-rij">
+              <div class="stack-tight grow">
+                <div class="row">
+                  <b>{g.naam}</b>
+                  <PartijControleBadge g={g} />
+                </div>
+                <p class="meta">
+                  {PARTIJ_SOORT_NAAM[g.soort]}
+                  {g.partij?.land ? ` · ${LAND[g.partij.land] ?? g.partij.land}` : ''}
+                  {g.waarvoor ? ` · ${g.waarvoor}` : ''}
+                  {g.bron === 'herkend' ? ' · herkend in scan' : ' · zelf toegevoegd'}
+                </p>
+                {g.controle === 'niet_gecontroleerd' ? (
+                  <p class="small">
+                    We zien alleen wat van buiten zichtbaar is, zoals websites en open diensten op je eigen domeinen. Instellingen, back-ups en wie er
+                    toegang heeft, controleren we hier niet. Vraag dat na bij {g.naam} of je IT-partner.
+                  </p>
+                ) : g.controle === 'koppeling_mogelijk' && g.partij?.koppeling ? (
+                  <p class="small">
+                    <a href={`/o/${orgId}/koppelingen/${g.partij.koppeling}`}>Koppel {vindKoppeling(g.partij.koppeling)?.naam}</a> om de instellingen
+                    alleen-lezen te laten controleren.
+                  </p>
+                ) : null}
+                {g.partij?.notitie ? <p class="small muted">{g.partij.notitie}</p> : null}
+              </div>
+              {o.magWijzigen ? (
+                <form data-api={`${api}/${g.id}`} data-method="DELETE" data-bevestig={`${g.naam} uit je lijst halen?`}>
+                  <FormError />
+                  <button class="btn secondary" type="submit">
+                    Verwijderen
+                  </button>
+                </form>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p class="small muted">Nog geen andere partijen vastgelegd.</p>
+      )}
+
+      {o.magWijzigen ? (
+        <form class="stack-sm partij-form" data-api={api}>
+          <FormError />
+          <h4>Partij toevoegen</h4>
+          <div class="grid">
+            <label>
+              Partij
+              <select name="partijId" required>
+                <option value="">Kies een partij</option>
+                {PARTIJ_SOORTEN.map((soort) => {
+                  const lijst = o.catalogus.filter((c) => c.soort === soort && !gekozen.has(c.id));
+                  return lijst.length ? (
+                    <optgroup label={PARTIJ_SOORT_NAAM[soort]}>
+                      {lijst.map((c) => (
+                        <option value={c.id}>{c.naam}</option>
+                      ))}
+                    </optgroup>
+                  ) : null;
+                })}
+                <option value="anders">Anders, namelijk …</option>
+              </select>
+            </label>
+            <label>
+              Waarvoor gebruiken jullie het? <span class="hint">Optioneel, bijv. website, back-ups of boekhouding</span>
+              <input type="text" name="waarvoor" maxlength={200} />
+            </label>
+          </div>
+          <div class="grid anders-velden">
+            <label>
+              Anders, namelijk <span class="hint">Alleen invullen als de partij niet in de lijst staat</span>
+              <input type="text" name="eigenNaam" maxlength={120} placeholder="Bijv. de naam van je lokale IT-bedrijf of datacenter" />
+            </label>
+            <label>
+              Wat voor dienst?
+              <select name="soort">
+                {PARTIJ_SOORTEN.map((soort) => (
+                  <option value={soort} selected={soort === 'hosting'}>
+                    {PARTIJ_SOORT_NAAM[soort]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <button class="btn" type="submit">
+              Toevoegen
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </div>
   );
 }
 
@@ -220,6 +561,9 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
           <section class="card">
             <h2>Status</h2>
             {s.melding ? <p class={`melding ${s.status === 'fout' ? 'crit' : 'warn'}`}>{s.melding}</p> : null}
+            {s.status === 'wacht_op_it' ? (
+              <Controle stand="niet" titel="Nog niets uitgelezen: we wachten op toestemming." tekst="Zodra je IT-beheerder de stappen heeft doorlopen, lezen we direct uit en zie je hier de uitkomst." />
+            ) : null}
             <dl class="kv">
               {s.gestartOp ? (
                 <>
@@ -256,6 +600,20 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
           {actief ? (
             <section class="card">
               <h2>Wat we vonden</h2>
+              {s.laatsteRonde ? (
+                s.bevindingen.length ? (
+                  <Controle
+                    stand="nog_niet"
+                    op={s.laatsteRonde}
+                    titel={`${s.bevindingen.length} ${s.bevindingen.length === 1 ? 'punt vraagt' : 'punten vragen'} aandacht.`}
+                    tekst="We lezen elke dag opnieuw."
+                  />
+                ) : (
+                  <Controle stand="ok" op={s.laatsteRonde} titel="Niets gevonden dat aandacht nodig heeft." tekst="We lezen elke dag opnieuw." />
+                )
+              ) : (
+                <Controle stand="bezig" titel="Gekoppeld. We lezen nu voor het eerst uit." tekst="Dat kan een paar minuten duren. Ververs de pagina straks." />
+              )}
               <ul class="bevindingen">
                 {s.bevindingen.map((b) => (
                   <li>
@@ -273,13 +631,9 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
 
           <section class="card">
             <h2>Stappenplan voor je IT-beheerder</h2>
-            <ol class="steps">
-              {k.stappen.map((st) => (
-                <li>
-                  <span>{st}</span>
-                </li>
-              ))}
-            </ol>
+            {k.verdieping ? <KopieerBlok v={k.verdieping} /> : null}
+            <StappenLijst k={k} />
+            {k.verdieping ? <VerdiepingUitklap k={k} v={k.verdieping} metMail /> : null}
             <p class="small">Intrekken bij de dienst zelf: {k.intrekkenBijDienst}</p>
           </section>
         </div>
@@ -361,13 +715,9 @@ export function ItStappenplanPage(props: { k: Koppeling; verlooptOp: Date }) {
             <p class="small">
               Nodig: {k.wie}. Duurt {k.duur}.
             </p>
-            <ol class="steps">
-              {k.stappen.map((st) => (
-                <li>
-                  <span>{st}</span>
-                </li>
-              ))}
-            </ol>
+            {k.verdieping ? <KopieerBlok v={k.verdieping} /> : null}
+            <StappenLijst k={k} />
+            {k.verdieping ? <VerdiepingUitklap k={k} v={k.verdieping} metMail={false} /> : null}
             <p class="small">Weer intrekken: {k.intrekkenBijDienst}</p>
           </section>
         </div>

@@ -301,7 +301,7 @@ export async function registerSignup(
 export async function completeSignup(
   p: Platform,
   actor: UserActor & { email: string },
-): Promise<{ organizationId: string; plan: string; product: 'mkb' | 'corporate' | 'audit' } | undefined> {
+): Promise<{ organizationId: string; plan: string; product: 'mkb' | 'corporate' | 'audit'; bestaand?: true } | undefined> {
   const s = await one<{ id: string; org_name: string; plan: string; billing_interval: BillingInterval; country: string | null; vat_number: string | null }>(
     p.pool,
     `UPDATE signup SET completed_at = now()
@@ -311,6 +311,39 @@ export async function completeSignup(
     [actor.email],
   );
   if (!s) return undefined;
+  // Wie zich meerdere keren aanmeldt, krijgt meerdere inloglinks. Alleen de nieuwste
+  // registratie telt; oudere die nog openstaan sluiten we, anders wordt elke volgende
+  // inlog een extra organisatie (Erik, 30-11-2026: "ik zie nexpitch nu 3 keer").
+  await p.pool.query(`UPDATE signup SET completed_at = now() WHERE email = $1 AND completed_at IS NULL`, [actor.email]);
+  const plan = findPlan(p.catalog, s.plan);
+  const product = plan ? plan.product : 'audit';
+
+  // Heeft deze gebruiker al een organisatie met dezelfde naam (hoofdletters en spaties
+  // maken niet uit)? Dan geen tweede aanmaken, maar die gebruiken.
+  const bestaand = await one<{ id: string; has_sub: boolean; ever_sub: boolean }>(
+    p.pool,
+    `SELECT o.id,
+            EXISTS (SELECT 1 FROM subscription x WHERE x.organization_id = o.id AND x.status IN ('proef', 'actief', 'achterstallig', 'opgezegd')) AS has_sub,
+            EXISTS (SELECT 1 FROM subscription x WHERE x.organization_id = o.id) AS ever_sub
+       FROM membership m JOIN organization o ON o.id = m.organization_id
+      WHERE m.user_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND o.kind = 'klant'
+        AND lower(btrim(o.name)) = lower(btrim($2))
+      ORDER BY (SELECT max(at) FROM org_laatst_gebruikt g WHERE g.organization_id = o.id AND g.user_id = $1) DESC NULLS LAST,
+               (SELECT count(*) FROM domain d WHERE d.organization_id = o.id) DESC, o.created_at DESC
+      LIMIT 1`,
+    [actor.userId, s.org_name],
+  );
+  if (bestaand) {
+    await p.pool.query('UPDATE signup SET organization_id = $2 WHERE id = $1', [s.id, bestaand.id]);
+    // Alleen een proef starten als deze organisatie nog nooit een abonnement had;
+    // een lopend of eerder abonnement laten we zoals het is (wijzigen kan bij Abonnement).
+    if (plan && !bestaand.has_sub && !bestaand.ever_sub) {
+      await startSubscription(p, actor, bestaand.id, { plan: plan.id, interval: s.billing_interval });
+    }
+    await audit(p.pool, actor, { organizationId: bestaand.id, action: 'registratie.bestaande_organisatie', subject: bestaand.id, detail: { pakket: s.plan } });
+    return { organizationId: bestaand.id, plan: s.plan, product, bestaand: true };
+  }
+
   const org = await createOrganization(p, actor, { name: s.org_name, kind: 'klant' });
   await p.pool.query('UPDATE signup SET organization_id = $2 WHERE id = $1', [s.id, org.id]);
   if (s.country) {
@@ -318,10 +351,9 @@ export async function completeSignup(
     // Btw-nummer uit een ander EU-land: meteen bij VIES controleren. Lukt dat niet, dan gewoon btw tot het wel lukt.
     if (s.vat_number) await checkVatNumber(p, org.id, 'registratie', actor);
   }
-  const plan = findPlan(p.catalog, s.plan);
   if (plan) await startSubscription(p, actor, org.id, { plan: plan.id, interval: s.billing_interval });
   await audit(p.pool, actor, { organizationId: org.id, action: 'registratie.afgerond', subject: org.id, detail: { pakket: s.plan } });
-  return { organizationId: org.id, plan: s.plan, product: plan ? plan.product : 'audit' };
+  return { organizationId: org.id, plan: s.plan, product };
 }
 
 // Abonnement ------------------------------------------------------------------------
@@ -1037,7 +1069,7 @@ async function usageCounts(q: Queryable, organizationId: string): Promise<{ gebr
   const r = await one<{ g: number; d: number }>(
     q,
     `SELECT (SELECT count(*)::int FROM membership WHERE organization_id = $1) AS g,
-            (SELECT count(*)::int FROM domain WHERE organization_id = $1) AS d`,
+            (SELECT count(*)::int FROM domain WHERE organization_id = $1 AND verified_at IS NOT NULL) AS d`,
     [organizationId],
   );
   return { gebruikers: r?.g ?? 0, domeinen: r?.d ?? 0 };

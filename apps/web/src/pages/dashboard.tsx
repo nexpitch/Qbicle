@@ -2,6 +2,8 @@
 import type {
   AssetDetail,
   AssetFindingDetail,
+  AssetOplossingen,
+  FindingOplossing,
   BillingOverview,
   Dashboard,
   DashboardAction,
@@ -11,21 +13,31 @@ import type {
   DomainImpact,
   DomainOverview,
   DomainScanInfo,
+  DomeinStand,
   Level,
   SysteemRegister,
   TrendPoint,
 } from '@qbicle/platform';
-import { ASSET_GROUPS, dekkingVoor, FOR_WHO_LABELS, TXT_LABEL, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
+import { platformLabel, type WebsitePlatform } from '@qbicle/platform';
+import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
-import { datum, datumTijd, euroKort, FormError, Layout, tijd, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, tijd, Status, type NavOrg, type PageUser } from '../layout.tsx';
 import { DomeinScanBlok } from './scan.tsx';
+import { OplosBlok } from './oplossen.tsx';
+import { ChecklistVoortgang } from './acties.tsx';
+import type { Checklist } from '@qbicle/platform';
 import { WebProfielSectie } from './webprofiel.tsx';
+import { PersoonsgegevensSectie, WordPressPluginSectie, WpKoppelSectie } from './wpplugin.tsx';
+import { MailbeschermingSectie, NagemaaktKeuze } from './mailbescherming.tsx';
+import type { NagemaaktBeoordeling, NagemaaktOverzicht, WpKoppeling } from '@qbicle/platform';
+import type { NagemaaktDomein } from '@qbicle/scanner';
+import type { MailbeschermingRegel } from '@qbicle/koppelingen';
 
 /**
- * Het klantdashboard (Licht-stijl): eerst één heldere volgende stap, dan vier
- * kerncijfers, de acties in gewone taal, de trend, wat er veranderde, en alle
- * assets per soort. Alles server-side; geen inline stijl of script (CSP).
+ * Het klantdashboard (Licht-stijl, designsysteem in static/qbicle.css): bovenaan de
+ * stand van zaken (scanring, één zin, één knop), dan direct aandacht, alles in beeld
+ * als tegels, en de geschiedenis ingeklapt. Alles server-side; geen inline stijl of script (CSP).
  */
 
 type Ctx = { user: PageUser; org: NavOrg };
@@ -96,7 +108,9 @@ export interface DashSection {
   eenheid: [string, string];
 }
 
-export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[] }) {
+export function DashboardPage(
+  props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean; checklist?: Checklist },
+) {
   const { d, org, b } = props;
   const base = `/o/${org.id}`;
   const dek = dekkingVoor(d, props.gekoppeld ?? [], base);
@@ -104,15 +118,21 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
     <Layout title="Overzicht" user={props.user} org={org} active="overzicht">
       <div class="dash-head">
         <div class="intro">
-          <p class="eyebrow">Overzicht</p>
           <h1>{org.name}</h1>
+          {d.perDomein.length ? <DomeinenKort perDomein={d.perDomein} base={base} /> : null}
           <p class="small">
             {d.lastScanAt ? `Laatst bijgewerkt ${wanneer(d.lastScanAt)}` : 'Nog geen scan afgerond'}
-            {` · ${dek.volledig} van ${dek.totaal} onderdelen gecontroleerd`}
             {` · ${scanPlanText(d)}`}
           </p>
         </div>
       </div>
+
+      {props.alBekend ? (
+        <p class="melding ok" role="status">
+          Je had al een organisatie met de naam <b class="break">{org.name}</b>. We hebben geen tweede aangemaakt: je werkt gewoon verder in deze. Je pakket
+          wijzig je bij <a href={`${base}/abonnement`}>Abonnement</a>.
+        </p>
+      ) : null}
 
       {b?.toegang === 'betaling_nodig' ? (
         <p class="melding warn">
@@ -121,30 +141,59 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
         </p>
       ) : null}
 
-      <NextStepCard d={d} dek={dek} base={base} />
+      <Stand d={d} dek={dek} base={base} />
+
+      {d.meldingen.length ? <Waarschuwingen meldingen={d.meldingen} /> : null}
 
       {d.hasData ? (
-        <>
-          <Kpis d={d} base={base} dek={dek} />
-          <AandachtCard d={d} base={base} />
-        </>
+        <div class="ov-rij">
+          <AandachtKort d={d} base={base} checklist={props.checklist} />
+          <VerloopCard trend={d.trend} />
+        </div>
       ) : (
-        <EmptyState base={base} demo={props.demo} meldingen={d.meldingen} />
+        <EmptyState base={base} demo={props.demo} />
       )}
 
       <AllesCard d={d} base={base} extra={props.extra ?? []} dek={dek} />
 
       {d.hasData ? (
-        <div class="dash-cols">
-          <TrendCard trend={d.trend} />
-          <div class="stack-lg">
-            <ChangesCard d={d} base={base} />
-            <ActivityCard d={d} />
-          </div>
+        <div class="ov-rij drie">
+          <ChangesCard d={d} base={base} />
+          <VervalCard d={d} base={base} />
+          <ActivityCard d={d} />
         </div>
       ) : null}
       {d.hasData && props.demo ? <DemoForm base={base} again /> : null}
     </Layout>
+  );
+}
+
+/**
+ * Eén zin over de domeinen in de kop, met één link. Geen lijst met namen: die
+ * staat op de pagina Domeinen (Erik, 30-11). In orde = bevestigd, gescand en
+ * niets open; niet gecontroleerd telt nooit als in orde.
+ */
+export function domeinenZin(perDomein: DomeinStand[]): { getal: string; rest: string; level: Level } {
+  const n = perDomein.length;
+  const urgent = perDomein.filter((x) => x.stand === 'urgent').length;
+  const aandacht = urgent + perDomein.filter((x) => x.stand === 'aandacht').length;
+  const inOrde = perDomein.filter((x) => x.stand === 'in_orde').length;
+  const dom = n === 1 ? 'domein' : 'domeinen';
+  if (aandacht) return { getal: aandacht === n ? String(n) : `${aandacht} van de ${n}`, rest: `${dom} ${aandacht === 1 ? 'vraagt' : 'vragen'} aandacht`, level: urgent ? 'crit' : 'warn' };
+  if (inOrde === n) return { getal: String(n), rest: `${dom} in orde`, level: 'ok' };
+  if (inOrde === 0) return { getal: String(n), rest: `${dom} nog niet gecontroleerd`, level: 'unk' };
+  return { getal: `${inOrde} van de ${n}`, rest: `${dom} in orde`, level: 'unk' };
+}
+
+function DomeinenKort(props: { perDomein: DomeinStand[]; base: string }) {
+  const z = domeinenZin(props.perDomein);
+  return (
+    <p class="kop-domeinen">
+      <span class={`kd-${z.level}`}>
+        <b>{z.getal}</b> {z.rest}
+      </span>
+      <a href={`${props.base}/domeinen`}>Bekijk domeinen</a>
+    </p>
   );
 }
 
@@ -158,32 +207,19 @@ function scanPlanText(d: Dashboard): string {
   return `Volgende controle ${p.volgende && p.volgende.getTime() > Date.now() ? wanneer(p.volgende) : 'binnenkort'}`;
 }
 
-function NextStepCard(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
-  let s = props.d.nextStep;
+function volgendeStap(d: Dashboard, dek: DekkingOverzicht, base: string): Dashboard['nextStep'] {
+  const s = d.nextStep;
   // Niets gevonden is geen "alles in orde" zolang we maar een deel bekeken hebben.
-  if (s.title === 'Alles in orde' && props.dek.onvolledig) {
-    const eerste = props.dek.onderdelen.find((o) => o.dekking !== 'volledig' && o.actie);
-    s = {
+  if (s.title === 'Alles in orde' && dek.onvolledig) {
+    const eerste = dek.onderdelen.find((o) => o.dekking !== 'volledig' && o.actie);
+    return {
       title: 'Maak je beeld compleet',
-      text: `In wat we bekeken vonden we niets dat je nu moet oppakken. Maar we controleerden pas ${props.dek.volledig} van de ${props.dek.totaal} onderdelen volledig. ${eerste ? `${eerste.nietGekeken ?? ''}` : ''}`.trim(),
-      href: eerste?.actie?.href ?? `${props.base}/koppelingen`,
+      text: `In wat we bekeken vonden we niets dat je nu moet oppakken. Maar we controleerden pas ${dek.volledig} van de ${dek.totaal} onderdelen volledig. ${eerste ? `${eerste.nietGekeken ?? ''}` : ''}`.trim(),
+      href: eerste?.actie?.href ?? `${base}/koppelingen`,
       label: eerste?.actie?.label ?? 'Naar koppelingen',
     };
   }
-  return (
-    <section class="card next-step" aria-labelledby="volgende-stap">
-      <p class="eyebrow">Volgende stap</p>
-      <div class="next-in">
-        <div class="stack-sm">
-          <h2 id="volgende-stap">{s.title}</h2>
-          <p class="muted">{s.text}</p>
-        </div>
-        <a class="btn" href={s.href}>
-          {s.label}
-        </a>
-      </div>
-    </section>
-  );
+  return s;
 }
 
 function Delta(props: { now: number; before: number | null }) {
@@ -198,197 +234,223 @@ function Delta(props: { now: number; before: number | null }) {
   );
 }
 
-function Kpis(props: { d: Dashboard; base: string; dek: DekkingOverzicht }) {
-  const { d, dek } = props;
+/**
+ * Stand van zaken: de scanring met de urgentie in het midden, één zin, één knop.
+ * Elke boog is een onderdeel uit "Alles in beeld", in de kleur van zijn eerlijke status
+ * (gearceerd = gedeeltelijk, leeg gearceerd = niet gecontroleerd). Vervangt de losse
+ * "volgende stap" en de vier kerncijfers; die cijfers staan als één rustige regel eronder.
+ */
+function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
+  const { d, dek, base } = props;
+  const s = volgendeStap(d, dek, base);
   const band = bandLevel(d.band.key);
   // Een lage score bij een onvolledig beeld is geen geruststelling.
   const geruststellend = band === 'ok' || band === 'unk';
   const lvl: Level = geruststellend && dek.onvolledig ? 'unk' : band;
   const bandLabel = geruststellend && dek.onvolledig ? 'Nog onvolledig beeld' : d.band.label;
+  const bogen = d.groups.map((g) => {
+    const st = tegelStatus(g, dek.onderdelen.find((x) => x.key === g.key)!);
+    return { label: g.label, level: st.level ?? ('none' as const), status: st.status };
+  });
   return (
-    <section class="kpis" aria-label="Kerncijfers">
-      <div class={`kpi kpi-main lvl-${lvl}`}>
-        <p class="kpi-label">Urgentie</p>
-        <p class="kpi-value">
-          {d.urgency}
-          <span class="kpi-unit">/100</span>
-        </p>
-        <Status kind={lvl}>{bandLabel}</Status>
-        <Delta now={d.urgency} before={d.urgencyBefore} />
-        <p class="small">Op basis van wat we konden bekijken</p>
+    <section class="stand" aria-labelledby="volgende-stap">
+      <Ring urgentie={d.hasData ? d.urgency : null} bogen={bogen} dek={dek} />
+      <div class="stand-tekst">
+        {d.hasData ? (
+          <div class="stand-band">
+            <Status kind={lvl}>{bandLabel}</Status>
+            <Delta now={d.urgency} before={d.urgencyBefore} />
+          </div>
+        ) : null}
+        {s.voor ? (
+          <p class="stand-voor">
+            Gaat over <b class="break">{s.voor}</b>
+          </p>
+        ) : null}
+        <h2 id="volgende-stap">{s.title}</h2>
+        <p>{s.text}</p>
+        <a class="btn" href={s.href}>
+          {s.label}
+        </a>
       </div>
-      <a class="kpi" href="#acties">
-        <p class="kpi-label">Open acties</p>
-        <p class="kpi-value">{d.counts.actions}</p>
-        <p class="small">
-          {d.counts.actionsZelf ? `${d.counts.actionsZelf} kun je zelf doen` : 'Vooral voor je IT-partner of webbouwer'}
-        </p>
-      </a>
-      <a class="kpi" href="#alles-kop">
-        <p class="kpi-label">Gecontroleerd</p>
-        <p class="kpi-value">
-          {dek.volledig}
-          <span class="kpi-unit"> van {dek.totaal}</span>
-        </p>
-        <p class="small">
-          onderdelen{dek.deels ? ` · ${dek.deels} gedeeltelijk` : ''} · {d.counts.assets} assets
-        </p>
-      </a>
-      <a class="kpi" href="#veranderd">
-        <p class="kpi-label">Opgelost</p>
-        <p class="kpi-value">{d.counts.resolved}</p>
-        <p class="small">
-          in 30 dagen · {d.counts.new} nieuw gevonden
-        </p>
-      </a>
+      {d.hasData ? <Kerncijfers d={d} dek={dek} base={base} /> : null}
     </section>
   );
 }
 
-function ActionRow(props: { a: DashboardAction; i: number; base: string }) {
-  const { a } = props;
+function Ring(props: { urgentie: number | null; bogen: { label: string; level: Level | 'none'; status: string }[]; dek: DekkingOverzicht }) {
+  const R = 66;
+  const C = 2 * Math.PI * R;
+  const n = Math.max(props.bogen.length, 1);
+  const gap = 3.2; // tussenruimte in eenheden langs de cirkel
+  const len = C / n - gap;
+  const label =
+    (props.urgentie === null ? 'Nog geen urgentie: er is nog niets gecontroleerd. ' : `Urgentie ${props.urgentie} van 100. `) +
+    `${props.dek.volledig} van ${props.dek.totaal} onderdelen volledig gecontroleerd. ` +
+    props.bogen.map((b) => `${b.label}: ${b.status}`).join('; ') +
+    '.';
   return (
-    <li class="action">
-      <span class={`action-nr lvl-${a.level}`} aria-hidden="true">
-        {props.i + 1}
-      </span>
-      <div class="stack-sm">
-        <h3>{a.title}</h3>
-        <p class="small">{a.why}</p>
-        <div class="row tags">
-          <span class="badge">{FOR_WHO_LABELS[a.forWho]}</span>
-          {a.assets.slice(0, 3).map((x) => (
-            <a class="tag" href={`${props.base}/assets/${x.id}`}>
-              {x.label}
-            </a>
-          ))}
-          {a.assets.length > 3 ? <span class="small">en {a.assets.length - 3} meer</span> : null}
-        </div>
-      </div>
-      <Status kind={a.level}>{LEVEL_LABEL[a.level]}</Status>
-    </li>
+    <div class="ring">
+      <svg viewBox="0 0 168 168" role="img" aria-label={label}>
+        <defs>
+          <pattern id="ring-deels" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="5" height="5" fill="#E3EAEC" />
+            <line class="ring-arcering-deels" x1="0" y1="0" x2="0" y2="5" />
+          </pattern>
+          <pattern id="ring-niet" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="5" height="5" fill="#F5F9F8" />
+            <line class="ring-arcering-niet" x1="0" y1="0" x2="0" y2="5" />
+          </pattern>
+        </defs>
+        <circle class="ring-spoor" cx="84" cy="84" r={R} />
+        {props.bogen.map((b, i) => (
+          <circle
+            class={`ring-boog lvl-${b.level}`}
+            cx="84"
+            cy="84"
+            r={R}
+            stroke-dasharray={`${len.toFixed(2)} ${(C - len).toFixed(2)}`}
+            transform={`rotate(${(-90 + (360 / n) * i + (gap / C) * 180).toFixed(2)} 84 84)`}
+          >
+            <title>{`${b.label}: ${b.status}`}</title>
+          </circle>
+        ))}
+        <text class="ring-getal" x="84" y="94" text-anchor="middle">
+          {props.urgentie === null ? '–' : String(props.urgentie)}
+        </text>
+        <text class="ring-eenheid" x="84" y="116" text-anchor="middle">
+          {props.urgentie === null ? 'nog geen score' : 'urgentie'}
+        </text>
+      </svg>
+      <p class="ring-uitleg" aria-hidden="true">
+        Elke boog is een onderdeel hieronder
+      </p>
+    </div>
   );
 }
 
-/** Bovenaan: wat nu aandacht nodig heeft (urgent en aandacht), plus meldingen. De rest klapt in. */
-function AandachtCard(props: { d: Dashboard; base: string }) {
-  const { d } = props;
-  const now = d.actions.filter((a) => a.level === 'crit' || a.level === 'warn');
-  const top = now.slice(0, 5);
-  const rest = d.actions.slice(top.length);
-  const meldingen = d.meldingen;
-  const assets = d.assets.filter((a) => a.level === 'crit').slice(0, 4);
-  return (
-    <section class="card attention" id="acties" aria-labelledby="acties-kop">
-      <div class="row between">
-        <h2 id="acties-kop">Direct aandacht</h2>
-        <span class="small">belangrijkste eerst</span>
-      </div>
-      {top.length === 0 ? (
-        <p class="melding ok">Niets dat nu direct aandacht nodig heeft. We blijven alles bewaken.</p>
-      ) : (
-        <ol class="actions">
-          {top.map((a, i) => (
-            <ActionRow a={a} i={i} base={props.base} />
-          ))}
-        </ol>
-      )}
-      {assets.length ? (
-        <p class="small">
-          Urgent:{' '}
-          {assets.map((a, i) => (
-            <>
-              {i ? ', ' : ''}
-              <a href={`${props.base}/assets/${a.id}`}>{a.label}</a>
-            </>
-          ))}
-        </p>
-      ) : null}
-      {meldingen.length ? (
-        <ul class="list">
-          {meldingen.map((m) => (
-            <li class="list-item">
-              <span class={`dot lvl-${m.level}`} aria-hidden="true"></span>
-              <div class="stack-xs">
-                <p>{m.text}</p>
-                {m.href ? (
-                  <a class="small" href={m.href}>
-                    {m.linkText ?? 'Bekijken'}
-                  </a>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {rest.length ? (
-        <details class="more">
-          <summary>Nog {rest.length} {rest.length === 1 ? 'actie' : 'acties'} voor later</summary>
-          <ol class="actions" start={top.length + 1}>
-            {rest.map((a, i) => (
-              <ActionRow a={a} i={i + top.length} base={props.base} />
-            ))}
-          </ol>
-        </details>
-      ) : null}
-    </section>
-  );
+/** Dag en maand, voor de as van een grafiek. */
+function asDatum(d: Date | string): string {
+  return kort(d);
 }
 
-/** Eén reeks, dus geen legenda; de titel noemt hem. Lijn 2px, banden als rustige hulplijnen. */
-function TrendCard(props: { trend: TrendPoint[] }) {
+/**
+ * Verloop over 12 weken als twee kleine grafieken onder elkaar (elk een eigen as, geen dubbele as):
+ * de urgentie (lijn, 0 tot 100) en het aantal open acties (staafjes). Eén reeks per grafiek,
+ * dus geen legenda; de kop noemt hem. Zweven toont de waarde, een tabel staat eronder.
+ */
+function VerloopCard(props: { trend: TrendPoint[] }) {
   const t = props.trend;
   const W = 640;
-  const H = 180;
-  const pad = { l: 34, r: 44, t: 12, b: 26 };
+  const pad = { l: 44, r: 40, t: 12, b: 24 };
   const iw = W - pad.l - pad.r;
-  const ih = H - pad.t - pad.b;
   const x = (i: number) => pad.l + (t.length <= 1 ? iw : (i / (t.length - 1)) * iw);
-  const y = (v: number) => pad.t + ih - (v / 100) * ih;
-  const path = t.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.urgency).toFixed(1)}`).join(' ');
-  const area = t.length ? `${path} L${x(t.length - 1).toFixed(1)},${y(0)} L${x(0).toFixed(1)},${y(0)} Z` : '';
-  const last = t.at(-1);
   const ticks = t.length > 2 ? [0, Math.floor((t.length - 1) / 2), t.length - 1] : t.map((_, i) => i);
+  const asLabels = (H: number) =>
+    ticks.map((i) => (
+      <text class="trend-axis" x={x(i)} y={H - 6} text-anchor={i === 0 ? 'start' : i === t.length - 1 ? 'end' : 'middle'}>
+        {asDatum(t[i]!.at)}
+      </text>
+    ));
+
+  // Urgentie: lijn.
+  const H1 = 150;
+  const ih1 = H1 - pad.t - pad.b;
+  const y1 = (v: number) => pad.t + ih1 - (v / 100) * ih1;
+  const path = t.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y1(p.urgency).toFixed(1)}`).join(' ');
+  const area = t.length ? `${path} L${x(t.length - 1).toFixed(1)},${y1(0)} L${x(0).toFixed(1)},${y1(0)} Z` : '';
+  const last = t.at(-1);
+
+  // Open acties: staafjes met afgeronde bovenkant, vanaf de basislijn.
+  const H2 = 120;
+  const ih2 = H2 - pad.t - pad.b;
+  const maxA = Math.max(4, ...t.map((p) => p.acties));
+  const stap = Math.max(1, Math.ceil(maxA / 2));
+  const top = stap * 2;
+  const y2 = (v: number) => pad.t + ih2 - (v / top) * ih2;
+  const slot = t.length > 1 ? iw / (t.length - 1) : iw;
+  const bw = Math.max(6, Math.min(22, slot - 6));
+  const bx = (i: number) => Math.min(Math.max(x(i) - bw / 2, pad.l), W - pad.r - bw);
+  const r = Math.min(4, bw / 2);
+  const bar = (i: number, v: number) => {
+    const h = y2(0) - y2(v);
+    if (h <= 0) return '';
+    const x0 = bx(i);
+    const rr = Math.min(r, h);
+    return `M${x0},${y2(0)} V${y2(v) + rr} Q${x0},${y2(v)} ${x0 + rr},${y2(v)} H${x0 + bw - rr} Q${x0 + bw},${y2(v)} ${x0 + bw},${y2(v) + rr} V${y2(0)} Z`;
+  };
+
   return (
-    <section class="card" aria-labelledby="trend-kop">
+    <section class="card verloop" id="verloop" aria-labelledby="verloop-kop">
       <div class="row between">
-        <h2 id="trend-kop">Urgentie over tijd</h2>
-        <span class="small">laatste 12 weken, lager is beter</span>
+        <h2 id="verloop-kop">Verloop</h2>
+        <span class="small">laatste 12 weken</span>
       </div>
       {t.length < 2 ? (
-        <p class="small">Na de volgende scan zie je hier hoe je urgentie verandert.</p>
+        <p class="leeg-grafiek">
+          Na de volgende wekelijkse controle zie je hier hoe je urgentie en het aantal open acties veranderen. We tonen alleen wat we echt gemeten hebben.
+        </p>
       ) : (
         <>
-          <svg class="trend" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Urgentie van ${t[0]!.urgency} naar ${last!.urgency}`}>
-            {[25, 50, 75].map((v) => (
-              <g>
-                <line class="trend-grid" x1={pad.l} x2={W - pad.r} y1={y(v)} y2={y(v)} />
-                <text class="trend-axis" x={pad.l - 6} y={y(v) + 4} text-anchor="end">
-                  {v}
-                </text>
-              </g>
-            ))}
-            <line class="trend-base" x1={pad.l} x2={W - pad.r} y1={y(0)} y2={y(0)} />
-            <path class="trend-area" d={area} />
-            <path class="trend-line" d={path} />
-            {ticks.map((i) => (
-              <text class="trend-axis" x={x(i)} y={H - 6} text-anchor={i === 0 ? 'start' : i === t.length - 1 ? 'end' : 'middle'}>
-                {kort(t[i]!.at)}
+          <figure class="grafiek">
+            <figcaption>
+              <b>Urgentie</b> <span class="small">0 tot 100, lager is beter</span>
+            </figcaption>
+            <svg class="trend" viewBox={`0 0 ${W} ${H1}`} role="img" aria-label={`Urgentie van ${t[0]!.urgency} naar ${last!.urgency} in ${t.length - 1} weken`}>
+              {[50, 100].map((v) => (
+                <g>
+                  <line class="trend-grid" x1={pad.l} x2={W - pad.r} y1={y1(v)} y2={y1(v)} />
+                  <text class="trend-axis" x={pad.l - 6} y={y1(v) + 4} text-anchor="end">
+                    {v}
+                  </text>
+                </g>
+              ))}
+              <line class="trend-base" x1={pad.l} x2={W - pad.r} y1={y1(0)} y2={y1(0)} />
+              <path class="trend-area" d={area} />
+              <path class="trend-line" d={path} />
+              {asLabels(H1)}
+              {t.map((p, i) => (
+                <g class="trend-pt">
+                  <circle class="trend-hit" cx={x(i)} cy={y1(p.urgency)} r="12">
+                    <title>{`Week van ${asDatum(p.at)}: urgentie ${p.urgency}`}</title>
+                  </circle>
+                  <circle class="trend-dot" cx={x(i)} cy={y1(p.urgency)} r="4" />
+                </g>
+              ))}
+              <circle class="trend-end" cx={x(t.length - 1)} cy={y1(last!.urgency)} r="5" />
+              <text class="trend-endlabel" x={x(t.length - 1) + 9} y={y1(last!.urgency) + 4}>
+                {last!.urgency}
               </text>
-            ))}
-            {t.map((p, i) => (
-              <g class="trend-pt">
-                <circle class="trend-hit" cx={x(i)} cy={y(p.urgency)} r="12">
-                  <title>{`${kort(p.at)}: urgentie ${p.urgency}`}</title>
-                </circle>
-                <circle class="trend-dot" cx={x(i)} cy={y(p.urgency)} r="4" />
-              </g>
-            ))}
-            <circle class="trend-end" cx={x(t.length - 1)} cy={y(last!.urgency)} r="5" />
-            <text class="trend-endlabel" x={x(t.length - 1) + 9} y={y(last!.urgency) + 4}>
-              {last!.urgency}
-            </text>
-          </svg>
+            </svg>
+          </figure>
+          <figure class="grafiek">
+            <figcaption>
+              <b>Open acties</b> <span class="small">aantal per week</span>
+            </figcaption>
+            <svg class="trend" viewBox={`0 0 ${W} ${H2}`} role="img" aria-label={`Open acties van ${t[0]!.acties} naar ${last!.acties}`}>
+              {[stap, top].map((v) => (
+                <g>
+                  <line class="trend-grid" x1={pad.l} x2={W - pad.r} y1={y2(v)} y2={y2(v)} />
+                  <text class="trend-axis" x={pad.l - 6} y={y2(v) + 4} text-anchor="end">
+                    {v}
+                  </text>
+                </g>
+              ))}
+              {t.map((p, i) => (
+                <g class="staaf">
+                  <path class={`staaf-vul${i === t.length - 1 ? ' nu' : ''}`} d={bar(i, p.acties)} />
+                  <rect class="trend-hit" x={bx(i) - 3} y={pad.t} width={bw + 6} height={ih2}>
+                    <title>{`Week van ${asDatum(p.at)}: ${meervoud(p.acties, 'open actie', 'open acties')}`}</title>
+                  </rect>
+                </g>
+              ))}
+              <line class="trend-base" x1={pad.l} x2={W - pad.r} y1={y2(0)} y2={y2(0)} />
+              <text class="trend-endlabel" x={bx(t.length - 1) + bw + 6} y={y2(last!.acties) + 4}>
+                {last!.acties}
+              </text>
+              {asLabels(H2)}
+            </svg>
+          </figure>
           <details class="more">
             <summary>Toon als tabel</summary>
             <table class="table">
@@ -396,6 +458,7 @@ function TrendCard(props: { trend: TrendPoint[] }) {
                 <tr>
                   <th>Week</th>
                   <th class="num">Urgentie</th>
+                  <th class="num">Open acties</th>
                 </tr>
               </thead>
               <tbody>
@@ -403,6 +466,7 @@ function TrendCard(props: { trend: TrendPoint[] }) {
                   <tr>
                     <td>{datum(p.at)}</td>
                     <td class="num">{p.urgency}</td>
+                    <td class="num">{p.acties}</td>
                   </tr>
                 ))}
               </tbody>
@@ -418,13 +482,14 @@ function ChangesCard(props: { d: Dashboard; base: string }) {
   const { d } = props;
   return (
     <section class="card" id="veranderd" aria-labelledby="veranderd-kop">
-      <h2 id="veranderd-kop">Sinds vorige maand</h2>
+      <h2 id="veranderd-kop">Veranderingen</h2>
+      <p class="small">De afgelopen 30 dagen</p>
       {d.resolved.length === 0 && d.added.length === 0 ? <p class="small">Geen veranderingen in de afgelopen 30 dagen.</p> : null}
       {d.resolved.length ? (
         <div class="stack-sm">
           <p class="kpi-label">Opgelost ({d.resolved.length})</p>
           <ul class="list">
-            {d.resolved.slice(0, 5).map((r) => (
+            {d.resolved.slice(0, 3).map((r) => (
               <li class="list-item">
                 <span class="check" aria-hidden="true">✓</span>
                 <div class="stack-xs">
@@ -442,7 +507,7 @@ function ChangesCard(props: { d: Dashboard; base: string }) {
         <div class="stack-sm">
           <p class="kpi-label">Nieuw gevonden ({d.added.length})</p>
           <ul class="list">
-            {d.added.slice(0, 4).map((r) => (
+            {d.added.slice(0, 3).map((r) => (
               <li class="list-item">
                 <span class="dot lvl-warn" aria-hidden="true"></span>
                 <div class="stack-xs">
@@ -466,7 +531,7 @@ function ActivityCard(props: { d: Dashboard }) {
     <section class="card" aria-labelledby="activiteit-kop">
       <h2 id="activiteit-kop">Activiteit</h2>
       <ul class="timeline">
-        {props.d.activity.map((a) => (
+        {props.d.activity.slice(0, 6).map((a) => (
           <li>
             <span class="small">{wanneer(a.at)}</span>
             {a.href ? <a href={a.href}>{a.text}</a> : <span>{a.text}</span>}
@@ -476,6 +541,226 @@ function ActivityCard(props: { d: Dashboard }) {
     </section>
   );
 }
+
+/**
+ * Vier kerncijfers onder de scanring, elk met doorklik. Rustig: alleen getal en label,
+ * de kleur alleen waar iets urgent is.
+ */
+function Kerncijfers(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
+  const { d, dek, base } = props;
+  const urgent = d.actions.filter((a) => a.level === 'crit').length;
+  const items: { getal: string; label: string; sub: string; href: string; lvl?: Level }[] = [
+    {
+      getal: String(d.counts.actions),
+      label: d.counts.actions === 1 ? 'open actie' : 'open acties',
+      sub: urgent ? `${urgent} urgent` : d.counts.actionsZelf ? `${d.counts.actionsZelf} kun je zelf` : 'belangrijkste eerst',
+      href: `${base}/acties`,
+      ...(urgent ? { lvl: 'crit' as const } : {}),
+    },
+    {
+      // Eén getal, één zin, één knop (Erik 30-11): zeg wát we tellen (soorten assets, niet assets
+      // of tegels) en klik door naar de lijst met precies dezelfde aantallen.
+      getal: `${dek.volledig}/${dek.totaal}`,
+      label: 'onderdelen volledig gecontroleerd',
+      sub: dekkingSub(dek),
+      href: `${base}/dekking`,
+      ...(dek.onvolledig ? { lvl: 'unk' as const } : {}),
+    },
+    { getal: String(d.counts.resolved), label: 'opgelost', sub: 'in 30 dagen', href: '#veranderd' },
+    { getal: String(d.counts.new), label: 'nieuw gevonden', sub: 'in 30 dagen', href: '#veranderd' },
+  ];
+  return (
+    <ul class="kerncijfers" aria-label="Kerncijfers">
+      {items.map((k) => (
+        <li>
+          <a href={k.href}>
+            <b class={k.lvl ? `kc-${k.lvl}` : undefined}>{k.getal}</b>
+            <span>{k.label}</span>
+            <small>{k.sub}</small>
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Korte zin onder het dekkingsgetal: wat er nog mist, zonder geruststellende taal. */
+export function dekkingSub(dek: DekkingOverzicht): string {
+  const delen = [dek.deels ? `${dek.deels} gedeeltelijk` : '', dek.niet ? `${dek.niet} nog niet` : ''].filter(Boolean);
+  return delen.length ? delen.join(', ') : 'alle onderdelen';
+}
+
+/** Waarschuwingen: kort, één regel per melding, met één link. Urgent eerst. */
+function Waarschuwingen(props: { meldingen: Dashboard['meldingen'] }) {
+  const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, ok: 3 };
+  const lijst = [...props.meldingen].sort((x, y) => order[x.level] - order[y.level]);
+  return (
+    <section class="waarschuwingen" aria-label="Waarschuwingen">
+      <ul>
+        {lijst.map((m) => (
+          <li class={`wl-${m.level}`}>
+            <span class={`dot lvl-${m.level}`} aria-hidden="true"></span>
+            <p>{m.text}</p>
+            {m.href ? (
+              <a class="small" href={m.href}>
+                {m.linkText ?? 'Bekijken'}
+              </a>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Wat nu aandacht vraagt: maximaal vijf korte regels; de details staan op de pagina Acties. */
+function AandachtKort(props: { d: Dashboard; base: string; checklist?: Checklist }) {
+  const { d, base } = props;
+  const top = d.actions.slice(0, 5);
+  return (
+    <section class="card aandacht-kort" id="acties" aria-labelledby="aandacht-kop">
+      <div class="row between">
+        <h2 id="aandacht-kop">Wat nu aandacht vraagt</h2>
+        {d.actions.length ? <a href={`${base}/acties`}>Alle {meervoud(d.actions.length, 'actie', 'acties')}</a> : null}
+      </div>
+      {props.checklist && (props.checklist.summary.total || props.checklist.summary.genegeerd) ? (
+        <ChecklistVoortgang s={props.checklist.summary} href={`${base}/acties`} />
+      ) : null}
+      {top.length === 0 ? (
+        <p class="melding ok">We vonden niets dat je nu moet oppakken. We blijven alles bewaken.</p>
+      ) : (
+        <ol class="kort-lijst">
+          {top.map((a) => (
+            <li>
+              <a href={a.assets[0] ? `${base}/assets/${a.assets[0].id}?uitleg=${encodeURIComponent(a.key)}#uitleg` : `${base}/acties`}>
+                <Status kind={a.level}>{LEVEL_LABEL[a.level]}</Status>
+                <span class="kort-titel">{a.title}</span>
+                <span class="kort-meta">
+                  {a.assets[0] ? <span class="kort-asset">{a.assets[0].label}</span> : null}
+                  {a.assets.length > 1 ? ` en ${a.assets.length - 1} meer` : ''}
+                  {' · '}
+                  {ZELF_TE_DOEN.has(a.key) ? 'Kun je zelf' : FOR_WHO_LABELS[a.forWho]}
+                </span>
+              </a>
+            </li>
+          ))}
+        </ol>
+      )}
+      {d.actions.length > top.length ? (
+        <a class="btn secondary klein" href={`${base}/acties`}>
+          Bekijk alle acties
+        </a>
+      ) : null}
+    </section>
+  );
+}
+
+function dagenTot(op: Date, now = new Date()): number {
+  return Math.round((new Date(dag(op)).getTime() - new Date(dag(now)).getTime()) / 86400000);
+}
+
+/** Aankomende einddatums, eerstvolgende eerst. Alleen wat we echt gezien hebben. */
+function VervalCard(props: { d: Dashboard; base: string }) {
+  const lijst = props.d.vervaldatums.slice(0, 5);
+  return (
+    <section class="card" aria-labelledby="verval-kop">
+      <h2 id="verval-kop">Binnenkort verlopen</h2>
+      <p class="small">Certificaten (het slotje in de browser)</p>
+      {lijst.length === 0 ? (
+        <p class="small">We kennen nog geen einddatums. Na de volgende controle zie je hier wanneer certificaten verlopen.</p>
+      ) : (
+        <ul class="list">
+          {lijst.map((v) => {
+            const n = dagenTot(v.op);
+            const lvl: Level = n <= 14 ? 'crit' : n <= 30 ? 'warn' : 'ok';
+            return (
+              <li class="list-item">
+                <span class={`dot lvl-${lvl}`} aria-hidden="true"></span>
+                <div class="stack-xs">
+                  <p>
+                    <a href={`${props.base}/assets/${v.asset.id}`}>{v.asset.label}</a>
+                  </p>
+                  <p class="small">
+                    {n < 0 ? `Verlopen op ${datum(v.op)}` : n === 0 ? 'Verloopt vandaag' : `Verloopt over ${meervoud(n, 'dag', 'dagen')}, op ${datum(v.op)}`}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Wat een asset is, in één korte regel. Zo lijken "nexpitch.com" (het domein: DNS en
+ * e-mailinstellingen) en "nexpitch.com" (de website erop) niet meer op een dubbele regel.
+ */
+export function assetUitleg(a: { type: string; label: string; ookAls?: string[] | undefined; mx?: { host: string }[] | undefined }): string {
+  if (a.type === 'website' && a.ookAls?.length) {
+    return `De website op https://${a.label}. Ook bereikbaar als ${a.ookAls.join(', ')}: die naam stuurt door naar hier, dus we tellen alles één keer.`;
+  }
+  switch (a.type) {
+    case 'domein':
+      return 'Het domein zelf: DNS, e-mailbeveiliging en registratie';
+    case 'website':
+      return `De website op ${/^https?:\/\//.test(a.label) ? a.label : `https://${a.label}`}`;
+    case 'subdomein':
+      return 'Een naam onder je domein';
+    case 'certificaat':
+      return 'Het beveiligingscertificaat (slotje) van deze naam';
+    case 'mailserver':
+      return a.mx?.length
+        ? `De maildienst van je domein, met ${a.mx.length === 1 ? 'één mailserver' : `${a.mx.length} mailservers`} (MX-records)`
+        : 'De server die mail voor je domein ontvangt';
+    case 'host':
+      return 'Een server of adres dat bij je domein hoort';
+    case 'dienst':
+      return 'Een dienst die vanaf internet bereikbaar is';
+    default:
+      return '';
+  }
+}
+
+/** Label met het platform van een website: "WordPress", "Wix", "Platform onbekend". */
+export function PlatformChip(props: { w: WebsitePlatform }) {
+  const { w } = props;
+  const soort = w.status !== 'herkend' ? 'onbekend' : w.beheer === 'platform' ? 'beheer-platform' : 'zelf';
+  const titel = w.status === 'herkend' ? `Platform: ${w.naam}${w.extra ? ` (${w.extra})` : ''}${w.bron ? `. Gezien aan: ${w.bron}` : ''}` : w.updates;
+  return (
+    <span class={`platform-chip ${soort}`} title={titel}>
+      {platformLabel(w)}
+    </span>
+  );
+}
+
+/** Onder de kop van een websitepagina: het platform en wie de updates doet. */
+function PlatformUitleg(props: { w: WebsitePlatform }) {
+  const { w } = props;
+  return (
+    <p class={`platform-uitleg melding${w.beheer === 'platform' ? ' ok' : ''}`}>
+      <span>
+        {w.status === 'herkend' ? (
+          <>
+            <b>
+              {w.zekerheid === 'waarschijnlijk' ? 'Draait waarschijnlijk op ' : 'Draait op '}
+              {w.naam}
+            </b>
+            {w.extra ? ` (${w.extra})` : ''}. {w.updates}
+            {w.bron ? <span class="small"> Gezien aan: {w.bron}.</span> : null}
+          </>
+        ) : (
+          <>
+            <b>{platformLabel(w)}.</b> {w.updates}
+          </>
+        )}
+      </span>
+    </p>
+  );
+}
+
+const TYPE_ICOON: Record<string, string> = { domein: 'domeinen', subdomein: 'domeinen', website: 'websites', certificaat: 'websites', mailserver: 'mail', host: 'servers', dienst: 'servers' };
 
 function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
   return (
@@ -495,8 +780,15 @@ function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
             <tr>
               <td>
                 <a href={`${props.base}/assets/${a.id}`}>{a.label}</a>
+                {a.platform ? <PlatformChip w={a.platform} /> : null}
+                {assetUitleg(a) ? <span class="asset-uitleg">{assetUitleg(a)}</span> : null}
               </td>
-              <td>{a.typeLabel}</td>
+              <td>
+                <span class="asset-soort">
+                  <TileIcon name={TYPE_ICOON[a.type] ?? a.group} />
+                  {a.typeLabel}
+                </span>
+              </td>
               <td class="hide-sm">{EXPOSURE_LABEL[a.exposure] ?? a.exposure}</td>
               <td class="num">{a.openFindings}</td>
               <td>
@@ -571,6 +863,15 @@ function Tile(p: TileProps) {
 
 const meervoud = (n: number, een: string, meer: string) => `${n} ${n === 1 ? een : meer}`;
 
+/** Eerlijke status van een onderdeel: dezelfde voor de tegel en voor zijn boog in de scanring. */
+function tegelStatus(g: Dashboard['groups'][number], o: DekkingOverzicht['onderdelen'][number]): { level: Level | null; status: string } {
+  if (g.withIssues) return { level: g.level, status: 'Aandacht nodig' };
+  if (o.dekking === 'volledig') {
+    return g.level === 'unk' ? { level: 'unk', status: 'Deels onbekend' } : { level: 'ok', status: DEKKING_STATUS.volledig };
+  }
+  return { level: o.dekking === 'deels' ? 'unk' : null, status: DEKKING_STATUS[o.dekking] };
+}
+
 function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; dek: DekkingOverzicht }) {
   const { d, base, dek } = props;
   const pct = (n: number) => `${Math.round((n / dek.totaal) * 100)}`;
@@ -585,7 +886,8 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
           We hebben <b>{dek.volledig} van de {dek.totaal}</b> onderdelen volledig gecontroleerd
           {dek.deels ? `, ${dek.deels} gedeeltelijk` : ''}
           {dek.niet ? ` en ${dek.niet} nog niet` : ''}.
-          {dek.onvolledig ? ' Je beeld is nog niet compleet: "niet gecontroleerd" betekent niet dat het in orde is.' : ''}
+          {dek.onvolledig ? ' Je beeld is nog niet compleet: "niet gecontroleerd" betekent niet dat het in orde is.' : ''}{' '}
+          <a href={`${base}/dekking`}>Wat telt mee?</a>
         </p>
         <svg class="dekking-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true">
           <rect class="db-niet" x="0" y="0" width="100" height="8" />
@@ -599,20 +901,10 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
       <div class="tiles">
         {d.groups.map((g) => {
           const o = dek.onderdelen.find((x) => x.key === g.key)!;
-          const bevindingen = d.assets.filter((a) => a.group === g.key).reduce((n, a) => n + a.openFindings, 0);
+          const inGroep = new Set(d.assets.filter((a) => a.group === g.key).map((a) => a.id));
+          const acties = d.actions.filter((a) => a.assets.some((x) => inGroep.has(x.id))).length;
           const detail = `${base}/assets?soort=${g.key}`;
-          let level: Level | null;
-          let status: string;
-          if (g.withIssues) {
-            level = g.level;
-            status = 'Aandacht nodig';
-          } else if (o.dekking === 'volledig') {
-            level = g.level === 'unk' ? 'unk' : 'ok';
-            status = g.level === 'unk' ? 'Deels onbekend' : DEKKING_STATUS.volledig;
-          } else {
-            level = o.dekking === 'deels' ? 'unk' : null;
-            status = DEKKING_STATUS[o.dekking];
-          }
+          const { level, status } = tegelStatus(g, o);
           const knop =
             g.withIssues || !o.actie
               ? { label: 'Bekijk', href: detail }
@@ -624,7 +916,7 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
               href={detail}
               level={level}
               status={status}
-              aantal={`${meervoud(g.count, 'asset', 'assets')} · ${meervoud(bevindingen, 'bevinding', 'bevindingen')}`}
+              aantal={!g.count && o.dekking === 'niet' ? 'Nog niets in beeld' : `${meervoud(g.count, 'asset', 'assets')} · ${meervoud(acties, 'open actie', 'open acties')}`}
               toelichting={o.gekeken}
               nietGekeken={g.withIssues ? null : o.nietGekeken}
               knop={knop}
@@ -640,17 +932,31 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
 }
 
 function DemoForm(props: { base: string; again?: boolean }) {
-  return (
-    <form class={props.again ? 'demo-again' : ''} data-api={`/api/v1/organisaties${props.base.slice(2)}/demodata`}>
+  const api = `/api/v1/organisaties${props.base.slice(2)}/demodata`;
+  const vul = (
+    <form data-api={api}>
       <FormError />
       <button class={props.again ? 'linkbtn small' : 'btn secondary'} type="submit">
         {props.again ? 'Voorbeelddata opnieuw vullen' : 'Vul met voorbeelddata'}
       </button>
     </form>
   );
+  if (!props.again) return vul;
+  // Naast je eigen domeinen: voorbeeldbedrijf.example (met een WordPress-website) erbij zetten of weer weghalen.
+  return (
+    <div class="demo-again row">
+      {vul}
+      <form data-api={api} data-method="DELETE" data-bevestig="Voorbeelddata weghalen? Je eigen domeinen blijven gewoon staan.">
+        <FormError />
+        <button class="linkbtn small" type="submit">
+          Voorbeelddata verwijderen
+        </button>
+      </form>
+    </div>
+  );
 }
 
-function EmptyState(props: { base: string; demo: boolean; meldingen: Dashboard['meldingen'] }) {
+function EmptyState(props: { base: string; demo: boolean }) {
   return (
     <section class="card empty-state">
       <h2>Hier komt je overzicht</h2>
@@ -670,7 +976,7 @@ function EmptyState(props: { base: string; demo: boolean; meldingen: Dashboard['
 
 // Alle assets -------------------------------------------------------------------------------
 
-export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefined; gekoppeld?: string[] }) {
+export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefined; gekoppeld?: string[]; mail?: { nagemaakt: NagemaaktOverzicht[]; oordelen: Map<string, NagemaaktBeoordeling>; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
   const { d, org } = props;
   const base = `/o/${org.id}`;
   const group = ASSET_GROUPS.find((g) => g.key === props.soort);
@@ -710,6 +1016,7 @@ export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefine
           ) : null}
         </section>
       ) : null}
+      {group?.key === 'mail' && props.mail ? <MailbeschermingSectie d={d} base={base} google={props.mail.google} nagemaakt={props.mail.nagemaakt} oordelen={props.mail.oordelen} orgId={org.id} /> : null}
       <section class="card">
         {list.length ? (
           <AssetTable assets={list} base={base} />
@@ -723,10 +1030,19 @@ export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefine
 
 // Detail per asset --------------------------------------------------------------------------
 
-function FindingCard(props: { f: AssetFindingDetail }) {
-  const { f } = props;
+function FindingCard(props: {
+  f: AssetFindingDetail;
+  o?: FindingOplossing;
+  orgId: string;
+  assetId: string;
+  open?: boolean;
+  anker?: boolean;
+  domainId?: string | null;
+  nagemaakt?: { x: NagemaaktDomein; oordeel?: NagemaaktBeoordeling };
+}) {
+  const { f, o } = props;
   return (
-    <article class={`finding lvl-${f.level}`}>
+    <article class={`finding lvl-${f.level}`} id={props.anker ? 'uitleg' : undefined}>
       <div class="row between">
         <div class="row">
           <Status kind={f.level}>{LEVEL_LABEL[f.level]}</Status>
@@ -738,8 +1054,19 @@ function FindingCard(props: { f: AssetFindingDetail }) {
       </div>
       <h3>{f.title}</h3>
       <p>{f.detail}</p>
+      <div class="as-leguit" data-leg-uit={f.id} hidden>
+        <button class="btn secondary" type="button">
+          Leg uit
+        </button>
+        <div class="as-uitleg" role="status" aria-live="polite" hidden></div>
+      </div>
       {f.certainty === 'mogelijk' || f.certainty === 'onbekend' ? <p class="small">{CERTAINTY_UITLEG[f.certainty]}</p> : null}
-      {f.action ? (
+      {props.nagemaakt ? (
+        <NagemaaktKeuze x={props.nagemaakt.x} oordeel={props.nagemaakt.oordeel} orgId={props.orgId} next={`/o/${props.orgId}/assets/${props.assetId}`} />
+      ) : null}
+      {f.action && o?.gids ? (
+        <OplosBlok f={{ id: f.id, action: f.action }} o={o} orgId={props.orgId} assetId={props.assetId} open={props.open} domainId={props.domainId} />
+      ) : f.action ? (
         <div class="todo">
           <p class="kpi-label">Wat te doen · {FOR_WHO_LABELS[f.action.forWho]}</p>
           <p>
@@ -773,8 +1100,24 @@ function FindingCard(props: { f: AssetFindingDetail }) {
   );
 }
 
-export function AssetPage(props: Ctx & { a: AssetDetail }) {
+/** Domeinnaam uit de titel van een bevinding "<domein> lijkt op ...". */
+export function nagemaaktDomeinUitTitel(title: string): string | null {
+  return /^(\S+) lijkt op /.exec(title)?.[1]?.toLowerCase() ?? null;
+}
+
+export function AssetPage(
+  props: Ctx & {
+    a: AssetDetail;
+    opl?: AssetOplossingen;
+    uitleg?: string;
+    nagemaakt?: Map<string, { x: NagemaaktDomein; oordeel?: NagemaaktBeoordeling }>;
+    wp?: { k: WpKoppeling; magBeheren: boolean };
+  },
+) {
   const { a, org } = props;
+  // Vanuit "Direct aandacht" (?uitleg=actie): die bevinding staat open, anders de eerste.
+  const gekozen = props.uitleg ? a.open.findIndex((f) => f.action?.key === props.uitleg) : -1;
+  const openIdx = gekozen >= 0 ? gekozen : 0;
   const base = `/o/${org.id}`;
   const group = ASSET_GROUPS.find((g) => g.key === a.asset.group);
   return (
@@ -785,20 +1128,53 @@ export function AssetPage(props: Ctx & { a: AssetDetail }) {
         </p>
         <div class="row">
           <h1 class="break">{a.asset.label}</h1>
+          {a.asset.platform ? <PlatformChip w={a.asset.platform} /> : null}
           <Status kind={a.asset.level}>{a.asset.openFindings ? `${a.asset.openFindings} open` : LEVEL_LABEL[a.asset.level]}</Status>
         </div>
+        {a.asset.platform ? <PlatformUitleg w={a.asset.platform} /> : null}
       </div>
       <div class="dash-cols">
         <div class="stack-lg">
           <section class="card" aria-labelledby="bev-kop">
             <h2 id="bev-kop">Bevindingen</h2>
+            {props.opl?.netOpgelost.map((n) => (
+              <p class="melding ok" role="status">
+                ✓ Opgelost: {n.title}. Goed gedaan!
+              </p>
+            ))}
             {a.open.length ? (
-              a.open.map((f) => <FindingCard f={f} />)
+              a.open.map((f, i) => (
+                <FindingCard
+                  f={f}
+                  o={props.opl?.perBevinding.get(f.id)}
+                  orgId={org.id}
+                  assetId={a.asset.id}
+                  open={i === openIdx}
+                  anker={i === openIdx}
+                  domainId={props.opl?.domainId}
+                  nagemaakt={props.nagemaakt?.get(nagemaaktDomeinUitTitel(f.title) ?? '')}
+                />
+              ))
             ) : (
               <p class="melding ok">Op dit asset staat niets open.</p>
             )}
           </section>
-          {a.webProfiel ? <WebProfielSectie p={a.webProfiel} /> : null}
+          {a.wordpress ? <WordPressPluginSectie w={a.wordpress} /> : null}
+          {a.wordpress?.persoonsgegevens ? (
+            <PersoonsgegevensSectie
+              pg={a.wordpress.persoonsgegevens}
+              site={a.asset.label}
+              pagina={`${base}/assets/${a.asset.id}`}
+              ontvangenOp={a.wordpress.ontvangenOp}
+              voorbeeld={a.wordpress.voorbeeld}
+            />
+          ) : null}
+          {props.wp ? <WpKoppelSectie orgId={org.id} assetId={a.asset.id} site={a.asset.label} k={props.wp.k} magBeheren={props.wp.magBeheren} /> : null}
+          {a.webProfiel ? <WebProfielSectie
+              p={a.webProfiel}
+              metPlugin={!!a.wordpress}
+              viaPlugin={a.wordpress ? Object.fromEntries(a.wordpress.regels.filter((r) => r.key && r.versie).map((r) => [r.key!, r.versie])) : undefined}
+            /> : null}
           {a.closed.length ? (
             <section class="card" aria-labelledby="opgelost-kop">
               <h2 id="opgelost-kop">Eerder opgelost</h2>
@@ -834,6 +1210,30 @@ export function AssetPage(props: Ctx & { a: AssetDetail }) {
               <dd>{a.asset.source === 'demo' ? 'Voorbeelddata' : a.asset.source}</dd>
             </dl>
           </section>
+          {a.asset.mx?.length ? (
+            <section class="card" aria-labelledby="mx-kop">
+              <h2 id="mx-kop">Mailservers (MX-records)</h2>
+              <p class="small">Eén maildienst, met {a.asset.mx.length === 1 ? 'één record' : `${a.asset.mx.length} records`} in de DNS. Lage prioriteit = eerste keus; de rest is reserve.</p>
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th class="num">Prioriteit</th>
+                      <th>Server</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {a.asset.mx.map((r) => (
+                      <tr>
+                        <td class="num">{r.priority ?? '–'}</td>
+                        <td class="mono break">{r.host}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          ) : null}
           {a.components.length ? (
             <section class="card" aria-labelledby="software-kop">
               <h2 id="software-kop">Software en firmware</h2>
@@ -913,16 +1313,104 @@ function DnsRecord(props: { name: string; value: string; withType?: boolean; pro
 
 // Domeinen -------------------------------------------------------------------------------------
 
+/** Laatste DNS-controle van een nog niet bevestigd domein: altijd zichtbaar, ook vóór de eerste klik. */
+function DnsControleStatus(props: { d: Domain; autoActief: boolean }) {
+  const { d } = props;
+  if (!d.lastDnsCheck) {
+    return (
+      <Controle
+        stand="niet"
+        titel="Nog niet gecontroleerd."
+        tekst={
+          props.autoActief
+            ? `Staat de regel erin? Klik op de knop. We kijken ook zelf, elke ${AUTO_DNS_CHECK_MINUTES} minuten.`
+            : 'Staat de regel erin? Klik dan op de knop.'
+        }
+      />
+    );
+  }
+  const t = dnsControleTekst(d.lastDnsCheck.result, { autoActief: props.autoActief, domein: d.name });
+  return <Controle stand={t.stand} titel={t.titel} tekst={t.tekst} op={d.lastDnsCheck.at} />;
+}
+
+/**
+ * "Wat is van ons?" (Erik, 30-11): in één oogopslag welke domeinen zeker van jullie
+ * zijn, welke nog bevestigd moeten worden en welke je als "niet van ons" hebt
+ * gemarkeerd. Wat Qbicle zelf vindt, komt nooit vanzelf bij "van ons".
+ */
+function WatIsVanOns(props: { domains: Domain[]; ov: DomainOverview }) {
+  const { domains, ov } = props;
+  const bevestigd = domains.filter((d) => d.verified);
+  const open = domains.filter((d) => !d.verified);
+  if (!domains.length && !ov.nietVanOns.length) return null;
+  const herkomst = (naam: string) => (ov.gevondenDoorQbicle.has(naam) ? 'gevonden door Qbicle, door jullie als eigen gemarkeerd' : 'zelf toegevoegd');
+  return (
+    <section class="card vanons" aria-labelledby="vanons-kop">
+      <h2 id="vanons-kop">Wat is van ons?</h2>
+      <div class="vanons-tellers">
+        <span><b>{bevestigd.length}</b> van ons, bevestigd</span>
+        <span><b>{open.length}</b> nog te bevestigen</span>
+        <span><b>{ov.nietVanOns.length}</b> niet van ons</span>
+      </div>
+      <div class="vanons-groepen">
+        <div>
+          <h3><Status kind="ok">Van ons, bevestigd</Status></h3>
+          {bevestigd.length ? (
+            <ul>
+              {bevestigd.map((d) => (
+                <li>
+                  <a class="mono" href={`#domein-${d.name}`}>{d.name}</a>
+                  <span class="small muted">via {d.verificationMethod === 'email' ? 'e-mail' : 'DNS'}, {datum(d.verifiedAt)} · {herkomst(d.name)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p class="small muted">Nog geen.</p>}
+        </div>
+        <div>
+          <h3><Status kind="warn">Nog te bevestigen</Status></h3>
+          {open.length ? (
+            <ul>
+              {open.map((d) => (
+                <li>
+                  <a class="mono" href={`#domein-${d.name}`}>{d.name}</a>
+                  <span class="small muted">{herkomst(d.name)}. Telt pas mee en wordt pas gescand na bevestiging.</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p class="small muted">Niets open.</p>}
+        </div>
+        <div>
+          <h3><Status kind="unk">Niet van ons</Status></h3>
+          {ov.nietVanOns.length ? (
+            <ul>
+              {ov.nietVanOns.map((n) => (
+                <li>
+                  <span class="mono">{n.domein}</span>
+                  <span class="small muted">{n.bron === 'nagemaakt' ? 'lijkt op jullie domein; we blijven kijken' : 'voorgesteld door Qbicle, afgewezen'} · {datum(n.op)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p class="small muted">Geen.</p>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function DomeinenPage(
   props: Ctx & {
     domains: Domain[];
     magBeheren: boolean;
     sent?: boolean;
+    /** Lokale testmodus: er gaat geen echte mail uit, de link staat in de Terminal. */
+    testMail?: boolean;
     verwijderd?: string;
     overview: DomainOverview;
     added?: { aantal: number; bestaatAl: number; ongeldig: string };
     scans?: { workerActief: boolean; domains: Map<string, DomainScanInfo> };
     magScannen?: boolean;
+    /** Stand per domein uit het dashboard: voor het overzicht bovenaan. */
+    perDomein?: DomeinStand[];
   },
 ) {
   const ov = props.overview;
@@ -941,7 +1429,13 @@ export function DomeinenPage(
         </p>
       </div>
       {props.verwijderd ? <p class="melding ok">{props.verwijderd} is verwijderd en wordt niet meer gescand.</p> : null}
-      {props.sent ? <p class="melding ok">De bevestigingslink is verstuurd. Open de mail en klik op de link.</p> : null}
+      {props.sent && props.testMail ? (
+        <p class="melding warn">
+          Testmodus: er is geen echte mail verstuurd. De bevestigingslink staat in het Terminal-venster waarin je Qbicle hebt gestart.
+        </p>
+      ) : props.sent ? (
+        <p class="melding ok">De bevestigingslink is verstuurd. Open de mail en klik op de link.</p>
+      ) : null}
       {props.added ? (
         <p class={`melding ${props.added.ongeldig ? 'warn' : 'ok'}`}>
           {props.added.aantal === 1 ? '1 domein toegevoegd' : `${props.added.aantal} domeinen toegevoegd`}
@@ -949,9 +1443,11 @@ export function DomeinenPage(
           {props.added.ongeldig ? `. Niet herkend als domein: ${props.added.ongeldig}` : ''}.
         </p>
       ) : null}
+      {props.perDomein?.length ? <DomeinOverzicht perDomein={props.perDomein} base={`/o/${org.id}`} /> : null}
+      <WatIsVanOns domains={props.domains} ov={ov} />
       <div class="row between">
         <p class="small">
-          {ov.gebruikt} van {ov.limiet} domeinen in je pakket{ov.plan ? '' : ' (zonder abonnement)'} · extra domein {euroKort(ov.extraDomeinCenten)} per maand
+          {ov.gebruikt} van {ov.limiet} domeinen in je pakket{ov.plan ? '' : ' (zonder abonnement)'}. Alleen bevestigde domeinen tellen mee · extra domein {euroKort(ov.extraDomeinCenten)} per maand
         </p>
       </div>
       {over ? (
@@ -959,8 +1455,8 @@ export function DomeinenPage(
           Je hebt {ov.extra} {ov.extra === 1 ? 'domein' : 'domeinen'} meer dan in je pakket zit. Elk extra domein kost {euroKort(ov.extraDomeinCenten)} per maand (excl. btw) en wordt gewoon bewaakt.
         </p>
       ) : null}
-      {props.domains.map((d) => (
-        <section class="card">
+      {[...props.domains].sort((a, b) => Number(Boolean(b.verified)) - Number(Boolean(a.verified))).map((d) => (
+        <section class="card" id={`domein-${d.name}`}>
           <div class="row between">
             <h2 class="break">{d.name}</h2>
             <div class="row">
@@ -1007,16 +1503,30 @@ export function DomeinenPage(
                   <a href={`/o/${org.id}/domeinen/${d.id}/waar`}>Weet je niet waar je domein staat? Wij zoeken het op.</a>
                 </p>
                 <DnsRecord name={d.instructions.dns.name} value={d.instructions.dns.value} withType />
-                <form data-api={`${api}/${d.id}/verificatie/dns`}>
-                  <FormError />
-                  <button class="btn" type="submit">
-                    Controleer de DNS-regel
-                  </button>
+                <form
+                  class="stack-sm"
+                  data-api={`${api}/${d.id}/verificatie/dns`}
+                  data-controle="Bezig met controleren…"
+                  data-controle-tekst={`We vragen de DNS van ${d.name} op, ook direct bij je domeinbeheerder.`}
+                >
+                  <DnsControleStatus d={d} autoActief={Boolean(props.scans?.workerActief)} />
+                  <div class="row">
+                    <button class="btn" type="submit">
+                      Controleer de DNS-regel
+                    </button>
+                  </div>
                 </form>
               </div>
               <div class="stack-sm">
                 <h3>Via e-mail</h3>
                 <p class="small">We sturen een bevestigingslink naar een adres op @{d.name}. Kies een beheeradres of vul je eigen adres in.</p>
+                {d.pendingEmail ? (
+                  <Controle
+                    stand="nog_niet"
+                    titel={`Link verstuurd naar ${d.pendingEmail.address}, nog niet bevestigd.`}
+                    tekst={`Verstuurd ${controleTijd(d.pendingEmail.sentAt)}, geldig tot ${datumTijd(d.pendingEmail.expiresAt)}. Niets ontvangen? Kijk in de spam of stuur hem opnieuw.`}
+                  />
+                ) : null}
                 <form class="stack mail-verif" data-api={`${api}/${d.id}/verificatie/email`} data-next={`/o/${org.id}/domeinen?mail=verstuurd`}>
                   <FormError />
                   <label>
@@ -1033,7 +1543,7 @@ export function DomeinenPage(
                     <span class="hint">Moet eindigen op @{d.name}.</span>
                     <input type="email" name="eigenAdres" autocomplete="email" placeholder={`naam@${d.name}`} />
                   </label>
-                  <button class="btn secondary" type="submit">
+                  <button class="btn secondary" type="submit" data-bezig="Versturen…">
                     Stuur bevestigingslink
                   </button>
                 </form>
@@ -1047,17 +1557,33 @@ export function DomeinenPage(
       {props.magBeheren && ov.suggesties.length ? (
         <section class="card">
           <h2>Hoort dit ook bij jullie?</h2>
-          <p class="small">Deze domeinen zagen we bij je websites, servers of certificaten. Voeg ze toe als ze van jullie zijn.</p>
-          <div class="row">
+          <p class="small">
+            Deze domeinen kwamen we tegen bij jullie bevestigde domeinen, en er draait iets op. Zijn ze van jullie, voeg ze dan toe; je bevestigt daarna zelf met domeinbewijs dat ze van jullie zijn.
+          </p>
+          <ul class="list suggesties">
             {ov.suggesties.map((sug) => (
-              <form data-api={`${api}/lijst`} data-next={`/o/${org.id}/domeinen?toegevoegd={aantal}&bestaat={bestaatAl}`}>
-                <input type="hidden" name="domeinen" value={sug} />
-                <button class="btn secondary" type="submit">
-                  + {sug}
-                </button>
-              </form>
+              <li class="stack-sm">
+                <strong>{sug.domein}</strong>
+                <span class="small">
+                  {sug.redenen.join(' ')} {sug.dienst}
+                </span>
+                <div class="row">
+                  <form data-api={`${api}/lijst`} data-next={`/o/${org.id}/domeinen?toegevoegd={aantal}&bestaat={bestaatAl}`}>
+                    <input type="hidden" name="domeinen" value={sug.domein} />
+                    <button class="btn secondary" type="submit">
+                      + Toevoegen
+                    </button>
+                  </form>
+                  <form data-api={`${api}/suggesties/afwijzen`} data-next={`/o/${org.id}/domeinen`}>
+                    <input type="hidden" name="domein" value={sug.domein} />
+                    <button class="linkbtn" type="submit">
+                      Niet van ons
+                    </button>
+                  </form>
+                </div>
+              </li>
             ))}
-          </div>
+          </ul>
         </section>
       ) : null}
       {props.magBeheren ? (
@@ -1081,6 +1607,74 @@ export function DomeinenPage(
 }
 
 // Waar staat mijn domein? ----------------------------------------------------------------------
+
+const STAND_KIND: Record<DomeinStand['stand'], Level> = { urgent: 'crit', aandacht: 'warn', in_orde: 'ok', niet_gescand: 'unk', onbevestigd: 'unk' };
+const STAND_LABEL: Record<DomeinStand['stand'], string> = {
+  urgent: 'Urgent',
+  aandacht: 'Aandacht',
+  in_orde: 'In orde',
+  niet_gescand: 'Nog niet gecontroleerd',
+  onbevestigd: 'Nog bevestigen',
+};
+
+/** Alle domeinen in één tabel: status, wat er aandacht nodig heeft en hoeveel acties. Zwaarste eerst. */
+function DomeinOverzicht(props: { perDomein: DomeinStand[]; base: string }) {
+  const z = domeinenZin(props.perDomein);
+  return (
+    <section class="card domein-overzicht" aria-labelledby="domein-overzicht-kop">
+      <div class="row between">
+        <h2 id="domein-overzicht-kop">
+          {z.getal} {z.rest}
+        </h2>
+      </div>
+      <div class="table-wrap">
+        <table class="table domein-tabel">
+          <thead>
+            <tr>
+              <th>Domein</th>
+              <th>Status</th>
+              <th>Wat aandacht nodig heeft</th>
+              <th class="num hide-sm">Open acties</th>
+            </tr>
+          </thead>
+          <tbody>
+            {props.perDomein.map((x) => (
+              <tr>
+                <td>
+                  <a class="break" href={`#domein-${x.naam}`}>
+                    {x.naam}
+                  </a>
+                </td>
+                <td>
+                  <Status kind={STAND_KIND[x.stand]}>{STAND_LABEL[x.stand]}</Status>
+                </td>
+                <td>
+                  {x.belangrijkste ? (
+                    <>
+                      <a href={x.belangrijkste.assetId ? `${props.base}/assets/${x.belangrijkste.assetId}` : `${props.base}/acties`}>{x.belangrijkste.title}</a>
+                      {x.acties > 1 ? (
+                        <span class="asset-uitleg">
+                          <a href={`${props.base}/acties`}>en nog {x.acties - 1} {x.acties - 1 === 1 ? 'actie' : 'acties'}</a>
+                        </span>
+                      ) : null}
+                    </>
+                  ) : x.stand === 'onbevestigd' ? (
+                    <a href={`#domein-${x.naam}`}>Bevestig dat dit domein van jullie is</a>
+                  ) : x.stand === 'niet_gescand' ? (
+                    <span class="small">Wacht op de eerste scan</span>
+                  ) : (
+                    <span class="small">Niets gevonden{x.lastScanAt ? `, gecontroleerd ${wanneer(x.lastScanAt)}` : ''}</span>
+                  )}
+                </td>
+                <td class="num hide-sm">{x.acties}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
 
 const ZEKERHEID_KIND: Record<string, Level> = { waarschijnlijk: 'ok', mogelijk: 'warn', onbekend: 'unk' };
 const ZEKERHEID_LABEL: Record<string, string> = { waarschijnlijk: 'Waarschijnlijk', mogelijk: 'Mogelijk', onbekend: 'Niet gevonden' };
@@ -1308,4 +1902,109 @@ export function systemenSectie(reg: SysteemRegister, base: string): DashSection 
       : 'Leg vast welke software onmisbaar is, wie de eigenaar is en wat er gebeurt bij uitval.',
     eenheid: ['systeem', 'systemen'],
   };
+}
+
+// Wat we gecontroleerd hebben (dekking) --------------------------------------------------------
+
+const DEKKING_KOP: Record<Dekking, string> = { volledig: 'Volledig gecontroleerd', deels: 'Gedeeltelijk gecontroleerd', niet: 'Nog niet gecontroleerd' };
+const DEKKING_LEEG: Record<Dekking, string> = { volledig: 'Nog geen onderdeel helemaal.', deels: 'Geen.', niet: 'Geen.' };
+
+/**
+ * Doorklik van het kerncijfer "x/7 onderdelen volledig gecontroleerd" (Erik 30-11: "wat zijn
+ * die 7?"). Dezelfde dekkingVoor() als de tegel, dus dezelfde aantallen. Per onderdeel: welke
+ * assets erin zitten, wat we bekeken, wat ontbreekt en de ene knop die het beter maakt.
+ */
+export function DekkingPage(props: Ctx & { d: Dashboard; gekoppeld: string[] }) {
+  const { d, org } = props;
+  const base = `/o/${org.id}`;
+  const dek = dekkingVoor(d, props.gekoppeld, base);
+  const volgorde: Dekking[] = ['niet', 'deels', 'volledig'];
+  return (
+    <Layout title="Wat we gecontroleerd hebben" user={props.user} org={org} active="overzicht">
+      <div class="intro">
+        <p class="small">
+          <a href={`${base}/overzicht`}>Overzicht</a> / Wat we gecontroleerd hebben
+        </p>
+        <h1>
+          {dek.volledig} van de {dek.totaal} onderdelen volledig gecontroleerd
+        </h1>
+        <p class="lead">
+          We delen alles wat van jullie aan internet hangt in {dek.totaal} onderdelen in. Een onderdeel telt pas als volledig als we alle controles
+          hebben gedaan die erbij horen. Niet gecontroleerd betekent niet dat het in orde is.
+        </p>
+      </div>
+      <section class="card dekking" aria-label="Samenvatting">
+        <p>
+          <b>{dek.volledig}</b> volledig, <b>{dek.deels}</b> gedeeltelijk, <b>{dek.niet}</b> nog niet. Samen {meervoud(d.counts.assets, 'asset', 'assets')}.
+        </p>
+      </section>
+      {volgorde.map((stand) => {
+        const lijst = dek.onderdelen.filter((o) => o.dekking === stand);
+        return (
+          <section class="dekking-groep" aria-labelledby={`dk-${stand}`} id={`dekking-${stand}`}>
+            <h2 id={`dk-${stand}`}>
+              {DEKKING_KOP[stand]} <span class="muted">({lijst.length})</span>
+            </h2>
+            {lijst.length ? null : <p class="small muted">{DEKKING_LEEG[stand]}</p>}
+            {lijst.map((o) => {
+              const g = ASSET_GROUPS.find((x) => x.key === o.key)!;
+              const assets = d.assets.filter((a) => a.group === o.key);
+              const open = assets.reduce((n, a) => n + a.openFindings, 0);
+              return (
+                <article class={`card dekking-kaart dk-${o.dekking}`} id={`onderdeel-${o.key}`}>
+                  <div class="row between">
+                    <h3 class="asset-soort">
+                      <TileIcon name={o.key} />
+                      {g.label}
+                    </h3>
+                    <span class="tile-niet">{DEKKING_KOP[o.dekking]}</span>
+                  </div>
+                  <p class="small">
+                    {assets.length ? (
+                      <>
+                        {meervoud(assets.length, 'asset', 'assets')}
+                        {open ? `, ${meervoud(open, 'open bevinding', 'open bevindingen')}` : ''}:{' '}
+                        {assets.slice(0, 6).map((a, i) => (
+                          <>
+                            {i ? ', ' : ''}
+                            <a href={`${base}/assets/${a.id}`}>{a.label}</a>
+                            {assets.filter((x) => x.label === a.label).length > 1 ? ` (${a.typeLabel.toLowerCase()})` : ''}
+                          </>
+                        ))}
+                        {assets.length > 6 ? (
+                          <>
+                            {' '}
+                            en <a href={`${base}/assets?soort=${o.key}`}>{assets.length - 6} meer</a>
+                          </>
+                        ) : null}
+                      </>
+                    ) : (
+                      'Nog geen assets gevonden.'
+                    )}
+                  </p>
+                  <p>
+                    <b>Bekeken:</b> {o.gekeken}
+                  </p>
+                  {o.nietGekeken ? (
+                    <p>
+                      <b>Wat ontbreekt:</b> {o.nietGekeken}
+                    </p>
+                  ) : null}
+                  {o.actie ? (
+                    <a class="btn" href={o.actie.href}>
+                      {o.actie.label}
+                    </a>
+                  ) : null}
+                </article>
+              );
+            })}
+          </section>
+        );
+      })}
+      <p class="small muted">
+        De tegels Koppelingen en Systemen op het overzicht tellen niet mee in deze {dek.totaal}: dat zijn geen soorten assets, maar de manier waarop we meer
+        kunnen zien (koppelingen) en je eigen lijst met bedrijfskritische systemen.
+      </p>
+    </Layout>
+  );
 }

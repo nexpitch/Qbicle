@@ -14,6 +14,7 @@ COPY packages/inventory/package.json packages/inventory/
 COPY packages/platform/package.json packages/platform/
 COPY packages/ops/package.json packages/ops/
 COPY packages/koppelingen/package.json packages/koppelingen/
+COPY packages/assistent/package.json packages/assistent/
 COPY packages/worker/package.json packages/worker/
 COPY packages/pentest/package.json packages/pentest/
 COPY apps/api/package.json apps/api/
@@ -32,6 +33,7 @@ COPY tsconfig.json ./
 COPY config ./config
 COPY packages ./packages
 COPY apps ./apps
+COPY wordpress-plugin ./wordpress-plugin
 RUN rm -rf packages/*/test apps/*/test
 
 # Niet als root draaien.

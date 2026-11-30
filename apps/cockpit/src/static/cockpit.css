@@ -13,9 +13,9 @@
   --line: #DCE7E6;
   --line-strong: #CFDCDD;
   --petrol: #034D6C;
-  --petrol-hover: #023B54;
+  --petrol-hover: #0A2233;  /* Nacht: hover duidelijk anders dan Petrol, wit erop 16:1 */
   --petrol-soft: #E3EFF3;
-  --accent: #1E7F79;
+  --accent: #19736E;        /* 5,6:1 op wit, 5,1:1 op de achtergrond */
   --aqua: #48BFB8;
   --st-crit-bg: #FBE6E8; --st-crit: #A33442; --st-crit-dot: #CB4654;
   --st-warn-bg: #FBEFDC; --st-warn: #8A5612; --st-warn-dot: #B8741A;
@@ -40,7 +40,7 @@ h2 { font-size: 1.05rem; font-weight: 800; }
 p { margin: 0; }
 code { font-family: var(--f-mono); font-size: .9em; }
 [hidden] { display: none !important; }
-:focus-visible { outline: 2px solid var(--aqua); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--petrol); outline-offset: 2px; }  /* aqua haalt geen 3:1 op wit */
 .muted { color: var(--muted); }
 .small { font-size: .84rem; color: var(--muted); }
 .center { text-align: center; }
@@ -145,12 +145,13 @@ a.kpi:hover { border-color: var(--line-strong); box-shadow: 0 1px 0 var(--line);
 
 /* Knoppen en formulieren */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 8px; padding: 10px 16px; font: 700 .9rem var(--f-display); cursor: pointer; text-decoration: none; background: var(--petrol); color: #fff; }
-.btn:hover { background: var(--petrol-hover); }
-.btn:disabled { opacity: .6; cursor: progress; }
+.btn:hover, .btn:active, a.btn:hover, a.btn:active { background: var(--petrol-hover); color: #fff; }
 .btn.secondary { background: var(--surface); color: var(--petrol); border: 1px solid var(--line-strong); }
-.btn.secondary:hover { background: var(--surface-2); }
+.btn.secondary:hover, .btn.secondary:active { background: var(--petrol-soft); color: var(--petrol); border-color: var(--petrol); }
 .btn.danger { background: var(--surface); color: var(--st-crit); border: 1px solid #EBC3C8; }
-.btn.danger:hover { background: var(--st-crit-bg); }
+.btn.danger:hover, .btn.danger:active { background: var(--st-crit-bg); color: var(--st-crit); border-color: var(--st-crit-dot); }
+/* Uitgeschakeld: eigen rustige kleur i.p.v. doorzichtig (wit op half-doorzichtig Petrol haalt geen 4,5:1). */
+.btn:disabled, .btn:disabled:hover { background: #E8EFEF; color: var(--muted); border-color: var(--line); cursor: progress; }
 .btn.sm { padding: 6px 10px; font-size: .8rem; }
 .btn.wide { width: 100%; }
 label { display: grid; gap: 6px; font-weight: 600; font-size: .88rem; }

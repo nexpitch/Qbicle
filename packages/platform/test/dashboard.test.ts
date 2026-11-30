@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createOrganization, getAssetDetail, getDashboard, inviteMember, acceptInvitation, extractToken, seedDemoData, sourcesFor } from '../src/index.ts';
+import { certEinde, createOrganization, getAssetDetail, getDashboard, inviteMember, acceptInvitation, extractToken, platformLabel, seedDemoData, sourcesFor } from '../src/index.ts';
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 
@@ -12,6 +12,21 @@ describe('bronnen per bevinding', () => {
       [{ finding_id: 'x', cve_id: 'CVE-2024-21762', euvd_id: 'EUVD-2024-1', cvss: '9.8', in_kev: true, epss: null }],
     );
     expect(s.map((x) => x.name)).toEqual(['php.net', 'NVD CVE-2024-21762', 'EUVD EUVD-2024-1', 'CISA KEV (wordt actief misbruikt)']);
+  });
+});
+
+describe('einddatum van een certificaat', () => {
+  const gezien = new Date('2026-11-30T10:00:00Z');
+  it('leest de zinnen van de scanner', () => {
+    expect(certEinde("Geldig tot 9 februari 2027, uitgegeven door Let's Encrypt.", gezien)).toEqual(new Date('2027-02-09T00:00:00Z'));
+    expect(certEinde('Het certificaat van www.x.nl verloopt op 12 december 2026, over 12 dagen.', gezien)).toEqual(new Date('2026-12-12T00:00:00Z'));
+    expect(certEinde('Het certificaat van www.x.nl is verlopen op 1 november 2026.', gezien)).toEqual(new Date('2026-11-01T00:00:00Z'));
+    expect(certEinde('Het certificaat verloopt over 10 dagen.', gezien)).toEqual(new Date('2026-12-10T10:00:00Z'));
+  });
+  it('verzint niets als de tekst geen datum noemt', () => {
+    expect(certEinde('We konden geen beveiligde verbinding maken.', gezien)).toBeNull();
+    expect(certEinde('Geldig tot 9 brumaire 2027', gezien)).toBeNull();
+    expect(certEinde(null, gezien)).toBeNull();
   });
 });
 
@@ -44,6 +59,7 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(d.nextStep.title).toMatch(/domein toe/);
     expect(d.meldingen[0]!.text).toMatch(/nog geen domein/);
     expect(d.trend).toEqual([]);
+    expect(d.vervaldatums).toEqual([]);
     expect(d.scanPlan).toEqual({ status: 'geen_domein', volgende: null });
   });
 
@@ -57,7 +73,11 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(d.actions[0]!.weight).toBeGreaterThanOrEqual(d.actions[1]!.weight);
     // Alle soorten assets, niet alleen websites.
     const groups = Object.fromEntries(d.groups.map((g) => [g.key, g.count]));
-    expect(groups).toMatchObject({ websites: 3, mail: 1, servers: 1, cloud: 2, netwerk: 2, apparaten: 3 });
+    expect(groups).toMatchObject({ websites: 4, mail: 1, servers: 1, cloud: 2, netwerk: 2, apparaten: 3 });
+    // Platform per website: WordPress, Wix (werkt zelf bij), en eerlijk onbekend als we niets zien.
+    const platform = Object.fromEntries(d.assets.filter((a) => a.type === 'website').map((a) => [a.label, a.platform && platformLabel(a.platform)]));
+    expect(platform).toMatchObject({ 'www.voorbeeldbedrijf.example': 'WordPress', 'nieuws.voorbeeldbedrijf.example': 'Wix', 'webshop.voorbeeldbedrijf.example': 'Platform onbekend' });
+    expect(d.assets.find((a) => a.label === 'nieuws.voorbeeldbedrijf.example')!.platform!.beheer).toBe('platform');
     // Opgelost in de afgelopen 30 dagen: DMARC, NAS-poort, https-doorsturen, MFA, SPF.
     expect(d.resolved.map((r) => r.title).join('|')).toMatch(/tweestapsverificatie/);
     expect(d.counts.resolved).toBe(5);
@@ -65,20 +85,59 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(d.trend.length).toBe(13);
     expect(Math.max(...d.trend.map((t) => t.urgency))).toBeGreaterThan(d.trend.at(-1)!.urgency);
     expect(d.trend.at(-1)!.urgency).toBe(d.urgency);
+    expect(d.trend.at(-1)!.acties).toBe(d.counts.actions);
+    // Vervaldatums: het certificaat dat binnenkort verloopt staat bovenaan.
+    expect(d.vervaldatums.length).toBeGreaterThanOrEqual(2);
+    expect(d.vervaldatums[0]!.op.getTime()).toBeLessThan(d.vervaldatums[1]!.op.getTime());
     expect(d.urgencyBefore).toBeGreaterThan(d.urgency);
     expect(d.coverage!.pct).toBeGreaterThan(80);
-    expect(d.meldingen.some((m) => /verloopt binnen 14 dagen/.test(m.text))).toBe(true);
+    expect(d.meldingen.some((m) => /^Herinnering: .*certificaat/i.test(m.text) && /uitleg=/.test(m.href ?? ""))).toBe(true);
     expect(d.nextStep.href).toMatch(new RegExp(`^/o/${org}/assets/`));
     expect(d.activity.length).toBeGreaterThan(2);
     // Volgende wekelijkse controle: laatste geslaagde scan + 7 dagen.
     expect(d.scanPlan.status).toBe('gepland');
     expect(d.scanPlan.volgende!.getTime()).toBe(d.lastScanAt!.getTime() + 7 * 86400000);
+    // Stand per domein: volledige naam, zwaarste actie, en alleen 'in orde' na een scan zonder acties.
+    const vb = d.perDomein.find((x) => x.naam === 'voorbeeldbedrijf.example')!;
+    expect(['urgent', 'aandacht']).toContain(vb.stand);
+    expect(vb.acties).toBeGreaterThan(0);
+    expect(vb.belangrijkste!.title).toBeTruthy();
+    for (const x of d.perDomein) if (x.stand === 'in_orde') expect(x.lastScanAt && x.acties === 0).toBeTruthy();
   });
 
   it('opnieuw vullen vervangt de voorbeelddata in plaats van te verdubbelen', async () => {
     await seedDemoData(p, eigenaar, org);
     const d = await getDashboard(p, eigenaar.userId, org);
-    expect(d.counts.assets).toBe(15);
+    expect(d.counts.assets).toBe(16);
+  });
+
+  it('voorbeelddata: WordPress-website met plug-ins (achter, actueel, betaald) en één plug-in-bevinding', async () => {
+    const d = await getDashboard(p, eigenaar.userId, org);
+    const www = d.assets.find((a) => a.label === 'www.voorbeeldbedrijf.example' || a.label.startsWith('https://www.'))!;
+    const detail = await getAssetDetail(p, eigenaar.userId, org, www.id);
+    const o = Object.fromEntries(detail.webProfiel!.onderdelen.map((x) => [x.key, x.status]));
+    expect(o['wordpress']).toBeDefined();
+    expect(o['plugin:elementor-pro']).toBe('onbekend');
+    // Wat de WordPress-plug-in zou doorgeven (voorbeeld): PHP 8.1 zonder updates en een lek staan bovenaan.
+    expect(detail.wordpress).toMatchObject({ voorbeeld: true, aantal: { plugins: 6, uit: 1, themas: 2 } });
+    expect(detail.wordpress!.nodig[0]).toMatchObject({ ernst: 'hoog' });
+    expect(detail.wordpress!.regels.find((r) => r.soort === 'php')).toMatchObject({ versie: '8.1.31', update: 'einde' });
+    // Met de WordPress.org-gegevens in de repo: WooCommerce loopt achter, Yoast is actueel.
+    if (detail.webProfiel!.wpStand) {
+      expect(o['plugin:woocommerce']).toBe('achter');
+      expect(o['plugin:wordpress-seo']).toBe('actueel');
+      expect(detail.open.some((f) => /hebben een nieuwere versie|heeft een nieuwere versie/.test(f.title) && f.action?.key === 'software-bijwerken')).toBe(true);
+    }
+  });
+
+  it('voorbeelddata verwijderen haalt alleen het voorbeeldbedrijf weg, en daarna opnieuw vullen kan', async () => {
+    const { removeDemoData } = await import('../src/index.ts');
+    const r = await removeDemoData(p, eigenaar, org);
+    expect(r.verwijderd).toBe(16);
+    expect((await getDashboard(p, eigenaar.userId, org)).counts.assets).toBe(0);
+    await expect(removeDemoData(p, lezer, org)).rejects.toMatchObject({ code: 'geen_toegang' });
+    await seedDemoData(p, eigenaar, org);
+    expect((await getDashboard(p, eigenaar.userId, org)).counts.assets).toBe(16);
   });
 
   it('detail per asset: bevindingen met bron en kwetsbaarheden', async () => {
@@ -109,7 +168,13 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     const www = d.assets.find((a) => a.label === 'www.voorbeeldbedrijf.example' || a.label.startsWith('https://www.'))!;
     const wp = (await getAssetDetail(p, eigenaar.userId, org, www.id)).webProfiel!.onderdelen;
     expect(wp.find((o) => o.key === 'wordpress')).toMatchObject({ versie: '6.8.2', versieZekerheid: 'waarschijnlijk', status: 'achter' });
-    expect(wp.filter((o) => o.categorie === 'plugin').map((o) => o.naam).sort()).toEqual(['Contact Form 7', 'Elementor', 'WooCommerce']);
+    expect(wp.filter((o) => o.categorie === 'plugin').map((o) => o.key).sort()).toEqual([
+      'plugin:contact-form-7',
+      'plugin:elementor',
+      'plugin:elementor-pro',
+      'plugin:woocommerce',
+      'plugin:wordpress-seo',
+    ]);
   });
 
   it('een lezer mag kijken maar geen voorbeelddata vullen; een buitenstaander ziet niets', async () => {

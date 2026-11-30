@@ -62,6 +62,7 @@ export function Layout(props: {
         <title>{`${props.title} · Qbicle`}</title>
         <link rel="icon" href="/static/icoon.png" />
         <link rel="stylesheet" href={`/static/app.css?v=${STATIC_VERSION}`} />
+        <link rel="stylesheet" href={`/static/qbicle.css?v=${STATIC_VERSION}`} />
         <script src={`/static/app.js?v=${STATIC_VERSION}`} defer></script>
         {props.refreshSeconds ? (
           <noscript>
@@ -79,6 +80,7 @@ export function Layout(props: {
               <nav aria-label="Hoofdmenu">
                 {org ? <span class="org-name hide-sm">{org.name}</span> : null}
                 {org ? link(`/o/${org.id}/overzicht`, 'Overzicht', 'overzicht') : null}
+                {org ? link(`/o/${org.id}/acties`, 'Acties', 'acties') : null}
                 {org ? link(`/o/${org.id}/assets`, 'Assets', 'assets') : null}
                 {org ? link(`/o/${org.id}/domeinen`, 'Domeinen', 'domeinen') : null}
                 {org ? link(`/o/${org.id}/systemen`, 'Systemen', 'systemen') : null}
@@ -98,6 +100,7 @@ export function Layout(props: {
         </header>
         <main class="wrap">{props.children}</main>
         <footer class="foot">Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw</footer>
+        {user && org && !props.minimal ? <AssistentPaneel orgId={org.id} plek={plekVoor(props.active)} /> : null}
       </body>
     </html>
   );
@@ -113,5 +116,84 @@ export function Status(props: { kind: 'ok' | 'warn' | 'crit' | 'unk'; children: 
       <i aria-hidden="true"></i>
       {props.children}
     </span>
+  );
+}
+
+/** "vandaag om 09:56" of "op 29 november om 09:56" (Nederlandse tijd). */
+export function controleTijd(d: Date | string, now: Date = new Date()): string {
+  const dag = (x: Date | string) => new Date(x).toLocaleDateString('nl-NL', { timeZone: 'Europe/Amsterdam' });
+  if (dag(d) === dag(now)) return `vandaag om ${tijd(d)}`;
+  const opDag = new Date(d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', timeZone: 'Europe/Amsterdam' });
+  return `op ${opDag} om ${tijd(d)}`;
+}
+
+export type ControleStand = 'bezig' | 'ok' | 'nog_niet' | 'fout' | 'niet';
+
+/**
+ * Eén vaste plek die zegt óf en wanneer we iets gecontroleerd hebben, en met welke uitkomst.
+ * Nooit stilte: "niet" = nog niet gecontroleerd, "bezig" = we controleren nu,
+ * "nog_niet" = gecontroleerd maar nog niet gevonden, "ok" en "fout" spreken voor zich.
+ * app.js vult hetzelfde blok live bij een knop met data-controle.
+ */
+export function Controle(props: { stand: ControleStand; titel: string; tekst?: string | undefined; op?: Date | string | null | undefined; id?: string }) {
+  return (
+    <div class={`controle cs-${props.stand}`} role="status" aria-live="polite" data-controle-uitslag id={props.id}>
+      <span class="controle-icoon" aria-hidden="true"></span>
+      <div class="stack-xs">
+        <p class="controle-titel">{props.titel}</p>
+        {props.op || props.tekst ? (
+          <p class="controle-tekst">
+            {props.op ? <span class="controle-tijd">Gecontroleerd {controleTijd(props.op)}. </span> : null}
+            {props.tekst}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Welke startvragen de assistent toont, afhankelijk van de pagina. */
+export function plekVoor(active: string | undefined): 'overzicht' | 'bevinding' | 'koppelingen' | 'abonnement' {
+  if (active === 'assets') return 'bevinding';
+  if (active === 'koppelingen') return 'koppelingen';
+  if (active === 'account') return 'abonnement';
+  return 'overzicht';
+}
+
+/**
+ * Qbicle Assistent: knop rechtsonder en een rustig paneel. Alles staat verborgen tot app.js
+ * heeft gezien dat de assistent beschikbaar is en aanstaat voor deze organisatie.
+ * Antwoorden zet app.js er altijd als tekst in (textContent), nooit als HTML.
+ */
+export function AssistentPaneel(props: { orgId: string; plek: string }) {
+  return (
+    <div class="as" data-assistent={props.orgId} data-plek={props.plek}>
+      <button class="as-knop btn" type="button" data-as-open hidden aria-expanded="false" aria-controls="as-paneel">
+        Vraag het Qbicle
+      </button>
+      <section class="as-paneel" id="as-paneel" role="dialog" aria-label="Qbicle Assistent" hidden>
+        <header class="as-kop">
+          <div>
+            <p class="as-titel">Qbicle Assistent</p>
+            <p class="small" data-as-cap></p>
+          </div>
+          <button class="linkbtn" type="button" data-as-sluit aria-label="Assistent sluiten">
+            Sluiten
+          </button>
+        </header>
+        <div class="as-gesprek" data-as-gesprek aria-live="polite">
+          <p class="as-zin">Stel je vraag in gewone taal. Ik antwoord alleen uit jouw gegevens in Qbicle, met bron.</p>
+          <div class="as-start" data-as-start></div>
+        </div>
+        <form class="as-invoer" data-as-form>
+          <label class="sr-only" for="as-vraag">Je vraag</label>
+          <textarea id="as-vraag" name="vraag" rows={2} maxlength={1000} placeholder="Stel je vraag in gewone taal" required></textarea>
+          <button class="btn" type="submit">Vraag</button>
+        </form>
+        <footer class="as-voet small">
+          AI-assistent. Controleer belangrijke stappen. <button class="linkbtn" type="button" data-as-wis>Gesprekken wissen</button>
+        </footer>
+      </section>
+    </div>
   );
 }

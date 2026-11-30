@@ -233,6 +233,7 @@ export function detectStack(res: HttpResponse): StackHit[] {
     ['squarespace', 'Squarespace', /static1\.squarespace\.com/.test(body)],
     ['webflow', 'Webflow', /Webflow/i.test(gen) || /\bdata-wf-site=/.test(body)],
     ['lightspeed', 'Lightspeed eCom', /cdn\.webshopapp\.com/.test(body)],
+    ['jimdo', 'Jimdo', /assets\.jimstatic\.com/.test(body)],
   ];
   for (const [key, naam, hit] of platforms) {
     if (hit) add({ key, naam, categorie: 'platform', versie: '', productZekerheid: 'zeker', versieZekerheid: 'verborgen', bron: `${naam}-kenmerken in de pagina of headers` });

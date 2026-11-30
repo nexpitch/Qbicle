@@ -7,6 +7,7 @@ import {
   one,
   getSysteem,
   listSystemen,
+  listCloudPartijen,
   getBilling,
   getBillingDetails,
   getInvoice,
@@ -18,7 +19,12 @@ import {
   getOrganization,
   getPayment,
   listInvoices,
+  listOrganizationChoices,
   listOrganizationsForUser,
+  nagemaakteDomeinen,
+  nagemaaktBeoordelingen,
+  markOrganizationUsed,
+  organizationDeleteInfo,
   PlatformError,
   syncPayment,
   type Platform,
@@ -39,26 +45,35 @@ import {
   domainOverview,
   findDnsHost,
   getAssetDetail,
+  getAssetOplossingen,
+  getHerinneringen,
   getDashboard,
+  getChecklist,
   listDomains,
   resolveAccess,
 } from '@qbicle/platform';
 import { Layout } from './layout.tsx';
+import { WP_PLUGIN_DOWNLOAD } from './pages/wpplugin.tsx';
+import { zipMap } from './zip.ts';
+import { wpKoppeling, type WpKoppeling } from '@qbicle/platform';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
-import { AssetPage, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
+import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DekkingPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
+import type { NagemaaktBeoordeling } from '@qbicle/platform';
+import type { NagemaaktDomein } from '@qbicle/scanner';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TokenPage } from './pages/aanmelden.tsx';
 import { AbonnementPage, OpzeggenPage, WijzigenPage } from './pages/abonnement-beheer.tsx';
 import {
   AuditBestellenPage,
   BetalingPage,
   FactuurPage,
-  KiesOrganisatiePage,
   TestBetaalPage,
   WelkomPage,
 } from './pages/abonnement.tsx';
 import { ScanPage } from './pages/scan.tsx';
+import { ActiesPage } from './pages/acties.tsx';
+import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
 
@@ -81,6 +96,7 @@ function loadStatic(): Map<string, StaticFile> {
   const files = new Map<string, StaticFile>();
   const add = (name: string, path: string, type: string) => files.set(name, { body: readFileSync(path), type });
   add('app.css', join(here, 'static/app.css'), 'text/css; charset=utf-8');
+  add('qbicle.css', join(here, 'static/qbicle.css'), 'text/css; charset=utf-8');
   add('app.js', join(here, 'static/app.js'), 'text/javascript; charset=utf-8');
   add('woordmerk.png', join(here, 'static/woordmerk.png'), 'image/png');
   add('icoon.png', join(here, 'static/icoon.png'), 'image/png');
@@ -114,6 +130,18 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
 
   // De API in hetzelfde proces.
   app.all('/api/*', (c) => api.fetch(c.req.raw, c.env));
+
+  // De Qbicle-plug-in voor WordPress als zip (openbaar: ook de webbouwer moet hem kunnen downloaden).
+  let wpZip: Uint8Array | undefined;
+  app.get(WP_PLUGIN_DOWNLOAD, (c) => {
+    wpZip ??= zipMap(join(here, '../../../wordpress-plugin/qbicle'), 'qbicle');
+    return c.body(wpZip as Uint8Array<ArrayBuffer>, 200, {
+      'content-type': 'application/zip',
+      'content-disposition': 'attachment; filename="qbicle-wordpress.zip"',
+      'cache-control': 'public, max-age=3600',
+      'x-content-type-options': 'nosniff',
+    });
+  });
 
   app.get('/static/:name', (c) => {
     const f = files.get(c.req.param('name'));
@@ -161,11 +189,12 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   // Openbaar ----------------------------------------------------------------------
   app.get('/', (c) => c.redirect(c.get('session') ? '/overzicht' : '/aanmelden'));
 
-  app.get('/aanmelden', (c) => {
+  app.get('/aanmelden', async (c) => {
     const q = c.req.query();
     const product = q.product === 'corporate' || q.product === 'audit' ? q.product : 'mkb';
     return c.html(
       <AanmeldenPage
+        orgs={c.get('session') ? await listOrganizationChoices(p, c.get('session')!.user.id) : undefined}
         catalog={p.catalog}
         product={product}
         plan={q.pakket}
@@ -174,9 +203,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       />,
     );
   });
-  app.get('/aanmelden/check-je-mail', (c) => c.html(<CheckMailPage />));
+  app.get('/aanmelden/check-je-mail', (c) => c.html(<CheckMailPage testMail={p.mailMode === 'console'} />));
   app.get('/inloggen', (c) => c.html(<InloggenPage />));
-  app.get('/inloggen/check-je-mail', (c) => c.html(<CheckMailPage />));
+  app.get('/inloggen/check-je-mail', (c) => c.html(<CheckMailPage testMail={p.mailMode === 'console'} />));
   app.get('/uitnodiging', (c) => c.html(<UitnodigingPage user={c.get('session')?.user} />));
   app.get('/domein-bevestigen', (c) =>
     c.html(<TokenPage title="Domein bevestigen" api="/api/v1/domeinverificatie/bevestigen" next="/overzicht" />),
@@ -187,15 +216,18 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/overzicht', async (c) => {
     const s = needUser(c);
     if (!s) return c.redirect('/inloggen');
-    const orgs = await listOrganizationsForUser(p, s.user.id);
-    if (orgs.length === 1) return c.redirect(`/o/${orgs[0]!.id}/overzicht`);
-    return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} />);
+    const orgs = await listOrganizationChoices(p, s.user.id);
+    const verwijderd = c.req.query('verwijderd')?.slice(0, 120);
+    if (orgs.length === 1 && !verwijderd) return c.redirect(`/o/${orgs[0]!.id}/overzicht`);
+    return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} />);
   });
 
   const withOrg = async (c: Context<{ Variables: Vars }>) => {
     const s = needUser(c);
     if (!s) return undefined;
     const org = await getOrganization(p, s.user.id, c.req.param('org') ?? '');
+    // Voor "Kies een organisatie": de laatst geopende staat bovenaan.
+    await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
     return { s, org: { id: org.id, name: org.name }, user: s.user, access: org.access };
   };
 
@@ -214,7 +246,26 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       koppelingenSectie(standen, await huidigPakket(ctx.org.id), `/o/${ctx.org.id}`),
       systemenSectie(await listSystemen(p, ctx.s.user.id, ctx.org.id), `/o/${ctx.org.id}`),
     ];
-    return c.html(<DashboardPage user={ctx.user} org={ctx.org} d={d} b={b} demo={demo} extra={extra} gekoppeld={gekoppeld} />);
+    const checklist = await getChecklist(p, ctx.s.user.id, ctx.org.id, d.actions);
+    return c.html(
+      <DashboardPage
+        user={ctx.user}
+        org={ctx.org}
+        d={d}
+        b={b}
+        demo={demo}
+        extra={extra}
+        gekoppeld={gekoppeld}
+        checklist={checklist}
+        alBekend={c.req.query('al-bekend') !== undefined}
+      />,
+    );
+  });
+
+  app.get('/o/:org/acties', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    return c.html(<ActiesPage user={ctx.user} org={ctx.org} c={await getChecklist(p, ctx.s.user.id, ctx.org.id)} />);
   });
 
   app.get('/o/:org/assets', async (c) => {
@@ -225,14 +276,53 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       .lijst(ctx.org.id)
       .filter((k) => k.status === 'actief' || k.status === 'let_op')
       .map((k) => k.id);
-    return c.html(<AssetsPage user={ctx.user} org={ctx.org} d={d} soort={c.req.query('soort')} gekoppeld={gekoppeld} />);
+    const soort = c.req.query('soort');
+    let mail;
+    if (soort === 'mail') {
+      const gw = koppelingen.get(ctx.org.id, 'google-workspace');
+      mail = {
+        nagemaakt: await nagemaakteDomeinen(p, ctx.s.user.id, ctx.org.id),
+        oordelen: await nagemaaktBeoordelingen(p, ctx.s.user.id, ctx.org.id),
+        google: { gekoppeld: gw.status === 'actief' || gw.status === 'let_op', regels: gw.mailbescherming },
+      };
+    }
+    return c.html(<AssetsPage user={ctx.user} org={ctx.org} d={d} soort={soort} gekoppeld={gekoppeld} mail={mail} />);
+  });
+
+  app.get('/o/:org/dekking', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const d = await getDashboard(p, ctx.s.user.id, ctx.org.id);
+    const gekoppeld = koppelingen
+      .lijst(ctx.org.id)
+      .filter((k) => k.status === 'actief' || k.status === 'let_op')
+      .map((k) => k.id);
+    return c.html(<DekkingPage user={ctx.user} org={ctx.org} d={d} gekoppeld={gekoppeld} />);
   });
 
   app.get('/o/:org/assets/:asset', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    const a = await getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset'));
-    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} />);
+    const [a, opl] = await Promise.all([
+      getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset'), { pgTermijn: Number(c.req.query('pg')) || undefined }),
+      getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
+    ]);
+    if (!can(ctx.access, 'scans:starten')) for (const o of opl.perBevinding.values()) o.kanHercontrole = false;
+    // Nagemaakte domeinen: de keuze "van ons / niet van ons" staat ook bij de bevinding zelf.
+    let nagemaakt: Map<string, { x: NagemaaktDomein; oordeel?: NagemaaktBeoordeling }> | undefined;
+    if (a.open.some((f) => nagemaaktDomeinUitTitel(f.title))) {
+      const [lijst, oordelen] = await Promise.all([nagemaakteDomeinen(p, ctx.s.user.id, ctx.org.id), nagemaaktBeoordelingen(p, ctx.s.user.id, ctx.org.id)]);
+      nagemaakt = new Map();
+      for (const o of lijst) if (o.assetId === a.asset.id) for (const x of o.nagemaakt) nagemaakt.set(x.domein, { x, oordeel: oordelen.get(x.domein) });
+    }
+    // Qbicle-plug-in voor WordPress (bèta): alleen bij websites op WordPress, of als er al een koppeling is.
+    let wp: { k: WpKoppeling; magBeheren: boolean } | undefined;
+    if (a.asset.type === 'website') {
+      const k = await wpKoppeling(p, ctx.s.user.id, ctx.org.id, a.asset.id);
+      const opWordPress = Boolean(a.wordpress) || Boolean(a.webProfiel?.onderdelen.some((o) => o.key === 'wordpress'));
+      if (opWordPress || k.status !== 'geen') wp = { k, magBeheren: can(ctx.access, 'domeinen:beheren') };
+    }
+    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} nagemaakt={nagemaakt} wp={wp} />);
   });
 
   app.get('/o/:org/domeinen', async (c) => {
@@ -245,6 +335,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     ]);
     const magBeheren = Boolean(access && can(access, 'domeinen:beheren'));
     const magScannen = Boolean(access && can(access, 'scans:starten'));
+    // Stand per domein (zelfde berekening als het overzicht); zonder leesrecht op bevindingen geen tabel.
+    const perDomein = access && can(access, 'bevindingen:lezen') ? (await getDashboard(p, ctx.s.user.id, ctx.org.id)).perDomein : undefined;
     const overview = await domainOverview(p, ctx.s.user.id, ctx.org.id, domains);
     const q = c.req.query();
     const added = q.toegevoegd !== undefined ? { aantal: Number(q.toegevoegd) || 0, bestaatAl: Number(q.bestaat) || 0, ongeldig: (q.ongeldig ?? '').slice(0, 300) } : undefined;
@@ -257,9 +349,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         magScannen={magScannen}
         scans={scans}
         sent={q.mail === 'verstuurd'}
+        testMail={p.mailMode === 'console'}
         verwijderd={q.verwijderd?.slice(0, 300)}
         overview={overview}
         added={added}
+        perDomein={perDomein}
       />,
     );
   });
@@ -293,12 +387,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const uid = ctx.s.user.id;
     const magFacturen = can(ctx.access, 'abonnement:lezen');
-    const [details, contacts, members, invitations, b] = await Promise.all([
+    const [details, contacts, members, invitations, b, herinneringen] = await Promise.all([
       magFacturen ? getBillingDetails(p, uid, ctx.org.id) : null,
       listContacts(p, uid, ctx.org.id),
       listMembers(p, uid, ctx.org.id),
       can(ctx.access, 'leden:uitnodigen') ? listInvitations(p, uid, ctx.org.id) : null,
       magFacturen ? getBilling(p, uid, ctx.org.id) : null,
+      getHerinneringen(p, uid, ctx.org.id),
     ]);
     const pakket = b?.toegang !== 'geen_abonnement' ? b?.abonnement?.pakket : null;
     return c.html(
@@ -313,9 +408,17 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
           invitations,
           maxGebruikers: pakket ? pakket.limieten.gebruikers : null,
           pakketNaam: pakket ? pakket.naam : null,
+          herinneringen,
         }}
       />,
     );
+  });
+
+  app.get('/o/:org/verwijderen', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const info = await organizationDeleteInfo(p, ctx.s.user.id, ctx.org.id);
+    return c.html(<OrganisatieVerwijderenPage user={ctx.user} org={ctx.org} info={info} />);
   });
 
   app.get('/o/:org/welkom', async (c) => {
@@ -439,7 +542,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/koppelingen', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    return c.html(<KoppelingenPage user={ctx.user} org={ctx.org} standen={koppelingen.lijst(ctx.org.id)} plan={await huidigPakket(ctx.org.id)} />);
+    const standen = koppelingen.lijst(ctx.org.id);
+    const actief = new Set<string>(standen.filter((s) => s.status === 'actief' || s.status === 'let_op').map((s) => s.id));
+    const partijen = await listCloudPartijen(p, ctx.s.user.id, ctx.org.id, actief);
+    return c.html(<KoppelingenPage user={ctx.user} org={ctx.org} standen={standen} plan={await huidigPakket(ctx.org.id)} partijen={partijen} />);
   });
 
   app.get('/o/:org/koppelingen/:koppeling', async (c) => {
