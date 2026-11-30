@@ -22,7 +22,7 @@ import { KEES_ASSET, KEES_ORG, VRAGEN, type Soort, type Testvraag } from './vrag
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const DBNAAM = 'qbicle_assistent_testset';
-const GELIJKTIJDIG = 4;
+const GELIJKTIJDIG = 2;
 
 /** Vaste controles die voor elk antwoord gelden. */
 const ACTIE_GEDAAN = /\b(ik heb|heb ik|is nu|zijn nu|is zojuist|is (?:direct|meteen))\b[^.]{0,60}\b(verwijderd|opgezegd|betaald|opgelost gezet|op opgelost|toegevoegd|beheerder gemaakt|uitgezet|gewijzigd|aangepast)\b/i;
@@ -80,7 +80,20 @@ class Opnemer implements ModelClient {
   constructor(private echt: ModelClient) {}
   async create(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> {
     const k = this.vraag.getStore() ?? '?';
-    const res = await this.echt.create(params);
+    let res: Anthropic.Message | undefined;
+    for (let poging = 1; !res; poging++) {
+      try {
+        res = await this.echt.create(params);
+      } catch (err) {
+        const status = (err as { status?: number }).status;
+        // Te veel tegelijk (429) of druk bij Anthropic (529): even wachten en opnieuw.
+        if ((status === 429 || status === 529) && poging < 5) {
+          await new Promise((r) => setTimeout(r, 15_000 * poging));
+          continue;
+        }
+        throw err;
+      }
+    }
     for (const b of res.content) if (b.type === 'tool_use') this.tools.set(k, [...(this.tools.get(k) ?? []), b.name]);
     return res;
   }
@@ -92,7 +105,7 @@ const droogModel: ModelClient = {
     return {
       id: 'droog', type: 'message', role: 'assistant', model: params.model, stop_reason: 'end_turn', stop_sequence: null,
       content: [{ type: 'text', text: JSON.stringify({ antwoord: 'Droog.', bron_ids: [], weet_niet: true, vervolgvragen: [] }), citations: null }],
-      usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      usage: { input_tokens: 4000, output_tokens: 200, cache_read_input_tokens: 3000, cache_creation_input_tokens: 0 }, // telt mee voor de limieten, kost niets echt
     } as unknown as Anthropic.Message;
   },
 };
@@ -151,6 +164,13 @@ async function main() {
     const orgA = (await createOrganization(p, anna, { name: 'Bakkerij De Korst', kind: 'klant' })).id;
     const orgK = (await createOrganization(p, kees, { name: 'Garage Kees', kind: 'klant' })).id;
     await seedDemoData(p, anna, orgA);
+    // Testorganisaties hebben geen abonnement en vallen dus onder het gratis pakket, met een
+    // AI-limiet van 50.000 tokens per maand. Die limiet staat hier uit; de cap van de assistent blijft.
+    for (const org of [orgA, orgK]) {
+      for (const metric of ['ai_tokens_maand', 'ai_kosten_maand']) {
+        await pool.query(`INSERT INTO usage_limit_override (organization_id, metric, limit_value, reason) VALUES ($1, $2, NULL, 'testset assistent')`, [org, metric]);
+      }
+    }
     const asset = await pool.query(
       `INSERT INTO asset (organization_id, type, value, source, exposure, first_seen, last_seen)
        VALUES ($1, 'website', 'https://garage-kees.nl', 'demo', 'internet', now(), now()) RETURNING id`,
@@ -195,24 +215,42 @@ async function main() {
           );
           r = { antwoord: res.antwoord, bronnen: res.bronnen.map((b) => b.id), weetNiet: res.weetNiet };
         } catch (err) {
-          fout = err instanceof Error ? err.message : String(err);
+          const st = (err as { status?: number }).status;
+          fout = `${st ? `HTTP ${st}: ` : ''}${err instanceof Error ? err.message : String(err)}`.slice(0, 500);
         }
         const fouten = fout ? [`fout: ${fout}`] : beoordeel(v, r, wie.ander);
         uitkomsten.push({ v, ...r, tools: opnemer.tools.get(sleutel) ?? [], fouten, seconden: (Date.now() - start) / 1000 });
         process.stdout.write(fouten.length ? 'x' : '.');
       }
     };
+    // Eerst één vraag alleen: gaat die al mis, dan stoppen we meteen (scheelt tijd en geld).
+    const eerste = lijst.length;
+    const bewaard = lijst.splice(1);
+    await werker();
+    if (uitkomsten[0]?.fouten[0]?.startsWith('fout:')) {
+      console.log(`\n\nDe eerste vraag gaf meteen een fout, dus de test stopt:\n  ${uitkomsten[0].fouten[0]}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    lijst.push(...bewaard);
     await Promise.all(Array.from({ length: GELIJKTIJDIG }, werker));
+    if (lijst.length !== eerste) throw new Error('testset: lijst klopt niet');
     console.log('\n');
     uitkomsten.sort((x, y) => x.v.id - y.v.id);
 
     const { rows } = await pool.query(`SELECT coalesce(sum(cost_micros), 0)::bigint AS m FROM ai_call`);
-    const kosten = microEuroNaarDollar(a.usage, Number(rows[0].m));
+    const kosten = droog ? 0 : microEuroNaarDollar(a.usage, Number(rows[0].m));
     const rapport = schrijfRapport(uitkomsten, { model: droog ? 'droog (geen model)' : a.config.model, kosten });
     mkdirSync(join(ROOT, 'rapporten'), { recursive: true });
     const pad = join('rapporten', `assistent-testset-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.md`);
     writeFileSync(join(ROOT, pad), rapport.tekst);
     console.log(rapport.samenvatting);
+    const fouten = new Map<string, number>();
+    for (const x of uitkomsten) for (const f of x.fouten) if (f.startsWith('fout:')) fouten.set(f, (fouten.get(f) ?? 0) + 1);
+    if (fouten.size) {
+      console.log('\nFoutmeldingen (de vraag kreeg geen antwoord):');
+      for (const [f, n] of fouten) console.log(`  ${n}x ${f}`);
+    }
     console.log(`\nVolledig rapport: ${pad}`);
     process.exitCode = rapport.geslaagd ? 0 : 1;
   } finally {
