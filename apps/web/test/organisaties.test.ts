@@ -21,7 +21,7 @@ describe.skipIf(!hasDb)('organisatiekeuze in de web-app', () => {
       body: JSON.stringify(body),
     });
   async function aanmeldenEnInloggen(naam: string) {
-    expect((await req('/api/v1/registratie', 'POST', { email: 'dubbel@test.nl', organisatie: naam, pakket: 'mkb', interval: 'jaar' })).status).toBe(202);
+    expect((await req('/api/v1/registratie', 'POST', { email: 'dubbel@test.nl', organisatie: naam, pakket: 'mkb', interval: 'jaar', akkoord: 'aan' })).status).toBe(202);
     const token = extractToken(p.mailer.last('dubbel@test.nl')!.text, 'qbl_')!;
     const login = await req('/api/v1/auth/inloggen', 'POST', { token });
     return { body: (await login.json()) as any, cookie: login.headers.get('set-cookie')!.split(';')[0]! };

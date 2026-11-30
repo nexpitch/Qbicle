@@ -33,3 +33,5 @@ export * from './hercontrole.ts';
 export * from './dekking.ts';
 export * from './mailbescherming.ts';
 export * from './herinneringen.ts';
+export * from './voorwaarden.ts';
+export * from './oidc.ts';

@@ -225,11 +225,11 @@ describe.skipIf(!hasDb)('btw verlegd voor EU-klanten buiten NL', () => {
   it('registreren met land en btw-nummer: meteen gecontroleerd', async () => {
     await registerSignup(
       p,
-      { email: 'nieuw@bedrijf.be', organizationName: 'Bedrijf BE', plan: 'mkb', interval: 'jaar', country: 'BE', vatNumber: 'BE 0111.222.333' },
+      { email: 'nieuw@bedrijf.be', organizationName: 'Bedrijf BE', plan: 'mkb', interval: 'jaar', country: 'BE', vatNumber: 'BE 0111.222.333', akkoord: true },
       { userId: null, ip: '198.51.100.9' },
     );
     await expect(
-      registerSignup(p, { email: 'fout@bedrijf.be', organizationName: 'Fout', plan: 'mkb', country: 'BE', vatNumber: 'DE123456789' }, { userId: null }),
+      registerSignup(p, { email: 'fout@bedrijf.be', organizationName: 'Fout', plan: 'mkb', country: 'BE', vatNumber: 'DE123456789', akkoord: true }, { userId: null }),
     ).rejects.toMatchObject({ code: 'ongeldige_invoer' });
     const token = extractToken(p.mailer.last('nieuw@bedrijf.be')!.text, 'qbl_')!;
     const r = await login(p, token, { userId: null });

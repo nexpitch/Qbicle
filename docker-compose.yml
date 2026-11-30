@@ -175,6 +175,14 @@ services:
       QBICLE_BETAALPROVIDER: nep
       QBICLE_NEPBETALING: "aan"
       QBICLE_DEMODATA: "aan"
+      # Registreren/inloggen met Microsoft of Google (docs/aanmelden-microsoft-google.md).
+      # Zonder sleutels opent de knop lokaal een testpagina; met sleutels in .env de echte inlog.
+      QBICLE_LOGIN_TEST: ${QBICLE_LOGIN_TEST:-aan}
+      QBICLE_LOGIN_MICROSOFT_CLIENT_ID: ${QBICLE_LOGIN_MICROSOFT_CLIENT_ID:-}
+      QBICLE_LOGIN_MICROSOFT_CLIENT_SECRET: ${QBICLE_LOGIN_MICROSOFT_CLIENT_SECRET:-}
+      QBICLE_LOGIN_MICROSOFT_TENANT: ${QBICLE_LOGIN_MICROSOFT_TENANT:-}
+      QBICLE_LOGIN_GOOGLE_CLIENT_ID: ${QBICLE_LOGIN_GOOGLE_CLIENT_ID:-}
+      QBICLE_LOGIN_GOOGLE_CLIENT_SECRET: ${QBICLE_LOGIN_GOOGLE_CLIENT_SECRET:-}
       # 'aan' = mail (inloglinks) in het Terminal-venster in plaats van via Brevo.
       QBICLE_MAIL_CONSOLE: ${QBICLE_MAIL_CONSOLE:-}
       BREVO_API_KEY: ${BREVO_API_KEY:-}

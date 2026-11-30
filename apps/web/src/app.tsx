@@ -2,6 +2,8 @@
 import { createApi, SESSION_COOKIE, type ApiOptions } from '@qbicle/api/src/app.ts';
 import { KoppelingFout, teststandVoor, vindKoppeling } from '@qbicle/koppelingen';
 import {
+  aanmeldStand,
+  isOidcProvider,
   authenticate,
   authorize,
   one,
@@ -59,7 +61,8 @@ import { AccountPage, UitnodigingPage } from './pages/account.tsx';
 import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import type { NagemaaktBeoordeling } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
-import { AanmeldenPage, CheckMailPage, InloggenPage, TokenPage } from './pages/aanmelden.tsx';
+import { AanmeldenPage, CheckMailPage, InloggenPage, TestAccountPage, TokenPage } from './pages/aanmelden.tsx';
+import { PrivacyPage, VoorwaardenPage } from './pages/juridisch.tsx';
 import { AbonnementPage, OpzeggenPage, WijzigenPage } from './pages/abonnement-beheer.tsx';
 import {
   AuditBestellenPage,
@@ -163,6 +166,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.notFound((c) => c.html(<NietGevonden user={c.get('session')?.user} />, 404));
 
   const needUser = (c: Context<{ Variables: Vars }>) => c.get('session');
+  const accounts = () => ({ microsoft: aanmeldStand(p, 'microsoft'), google: aanmeldStand(p, 'google') });
 
   // Openbaar ----------------------------------------------------------------------
   app.get('/', (c) => c.redirect(c.get('session') ? '/overzicht' : '/aanmelden'));
@@ -178,11 +182,21 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         plan={q.pakket}
         interval={q.interval === 'maand' ? 'maand' : 'jaar'}
         user={c.get('session')?.user}
+        accounts={accounts()}
+        melding={q.fout ?? q.melding}
       />,
     );
   });
+  // Lokale testpagina die doet alsof je bij Microsoft/Google inlogt. Bestaat alleen in testmodus.
+  app.get('/aanmelden/test/:provider', (c) => {
+    const provider = c.req.param('provider');
+    if (!isOidcProvider(provider) || aanmeldStand(p, provider) !== 'test') return c.notFound();
+    return c.html(<TestAccountPage provider={provider} state={c.req.query('state') ?? ''} modus={c.req.query('modus') ?? 'inloggen'} />);
+  });
+  app.get('/privacy', (c) => c.html(<PrivacyPage supplier={p.config.supplier} user={c.get('session')?.user} />));
+  app.get('/voorwaarden', (c) => c.html(<VoorwaardenPage supplier={p.config.supplier} user={c.get('session')?.user} />));
   app.get('/aanmelden/check-je-mail', (c) => c.html(<CheckMailPage testMail={p.mailMode === 'console'} />));
-  app.get('/inloggen', (c) => c.html(<InloggenPage />));
+  app.get('/inloggen', (c) => c.html(<InloggenPage accounts={accounts()} melding={c.req.query('fout') ?? c.req.query('melding')} />));
   app.get('/inloggen/check-je-mail', (c) => c.html(<CheckMailPage testMail={p.mailMode === 'console'} />));
   app.get('/uitnodiging', (c) => c.html(<UitnodigingPage user={c.get('session')?.user} />));
   app.get('/domein-bevestigen', (c) =>

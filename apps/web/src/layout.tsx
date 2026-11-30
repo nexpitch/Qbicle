@@ -99,7 +99,9 @@ export function Layout(props: {
           </div>
         </header>
         <main class="wrap">{props.children}</main>
-        <footer class="foot">Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw</footer>
+        <footer class="foot">
+          Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw · <a href="/privacy">Privacybeleid</a> · <a href="/voorwaarden">Algemene voorwaarden</a>
+        </footer>
       </body>
     </html>
   );

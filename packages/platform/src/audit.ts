@@ -16,6 +16,9 @@ export const SYSTEM_ACTOR: Actor = { userId: null };
 export type AuditAction =
   | 'auth.inloglink_aangevraagd'
   | 'auth.ingelogd'
+  | 'auth.account_gekoppeld'
+  | 'auth.adres_niet_bevestigd'
+  | 'voorwaarden.geaccepteerd'
   | 'auth.uitgelogd'
   | 'auth.account_aangemaakt'
   | 'org.aangemaakt'

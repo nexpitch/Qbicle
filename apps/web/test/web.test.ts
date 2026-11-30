@@ -45,7 +45,7 @@ describe.skipIf(!hasDb)('web-app', () => {
   });
 
   it('hele route: registreren, inloggen, welkom, testbetaling, factuur', async () => {
-    expect((await json('/api/v1/registratie', { email: 'web@test.nl', organisatie: 'Web BV', pakket: 'mkb', interval: 'maand' })).status).toBe(202);
+    expect((await json('/api/v1/registratie', { email: 'web@test.nl', organisatie: 'Web BV', pakket: 'mkb', interval: 'maand', akkoord: 'aan' })).status).toBe(202);
     const token = extractToken(p.mailer.last('web@test.nl')!.text, 'qbl_')!;
     const login = await json('/api/v1/auth/inloggen', { token });
     const body = (await login.json()) as any;
@@ -106,7 +106,7 @@ describe.skipIf(!hasDb)('web-app', () => {
   });
 
   it('btw verlegd: Belgisch bedrijf met geldig btw-nummer betaalt 0% en krijgt een factuur met "btw verlegd"', async () => {
-    const reg = await json('/api/v1/registratie', { email: 'gent@test.be', organisatie: 'Gent BV', pakket: 'mkb', interval: 'maand', land: 'BE', btwNummer: 'BE0123456789' });
+    const reg = await json('/api/v1/registratie', { email: 'gent@test.be', organisatie: 'Gent BV', pakket: 'mkb', interval: 'maand', land: 'BE', btwNummer: 'BE0123456789', akkoord: 'aan' });
     expect(reg.status, await reg.clone().text()).toBe(202);
     const login = await json('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('gent@test.be')!.text, 'qbl_')! });
     const org = ((await login.json()) as any).registratie.organizationId as string;
@@ -147,7 +147,7 @@ describe.skipIf(!hasDb)('web-app', () => {
   it('dashboard: lege staat, voorbeelddata, assets, detail per asset en domeinen', async () => {
     process.env.QBICLE_DEMODATA = 'aan';
     try {
-      expect((await json('/api/v1/registratie', { email: 'dash@test.nl', organisatie: 'Dash BV', pakket: 'business', interval: 'jaar' })).status).toBe(202);
+      expect((await json('/api/v1/registratie', { email: 'dash@test.nl', organisatie: 'Dash BV', pakket: 'business', interval: 'jaar', akkoord: 'aan' })).status).toBe(202);
       const login = await json('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('dash@test.nl')!.text, 'qbl_')! });
       const org = ((await login.json()) as any).registratie.organizationId as string;
       const cookie = login.headers.get('set-cookie')!.split(';')[0]!;

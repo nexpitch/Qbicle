@@ -1,5 +1,6 @@
 import { audit, type Actor } from './audit.ts';
-import { normalizeEmail, requestLoginLink } from './auth.ts';
+import { normalizeEmail, requestLoginLink, type PendingIdentity } from './auth.ts';
+import { AKKOORD_NODIG, isAkkoord, PRIVACY_VERSIE, VOORWAARDEN_VERSIE, type AanmeldMethode } from './voorwaarden.ts';
 import {
   BILLING_INTERVALS,
   findAuditPackage,
@@ -274,23 +275,56 @@ export async function planLimits(p: Platform, organizationId: string): Promise<L
  */
 export async function registerSignup(
   p: Platform,
-  input: { email: string; organizationName: string; plan: string; interval?: string; country?: string | null; vatNumber?: string | null },
+  input: {
+    email: string;
+    organizationName: string;
+    plan: string;
+    interval?: string;
+    country?: string | null;
+    vatNumber?: string | null;
+    /** Vinkje "akkoord met privacybeleid en algemene voorwaarden". Zonder vinkje geen registratie. */
+    akkoord: unknown;
+    methode?: AanmeldMethode;
+    /** Aangevraagd via Microsoft/Google met een nog niet bevestigd adres: koppelen na de inloglink. */
+    identity?: PendingIdentity;
+  },
   actor: Actor,
 ): Promise<void> {
+  if (!isAkkoord(input.akkoord)) throw new PlatformError('ongeldige_invoer', AKKOORD_NODIG);
   const email = normalizeEmail(input.email);
   const orgName = cleanName(input.organizationName);
   const { land, btw } = cleanCountryAndVat(input.country, input.vatNumber);
-  const isAudit = Boolean(findAuditPackage(p.catalog, input.plan));
-  if (!isAudit) planOrFail(p, input.plan);
-  const interval = isAudit ? 'maand' : parseInterval(input.interval ?? 'jaar');
+  const interval = checkSignupChoice(p, input.plan, input.interval);
   // Eerst de inloglink (met de limieten per adres en IP), daarna pas opslaan.
-  await requestLoginLink(p, email, actor);
+  await requestLoginLink(p, email, actor, { identity: input.identity });
+  await insertSignup(p, { email, orgName, plan: input.plan, interval, land, btw, methode: input.methode ?? 'email' }, actor);
+}
+
+/** Bewaart een registratie met het akkoord (versie + tijdstip). Het vinkje is dan al gecontroleerd. */
+export async function insertSignup(
+  p: Platform,
+  s: { email: string; orgName: string; plan: string; interval: BillingInterval; land?: string | null; btw?: string | null; methode: AanmeldMethode },
+  actor: Actor,
+): Promise<void> {
   await p.pool.query(
-    `INSERT INTO signup (email, org_name, plan, billing_interval, expires_at, country, vat_number)
-     VALUES ($1, $2, $3, $4, now() + make_interval(hours => $5), $6, $7)`,
-    [email, orgName, input.plan, interval, p.config.signupHours, land, btw],
+    `INSERT INTO signup (email, org_name, plan, billing_interval, expires_at, country, vat_number,
+                         terms_version, privacy_version, terms_accepted_at, signup_method, ip)
+     VALUES ($1, $2, $3, $4, now() + make_interval(hours => $5), $6, $7, $8, $9, now(), $10, $11)`,
+    [s.email, s.orgName, s.plan, s.interval, p.config.signupHours, s.land ?? null, s.btw ?? null, VOORWAARDEN_VERSIE, PRIVACY_VERSIE, s.methode, actor.ip ?? null],
   );
-  await audit(p.pool, actor, { organizationId: null, action: 'registratie.aangevraagd', subject: email, detail: { pakket: input.plan, interval } });
+  await audit(p.pool, actor, {
+    organizationId: null,
+    action: 'registratie.aangevraagd',
+    subject: s.email,
+    detail: { pakket: s.plan, interval: s.interval, methode: s.methode, voorwaarden: VOORWAARDEN_VERSIE, privacy: PRIVACY_VERSIE },
+  });
+}
+
+/** Controleert pakket en termijn van een registratie (ook voor Microsoft/Google, vóór het doorsturen). */
+export function checkSignupChoice(p: Platform, plan: string, interval?: string): BillingInterval {
+  const isAudit = Boolean(findAuditPackage(p.catalog, plan));
+  if (!isAudit) planOrFail(p, plan);
+  return isAudit ? 'maand' : parseInterval(interval ?? 'jaar');
 }
 
 /**
@@ -302,15 +336,42 @@ export async function completeSignup(
   p: Platform,
   actor: UserActor & { email: string },
 ): Promise<{ organizationId: string; plan: string; product: 'mkb' | 'corporate' | 'audit'; bestaand?: true } | undefined> {
-  const s = await one<{ id: string; org_name: string; plan: string; billing_interval: BillingInterval; country: string | null; vat_number: string | null }>(
+  const s = await one<{
+    id: string;
+    org_name: string;
+    plan: string;
+    billing_interval: BillingInterval;
+    country: string | null;
+    vat_number: string | null;
+    terms_version: string | null;
+    privacy_version: string | null;
+    terms_accepted_at: Date | null;
+    signup_method: AanmeldMethode;
+    ip: string | null;
+  }>(
     p.pool,
     `UPDATE signup SET completed_at = now()
       WHERE id = (SELECT id FROM signup WHERE email = $1 AND completed_at IS NULL AND expires_at > now()
                    ORDER BY created_at DESC LIMIT 1)
-      RETURNING id, org_name, plan, billing_interval, country, vat_number`,
+      RETURNING id, org_name, plan, billing_interval, country, vat_number,
+                terms_version, privacy_version, terms_accepted_at, signup_method, host(ip) AS ip`,
     [actor.email],
   );
   if (!s) return undefined;
+  // Het akkoord van het registratieformulier hoort nu bij de gebruiker (met tijdstip en versie).
+  if (s.terms_version && s.privacy_version && s.terms_accepted_at) {
+    await p.pool.query(
+      `INSERT INTO terms_acceptance (user_id, terms_version, privacy_version, accepted_at, method, signup_id, ip)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [actor.userId, s.terms_version, s.privacy_version, s.terms_accepted_at, s.signup_method, s.id, s.ip],
+    );
+    await audit(p.pool, actor, {
+      organizationId: null,
+      action: 'voorwaarden.geaccepteerd',
+      subject: actor.userId,
+      detail: { voorwaarden: s.terms_version, privacy: s.privacy_version, methode: s.signup_method, tijdstip: s.terms_accepted_at.toISOString() },
+    });
+  }
   // Wie zich meerdere keren aanmeldt, krijgt meerdere inloglinks. Alleen de nieuwste
   // registratie telt; oudere die nog openstaan sluiten we, anders wordt elke volgende
   // inlog een extra organisatie (Erik, 30-11-2026: "ik zie nexpitch nu 3 keer").
