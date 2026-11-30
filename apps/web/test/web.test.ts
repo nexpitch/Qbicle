@@ -307,6 +307,13 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(kop).toContain(`href="/o/${org}/domeinen"`);
       expect(kop).not.toContain('voorbeeldbedrijf.example');
       expect(html).not.toMatch(/en \d+ meer<\/p>/);
+      // Voorbeelddata staat tussen eigen gegevens: bovenaan gezegd, met één knop om weg te halen.
+      expect(html).toContain('Je ziet voorbeelddata.');
+      expect(html).toContain('Voorbeelddata weghalen');
+      // De hoofdactie zegt waarom hij bovenaan staat en wat elk onderdeel is.
+      expect(html).toMatch(/Belangrijkste actie, 1 van \d+|Je enige actie/);
+      expect(html).toMatch(/Staat bovenaan van je \d+ acties|Dit is je enige open actie/);
+      expect(html).toContain('Urgentie van alles samen');
       const domHtml = await (await get(`/o/${org}/domeinen`)).text();
       expect(domHtml).toContain('voorbeeldbedrijf.example');
       // Domeinoverzicht bovenaan: per domein status en wat aandacht nodig heeft.

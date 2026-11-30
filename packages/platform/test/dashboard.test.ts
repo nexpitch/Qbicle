@@ -88,7 +88,11 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(d.urgencyBefore).toBeGreaterThan(d.urgency);
     expect(d.coverage!.pct).toBeGreaterThan(80);
     expect(d.meldingen.some((m) => /^Herinnering: .*certificaat/i.test(m.text) && /uitleg=/.test(m.href ?? ""))).toBe(true);
-    expect(d.nextStep.href).toMatch(new RegExp(`^/o/${org}/assets/`));
+    // Meer onderdelen: naar de actie in de checklist; de stap zegt waarom hij bovenaan staat en waar hij over gaat.
+    expect(d.nextStep.href).toMatch(new RegExp(`^/o/${org}/(assets/|acties#actie-)`));
+    expect(d.nextStep.actie?.totaal).toBe(d.actions.length);
+    expect(d.nextStep.actie?.waarom).toMatch(/bovenaan|enige/);
+    expect(d.nextStep.actie?.assets.every((x) => x.soort && x.exposure)).toBe(true);
     expect(d.activity.length).toBeGreaterThan(2);
     // Volgende wekelijkse controle: laatste geslaagde scan + 7 dagen.
     expect(d.scanPlan.status).toBe('gepland');

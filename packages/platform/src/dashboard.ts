@@ -179,6 +179,19 @@ export interface NextStep {
   text: string;
   /** Over welke domeinen of assets het gaat (met extensie), als dat niet al in de titel staat. */
   voor?: string;
+  /**
+   * Alleen bij een actie: welke actie het is, om hoeveel onderdelen het gaat, waarom hij
+   * bovenaan staat en hoeveel acties er in totaal open staan. Zo snapt een gebruiker die
+   * naar zijn website kijkt waarom er iets over een router bovenaan staat (Erik, 30-11).
+   */
+  actie?: {
+    key: string;
+    level: Level;
+    nummer: 1;
+    totaal: number;
+    waarom: string;
+    assets: { id: string; label: string; soort: string; exposure: string; domein: string | null }[];
+  };
   href: string;
   label: string;
 }
@@ -766,9 +779,27 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     nextStep = {
       title: a.title,
       voor: voor && !a.title.includes(a.assets[0]!.label) ? voor : undefined,
+      actie: {
+        key: a.key,
+        level: a.level,
+        nummer: 1,
+        totaal: actions.length,
+        waarom: waaromBovenaan(a, actions.length, a.assets.some((x) => byId.get(x.id)?.exposure === 'internet')),
+        assets: a.assets.map((x) => {
+          const r = byId.get(x.id);
+          return {
+            id: x.id,
+            label: x.label,
+            soort: r ? (TYPE_LABELS[r.type] ?? r.type) : 'onderdeel',
+            exposure: r?.exposure ?? 'onbekend',
+            domein: r?.domain_id ? (domeinRijen.find((d) => d.id === r.domain_id)?.name ?? null) : null,
+          };
+        }),
+      },
       text: `${a.why} ${a.forWho === 'zelf' ? 'Dit kun je zelf doen.' : a.forWho === 'webbouwer' ? 'Stuur dit door naar je webbouwer.' : a.forWho === 'hosting' ? 'Stuur dit door naar je hostingpartij.' : 'Stuur dit door naar je IT-partner.'}`,
-      href: a.assets[0] ? `${base}/assets/${a.assets[0].id}` : `${base}/acties`,
-      label: a.assets.length === 1 ? 'Bekijk wat we zagen' : 'Bekijk de details',
+      // Eén asset: meteen naar wat we zagen. Meer assets: naar deze actie in de checklist, waar ze allemaal staan.
+      href: a.assets.length === 1 ? `${base}/assets/${a.assets[0]!.id}` : `${base}/acties#actie-${encodeURIComponent(a.key)}`,
+      label: a.assets.length === 1 ? 'Bekijk wat we zagen' : 'Bekijk deze actie',
     };
   } else {
     nextStep = { title: 'Alles in orde', text: 'We vonden niets dat je nu hoeft op te pakken. We blijven je systemen bewaken en melden het als er iets verandert.', href: `${base}/domeinen`, label: 'Bekijk je domeinen' };
@@ -959,4 +990,19 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
     open,
     closed: findings.filter((f) => f.resolved_at || f.accepted_at).map(detail),
   };
+}
+
+/**
+ * Eén zin: waarom deze actie bovenaan staat. Acties staan op gewicht (ernst, zekerheid,
+ * bereikbaarheid vanaf internet, actief misbruik), niet per onderdeel waar je naar kijkt.
+ */
+export function waaromBovenaan(a: Pick<DashboardAction, 'level'>, totaal: number, vanafInternet: boolean): string {
+  const reden =
+    a.level === 'crit'
+      ? 'het is ernstig en moet snel opgelost worden'
+      : vanafInternet
+        ? 'het is vanaf internet bereikbaar, dus ook voor aanvallers'
+        : 'het is de zwaarste bevinding die we nu zien';
+  if (totaal <= 1) return `Dit is je enige open actie: ${reden}.`;
+  return `Staat bovenaan van je ${totaal} acties, want ${reden}.`;
 }
