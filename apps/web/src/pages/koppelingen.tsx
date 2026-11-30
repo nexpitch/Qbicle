@@ -15,7 +15,10 @@ import {
 } from '@qbicle/koppelingen';
 import type { CloudPartijenOverzicht, GeregistreerdePartij } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
-import { Controle, datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { Controle, datum, FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
+
+/** Artikel in het helpcentrum per koppeling (de rest valt terug op 'waarom koppelen'). */
+const HELP_ARTIKEL: Partial<Record<string, string>> = { 'google-workspace': 'google-workspace-koppelen', microsoft365: 'microsoft-365-koppelen' };
 
 type Ctx = { user: PageUser; org: NavOrg };
 
@@ -555,7 +558,9 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
           <h1>{k.naam}</h1>
           <KoppelingStatusBadge k={k} s={s} plan={props.plan} />
         </div>
-        <p class="lead">{k.kort}</p>
+        <p class="lead">
+          {k.kort} {HELP_ARTIKEL[k.id] ? <Waarom artikel={HELP_ARTIKEL[k.id]!}>Hoe werkt dit?</Waarom> : <Waarom artikel="dekking">Waarom koppelen?</Waarom>}
+        </p>
       </div>
       <Testmodus />
 

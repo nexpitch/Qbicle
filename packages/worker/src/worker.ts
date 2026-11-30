@@ -224,7 +224,7 @@ async function mailFirstScan(ctx: WorkerContext, job: ScanJob, r: StoreResult): 
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
-      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') ORDER BY u.email LIMIT 10`,
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND u.meldingen_mail ORDER BY u.email LIMIT 10`,
     [job.organizationId],
   );
   const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/overzicht`;
@@ -262,7 +262,10 @@ async function mailHerinneringen(ctx: WorkerContext, job: ScanJob, items: StoreR
        UNION
        SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
         WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder')
-     ) x ORDER BY email LIMIT 10`,
+     ) x
+     -- Eén schakelaar per gebruiker: wie meldingen per mail uitzette, krijgt ze ook niet als contactpersoon.
+     WHERE NOT EXISTS (SELECT 1 FROM app_user o WHERE o.email = x.email AND NOT o.meldingen_mail)
+     ORDER BY email LIMIT 10`,
     [job.organizationId],
   );
   const origin = ctx.appOrigin ?? 'http://localhost:3000';
@@ -277,7 +280,7 @@ async function mailHerinneringen(ctx: WorkerContext, job: ScanJob, items: StoreR
           text:
             `${h.detail}\n\n` +
             `In Qbicle staat het bij je acties, met de stappen om het op te lossen:\n${link}\n\n` +
-            'Je krijgt deze herinnering omdat Qbicle vervaldatums voor je bijhoudt. Hoeveel dagen van tevoren stel je in bij Account, Herinneringen.',
+            'Je krijgt deze herinnering omdat Qbicle vervaldatums voor je bijhoudt. Geen mail meer over meldingen? Zet het uit bij Meldingen (het belletje).',
         });
       } catch {
         // LoggingMailer legt de fout al vast in de cockpit.
@@ -292,7 +295,7 @@ async function mailNagemaaktVeranderd(ctx: WorkerContext, job: ScanJob, lijst: {
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
-      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') ORDER BY u.email LIMIT 10`,
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND u.meldingen_mail ORDER BY u.email LIMIT 10`,
     [job.organizationId],
   );
   const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/assets?soort=mail`;

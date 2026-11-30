@@ -1,7 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import type { BewakingAgent, BewakingOverzicht, BewakingRonde, BewakingSignaal, FeitWaarde, MeldkanalenInfo, NieuwsItem } from '@qbicle/platform';
 import { FormError, Layout, Status, tijd, type NavOrg, type PageUser } from '../layout.tsx';
-import { MeldingenKaart } from './meldingen.tsx';
+import { MeldingenKaart } from './meldkanalen.tsx';
 
 /**
  * Bewaking: wat onze agents controleerden, wat afweek van normaal, en wat de klant

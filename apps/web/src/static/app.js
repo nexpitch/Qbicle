@@ -714,4 +714,62 @@
     });
   }
   start();
+// Kop: het puntje bij het belletje (ongelezen meldingen) en de kleur van het statusvinkje.
+// Zonder JavaScript zijn het gewone links; hier vullen we alleen de stand in.
+(function () {
+  'use strict';
+  var bel = document.querySelector('[data-meldingen-teller]');
+  if (bel) {
+    fetch(bel.getAttribute('data-meldingen-teller'), { credentials: 'same-origin', headers: { accept: 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.ongelezen) return;
+        var stip = bel.querySelector('[data-melding-stip]');
+        var tekst = bel.querySelector('[data-melding-tekst]');
+        if (stip) stip.hidden = false;
+        if (tekst) tekst.textContent = j.ongelezen === 1 ? ', één nieuwe' : ', ' + j.ongelezen + ' nieuwe';
+        bel.setAttribute('aria-label', 'Meldingen' + (j.ongelezen === 1 ? ', één nieuwe' : ', ' + j.ongelezen + ' nieuwe'));
+      })
+      .catch(function () {});
+  }
+
+  var st = document.querySelector('[data-status-bron]');
+  if (st) {
+    fetch(st.getAttribute('data-status-bron'), { headers: { accept: 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j) return;
+        // Alleen een puntje bij verstoord of storing; "werkt" en "niet gemeten" laten we rustig.
+        var stip = st.querySelector('[data-status-stip]');
+        if (stip && (j.stand === 'verstoord' || j.stand === 'storing')) {
+          stip.hidden = false;
+          stip.className = 'status-stip ss-' + j.stand;
+        }
+        st.setAttribute('title', 'Systeemstatus: ' + j.zin);
+        st.setAttribute('aria-label', 'Systeemstatus: ' + j.zin);
+      })
+      .catch(function () {});
+  }
+
+  // Een melding openen = gelezen. sendBeacon kan geen JSON met eigen kop sturen, dus fetch met keepalive.
+  document.addEventListener('click', function (e) {
+    var a = e.target instanceof Element ? e.target.closest('[data-melding-open]') : null;
+    if (!a) return;
+    try {
+      fetch(a.getAttribute('data-melding-api'), {
+        method: 'POST',
+        keepalive: true,
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ sleutel: a.getAttribute('data-melding-open') }),
+      }).catch(function () {});
+    } catch (err) { /* openen gaat altijd door */ }
+  });
+
+  // Profielmenu sluiten bij een klik ernaast of Escape.
+  var profiel = document.querySelector('details.profiel');
+  if (profiel) {
+    document.addEventListener('click', function (e) { if (profiel.open && !profiel.contains(e.target)) profiel.open = false; });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && profiel.open) { profiel.open = false; profiel.querySelector('summary').focus(); } });
+  }
 })();

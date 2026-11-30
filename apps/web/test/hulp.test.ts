@@ -1,0 +1,91 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { extractToken } from '@qbicle/platform';
+import { createTestPlatform, hasDb, type TestPlatform } from '../../../packages/platform/test/support/db.ts';
+import { createWeb } from '../src/app.tsx';
+
+const ORIGIN = 'https://app.qbicle.test';
+
+describe.skipIf(!hasDb)('meldingen, systeemstatus en helpcentrum', () => {
+  let p: TestPlatform;
+  let web: ReturnType<typeof createWeb>;
+  let cookie: string;
+  let org: string;
+
+  const send = (path: string, method: string, body: unknown, c = cookie) =>
+    web.request(path, { method, headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: c }, body: JSON.stringify(body) });
+
+  beforeAll(async () => {
+    p = await createTestPlatform();
+    web = createWeb(p, { secureCookies: true, trustProxy: false });
+    await web.request('/api/v1/registratie', {
+      method: 'POST',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'hulp@test.nl', organisatie: 'Hulp BV', pakket: 'mkb', interval: 'maand' }),
+    });
+    const token = extractToken(p.mailer.last('hulp@test.nl')!.text, 'qbl_')!;
+    const login = await web.request('/api/v1/auth/inloggen', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
+    org = ((await login.json()) as any).registratie.organizationId;
+    cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+  });
+  afterAll(async () => p?.close());
+
+  it('kop: status, help, belletje en profiel; zonder inline stijl', async () => {
+    const html = await (await web.request(`/o/${org}/overzicht`, { headers: { cookie } })).text();
+    expect(html).toContain('data-status-bron="/status.json"');
+    expect(html).toContain(`data-meldingen-teller="/api/v1/organisaties/${org}/meldingen/aantal"`);
+    expect(html).toContain('aria-label="Helpcentrum"');
+    expect(html).toContain('class="profiel"');
+    expect(html).toContain('Uitloggen');
+    expect(html).not.toMatch(/style="/);
+  });
+
+  it('meldingen: pagina, gelezen markeren en de mail-schakelaar', async () => {
+    const asset = (await p.pool.query("INSERT INTO asset (organization_id, type, value, source, visibility, exposure) VALUES ($1, 'website', 'https://hulp.nl', 'scanner', 'primair', 'internet') RETURNING id", [org])).rows[0].id;
+    await p.pool.query(
+      "INSERT INTO finding (asset_id, check_key, finding_key, fingerprint, scan_fingerprint, certainty, title, detail, first_seen, last_seen) VALUES ($1, 'tls', 'cert.expires_14d', 'h1', 'h1', 'vastgesteld', 'Het certificaat van hulp.nl verloopt over 10 dagen', 'd', now(), now())",
+      [asset],
+    );
+    expect(await (await web.request(`/api/v1/organisaties/${org}/meldingen/aantal`, { headers: { cookie } })).json()).toEqual({ ongelezen: 1 });
+    const page = await (await web.request(`/o/${org}/meldingen`, { headers: { cookie } })).text();
+    expect(page).toContain('Herinnering: Het certificaat van hulp.nl verloopt over 10 dagen');
+    expect(page).toContain('Vraagt aandacht');
+    expect(page).toContain('aria-checked="true"');
+
+    expect((await send(`/api/v1/organisaties/${org}/meldingen/gelezen`, 'POST', {})).status).toBe(204);
+    expect(await (await web.request(`/api/v1/organisaties/${org}/meldingen/aantal`, { headers: { cookie } })).json()).toEqual({ ongelezen: 0 });
+
+    expect((await send('/api/v1/ik/meldingen-mail', 'PUT', { aan: 'nee' })).status).toBe(204);
+    expect(await (await web.request(`/o/${org}/meldingen`, { headers: { cookie } })).text()).toContain('aria-checked="false"');
+  });
+
+  it('openbare statuspagina zonder klantgegevens, eerlijk over wat niet gemeten is', async () => {
+    const res = await web.request('/status');
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('Scans en bewaking');
+    expect(html).toContain('Niet gemeten');
+    expect(html).not.toContain('Hulp BV');
+    expect(html).not.toContain('hulp.nl');
+    const j = (await (await web.request('/status.json')).json()) as any;
+    expect(j.onderdelen.map((o: any) => o.onderdeel)).toEqual(['scans', 'mail', 'app', 'koppelingen']);
+    expect(j.onderdelen.find((o: any) => o.onderdeel === 'koppelingen').stand).toBe('onbekend');
+    expect(JSON.stringify(j)).not.toContain('hulp');
+  });
+
+  it('helpcentrum: openbaar, zoeken, artikel; vraag stellen wordt een ticket', async () => {
+    expect(await (await web.request('/help')).text()).toContain('Hoe kunnen we helpen?');
+    expect(await (await web.request('/help?q=dmarc')).text()).toContain('Wat is DMARC en waarom heb je het nodig?');
+    const art = await (await web.request('/help/domein-bevestigen')).text();
+    expect(art).toContain('Bevestigen met een DNS-regel');
+    expect((await web.request('/help/bestaat-niet')).status).toBe(404);
+    expect((await web.request('/help/contact')).headers.get('location')).toBe('/inloggen');
+
+    const r = await send('/api/v1/support', 'POST', { onderwerp: 'Scan duurt lang', bericht: 'Mijn scan staat al een uur in de wachtrij.', organisatie: org, categorie: 'scan', pagina: '/o/x/overzicht' });
+    expect(r.status, await r.clone().text()).toBe(201);
+    const { nummer } = (await r.json()) as any;
+    const t = (await p.pool.query('SELECT organization_id, channel, category, requester_email::text FROM support_ticket WHERE number = $1', [nummer])).rows[0];
+    expect(t).toEqual({ organization_id: org, channel: 'app', category: 'scan', requester_email: 'hulp@test.nl' });
+    const klaar = await (await web.request(`/help/contact?verstuurd=${nummer}`, { headers: { cookie } })).text();
+    expect(klaar).toContain('Je vraag is binnen');
+  });
+});

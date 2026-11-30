@@ -1,0 +1,11 @@
+{
+  "name": "@qbicle/help",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Helpcentrum: artikelen in gewone taal, zoeken, en dezelfde artikelen als kennisbank voor de AI-assistent",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

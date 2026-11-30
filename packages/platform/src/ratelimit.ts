@@ -21,6 +21,7 @@ export const LIMITS = {
   hercontrolePerDomein: { bucket: 'hercontrole-domein', max: 30, windowSeconds: 86400 },
   wpKoppelenPerIp: { bucket: 'wp-koppelen-ip', max: 20, windowSeconds: 3600 },
   wpKoppelcodePerOrg: { bucket: 'wp-koppelcode-org', max: 30, windowSeconds: 86400 },
+  supportVraagPerGebruiker: { bucket: 'support-gebruiker', max: 10, windowSeconds: 3600 },
 } as const satisfies Record<string, Limit>;
 
 /**
