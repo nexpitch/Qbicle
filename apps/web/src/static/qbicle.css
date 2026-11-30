@@ -27,8 +27,16 @@
   --line: #D9E5E3;
   --line-strong: #C3D4D4;
   --petrol: var(--q-petrol);
-  --petrol-hover: #023B54;
-  --accent: #1E7F79;         /* links en accenten op licht, 4,9:1 */
+  --petrol-hover: var(--q-nacht);
+  --accent: #19736E;         /* links en accenten: 5,6:1 op wit, 5,1:1 op Mist */
+
+  /* Knoppen: elke staat heeft een eigen, leesbare combinatie (minimaal 4,5:1).
+     Hover en ingedrukt worden Nacht met witte tekst (16:1), duidelijk anders dan Petrol (9,2:1). */
+  --btn-bg: var(--petrol);           --btn-fg: #fff;
+  --btn-bg-hover: var(--q-nacht);    --btn-fg-hover: #fff;
+  --btn2-bg: var(--surface);         --btn2-fg: var(--petrol);   /* secundair */
+  --btn2-bg-hover: #E3EFF3;          --btn2-fg-hover: var(--petrol); --btn2-line-hover: var(--petrol); /* 7,9:1 */
+  --btn-uit-bg: #E8EFEF;             --btn-uit-fg: var(--muted); /* uitgeschakeld, 5,4:1 */
 
   /* Status: alleen voor bevindingen, nooit als merkkleur */
   --st-crit-bg: #FBE7E8; --st-crit: #9E2F3C; --st-crit-dot: #C8414F;
@@ -55,7 +63,9 @@ body { background: var(--bg); font-feature-settings: "cv11", "ss01"; }
 h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); letter-spacing: -.025em; }
 h2 { font-size: 1.28rem; letter-spacing: -.012em; }
 a { color: var(--accent); text-underline-offset: .18em; text-decoration-thickness: 1px; }
-a:hover { color: var(--petrol); }
+/* Alleen gewone tekstlinks: :where() houdt dit zwak, zodat een link die eruitziet als knop (a.btn)
+   nooit Petrol-tekst op een Petrol-knop krijgt. */
+:where(a:not(.btn)):hover { color: var(--petrol); }
 :focus-visible { outline: 2.5px solid var(--petrol); outline-offset: 3px; border-radius: 3px; }
 
 /* ── Labels: gewone zinnen, geen hoofdletters ───────────────────── */
@@ -96,9 +106,24 @@ a:hover { color: var(--petrol); }
 .melding, .form-fout, .contact, .dekking { border-radius: var(--r-tegel); }
 
 /* ── Knoppen ────────────────────────────────────────────────────── */
-.btn { border-radius: var(--r-knop); font-weight: 700; letter-spacing: -.005em; transition: background-color .15s var(--ease), transform .15s var(--ease); }
+.btn { border-radius: var(--r-knop); font-weight: 700; letter-spacing: -.005em; transition: background-color .15s var(--ease), border-color .15s var(--ease), transform .15s var(--ease); }
+/* Staten met a.btn erbij, zodat linkregels (a:hover, .melding a, ...) de knoptekst nooit overschrijven. */
+.btn, a.btn, a.btn:visited { background: var(--btn-bg); color: var(--btn-fg); }
+.btn:hover, a.btn:hover, .btn:active, a.btn:active, .btn:focus-visible, a.btn:focus-visible { background: var(--btn-bg-hover); color: var(--btn-fg-hover); }
 .btn:active { transform: translateY(1px); }
-.btn.secondary { border-color: var(--line-strong); }
+.btn.secondary, a.btn.secondary { background: var(--btn2-bg); color: var(--btn2-fg); border-color: var(--line-strong); }
+.btn.secondary:hover, a.btn.secondary:hover, .btn.secondary:active, a.btn.secondary:active, .btn.secondary:focus-visible, a.btn.secondary:focus-visible {
+  background: var(--btn2-bg-hover); color: var(--btn2-fg-hover); border-color: var(--btn2-line-hover);
+}
+.btn.danger, a.btn.danger { background: var(--surface); color: var(--st-crit); }
+.btn.danger:hover, a.btn.danger:hover, .btn.danger:active, a.btn.danger:active, .btn.danger:focus-visible, a.btn.danger:focus-visible {
+  background: var(--st-crit-bg); color: var(--st-crit); border-color: var(--st-crit-dot);
+}
+/* Uitgeschakeld: geen doorzichtigheid (dan zakt wit op Petrol onder 4,5:1), maar een eigen rustige kleur. */
+.btn:disabled, .btn[aria-disabled="true"], .btn:disabled:hover, .btn[aria-disabled="true"]:hover {
+  opacity: 1; background: var(--btn-uit-bg); color: var(--btn-uit-fg); border-color: var(--line); transform: none;
+}
+.btn[aria-disabled="true"] { cursor: not-allowed; }
 
 /* ── Het tegelteken (status) ────────────────────────────────────── */
 .status { font: 600 .8rem/1 var(--f-ui); white-space: nowrap; gap: 7px; padding: 5px 9px 5px 8px; border-radius: var(--r-label); }
@@ -223,3 +248,9 @@ a.tag:hover { border-color: var(--accent); color: var(--accent); }
 .subnav a[aria-current="page"], .filters a[aria-current="page"] { background: var(--q-petrol); border-color: var(--q-petrol); color: #fff; }
 .timeline li::before { border-radius: 2px; transform: rotate(45deg); width: 9px; height: 9px; }
 .foot { color: var(--muted); }
+
+/* ── Focus op keuzes (tabbladen, segmenten, pakketten) ─────────── */
+/* Aqua haalt geen 3:1 tegen wit; de focusring is overal Petrol. */
+.tabs label:has(input:focus-visible), .seg label:has(input:focus-visible), .plan:has(input:focus-visible) {
+  outline: 2.5px solid var(--petrol); outline-offset: 2px;
+}
