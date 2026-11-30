@@ -1,5 +1,6 @@
 import type { Check, FindingDraft } from '../types.ts';
 import { isSpfRecord } from './spf.ts';
+import { rdapVoor, type RdapInfo } from '../rdap.ts';
 
 /**
  * Nagemaakte domeinen: wie heeft een domeinnaam die bijna hetzelfde is als die
@@ -14,7 +15,7 @@ import { isSpfRecord } from './spf.ts';
  *   adres). Een geregistreerde naam zonder iets eraan is nog geen dreiging.
  * - "Kan mailen" (MX of SPF) is een bevinding met zekerheid "mogelijk": de naam
  *   kan ook van een ander, eerlijk bedrijf zijn, of van de klant zelf. De klant
- *   kan hem dan als "van ons" of "geaccepteerd" markeren.
+ *   kan hem dan als "van ons" of "niet van ons" markeren.
  * - Lukt het opzoeken bij te veel varianten niet, dan is de uitkomst "onbekend".
  */
 
@@ -79,7 +80,12 @@ export interface NagemaaktDomein {
   /** Er hangt een website of server aan (A/AAAA). */
   adres: boolean;
   kanMailen: boolean;
+  /** Openbare registratiegegevens (RDAP), als die op te vragen waren. */
+  rdap?: RdapInfo | null;
 }
+
+/** Hooguit zoveel RDAP-vragen per scan (alleen voor gevonden domeinen). */
+export const MAX_RDAP = 10;
 
 async function metLimiet<T, R>(items: T[], n: number, f: (x: T) => Promise<R>): Promise<R[]> {
   const uit: R[] = new Array(items.length);
@@ -119,6 +125,10 @@ export const lookalikeCheck: Check = {
       }
     });
     const lijst = gevonden.filter((x): x is NagemaaktDomein => x !== null).sort((a, b) => Number(b.kanMailen) - Number(a.kanMailen));
+    // Registratiegegevens alleen voor de gevonden domeinen, mailers eerst.
+    await metLimiet(lijst.slice(0, MAX_RDAP), 4, async (x) => {
+      x.rdap = await rdapVoor(ctx.net, x.domein);
+    });
     const evidence = { gecontroleerd: kandidaten.length, mislukt, nagemaakt: lijst };
     if (mislukt > kandidaten.length * 0.3) {
       return { outcome: 'unknown', evidence, message: `Bij ${mislukt} van de ${kandidaten.length} varianten lukte het opzoeken niet. We weten dus niet goed of er nagemaakte domeinen zijn.` };
@@ -132,7 +142,7 @@ export const lookalikeCheck: Check = {
       detail:
         `Het domein ${x.domein} lijkt op ${ctx.orgDomain} en heeft ${x.mx.length ? `mailservers (${x.mx.slice(0, 2).join(', ')})` : 'een SPF-regel om mee te versturen'}. ` +
         'Met zo’n domein kan iemand mail sturen die op jouw mail lijkt, bijvoorbeeld een nepfactuur aan je klanten. ' +
-        'Het kan ook van een ander bedrijf zijn, of van jullie zelf. Is het van jullie, markeer het dan als geaccepteerd. ' +
+        'Het kan ook van een ander bedrijf zijn, of van jullie zelf. Kies onder de bevinding "Dit domein is van ons" of "Niet van ons, blijf kijken". ' +
         'Zo niet: waarschuw collega’s en vaste klanten, en zet in Gmail of Microsoft 365 de waarschuwing voor nagemaakte afzenders aan.',
     }));
     const rest = lijst.length - findings.length;
