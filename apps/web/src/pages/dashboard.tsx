@@ -552,7 +552,10 @@ function ActivityCard(props: { d: Dashboard }) {
  * Wat een asset is, in één korte regel. Zo lijken "nexpitch.com" (het domein: DNS en
  * e-mailinstellingen) en "nexpitch.com" (de website erop) niet meer op een dubbele regel.
  */
-export function assetUitleg(a: { type: string; label: string }): string {
+export function assetUitleg(a: { type: string; label: string; ookAls?: string[] | undefined }): string {
+  if (a.type === 'website' && a.ookAls?.length) {
+    return `De website op https://${a.label}. Ook bereikbaar als ${a.ookAls.join(', ')}: die naam stuurt door naar hier, dus we tellen alles één keer.`;
+  }
   switch (a.type) {
     case 'domein':
       return 'Het domein zelf: DNS, e-mailbeveiliging en registratie';
