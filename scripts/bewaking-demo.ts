@@ -29,6 +29,7 @@ const domain = (await one<{ id: string }>(p.pool,
   `INSERT INTO domain (organization_id, name, verified_at, verification_method, verification_token) VALUES ($1, $2, now(), 'dns-txt', 't') RETURNING id`, [org, D]))!.id;
 
 const cfg = healthyConfig(D);
+cfg.ns = { [D]: ['ns0.transip.net', 'ns1.transip.nl', 'ns2.transip.eu'] };
 let ct: CtWaarneming = { namen: [D, `www.${D}`], uitgevers: ["Let's Encrypt"], recent: [] };
 const ronde = async (dagenGeleden: number) => {
   const s = (await one<{ id: string }>(p.pool, `INSERT INTO scan (domain_id, trigger) VALUES ($1, 'bewaking') RETURNING id`, [domain]))!.id;
@@ -46,7 +47,9 @@ cfg.txt![D] = ['v=spf1 include:spf.protection.outlook.com include:servers.mcsv.n
 cfg.addresses![`www.${D}`] = ['203.0.114.40'];
 cfg.tls![`www.${D}`] = goodTls(`www.${D}`);
 ct = { namen: [D, `bestellen.${D}`, `www.${D}`], uitgevers: ["Let's Encrypt"], recent: [] };
+cfg.ns = { [D]: ['dana.ns.cloudflare.com', 'rick.ns.cloudflare.com'] };
 await ronde(0);
+
 
 // Dreigingsnieuws: de website draait een kwetsbare WordPress (verzonnen lek, alleen voor de demo).
 const site = await one<{ id: string; scan_id: string }>(p.pool,
@@ -62,5 +65,11 @@ await runDreigingsnieuws({ pool: p.pool, net: fakeNet(cfg), workerId: 'demo', ti
   nvd: async (c) => (c === 'CVE-2026-40001' ? NVD_WP : null),
   epss: async (cves) => ({ data: cves.map((c) => ({ cve: c, epss: c === 'CVE-2026-40001' ? '0.93' : '0.02' })) }),
 });
+
+// DEMO_ACHTER=1: alles beoordeeld, maar de laatste controle is drie dagen oud ("niet gecontroleerd").
+if (process.env.DEMO_ACHTER === '1') {
+  await p.pool.query(`UPDATE bewaking_signaal SET status = 'verwacht', afgehandeld_at = now() WHERE status = 'nieuw'`);
+  await p.pool.query(`UPDATE scan SET finished_at = finished_at - interval '3 days', created_at = created_at - interval '3 days'`);
+}
 
 serve({ fetch: web.fetch, port: 3077 }, () => console.log(JSON.stringify({ org, cookie })));
