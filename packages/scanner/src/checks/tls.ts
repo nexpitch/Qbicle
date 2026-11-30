@@ -103,9 +103,9 @@ export const certificateCheck: Check = {
     evidence.lifetimeDays = lifetimeDays;
     const shortLived = lifetimeDays <= SHORT_LIVED_DAYS;
     if (daysLeft >= 0 && err !== 'CERT_HAS_EXPIRED') {
-      // Herinnering: standaard twee weken van tevoren, instelbaar. Kortlopende certificaten
-      // (bijvoorbeeld Let's Encrypt) verlengen zichzelf vlak voor het einde: daar hoogstens een week.
-      const dagen = herinneringDagen('certificaat', ctx.herinneringDagen);
+      // Herinnering: twee weken van tevoren. Kortlopende certificaten (bijvoorbeeld
+      // Let's Encrypt) verlengen zichzelf vlak voor het einde: daar een week.
+      const dagen = herinneringDagen('certificaat');
       if (daysLeft <= (shortLived ? Math.min(7, dagen) : dagen)) {
         findings.push({
           key: 'cert.expires_14d',

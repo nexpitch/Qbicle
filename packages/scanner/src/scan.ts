@@ -1,4 +1,4 @@
-import type { Asset, Finding, HerinneringDagen } from '@qbicle/score';
+import type { Asset, Finding } from '@qbicle/score';
 import { score, type ScoreResult } from '@qbicle/score';
 import { caaCheck, dnssecCheck } from './checks/dns.ts';
 import { dkimCheck } from './checks/dkim.ts';
@@ -51,8 +51,6 @@ export interface ScanOptions {
   checks?: Check[];
   /** Wordt aangeroepen zodra een check klaar is (voor live voortgang). Mag niet gooien. */
   onCheck?: (result: CheckResult) => void;
-  /** Dagen van tevoren voor herinneringen (instelling van de klant). */
-  herinneringDagen?: HerinneringDagen;
 }
 
 export interface WebsiteNote {
@@ -226,14 +224,14 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     if (bogus && check.key !== 'dns.dnssec') {
       jobs.push(Promise.resolve(bogusResult(check, domainAsset)));
     } else if (check.appliesTo === 'domein') {
-      jobs.push(runCheck(check, { domain, orgDomain, asset: domainAsset, net: opts.net, now, memo, herinneringDagen: opts.herinneringDagen }));
+      jobs.push(runCheck(check, { domain, orgDomain, asset: domainAsset, net: opts.net, now, memo }));
     } else if (webAssets.length > 0) {
       for (const asset of webAssets) {
         const doel = aliassen[asset.value];
         jobs.push(
           doel && !EIGEN_CHECKS_ALIAS.has(check.key)
             ? Promise.resolve(aliasResult(check, asset, doel))
-            : runCheck(check, { domain, orgDomain, asset, net: opts.net, now, memo, herinneringDagen: opts.herinneringDagen }),
+            : runCheck(check, { domain, orgDomain, asset, net: opts.net, now, memo }),
         );
       }
     } else {

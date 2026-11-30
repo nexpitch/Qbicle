@@ -1,7 +1,8 @@
 /**
  * Herinneringen: alles met een vervaldatum (security.txt, certificaten) meldt Qbicle zelf
  * een tijd van tevoren, als bevinding in de actielijst, als melding in de app en per mail.
- * Geen agenda nodig. De klant stelt per soort in hoeveel dagen van tevoren.
+ * Geen agenda nodig en niets in te stellen: alles wat binnen twee weken verloopt (kortlopende
+ * certificaten: een week) of al verlopen is, komt vanzelf bovenaan bij de acties.
  *
  * Later komen hier ook bij: geaccepteerd risico met einddatum, domeinregistratie en
  * verlopende koppelingen (zodra Qbicle die datums kent).
@@ -11,7 +12,7 @@ export type HerinneringSoort = (typeof HERINNERING_SOORTEN)[number];
 
 export interface HerinneringDef {
   label: string;
-  /** Hoeveel dagen van tevoren, als de klant niets instelt. */
+  /** Hoeveel dagen van tevoren. */
   standaardDagen: number;
   /** Bevindingen die bij deze herinnering horen (bijna verlopen en verlopen). */
   findingKeys: string[];
@@ -22,15 +23,9 @@ export const HERINNERINGEN: Record<HerinneringSoort, HerinneringDef> = {
   certificaat: { label: 'Websitecertificaat', standaardDagen: 14, findingKeys: ['cert.expires_14d', 'cert.expired'] },
 };
 
-export const HERINNERING_MIN_DAGEN = 1;
-export const HERINNERING_MAX_DAGEN = 90;
-
-export type HerinneringDagen = Partial<Record<HerinneringSoort, number>>;
-
-/** Dagen van tevoren voor een soort: de instelling van de klant, anders de standaard. */
-export function herinneringDagen(soort: HerinneringSoort, ingesteld?: HerinneringDagen | null): number {
-  const v = ingesteld?.[soort];
-  return typeof v === 'number' && Number.isInteger(v) && v >= HERINNERING_MIN_DAGEN && v <= HERINNERING_MAX_DAGEN ? v : HERINNERINGEN[soort].standaardDagen;
+/** Hoeveel dagen van tevoren Qbicle herinnert. Vast, zodat de klant niets hoeft te kiezen. */
+export function herinneringDagen(soort: HerinneringSoort): number {
+  return HERINNERINGEN[soort].standaardDagen;
 }
 
 /** Hoort deze bevinding bij een herinnering? */

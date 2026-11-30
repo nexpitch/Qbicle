@@ -435,8 +435,8 @@ export const securityTxtCheck: Check = {
           ],
         };
       }
-      // Herinnering: zoveel dagen van tevoren als de klant wil (standaard twee weken).
-      const dagen = herinneringDagen('securitytxt', ctx.herinneringDagen);
+      // Herinnering: twee weken van tevoren, vanzelf bij de acties.
+      const dagen = herinneringDagen('securitytxt');
       if (vervalt && vervalt.getTime() - ctx.now.getTime() <= dagen * 86_400_000) {
         const over = Math.max(0, Math.ceil((vervalt.getTime() - ctx.now.getTime()) / 86_400_000));
         return {
