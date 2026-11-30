@@ -37,6 +37,7 @@ export type AuditAction =
   | 'domein.gewijzigd'
   | 'domein.suggestie_afgewezen'
   | 'scan.aangevraagd'
+  | 'scan.hercontrole'
   | 'registratie.aangevraagd'
   | 'registratie.afgerond'
   | 'abonnement.gestart'
