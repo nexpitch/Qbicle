@@ -33,6 +33,7 @@ const LABELS: Record<string, string> = {
   'cockpit.incasso_vervolg_mail_mislukt': 'Mail vervolgactie niet verstuurd',
   'contactpersoon.gewijzigd': 'Contactpersoon gewijzigd',
   'herinneringen.gewijzigd': 'Herinneringen gewijzigd',
+  'startgids.stap': 'Stap in Aan de slag bijgewerkt',
   'contactpersoon.verwijderd': 'Contactpersoon verwijderd',
   'mandaat.afgegeven': 'Machtiging voor incasso afgegeven',
   'mandaat.ingetrokken': 'Machtiging voor incasso ingetrokken',

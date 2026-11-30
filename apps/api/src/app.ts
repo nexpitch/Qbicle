@@ -96,6 +96,7 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
+import { setStartgidsStap } from '@qbicle/platform';
 import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
@@ -140,6 +141,7 @@ const schemas = {
   renameOrg: z.object({ name: z.string().max(200) }),
   changeRole: z.object({ role }),
   invite: z.object({ email, role: role.default('lezer') }),
+  startgidsStap: z.object({ status: z.enum(['gedaan', 'overgeslagen', '']).nullish() }),
   herinneringen: z.record(z.string().max(40), z.union([z.number(), z.string().max(4), z.null()])),
   contact: z.object({ naam: z.string().max(200).nullish(), email: z.string().max(320).nullish(), telefoon: z.string().max(40).nullish() }),
   createClient: z.object({ name: z.string().max(200) }),
@@ -408,6 +410,12 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   v1.put('/organisaties/:org/herinneringen', requireUser, async (c) => {
     const input = await body(c, schemas.herinneringen);
     return c.json(await setHerinneringen(p, user(c), param(c, 'org'), input));
+  });
+  // Aan de slag: "Klaar", "Gebruiken we niet", "Niet meer tonen" of terugzetten (lege status).
+  v1.put('/organisaties/:org/startgids/:stap', requireUser, async (c) => {
+    const input = await body(c, schemas.startgidsStap);
+    await setStartgidsStap(p, user(c), param(c, 'org'), c.req.param('stap') ?? '', input.status ? input.status : null);
+    return c.body(null, 204);
   });
   v1.delete('/organisaties/:org/contactpersonen/:soort', requireUser, async (c) => {
     await removeContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '');
