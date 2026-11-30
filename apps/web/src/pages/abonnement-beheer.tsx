@@ -35,14 +35,12 @@ export function StatusBadge(props: { b: BillingOverview }) {
   return <Status kind="unk">Geen abonnement</Status>;
 }
 
+/** Naar de afrekenstap: daar bevestig je land en btw-nummer en zie je het bedrag met btw. */
 function PayButton(props: { orgId: string; label: string; secondary?: boolean }) {
   return (
-    <form data-api={`/api/v1/organisaties/${props.orgId}/abonnement/betalen`} data-next-veld="betaalpagina">
-      <FormError />
-      <button class={`btn${props.secondary ? ' secondary' : ''}`} type="submit">
-        {props.label}
-      </button>
-    </form>
+    <a class={`btn${props.secondary ? ' secondary' : ''}`} href={`/o/${props.orgId}/abonnement/afrekenen`}>
+      {props.label}
+    </a>
   );
 }
 
@@ -151,21 +149,33 @@ function MijnPakket(props: Ctx & { b: BillingOverview; extraDomeinCenten: number
         <dl class="dl">
           <dt>Volgende betaling</dt>
           <dd>
-            <b>{euro(b.volgendeBetaling.inclCents)}</b> {b.btw.verlegd ? 'btw verlegd (0%)' : 'incl. btw'} op {datum(b.volgendeBetaling.datum)}
+            {b.toegang === 'proef' ? (
+              <>
+                <b>{euro(b.volgendeBetaling.exclCents)}</b> excl. btw op {datum(b.volgendeBetaling.datum)}
+              </>
+            ) : (
+              <>
+                <b>{euro(b.volgendeBetaling.inclCents)}</b> {b.btw.verlegd ? 'btw verlegd (0%)' : 'incl. btw'} op {datum(b.volgendeBetaling.datum)}
+              </>
+            )}
             <span class="small">
               {' '}
-              ({euro(b.volgendeBetaling.exclCents)} excl. btw, {b.volgendeBetaling.pakket?.naam ?? ''} {per(b.volgendeBetaling.interval)}
+              ({b.toegang === 'proef' ? '' : `${euro(b.volgendeBetaling.exclCents)} excl. btw, `}{b.volgendeBetaling.pakket?.naam ?? ''} {per(b.volgendeBetaling.interval)}
               {b.volgendeBetaling.extraDomeinen > 0
                 ? `, inclusief ${b.volgendeBetaling.extraDomeinen} extra ${b.volgendeBetaling.extraDomeinen === 1 ? 'domein' : 'domeinen'}: ${euro(b.volgendeBetaling.extraDomeinenExclCents)}`
                 : ''}
               )
             </span>
           </dd>
-          <dt>Btw</dt>
-          <dd>
-            {b.btw.verlegd ? <b>Btw verlegd, 0%</b> : `${b.btw.percentage}%`}
-            <span class="small"> {b.btw.uitleg}</span>
-          </dd>
+          {b.toegang === 'proef' ? null : (
+            <>
+              <dt>Btw</dt>
+              <dd>
+                {b.btw.verlegd ? <b>Btw verlegd, 0%</b> : `${b.btw.percentage}%`}
+                <span class="small"> {b.btw.uitleg}</span>
+              </dd>
+            </>
+          )}
           <dt>Hoe</dt>
           <dd>
             {bw.methode === 'factuur'
@@ -173,7 +183,7 @@ function MijnPakket(props: Ctx & { b: BillingOverview; extraDomeinCenten: number
               : bw.mandaat
                 ? 'Automatisch via incasso. Je hoeft niets te doen.'
                 : b.toegang === 'proef'
-                  ? 'Je betaalt zelf voor het einde van je proef (iDEAL, kaart of SEPA). Daarna gaat het automatisch.'
+                  ? 'Je betaalt zelf voor het einde van je proef (iDEAL, kaart of SEPA). Bij het afrekenen vul je je land van vestiging en eventueel btw-nummer in en zie je het bedrag met btw. Daarna gaat het automatisch.'
                   : 'Je betaalt zelf via een betaallink.'}
           </dd>
         </dl>
@@ -261,7 +271,7 @@ function PakketKiezen(props: Ctx & { b: BillingOverview; catalog: Catalog }) {
           );
         })}
       </div>
-      <p class="small">Alle prijzen exclusief {catalog.btwPercentage}% btw.</p>
+      <p class="small">Alle prijzen exclusief btw.</p>
     </section>
   );
 }
@@ -378,7 +388,7 @@ export function AbonnementPage(props: Ctx & { b: BillingOverview; catalog: Catal
     <Layout title="Abonnement" user={props.user} org={org} active="account">
       <div class="intro">
         <h1>Abonnement en betalen</h1>
-        <p class="lead">Je pakket, wat je volgende betaling is en hoe je betaalt. Prijzen zijn exclusief {props.catalog.btwPercentage}% btw.</p>
+        <p class="lead">Je pakket, wat je volgende betaling is en hoe je betaalt. Prijzen zijn exclusief btw.</p>
       </div>
       <AccountNav orgId={org.id} active="abonnement" />
       {props.actieNodig?.length ? (

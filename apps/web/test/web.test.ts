@@ -105,20 +105,67 @@ describe.skipIf(!hasDb)('web-app', () => {
     expect((await web.request(`/o/${org}/abonnement`)).status).toBe(302);
   });
 
-  it('btw verlegd: Belgisch bedrijf met geldig btw-nummer betaalt 0% en krijgt een factuur met "btw verlegd"', async () => {
-    const reg = await json('/api/v1/registratie', { email: 'gent@test.be', organisatie: 'Gent BV', pakket: 'mkb', interval: 'maand', land: 'BE', btwNummer: 'BE0123456789' });
+  it('registratie vraagt geen land of btw-nummer; de proef toont prijzen excl. btw zonder uitleg over verleggen', async () => {
+    const html = await (await web.request('/aanmelden')).text();
+    expect(html).not.toContain('name="btwNummer"');
+    expect(html).not.toContain('name="land"');
+    expect(html).not.toContain('verleg');
+    expect(html).not.toContain('VIES');
+    expect(html).toContain('Prijzen exclusief btw.');
+
+    // Een oude client die nog land en btw-nummer meestuurt: die worden genegeerd, het account staat op Nederland.
+    expect((await json('/api/v1/registratie', { email: 'proef@test.be', organisatie: 'Proef BV', pakket: 'mkb', interval: 'maand', land: 'BE', btwNummer: 'BE0123456789' })).status).toBe(202);
+    const login = await json('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('proef@test.be')!.text, 'qbl_')! });
+    const org = ((await login.json()) as any).registratie.organizationId as string;
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const det = (await (await web.request(`/api/v1/organisaties/${org}/factuurgegevens`, { headers: { cookie } })).json()) as any;
+    expect(det).toMatchObject({ land: 'NL', btwNummer: null });
+    expect(p.vies.calls.some((c: any) => c.vatNumber === '0123456789')).toBe(false);
+
+    const abo = await (await web.request(`/o/${org}/abonnement`, { headers: { cookie } })).text();
+    expect(abo).toContain('excl. btw op');
+    expect(abo).not.toContain('verleg');
+    expect(abo).toContain(`href="/o/${org}/abonnement/afrekenen"`);
+    const welkom = await (await web.request(`/o/${org}/welkom`, { headers: { cookie } })).text();
+    expect(welkom).toContain(`href="/o/${org}/abonnement/afrekenen"`);
+
+    // Afrekenstap: land staat standaard op Nederland, het bedrag met 21% btw staat er vóór het betalen.
+    const afr = await (await web.request(`/o/${org}/abonnement/afrekenen`, { headers: { cookie } })).text();
+    expect(afr).toContain('Controleer en betaal');
+    expect(afr).toContain('<option value="NL" selected="">Nederland</option>');
+    expect(afr).toContain('name="btwNummer"');
+    expect(afr).toContain('21%: €');
+    expect(afr).toContain('Akkoord, naar betalen');
+  });
+
+  it('btw verlegd: Belgisch bedrijf vult land en btw-nummer in bij afrekenen, ziet 0% en krijgt een factuur met "btw verlegd"', async () => {
+    const reg = await json('/api/v1/registratie', { email: 'gent@test.be', organisatie: 'Gent BV', pakket: 'mkb', interval: 'maand' });
     expect(reg.status, await reg.clone().text()).toBe(202);
     const login = await json('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('gent@test.be')!.text, 'qbl_')! });
     const org = ((await login.json()) as any).registratie.organizationId as string;
     const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
 
+    // Eerste keer afrekenen met land en btw-nummer: het tarief verandert, dus eerst terug naar de afrekenpagina.
+    const eerst = await json(`/api/v1/organisaties/${org}/abonnement/afrekenen`, { land: 'BE', btwNummer: 'BE 0123.456.789' }, cookie);
+    expect(eerst.status, await eerst.clone().text()).toBe(200);
+    const eerstJson = (await eerst.json()) as any;
+    expect(eerstJson).toMatchObject({ herberekend: true, betaalpagina: `/o/${org}/abonnement/afrekenen?herberekend=1` });
+    expect(eerstJson.betaling).toBeUndefined();
+    const afr = await (await web.request(`/o/${org}/abonnement/afrekenen?herberekend=1`, { headers: { cookie } })).text();
+    expect(afr).toContain('Btw opnieuw berekend');
+    expect(afr).toContain('Btw verlegd, 0%');
+    expect(afr).toContain('<option value="BE" selected="">');
+    expect(afr).toContain('value="BE0123456789"');
+
     const acc = await (await web.request(`/o/${org}/account`, { headers: { cookie } })).text();
     expect(acc).toContain('Btw verlegd');
     expect(acc).toContain('geldig volgens VIES');
-    const abo = await (await web.request(`/o/${org}/abonnement`, { headers: { cookie } })).text();
-    expect(abo).toContain('Btw verlegd, 0%');
 
-    const pay = (await (await json(`/api/v1/organisaties/${org}/abonnement/betalen`, {}, cookie)).json()) as any;
+    // Tweede keer, niets gewijzigd: door naar betalen.
+    const payRes = await json(`/api/v1/organisaties/${org}/abonnement/afrekenen`, { land: 'BE', btwNummer: 'BE0123456789' }, cookie);
+    expect(payRes.status).toBe(201);
+    const pay = (await payRes.json()) as any;
+    expect(pay.herberekend).toBe(false);
     expect(pay.betaling).toMatchObject({ vatCents: 0, vatCode: 'eu_verlegd' });
     expect(await (await web.request(`/betalen/test/${pay.betaling.id}`, { headers: { cookie } })).text()).toContain('btw verlegd (0%)');
     await json(`/api/v1/betalingen/${pay.betaling.id}/test-uitkomst`, { uitkomst: 'betaald' }, cookie);

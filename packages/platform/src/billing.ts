@@ -997,6 +997,33 @@ export async function updateBillingDetails(
   return getBillingDetails(p, actor.userId, organizationId);
 }
 
+/**
+ * Alleen land van vestiging en btw-nummer, bij het afrekenen (niet meer bij registreren).
+ * Overige factuurgegevens blijven staan. Geeft terug of het btw-tarief daardoor verandert,
+ * zodat de klant het nieuwe bedrag eerst ziet voordat hij betaalt. Facturen die al bestaan
+ * veranderen nooit: die hebben hun eigen btw vastgelegd.
+ */
+export async function setVatDetails(
+  p: Platform,
+  actor: UserActor,
+  organizationId: string,
+  input: { land?: string | null; btwNummer?: string | null },
+): Promise<{ gewijzigd: boolean; tariefGewijzigd: boolean; btw: VatStatus }> {
+  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  const { land, btw } = cleanCountryAndVat(input.land, input.btwNummer);
+  const before = await billingDetailsRow(p.pool, organizationId);
+  const rateBefore = (await vatTreatment(p, p.pool, organizationId)).rate;
+  const gewijzigd = land !== before.land || btw !== before.btwNummer;
+  if (gewijzigd) {
+    await p.pool.query('UPDATE organization SET billing_country = $2, vat_number = $3 WHERE id = $1', [organizationId, land, btw]);
+    await audit(p.pool, actor, { organizationId, action: 'factuurgegevens.gewijzigd', subject: organizationId, detail: { land, btwNummer: Boolean(btw), bij: 'afrekenen' } });
+    // Btw-nummer uit een ander EU-land: meteen bij VIES controleren. Lukt dat niet, dan gewoon btw tot het wel lukt.
+    if (btw) await checkVatNumber(p, organizationId, 'klant', actor);
+  }
+  const rateAfter = (await vatTreatment(p, p.pool, organizationId)).rate;
+  return { gewijzigd, tariefGewijzigd: rateAfter !== rateBefore, btw: await vatStatus(p, p.pool, organizationId) };
+}
+
 // Pakket wijzigen -----------------------------------------------------------------------
 //
 // Afspraak (Erik, 27-11-2026):
