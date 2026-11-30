@@ -94,3 +94,12 @@ Alle gewichten zijn voorlopig en worden in de pilot gekalibreerd.
 - Bekende lekken in plug-ins (vraagt een lekbron zoals Wordfence Intelligence, WPScan of Patchstack; licentie eerst nagaan).
 - Plug-ins die niet op de voorpagina laden, PHP-versie achter de schermen: komt met de Qbicle-plug-in voor WordPress (na 1.0).
 - Of oude TLS-versies (1.0/1.1) nog aan staan; nu zien we alleen de versie die de server met ons afsprak.
+
+## Platform per website (label)
+
+Bij elke website staat een label met het platform: in de websitelijst en in de kop van de websitepagina
+(`packages/platform/src/websiteplatform.ts`). Volgorde: websiteplatform (Wix, Squarespace, Shopify, Webflow,
+Lightspeed, Jimdo: "updates doet het platform zelf"), dan CMS/webwinkel (WordPress, Joomla, Drupal, TYPO3,
+Magento, PrestaShop, Shopware: "zelf of webbouwer bijwerken"), dan hosting speciaal voor WordPress
+("Waarschijnlijk WordPress"). Herkend uit paden of DNS = "Waarschijnlijk …". Niets gezien = "Platform onbekend";
+nog niet gescand = "Nog niet bekeken". Nooit gokken. Werkt op bestaande scans (uit `web.profiel`), geen migratie.

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { certEinde, createOrganization, getAssetDetail, getDashboard, inviteMember, acceptInvitation, extractToken, seedDemoData, sourcesFor } from '../src/index.ts';
+import { certEinde, createOrganization, getAssetDetail, getDashboard, inviteMember, acceptInvitation, extractToken, platformLabel, seedDemoData, sourcesFor } from '../src/index.ts';
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 
@@ -73,7 +73,11 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(d.actions[0]!.weight).toBeGreaterThanOrEqual(d.actions[1]!.weight);
     // Alle soorten assets, niet alleen websites.
     const groups = Object.fromEntries(d.groups.map((g) => [g.key, g.count]));
-    expect(groups).toMatchObject({ websites: 3, mail: 1, servers: 1, cloud: 2, netwerk: 2, apparaten: 3 });
+    expect(groups).toMatchObject({ websites: 4, mail: 1, servers: 1, cloud: 2, netwerk: 2, apparaten: 3 });
+    // Platform per website: WordPress, Wix (werkt zelf bij), en eerlijk onbekend als we niets zien.
+    const platform = Object.fromEntries(d.assets.filter((a) => a.type === 'website').map((a) => [a.label, a.platform && platformLabel(a.platform)]));
+    expect(platform).toMatchObject({ 'www.voorbeeldbedrijf.example': 'WordPress', 'nieuws.voorbeeldbedrijf.example': 'Wix', 'webshop.voorbeeldbedrijf.example': 'Platform onbekend' });
+    expect(d.assets.find((a) => a.label === 'nieuws.voorbeeldbedrijf.example')!.platform!.beheer).toBe('platform');
     // Opgelost in de afgelopen 30 dagen: DMARC, NAS-poort, https-doorsturen, MFA, SPF.
     expect(d.resolved.map((r) => r.title).join('|')).toMatch(/tweestapsverificatie/);
     expect(d.counts.resolved).toBe(5);
@@ -104,7 +108,7 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
   it('opnieuw vullen vervangt de voorbeelddata in plaats van te verdubbelen', async () => {
     await seedDemoData(p, eigenaar, org);
     const d = await getDashboard(p, eigenaar.userId, org);
-    expect(d.counts.assets).toBe(15);
+    expect(d.counts.assets).toBe(16);
   });
 
   it('voorbeelddata: WordPress-website met plug-ins (achter, actueel, betaald) en één plug-in-bevinding', async () => {
@@ -129,11 +133,11 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
   it('voorbeelddata verwijderen haalt alleen het voorbeeldbedrijf weg, en daarna opnieuw vullen kan', async () => {
     const { removeDemoData } = await import('../src/index.ts');
     const r = await removeDemoData(p, eigenaar, org);
-    expect(r.verwijderd).toBe(15);
+    expect(r.verwijderd).toBe(16);
     expect((await getDashboard(p, eigenaar.userId, org)).counts.assets).toBe(0);
     await expect(removeDemoData(p, lezer, org)).rejects.toMatchObject({ code: 'geen_toegang' });
     await seedDemoData(p, eigenaar, org);
-    expect((await getDashboard(p, eigenaar.userId, org)).counts.assets).toBe(15);
+    expect((await getDashboard(p, eigenaar.userId, org)).counts.assets).toBe(16);
   });
 
   it('detail per asset: bevindingen met bron en kwetsbaarheden', async () => {

@@ -21,6 +21,7 @@ import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { notFound } from './errors.ts';
+import { websitePlatform, type WebsitePlatform } from './websiteplatform.ts';
 import { authorize, isUuid } from './organizations.ts';
 
 /**
@@ -122,6 +123,8 @@ export interface DashboardAsset {
   ookAls?: string[];
   /** E-mail: de MX-records van deze maildienst (één asset per dienst, niet per record). */
   mx?: { host: string; priority: number | null }[];
+  /** Website: op welk platform hij draait (WordPress, Wix ...), uit de laatste scan. */
+  platform?: WebsitePlatform;
 }
 
 /** Alle mailservers (MX-hosts) uit de e-mailassets; oude assets (één per server) tellen met hun naam. */
@@ -525,11 +528,21 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   );
   const mxVan = new Map(mxRows.map((r) => [r.asset_id, mxUit(r.value)]));
 
+  // Websites: het platform (WordPress, Wix ...) uit het opgeslagen webprofiel.
+  const profielRows = await many<{ asset_id: string; key: string; value: unknown; observed_at: Date }>(
+    p.pool,
+    `SELECT aa.asset_id, aa.key, aa.value, aa.observed_at FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id
+      WHERE a.organization_id = $1 AND aa.key = 'web.profiel' AND a.status = 'actief' AND a.type = 'website'`,
+    [organizationId],
+  );
+  const profielVan = new Map(profielRows.map((r) => [r.asset_id, webProfielUit([r])]));
+
   const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, ok: 3 };
   const assets: DashboardAsset[] = zichtbaar
     .map((a) => ({
       ...(ookAls.has(a.id) ? { ookAls: ookAls.get(a.id)!.sort() } : {}),
       ...(mxVan.get(a.id) ? { mx: mxVan.get(a.id)! } : {}),
+      ...(a.type === 'website' ? { platform: websitePlatform(profielVan.get(a.id)) } : {}),
       id: a.id,
       type: a.type,
       typeLabel: TYPE_LABELS[a.type] ?? a.type,
@@ -951,6 +964,7 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       managed: a.managed,
       status: a.status,
       ...(mxUit(attributes.find((r) => r.key === 'mail.mx')?.value) ? { mx: mxUit(attributes.find((r) => r.key === 'mail.mx')?.value)! } : {}),
+      ...(a.type === 'website' ? { platform: websitePlatform(webProfielUit(attributes)) } : {}),
     },
     attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
     components: components.map((c) => ({ kind: c.kind, vendor: c.vendor, product: c.product, version: c.version, eolDate: c.eol_date })),

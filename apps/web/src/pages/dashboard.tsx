@@ -18,6 +18,7 @@ import type {
   SysteemRegister,
   TrendPoint,
 } from '@qbicle/platform';
+import { platformLabel, type WebsitePlatform } from '@qbicle/platform';
 import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
@@ -722,6 +723,43 @@ export function assetUitleg(a: { type: string; label: string; ookAls?: string[] 
   }
 }
 
+/** Label met het platform van een website: "WordPress", "Wix", "Platform onbekend". */
+export function PlatformChip(props: { w: WebsitePlatform }) {
+  const { w } = props;
+  const soort = w.status !== 'herkend' ? 'onbekend' : w.beheer === 'platform' ? 'beheer-platform' : 'zelf';
+  const titel = w.status === 'herkend' ? `Platform: ${w.naam}${w.extra ? ` (${w.extra})` : ''}${w.bron ? `. Gezien aan: ${w.bron}` : ''}` : w.updates;
+  return (
+    <span class={`platform-chip ${soort}`} title={titel}>
+      {platformLabel(w)}
+    </span>
+  );
+}
+
+/** Onder de kop van een websitepagina: het platform en wie de updates doet. */
+function PlatformUitleg(props: { w: WebsitePlatform }) {
+  const { w } = props;
+  return (
+    <p class={`platform-uitleg melding${w.beheer === 'platform' ? ' ok' : ''}`}>
+      <span>
+        {w.status === 'herkend' ? (
+          <>
+            <b>
+              {w.zekerheid === 'waarschijnlijk' ? 'Draait waarschijnlijk op ' : 'Draait op '}
+              {w.naam}
+            </b>
+            {w.extra ? ` (${w.extra})` : ''}. {w.updates}
+            {w.bron ? <span class="small"> Gezien aan: {w.bron}.</span> : null}
+          </>
+        ) : (
+          <>
+            <b>{platformLabel(w)}.</b> {w.updates}
+          </>
+        )}
+      </span>
+    </p>
+  );
+}
+
 const TYPE_ICOON: Record<string, string> = { domein: 'domeinen', subdomein: 'domeinen', website: 'websites', certificaat: 'websites', mailserver: 'mail', host: 'servers', dienst: 'servers' };
 
 function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
@@ -742,6 +780,7 @@ function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
             <tr>
               <td>
                 <a href={`${props.base}/assets/${a.id}`}>{a.label}</a>
+                {a.platform ? <PlatformChip w={a.platform} /> : null}
                 {assetUitleg(a) ? <span class="asset-uitleg">{assetUitleg(a)}</span> : null}
               </td>
               <td>
@@ -1089,8 +1128,10 @@ export function AssetPage(
         </p>
         <div class="row">
           <h1 class="break">{a.asset.label}</h1>
+          {a.asset.platform ? <PlatformChip w={a.asset.platform} /> : null}
           <Status kind={a.asset.level}>{a.asset.openFindings ? `${a.asset.openFindings} open` : LEVEL_LABEL[a.asset.level]}</Status>
         </div>
+        {a.asset.platform ? <PlatformUitleg w={a.asset.platform} /> : null}
       </div>
       <div class="dash-cols">
         <div class="stack-lg">
