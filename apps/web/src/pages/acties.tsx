@@ -14,7 +14,7 @@ import {
   type ChecklistItem,
   type ChecklistSummary,
 } from '@qbicle/platform';
-import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { tijdstip } from './scan.tsx';
 import { LogRegel, perDag, dagKop } from './logboek.tsx';
 
@@ -348,7 +348,7 @@ export function ActiesPage(props: Ctx & { c: Checklist }) {
         <h1>Checklist</h1>
         <p class="lead">
           Vink af wat is opgepakt. De volgende scan controleert of het echt is opgelost. Alles wat je hier doet, komt met naam en tijd in het{' '}
-          <a href={`/o/${org.id}/logboek`}>logboek</a>.
+          <a href={`/o/${org.id}/logboek`}>logboek</a>. <Waarom artikel="bevinding-oplossen">Zo werkt het</Waarom>
         </p>
       </div>
       <section class="card stack">
