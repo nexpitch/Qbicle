@@ -170,6 +170,12 @@ describe.skipIf(!hasDb)('web-app', () => {
       html = await (await get(`/o/${org}/overzicht`)).text();
       expect(html).toContain('Direct aandacht');
       expect(html).toContain('id="tegel-koppelingen"');
+      // Scanring: één boog per onderdeel; niet gecontroleerd is nooit groen.
+      const ring = html.match(/<div class="ring">.*?<\/svg>/s)![0];
+      expect(ring.match(/class="ring-boog/g)?.length).toBe(7);
+      expect(ring).toMatch(/aria-label="Urgentie \d+ van 100/);
+      expect(ring).toContain('E-mail: Gedeeltelijk');
+      expect(ring).not.toMatch(/ring-boog lvl-ok[^>]*>\s*<title>[^<]*(Gedeeltelijk|Niet gecontroleerd)/);
       // Mail via Microsoft 365, alleen DNS bekeken: gedeeltelijk, met de juiste koppeling als knop.
       const mail = html.match(/id="tegel-mail".*?<\/article>/s)![0];
       expect(mail).toContain('Gedeeltelijk');
