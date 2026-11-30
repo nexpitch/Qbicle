@@ -93,6 +93,12 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     // Volgende wekelijkse controle: laatste geslaagde scan + 7 dagen.
     expect(d.scanPlan.status).toBe('gepland');
     expect(d.scanPlan.volgende!.getTime()).toBe(d.lastScanAt!.getTime() + 7 * 86400000);
+    // Stand per domein: volledige naam, zwaarste actie, en alleen 'in orde' na een scan zonder acties.
+    const vb = d.perDomein.find((x) => x.naam === 'voorbeeldbedrijf.example')!;
+    expect(['urgent', 'aandacht']).toContain(vb.stand);
+    expect(vb.acties).toBeGreaterThan(0);
+    expect(vb.belangrijkste!.title).toBeTruthy();
+    for (const x of d.perDomein) if (x.stand === 'in_orde') expect(x.lastScanAt && x.acties === 0).toBeTruthy();
   });
 
   it('opnieuw vullen vervangt de voorbeelddata in plaats van te verdubbelen', async () => {

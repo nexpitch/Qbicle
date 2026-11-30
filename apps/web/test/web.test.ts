@@ -226,7 +226,19 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(detail.status).toBe(200);
       expect(await detail.text()).toContain('Bevindingen');
 
-      expect(await (await get(`/o/${org}/domeinen`)).text()).toContain('voorbeeldbedrijf.example');
+      // Kop van het overzicht: één zin met één link, geen lijst met domeinnamen of "en 1 meer".
+      const kop = html.match(/<p class="kop-domeinen">.*?<\/p>/s)![0];
+      expect(kop).toMatch(/domein(en)? (vraagt|vragen) aandacht|in orde|nog niet gecontroleerd/);
+      expect(kop).toContain(`href="/o/${org}/domeinen"`);
+      expect(kop).not.toContain('voorbeeldbedrijf.example');
+      expect(html).not.toMatch(/en \d+ meer<\/p>/);
+      const domHtml = await (await get(`/o/${org}/domeinen`)).text();
+      expect(domHtml).toContain('voorbeeldbedrijf.example');
+      // Domeinoverzicht bovenaan: per domein status en wat aandacht nodig heeft.
+      const tabel = domHtml.match(/<section class="card domein-overzicht".*?<\/section>/s)![0];
+      expect(tabel).toContain('Wat aandacht nodig heeft');
+      expect(tabel).toContain('voorbeeldbedrijf.example');
+      expect(tabel).toMatch(/Urgent|Aandacht/);
       await json(`/api/v1/organisaties/${org}/domeinen/lijst`, { domeinen: 'kopieer-test.nl' }, cookie);
       const dom = await (await get(`/o/${org}/domeinen`)).text();
       expect(dom).toContain('data-kopieer="_qbicle-verificatie.kopieer-test.nl"');

@@ -92,6 +92,21 @@ export interface DashboardAction {
   assets: DashboardAssetRef[];
 }
 
+/**
+ * Stand van één domein. 'in_orde' alleen als het domein bevestigd én gescand is
+ * en er geen acties openstaan: niet gecontroleerd is niet hetzelfde als in orde.
+ */
+export interface DomeinStand {
+  id: string;
+  naam: string;
+  stand: 'urgent' | 'aandacht' | 'in_orde' | 'niet_gescand' | 'onbevestigd';
+  /** Open acties die (ook) over dit domein gaan. */
+  acties: number;
+  /** De zwaarste actie voor dit domein, of null. */
+  belangrijkste: { title: string; level: Level; assetId: string | null } | null;
+  lastScanAt: Date | null;
+}
+
 export interface DashboardAsset {
   id: string;
   type: string;
@@ -196,6 +211,8 @@ export interface Dashboard {
   mailMx: 'gevonden' | 'geen' | 'onbekend' | null;
   scanPlan: ScanPlan;
   domains: { total: number; verified: number; namen: string[]; onbevestigd: string[] };
+  /** Stand per domein (zwaarste eerst), voor het domeinoverzicht en de samenvatting op het overzicht. */
+  perDomein: DomeinStand[];
   counts: {
     assets: number;
     assetsNew: number;
@@ -231,6 +248,7 @@ interface AssetRow {
   exposure: 'internet' | 'cloud' | 'intern' | 'onbekend';
   managed: 'ja' | 'nee' | 'onbekend';
   status: string;
+  domain_id: string | null;
   first_seen: Date;
   last_seen: Date;
 }
@@ -338,7 +356,7 @@ interface Loaded {
 async function load(p: Platform, organizationId: string, historySince: Date): Promise<Loaded> {
   const assets = await many<AssetRow>(
     p.pool,
-    `SELECT id, type, value, visibility, exposure, managed, status, first_seen, last_seen
+    `SELECT id, type, value, visibility, exposure, managed, status, domain_id, first_seen, last_seen
        FROM asset WHERE organization_id = $1 ORDER BY first_seen, value`,
     [organizationId],
   );
@@ -546,6 +564,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     g.fps.push(c.fingerprint);
     grouped.set(c.action, g);
   }
+  const domeinenVanActie = new Map<string, Set<string>>();
   const actions: DashboardAction[] = [...grouped.entries()]
     .map(([key, g]) => {
       const def = ACTIONS[key] ?? {
@@ -563,6 +582,12 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
         kev ||= f.certainty === 'vastgesteld' && (l.vulns.get(f.id) ?? []).some((v) => v.in_kev);
       }
       const namen = [...refs.values()].map((r) => r.label);
+      const doms = new Set<string>();
+      for (const r of refs.values()) {
+        const dom = byId.get(r.id)?.domain_id;
+        if (dom) doms.add(dom);
+      }
+      domeinenVanActie.set(key, doms);
       return {
         key,
         title: metNamen(def.title, namen),
@@ -575,6 +600,40 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
       };
     })
     .sort((x, y) => y.weight - x.weight);
+
+  // Stand per domein: zwaarste actie die over een asset van dat domein gaat.
+  const domeinRijen = await many<{ id: string; name: string; verified_at: Date | null }>(
+    p.pool,
+    'SELECT id, name::text AS name, verified_at FROM domain WHERE organization_id = $1 ORDER BY name',
+    [organizationId],
+  );
+  const scanVan = new Map(scans.map((s) => [s.domain_name, s.finished_at]));
+  const standOrder: Record<DomeinStand['stand'], number> = { urgent: 0, aandacht: 1, onbevestigd: 2, niet_gescand: 3, in_orde: 4 };
+  const perDomein: DomeinStand[] = domeinRijen
+    .map((r) => {
+      const eigen = actions.filter((a) => domeinenVanActie.get(a.key)?.has(r.id));
+      const top = eigen[0];
+      const lastScan = scanVan.get(r.name) ?? null;
+      const stand: DomeinStand['stand'] = !r.verified_at
+        ? 'onbevestigd'
+        : eigen.some((a) => a.level === 'crit')
+          ? 'urgent'
+          : eigen.length
+            ? 'aandacht'
+            : lastScan
+              ? 'in_orde'
+              : 'niet_gescand';
+      const assetVanTop = top?.assets.find((x) => byId.get(x.id)?.domain_id === r.id) ?? top?.assets[0];
+      return {
+        id: r.id,
+        naam: r.name,
+        stand,
+        acties: eigen.length,
+        belangrijkste: top ? { title: top.title, level: top.level, assetId: assetVanTop?.id ?? null } : null,
+        lastScanAt: lastScan,
+      };
+    })
+    .sort((x, y) => standOrder[x.stand] - standOrder[y.stand] || y.acties - x.acties || x.naam.localeCompare(y.naam));
 
   // Trend: wekelijks punt, teruggerekend uit de geschiedenis van bevindingen.
   const firstKnown = l.assets.reduce<Date | null>((m, a) => (!m || a.first_seen < m ? a.first_seen : m), null);
@@ -727,6 +786,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     mailMx,
     scanPlan: await scanPlanFor(p, organizationId, domains),
     domains,
+    perDomein,
     counts,
     since,
     actions,
