@@ -34,6 +34,7 @@ import {
   confirmEmailVerification,
   createClientForPartner,
   createOrganization,
+  deleteOrganization,
   getDomain,
   getOrganization,
   grantPartnerAccess,
@@ -69,6 +70,7 @@ import {
   SYSTEEM_UPDATES,
   ORG_KINDS,
   PARTNER_ACCESS,
+  MailError,
   PlatformError,
   removeDomain,
   renameDomain,
@@ -281,6 +283,15 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     if (err instanceof PlatformError) {
       return c.json({ fout: err.code, bericht: err.message }, err.status as 400);
     }
+    if (err instanceof MailError) {
+      // Niet stil slikken: de gebruiker ziet dat er geen mail is gekomen, de reden staat in de
+      // log en in de cockpit (mail_event + foutenlijst via LoggingMailer).
+      console.error(`Mail niet verstuurd: ${err.message}`);
+      return c.json(
+        { fout: 'mail_mislukt', bericht: 'De mail kon niet worden verstuurd. Probeer het over een paar minuten opnieuw; lukt het dan nog niet, neem contact met ons op.' },
+        502,
+      );
+    }
     console.error(err);
     return c.json({ fout: 'serverfout', bericht: 'Er ging iets mis. Probeer het later opnieuw.' }, 500);
   });
@@ -351,6 +362,14 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   v1.patch('/organisaties/:org', requireUser, async (c) => {
     const { name } = await body(c, schemas.renameOrg);
     return c.json(await renameOrganization(p, user(c), param(c, 'org'), name));
+  });
+
+  // Lege of dubbele organisatie opruimen: alleen de eigenaar, alleen zonder betaalgeschiedenis
+  // en zonder andere gebruikers, en alleen na het intypen van de naam (zie orgbeheer.ts).
+  v1.delete('/organisaties/:org', requireUser, async (c) => {
+    const input = await body(c, z.object({ bevestiging: z.string().max(300) }));
+    const r = await deleteOrganization(p, user(c), param(c, 'org'), input.bevestiging);
+    return c.json({ verwijderd: r.name });
   });
 
   // Leden en uitnodigingen ----------------------------------------------------------

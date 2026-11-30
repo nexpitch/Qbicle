@@ -85,6 +85,28 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     ]);
   });
 
+  it('kale naam die naar www doorstuurt: oude dubbele bevindingen lossen op, doorstuur-website wordt onthouden', async () => {
+    const www = `www.${D}`;
+    cfg.addresses = { ...cfg.addresses, [www]: ['203.0.114.11'] };
+    cfg.tls = { ...cfg.tls, [www]: cfg.tls![D]! };
+    cfg.http = { ...cfg.http, [`https://${www}/`]: { status: 200, headers: {} }, [`http://${www}/`]: { status: 301, headers: { location: `https://${www}/` } } };
+    // Eerste scan: twee losse sites zonder headers -> dezelfde bevinding op beide.
+    cfg.http[`https://${D}/`] = { status: 200, headers: {} };
+    await queue();
+    await drainQueue(ctx());
+    expect((await open()).filter((f) => f.finding_key === 'web.hsts_missing')).toHaveLength(2);
+    // Daarna stuurt de kale naam door naar www (zoals bij Wix): nog maar één keer.
+    cfg.http[`https://${D}/`] = { status: 301, headers: { location: `https://${www}/` } };
+    await queue();
+    await drainQueue(ctx());
+    expect((await open()).filter((f) => f.finding_key === 'web.hsts_missing')).toHaveLength(1);
+    const attr = await one<{ value: unknown; value_of: string }>(
+      p.pool,
+      `SELECT aa.value, a.value AS value_of FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id WHERE aa.key = 'web.zelfde_als'`,
+    );
+    expect(attr).toEqual({ value: `https://${www}`, value_of: `https://${D}` });
+  });
+
   it('dezelfde bevinding twee keer is één rij; opgelost als de check hem niet meer ziet; terug is een nieuwe rij', async () => {
     await queue();
     await drainQueue(ctx());

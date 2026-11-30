@@ -76,6 +76,37 @@ export interface OplosGids {
   inlog: { naam: string; url: string } | null;
   /** Tekst om door te sturen naar IT-partner of webbouwer. */
   doorsturen: string;
+  /** Het e-mailadres dat in de regel of het bestand staat, en waar de klant het wijzigt. */
+  adres: GidsAdres | null;
+}
+
+/**
+ * Een e-mailadres van de klant dat we in een voorgestelde regel zetten (DMARC-rapporten,
+ * security.txt). Komt uit Account > Contactpersonen, anders het adres waarmee het account
+ * is aangemaakt. Verandert het daar, dan verandert de voorgestelde regel mee.
+ */
+export interface RapportAdres {
+  email: string;
+  /** Welke contactpersoon, of 'account' voor het adres van de registratie. */
+  bron: 'algemeen' | 'technisch' | 'security' | 'account';
+}
+
+export interface GidsAdres extends RapportAdres {
+  /** Waarvoor het adres dient, in gewone taal. */
+  waarvoor: string;
+  /** Het adres staat niet op het eigen domein; voor DMARC sturen veel mailpartijen dan niets. */
+  anderDomein: boolean;
+  /** Het domein waar het om gaat. */
+  domein: string;
+  /** Welke contactpersoon de klant bij Account invult om het adres te wijzigen. */
+  wijzigVia: 'algemeen' | 'security';
+}
+
+/** Mag een adres DMARC-rapporten ontvangen zonder extra regel bij een ander domein? */
+export function adresOpDomein(email: string, zone: string): boolean {
+  const dom = email.split('@')[1]?.toLowerCase() ?? '';
+  const z = zone.toLowerCase();
+  return dom === z || dom.endsWith(`.${z}`) || z.endsWith(`.${dom}`);
 }
 
 export interface OplosContext {
@@ -89,6 +120,10 @@ export interface OplosContext {
   mail: { id: string; naam: string } | null;
   /** Titel van de actie (voor de doorstuurtekst). */
   titel: string;
+  /** Adres voor DMARC-rapporten (algemeen contact, anders het registratie-adres). */
+  rapportAdres?: RapportAdres | null;
+  /** Adres voor security.txt (contact bij een urgent lek, anders als rapportAdres). */
+  securityAdres?: RapportAdres | null;
   now?: Date;
 }
 
@@ -140,8 +175,8 @@ function zelfOfIt(ctx: OplosContext): string {
     : 'Kun je zelf als je kunt inloggen bij het DNS-beheer van je domein. Anders stuur je het door naar je IT-partner.';
 }
 
-type Gids = Omit<OplosGids, 'doorsturen' | 'inlog' | 'regels' | 'wijzigingen' | 'headers' | 'bestand' | 'voorwaarde' | 'waarschuwingen' | 'wachten'> &
-  Partial<Pick<OplosGids, 'regels' | 'wijzigingen' | 'headers' | 'bestand' | 'voorwaarde' | 'waarschuwingen' | 'wachten'>>;
+type Gids = Omit<OplosGids, 'doorsturen' | 'inlog' | 'regels' | 'wijzigingen' | 'headers' | 'bestand' | 'voorwaarde' | 'waarschuwingen' | 'wachten' | 'adres'> &
+  Partial<Pick<OplosGids, 'regels' | 'wijzigingen' | 'headers' | 'bestand' | 'voorwaarde' | 'waarschuwingen' | 'wachten' | 'adres'>>;
 
 function af(ctx: OplosContext, g: Gids): OplosGids {
   const full: OplosGids = {
@@ -154,6 +189,7 @@ function af(ctx: OplosContext, g: Gids): OplosGids {
     wachten: g.ingreep.startsWith('dns') || g.ingreep === 'instelling' ? DNS_WACHTEN : WEB_WACHTEN,
     ...g,
     inlog: g.ingreep.startsWith('dns') && ctx.dns ? { naam: ctx.dns.naam, url: ctx.dns.inlog } : null,
+    adres: g.adres ?? null,
     doorsturen: '',
   };
   full.doorsturen = doorstuurTekst(ctx, full);
@@ -194,7 +230,8 @@ function platformNotitie(ctx: OplosContext): string[] {
 function securityTxt(ctx: OplosContext): string {
   const expires = new Date((ctx.now ?? new Date()).getTime() + 365 * 24 * 60 * 60 * 1000);
   expires.setUTCHours(0, 0, 0, 0);
-  return [`Contact: mailto:security@${hoofd(ctx)}`, `Expires: ${expires.toISOString().replace('.000Z', 'Z')}`, 'Preferred-Languages: nl, en'].join('\n');
+  const adres = ctx.securityAdres ?? ctx.rapportAdres;
+  return [`Contact: mailto:${adres?.email ?? `security@${hoofd(ctx)}`}`, `Expires: ${expires.toISOString().replace('.000Z', 'Z')}`, 'Preferred-Languages: nl, en'].join('\n');
 }
 
 /**
@@ -206,7 +243,14 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
   const zone = hoofd(ctx);
   const dmarcNaam = `_dmarc.${zone}`;
   const dmarcKort = korteNaam(dmarcNaam, zone);
-  const rua = `mailto:dmarc@${zone}`;
+  const rua = `mailto:${ctx.rapportAdres?.email ?? `dmarc@${zone}`}`;
+  const dmarcAdres: GidsAdres | null = ctx.rapportAdres
+    ? { ...ctx.rapportAdres, waarvoor: 'De DMARC-rapporten', anderDomein: !adresOpDomein(ctx.rapportAdres.email, zone), domein: zone, wijzigVia: 'algemeen' }
+    : null;
+  // Zonder bekend adres (komt bijna niet voor) blijft dmarc@domein staan, met een duidelijke opdracht.
+  const ruaNotitie = dmarcAdres
+    ? []
+    : [`De rapporten gaan naar dmarc@${zone}. Vul bij Account een algemeen contact in, dan zetten we dat adres hier neer.`];
 
   switch (actionKey) {
     // E-mail --------------------------------------------------------------------------------
@@ -301,9 +345,10 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
             ? [...dnsStappen(ctx, 'TXT', true).slice(0, -1), `De regel op ${dmarcNaam} klopt niet. Vervang de waarde door de waarde hieronder.`]
             : dnsStappen(ctx, 'TXT'),
         regels: [regel],
+        adres: dmarcAdres,
         waarschuwingen: [
           'Dit is de meekijkstand (p=none): er verandert nog niets aan het afleveren van je mail. Je krijgt wel rapporten over wie er uit jullie naam mailt.',
-          `De rapporten gaan naar dmarc@${zone}. Bestaat dat adres niet, maak het dan aan of vervang het door een bestaand adres.`,
+          ...ruaNotitie,
           'Na 2 tot 4 weken kun je DMARC strenger zetten. Qbicle laat je zien wanneer.',
           ...subdomeinNotitie(ctx, 'DMARC'),
         ],
@@ -325,7 +370,8 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
           wieTekst: zelfOfIt(ctx),
           duur: 'Ongeveer 5 minuten',
           wijzigingen: [{ waar, van: 'v=DMARC1; p=…', naar: `v=DMARC1; p=…; rua=${rua}` }],
-          waarschuwingen: [`Laat p= staan zoals het is en voeg alleen ; rua=${rua} toe. Bestaat dmarc@${zone} niet, maak het dan aan of gebruik een bestaand adres.`],
+          adres: dmarcAdres,
+          waarschuwingen: [`Laat p= staan zoals het is en voeg alleen ; rua=${rua} toe.`, ...ruaNotitie],
         });
       }
       const voorwaarde =
@@ -429,7 +475,8 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
       });
 
     // Website -------------------------------------------------------------------------------
-    case 'securitytxt-plaatsen':
+    case 'securitytxt-plaatsen': {
+      const secAdres = ctx.securityAdres ?? ctx.rapportAdres ?? null;
       return af(ctx, {
         ingreep: 'bestand',
         wie: 'webbouwer',
@@ -443,8 +490,15 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
           'Zet in je agenda dat je het bestand over een jaar vernieuwt (de datum bij Expires).',
         ],
         bestand: { pad: '/.well-known/security.txt', inhoud: securityTxt(ctx) },
-        waarschuwingen: [`Gebruik een adres dat iemand leest. Bestaat security@${zone} niet, vervang het dan door een bestaand adres.`, ...platformNotitie(ctx)],
+        adres: secAdres
+          ? { ...secAdres, waarvoor: 'Meldingen van onderzoekers die een lek vinden', anderDomein: false, domein: zone, wijzigVia: 'security' }
+          : null,
+        waarschuwingen: [
+          ...(secAdres ? [] : [`In het bestand staat security@${zone}. Vul bij Account een contact bij een urgent lek in, dan zetten we dat adres hier neer.`]),
+          ...platformNotitie(ctx),
+        ],
       });
+    }
     case 'website-headers': {
       const headers: WebHeader[] = [];
       if (findingKey === 'web.hsts_missing' || findingKey === 'web.hsts_short') {

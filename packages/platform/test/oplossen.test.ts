@@ -20,6 +20,24 @@ describe('zo los je het op', () => {
     expect(g.waarschuwingen.join(' ')).toMatch(/subdomein/);
   });
 
+  it('DMARC-rapporten gaan naar het adres van het account, met uitleg waar je het wijzigt', () => {
+    const g = oplosGids('dmarc.missing', 'dmarc-instellen', { ...base, rapportAdres: { email: 'jan@bakkerij.nl', bron: 'account' } })!;
+    expect(g.regels[0]!.waarde).toBe('v=DMARC1; p=none; rua=mailto:jan@bakkerij.nl');
+    expect(g.adres).toMatchObject({ email: 'jan@bakkerij.nl', anderDomein: false, wijzigVia: 'algemeen' });
+    expect(g.waarschuwingen.join(' ')).not.toMatch(/bestaat|vervang/i);
+    // Gmail-adres: werkt meestal niet zonder extra regel bij Google, dus dat zeggen we.
+    const gm = oplosGids('dmarc.missing', 'dmarc-instellen', { ...base, rapportAdres: { email: 'jan@gmail.com', bron: 'algemeen' } })!;
+    expect(gm.adres!.anderDomein).toBe(true);
+    // security.txt: contact bij een urgent lek gaat voor.
+    const st = oplosGids('web.securitytxt_missing', 'securitytxt-plaatsen', {
+      ...base,
+      rapportAdres: { email: 'jan@bakkerij.nl', bron: 'account' },
+      securityAdres: { email: 'it@bakkerij.nl', bron: 'security' },
+    })!;
+    expect(st.bestand!.inhoud).toMatch(/^Contact: mailto:it@bakkerij\.nl$/m);
+    expect(st.adres).toMatchObject({ wijzigVia: 'security' });
+  });
+
   it('DMARC strenger zetten alleen na controle van de rapporten, en eerst quarantine', () => {
     const g = oplosGids('dmarc.p_none', 'dmarc-aanscherpen', base)!;
     expect(g.voorwaarde).toMatch(/rapporten/);

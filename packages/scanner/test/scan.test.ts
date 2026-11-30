@@ -66,6 +66,36 @@ describe('scanDomain', () => {
     expect(r.assets.filter((a) => a.type !== 'mailserver').map((a) => a.value)).toEqual([D, `https://${D}`, `https://www.${D}`]);
   });
 
+  it('apex die doorstuurt naar www: één keer beoordeeld, geen dubbele bevindingen (Wix-situatie)', async () => {
+    const cfg = healthyConfig(D);
+    const www = `www.${D}`;
+    cfg.addresses![www] = ['203.0.114.11'];
+    cfg.tls![www] = cfg.tls![D]!;
+    // Kale naam stuurt door naar www; www mist headers (zoals bij Wix).
+    cfg.http![`https://${D}/`] = { status: 301, headers: { location: `https://${www}/` } };
+    cfg.http![`http://${www}/`] = { status: 301, headers: { location: `https://${www}/` } };
+    cfg.http![`https://${www}/`] = { status: 200, headers: {} };
+    const r = await scanDomain(D, { net: fakeNet(cfg), now: NOW });
+    expect(r.websiteAliassen).toEqual({ [`https://${D}`]: `https://${www}` });
+    const opApex = r.findings.filter((f) => f.asset.value === `https://${D}`);
+    const opWww = r.findings.filter((f) => f.asset.value === `https://${www}`);
+    expect(opWww.map((f) => f.key)).toContain('web.hsts_missing');
+    expect(opApex.map((f) => f.key)).not.toContain('web.hsts_missing');
+    // Het certificaat en de https-doorverwijzing van de kale naam zelf controleren we wel.
+    const apexChecks = r.checks.filter((c) => c.asset.value === `https://${D}`);
+    expect(apexChecks.find((c) => c.checkKey === 'tls.certificate')?.message ?? '').not.toMatch(/stuurt door/);
+    expect(apexChecks.find((c) => c.checkKey === 'web.headers')).toMatchObject({ outcome: 'ok', message: expect.stringMatching(/stuurt door naar www/) });
+  });
+
+  it('twee echte websites (geen doorverwijzing) blijven apart', async () => {
+    const cfg = healthyConfig(D);
+    const www = `www.${D}`;
+    cfg.addresses![www] = ['203.0.114.11'];
+    cfg.http![`https://${www}/`] = { status: 200, headers: {} };
+    const r = await scanDomain(D, { net: fakeNet(cfg), now: NOW });
+    expect(r.websiteAliassen).toEqual({});
+  });
+
   it('www dat alleen via een wildcard bestaat wordt niet gescand', async () => {
     const cfg = healthyConfig(D);
     cfg.addresses![`www.${D}`] = ['203.0.114.10'];

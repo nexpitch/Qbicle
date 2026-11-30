@@ -61,3 +61,10 @@ Tip: controleer daarna het domein met de eigen scanner: `npm run scan -- mail.<d
 - **Kliktracking uit.** Laat Brevo geen links herschrijven in transactionele mail. Anders lopen inloglinks via een server van Brevo en kan de link breken. Controleer dit in de instellingen voor transactionele e-mail in Brevo.
 - **Limieten van het abonnement.** Het aantal mails per dag hangt van het Brevo-abonnement af. Qbicle beperkt zelf al het aantal inloglinks en verificatiemails (zie `docs/accounts.md`).
 - **Verwerkersovereenkomst.** Brevo verwerkt e-mailadressen van gebruikers. Leg de verwerkersovereenkomst met Brevo vast en noem Brevo in de privacyverklaring.
+
+## Komt er geen mail aan?
+
+1. **Kijk naar de opstartregel.** `bash scripts/klantomgeving.sh` zegt bovenaan of de mail via Brevo gaat of in het Terminal-venster verschijnt (testmodus). In testmodus toont de app ook een gele melding in plaats van "verstuurd". Staan `BREVO_API_KEY` en `QBICLE_MAIL_FROM` in `.env`, dan gaat de mail vanzelf via Brevo; `QBICLE_ECHTE_MAIL=uit` forceert de testmodus.
+2. **Draai de diagnose:** `bash scripts/mail-test.sh jij@voorbeeld.nl`. Die controleert (zonder de sleutel te tonen) of de container de sleutel en afzender ziet, of Brevo de sleutel accepteert, het tegoed, of afzender en domein in Brevo actief en geauthenticeerd zijn, en stuurt één testmail.
+3. **Mislukt een mail in de app**, dan krijgt de gebruiker een melding ("De mail kon niet worden verstuurd"), staat de reden in de log (`Mail niet verstuurd: ...`) en in de cockpit (mailbezorging en foutenlijst). De reden bevat de foutcode en melding van Brevo, bijvoorbeeld een niet-toegestaan IP-adres.
+4. **In Brevo zelf:** Transactional > Logs, SMTP & API > API keys (sleutel actief), Security > Authorised IPs (blokkeert onbekende IP-adressen), het tegoed van het abonnement en of het account niet is opgeschort.

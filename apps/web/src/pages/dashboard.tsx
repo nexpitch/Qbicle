@@ -102,7 +102,7 @@ export interface DashSection {
   eenheid: [string, string];
 }
 
-export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[] }) {
+export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean }) {
   const { d, org, b } = props;
   const base = `/o/${org.id}`;
   const dek = dekkingVoor(d, props.gekoppeld ?? [], base);
@@ -118,6 +118,13 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
           </p>
         </div>
       </div>
+
+      {props.alBekend ? (
+        <p class="melding ok" role="status">
+          Je had al een organisatie met de naam <b class="break">{org.name}</b>. We hebben geen tweede aangemaakt: je werkt gewoon verder in deze. Je pakket
+          wijzig je bij <a href={`${base}/abonnement`}>Abonnement</a>.
+        </p>
+      ) : null}
 
       {b?.toegang === 'betaling_nodig' ? (
         <p class="melding warn">
@@ -544,6 +551,36 @@ function ActivityCard(props: { d: Dashboard }) {
   );
 }
 
+/**
+ * Wat een asset is, in één korte regel. Zo lijken "nexpitch.com" (het domein: DNS en
+ * e-mailinstellingen) en "nexpitch.com" (de website erop) niet meer op een dubbele regel.
+ */
+export function assetUitleg(a: { type: string; label: string; ookAls?: string[] | undefined }): string {
+  if (a.type === 'website' && a.ookAls?.length) {
+    return `De website op https://${a.label}. Ook bereikbaar als ${a.ookAls.join(', ')}: die naam stuurt door naar hier, dus we tellen alles één keer.`;
+  }
+  switch (a.type) {
+    case 'domein':
+      return 'Het domein zelf: DNS, e-mailbeveiliging en registratie';
+    case 'website':
+      return `De website op ${/^https?:\/\//.test(a.label) ? a.label : `https://${a.label}`}`;
+    case 'subdomein':
+      return 'Een naam onder je domein';
+    case 'certificaat':
+      return 'Het beveiligingscertificaat (slotje) van deze naam';
+    case 'mailserver':
+      return 'De server die mail voor je domein ontvangt';
+    case 'host':
+      return 'Een server of adres dat bij je domein hoort';
+    case 'dienst':
+      return 'Een dienst die vanaf internet bereikbaar is';
+    default:
+      return '';
+  }
+}
+
+const TYPE_ICOON: Record<string, string> = { domein: 'domeinen', subdomein: 'domeinen', website: 'websites', certificaat: 'websites', mailserver: 'mail', host: 'servers', dienst: 'servers' };
+
 function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
   return (
     <div class="table-wrap">
@@ -562,8 +599,14 @@ function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
             <tr>
               <td>
                 <a href={`${props.base}/assets/${a.id}`}>{a.label}</a>
+                {assetUitleg(a) ? <span class="asset-uitleg">{assetUitleg(a)}</span> : null}
               </td>
-              <td>{a.typeLabel}</td>
+              <td>
+                <span class="asset-soort">
+                  <TileIcon name={TYPE_ICOON[a.type] ?? a.group} />
+                  {a.typeLabel}
+                </span>
+              </td>
               <td class="hide-sm">{EXPOSURE_LABEL[a.exposure] ?? a.exposure}</td>
               <td class="num">{a.openFindings}</td>
               <td>
@@ -1032,6 +1075,8 @@ export function DomeinenPage(
     domains: Domain[];
     magBeheren: boolean;
     sent?: boolean;
+    /** Lokale testmodus: er gaat geen echte mail uit, de link staat in de Terminal. */
+    testMail?: boolean;
     verwijderd?: string;
     overview: DomainOverview;
     added?: { aantal: number; bestaatAl: number; ongeldig: string };
@@ -1055,7 +1100,13 @@ export function DomeinenPage(
         </p>
       </div>
       {props.verwijderd ? <p class="melding ok">{props.verwijderd} is verwijderd en wordt niet meer gescand.</p> : null}
-      {props.sent ? <p class="melding ok">De bevestigingslink is verstuurd. Open de mail en klik op de link.</p> : null}
+      {props.sent && props.testMail ? (
+        <p class="melding warn">
+          Testmodus: er is geen echte mail verstuurd. De bevestigingslink staat in het Terminal-venster waarin je Qbicle hebt gestart.
+        </p>
+      ) : props.sent ? (
+        <p class="melding ok">De bevestigingslink is verstuurd. Open de mail en klik op de link.</p>
+      ) : null}
       {props.added ? (
         <p class={`melding ${props.added.ongeldig ? 'warn' : 'ok'}`}>
           {props.added.aantal === 1 ? '1 domein toegevoegd' : `${props.added.aantal} domeinen toegevoegd`}

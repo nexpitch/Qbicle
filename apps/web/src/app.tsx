@@ -19,8 +19,11 @@ import {
   getOrganization,
   getPayment,
   listInvoices,
+  listOrganizationChoices,
   listOrganizationsForUser,
   nagemaakteDomeinen,
+  markOrganizationUsed,
+  organizationDeleteInfo,
   PlatformError,
   syncPayment,
   type Platform,
@@ -57,11 +60,11 @@ import {
   AuditBestellenPage,
   BetalingPage,
   FactuurPage,
-  KiesOrganisatiePage,
   TestBetaalPage,
   WelkomPage,
 } from './pages/abonnement.tsx';
 import { ScanPage } from './pages/scan.tsx';
+import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
 
@@ -158,11 +161,12 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   // Openbaar ----------------------------------------------------------------------
   app.get('/', (c) => c.redirect(c.get('session') ? '/overzicht' : '/aanmelden'));
 
-  app.get('/aanmelden', (c) => {
+  app.get('/aanmelden', async (c) => {
     const q = c.req.query();
     const product = q.product === 'corporate' || q.product === 'audit' ? q.product : 'mkb';
     return c.html(
       <AanmeldenPage
+        orgs={c.get('session') ? await listOrganizationChoices(p, c.get('session')!.user.id) : undefined}
         catalog={p.catalog}
         product={product}
         plan={q.pakket}
@@ -171,9 +175,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       />,
     );
   });
-  app.get('/aanmelden/check-je-mail', (c) => c.html(<CheckMailPage />));
+  app.get('/aanmelden/check-je-mail', (c) => c.html(<CheckMailPage testMail={p.mailMode === 'console'} />));
   app.get('/inloggen', (c) => c.html(<InloggenPage />));
-  app.get('/inloggen/check-je-mail', (c) => c.html(<CheckMailPage />));
+  app.get('/inloggen/check-je-mail', (c) => c.html(<CheckMailPage testMail={p.mailMode === 'console'} />));
   app.get('/uitnodiging', (c) => c.html(<UitnodigingPage user={c.get('session')?.user} />));
   app.get('/domein-bevestigen', (c) =>
     c.html(<TokenPage title="Domein bevestigen" api="/api/v1/domeinverificatie/bevestigen" next="/overzicht" />),
@@ -184,15 +188,18 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/overzicht', async (c) => {
     const s = needUser(c);
     if (!s) return c.redirect('/inloggen');
-    const orgs = await listOrganizationsForUser(p, s.user.id);
-    if (orgs.length === 1) return c.redirect(`/o/${orgs[0]!.id}/overzicht`);
-    return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} />);
+    const orgs = await listOrganizationChoices(p, s.user.id);
+    const verwijderd = c.req.query('verwijderd')?.slice(0, 120);
+    if (orgs.length === 1 && !verwijderd) return c.redirect(`/o/${orgs[0]!.id}/overzicht`);
+    return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} />);
   });
 
   const withOrg = async (c: Context<{ Variables: Vars }>) => {
     const s = needUser(c);
     if (!s) return undefined;
     const org = await getOrganization(p, s.user.id, c.req.param('org') ?? '');
+    // Voor "Kies een organisatie": de laatst geopende staat bovenaan.
+    await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
     return { s, org: { id: org.id, name: org.name }, user: s.user, access: org.access };
   };
 
@@ -211,7 +218,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       koppelingenSectie(standen, await huidigPakket(ctx.org.id), `/o/${ctx.org.id}`),
       systemenSectie(await listSystemen(p, ctx.s.user.id, ctx.org.id), `/o/${ctx.org.id}`),
     ];
-    return c.html(<DashboardPage user={ctx.user} org={ctx.org} d={d} b={b} demo={demo} extra={extra} gekoppeld={gekoppeld} />);
+    return c.html(
+      <DashboardPage user={ctx.user} org={ctx.org} d={d} b={b} demo={demo} extra={extra} gekoppeld={gekoppeld} alBekend={c.req.query('al-bekend') !== undefined} />,
+    );
   });
 
   app.get('/o/:org/assets', async (c) => {
@@ -267,6 +276,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         magScannen={magScannen}
         scans={scans}
         sent={q.mail === 'verstuurd'}
+        testMail={p.mailMode === 'console'}
         verwijderd={q.verwijderd?.slice(0, 300)}
         overview={overview}
         added={added}
@@ -326,6 +336,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         }}
       />,
     );
+  });
+
+  app.get('/o/:org/verwijderen', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const info = await organizationDeleteInfo(p, ctx.s.user.id, ctx.org.id);
+    return c.html(<OrganisatieVerwijderenPage user={ctx.user} org={ctx.org} info={info} />);
   });
 
   app.get('/o/:org/welkom', async (c) => {

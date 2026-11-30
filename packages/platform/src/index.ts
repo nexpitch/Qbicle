@@ -10,6 +10,7 @@ export * from './dns.ts';
 export * from './context.ts';
 export * from './auth.ts';
 export * from './organizations.ts';
+export * from './orgbeheer.ts';
 export * from './members.ts';
 export * from './contacts.ts';
 export * from './partners.ts';

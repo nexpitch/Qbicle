@@ -98,6 +98,8 @@ export interface DashboardAsset {
   exposure: string;
   lastSeen: Date;
   firstSeen: Date;
+  /** Namen die alleen naar deze website doorsturen (bijv. nexpitch.com -> www.nexpitch.com); getoond als één website. */
+  ookAls?: string[];
 }
 
 export interface DashboardAssetGroup {
@@ -410,9 +412,32 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   const openPerAsset = new Map<string, number>();
   for (const f of openFindings) openPerAsset.set(f.asset_id, (openPerAsset.get(f.asset_id) ?? 0) + 1);
 
+  // Websites die alleen doorsturen naar een andere website van ons (de scanner legt dat vast):
+  // één regel, bij de bestemming, met hun eigen bevindingen (certificaat, https) erbij geteld.
+  const aliasRows = await many<{ asset_id: string; doel: string }>(
+    p.pool,
+    `SELECT aa.asset_id, aa.value #>> '{}' AS doel FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id
+      WHERE a.organization_id = $1 AND aa.key = 'web.zelfde_als' AND a.status = 'actief'`,
+    [organizationId],
+  );
+  const websiteByValue = new Map(activeAssets.filter((a) => a.type === 'website').map((a) => [a.value, a]));
+  const aliasNaar = new Map<string, string>();
+  for (const r of aliasRows) {
+    const doel = websiteByValue.get(r.doel);
+    if (doel && doel.id !== r.asset_id) aliasNaar.set(r.asset_id, doel.id);
+  }
+  for (const [alias, doel] of aliasNaar) {
+    assetLevels.set(doel, [...(assetLevels.get(doel) ?? []), ...(assetLevels.get(alias) ?? [])]);
+    openPerAsset.set(doel, (openPerAsset.get(doel) ?? 0) + (openPerAsset.get(alias) ?? 0));
+  }
+  const ookAls = new Map<string, string[]>();
+  for (const [alias, doel] of aliasNaar) ookAls.set(doel, [...(ookAls.get(doel) ?? []), assetLabel(byId.get(alias)!)]);
+  const zichtbaar = activeAssets.filter((a) => !aliasNaar.has(a.id));
+
   const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, ok: 3 };
-  const assets: DashboardAsset[] = activeAssets
+  const assets: DashboardAsset[] = zichtbaar
     .map((a) => ({
+      ...(ookAls.has(a.id) ? { ookAls: ookAls.get(a.id)!.sort() } : {}),
       id: a.id,
       type: a.type,
       typeLabel: TYPE_LABELS[a.type] ?? a.type,
@@ -502,8 +527,8 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     .map((f) => ({ findingId: f.id, asset: ref(f), title: f.title, at: f.first_seen }));
 
   const counts = {
-    assets: activeAssets.length,
-    assetsNew: activeAssets.filter((a) => a.first_seen > since).length,
+    assets: zichtbaar.length,
+    assetsNew: zichtbaar.filter((a) => a.first_seen > since).length,
     openFindings: openFindings.length,
     vastgesteld: openFindings.filter((f) => f.certainty === 'vastgesteld' || f.certainty === 'opgegeven').length,
     mogelijk: openFindings.filter((f) => f.certainty === 'mogelijk').length,
