@@ -233,6 +233,28 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(mailer.sent).toHaveLength(1);
   });
 
+  it('herinnert per mail en in de actielijst als security.txt bijna verloopt, één keer', async () => {
+    const u = (await one<{ id: string }>(p.pool, `INSERT INTO app_user (email) VALUES ('eva@drukkerij-eva.nl') ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id`))!.id;
+    await p.pool.query(`INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')`, [org, u]);
+    await p.pool.query(`INSERT INTO org_contact (organization_id, kind, name, email) VALUES ($1, 'security', 'IT', 'it@drukkerij-eva.nl')`, [org]);
+    // De klant wil 30 dagen van tevoren; het bestand verloopt over 20 dagen.
+    await p.pool.query(`UPDATE organization SET herinnering_dagen = '{"securitytxt": 30}' WHERE id = $1`, [org]);
+    const exp = new Date(Date.now() + 20 * 86400_000).toISOString();
+    cfg.http![`https://${D}/.well-known/security.txt`] = { status: 200, headers: { 'content-type': 'text/plain' }, body: `Contact: mailto:it@${D}\nExpires: ${exp}\n` };
+    const mailer = new MemoryMailer();
+    await queue();
+    await drainQueue(ctx({ mailer, appOrigin: 'https://app.qbicle.test' }));
+    expect((await open()).map((f) => f.finding_key)).toContain('web.securitytxt_bijna_verlopen');
+    const h = mailer.sent.filter((m) => m.subject.startsWith('Herinnering:'));
+    expect(h.map((m) => m.to).sort()).toEqual(['eva@drukkerij-eva.nl', 'it@drukkerij-eva.nl']);
+    expect(h[0]!.subject).toContain(`security.txt op ${D} verloopt op`);
+    expect(h[0]!.text).toMatch(new RegExp(`https://app.qbicle.test/o/${org}/assets/[0-9a-f-]+\\?uitleg=securitytxt-plaatsen#uitleg`));
+    // Volgende scan: dezelfde bevinding staat nog open, dus geen tweede mail.
+    await queue();
+    await drainQueue(ctx({ mailer }));
+    expect(mailer.sent.filter((m) => m.subject.startsWith('Herinnering:'))).toHaveLength(2);
+  });
+
   it('cockpit-gezondheid: storing als er scans wachten en geen worker draait', async () => {
     const ops = { pool: p.pool, config: loadUsageConfig() };
     await queue();

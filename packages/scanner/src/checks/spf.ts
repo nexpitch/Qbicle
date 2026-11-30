@@ -103,9 +103,9 @@ export const spfCheck: Check = {
         // Alleen als zeker is dat er niet gemaild wordt, is het advies "dichtzetten".
         key: profile.noMail ? 'spf.missing_no_mail' : 'spf.missing',
         certainty: 'vastgesteld',
-        title: 'Er is niet vastgelegd wie namens dit domein mag mailen',
+        title: `Er is niet vastgelegd wie namens ${domain} mag mailen`,
         detail: profile.noMail
-          ? `${domain} heeft geen SPF-record en we zien geen tekenen dat er vanaf gemaild wordt. Verstuur je vanaf dit domein echt geen mail (ook geen nieuwsbrief, webshop- of factuurmail)? Dan helpt "v=spf1 -all" tegen nepmail uit jouw naam. Mail je er wel mee, zet dan de servers die namens jou mailen in het SPF-record.${note}`
+          ? `${domain} heeft geen SPF-record en we zien geen tekenen dat er vanaf gemaild wordt. Verstuur je vanaf ${domain} echt geen mail (ook geen nieuwsbrief, webshop- of factuurmail)? Dan helpt "v=spf1 -all" tegen nepmail uit jouw naam. Mail je er wel mee, zet dan de servers die namens jou mailen in het SPF-record.${note}`
           : `${domain} heeft geen SPF-record. Ontvangers kunnen nepmail uit jouw naam dan moeilijker herkennen. Zet in het record alle diensten die namens jou mailen (je mailprovider, nieuwsbrief, webshop).${note}`,
       });
       return { outcome: 'finding', findings, evidence };
