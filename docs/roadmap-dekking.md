@@ -1,6 +1,6 @@
 # Roadmap: wat Qbicle controleert (dekking per soort systeem)
 
-Versie 0.2, 30-11-2026. Status: Erik akkoord op de richting; Connector als bèta in 1.0.
+Versie 0.3, 30-11-2026. Status: Erik akkoord; Connector-bèta en toegankelijkheidscheck allebei in 1.0.
 
 Andere scanners (zoals Intruder) delen hun dekking op in vijf soorten "targets".
 Dit document zet die vijf naast Qbicle: wat zit in 1.0 (live januari 2027), wat
@@ -15,7 +15,7 @@ zoeken alleen met een scanopdracht van de klant; nooit kwetsbaarheden uitprobere
 | Cloudomgevingen | Ja | Meer controles op instellingen | |
 | Buitenkant: domeinen, servers, mail, poorten | Ja | Poortbewaking aan na jurist | |
 | Websites en API's | Buitenkant | Pentest via partner | Zelf aanvallen of "fuzzen" |
-| Apparaten binnen het netwerk | Via routers en Qbicle Connector (bèta, Mac) | Connector Windows/Docker 1.1, actief zoeken 1.2, Sensor later | |
+| Apparaten binnen het netwerk | Via routers en Qbicle Connector (bèta: Docker, Mac als het lukt) | Windows-app 1.1, actief zoeken 1.2, Sensor later | |
 | Containerimages | Nee | Alleen als Corporate erom vraagt | Ja, voor MKB |
 
 ## 1. Cloudomgevingen
@@ -68,12 +68,13 @@ hun cloud, en de lokale route voor providermodems (KPN, Ziggo), FRITZ!Box en
 MikroTik voor wie het met hulp wil testen. Zie
 [apparaatherkenning.md](apparaatherkenning.md).
 
-**In 1.0 (bèta, alleen op uitnodiging): Qbicle Connector voor Mac.**
+**In 1.0 (bèta, alleen op uitnodiging): Qbicle Connector.** Eerst als Docker-versie, de Mac-app volgt zodra het Apple-account er is.
 
 1. In de browser: "Netwerk toevoegen". Qbicle toont een koppelcode (6 tekens,
    15 minuten geldig).
-2. Klant installeert de app op een Mac die altijd aan staat en typt de code
-   in. (Windows-app en Docker-versie voor IT-partners volgen in 1.1.)
+2. Klant of IT-partner installeert de Connector (Docker, later de Mac-app) op
+   een apparaat dat altijd aan staat en typt de code in. De Windows-app volgt
+   in 1.1.
 3. De Connector kijkt alleen mee: welke apparaten melden zich (ARP, mDNS,
    UPnP), wat is het merk en type, welke poorten zet de router open.
 4. Qbicle koppelt elk apparaat aan bekende kwetsbaarheden en end-of-life
@@ -82,7 +83,7 @@ MikroTik voor wie het met hulp wil testen. Zie
    aan."
 5. Op een onbekend netwerk (thuis, hotel) doet de Connector niets.
 
-**1.1 (maart 2027).** Windows-app, Docker-versie voor IT-partners, stapsgewijze
+**1.1 (maart 2027).** Windows-app (en de Mac-app als die in 1.0 niet lukte), stapsgewijze
 uitrol van updates en versie vastzetten voor partners.
 
 **1.2 (mei 2027): actief zoeken met scanopdracht.** Pas als de klant een
@@ -110,23 +111,50 @@ erom vragen.
 
 ## Planning Connector-bèta richting freeze 8 januari
 
-Erik koos 30-11 voor de Connector als bèta in 1.0. Om de freeze van
-8 januari te halen houden we de bèta klein:
+Erik koos 30-11: de Connector-bèta én de toegankelijkheidscheck zitten allebei
+in 1.0. Er schuift dus niets uit 1.0. Dat kan alleen als de Connector-bèta klein
+blijft.
 
-- **Wel in de bèta:** pagina "Netwerk toevoegen" met koppelcode, Connector
-  v0.1 voor Mac (alleen meekijken: ARP, mDNS, UPnP), apparaten in de
-  inventaris met kwetsbaarheden en end-of-life, sleutel intrekken, eenvoudige
-  ondertekende update (controle bij opstarten).
-- **Naar 1.1:** Windows-app, Docker-versie, stapsgewijze uitrol en versie
-  vastzetten, scanopdracht in de Connector (hoort bij actief zoeken, 1.2).
-- **Inschatting:** ongeveer 8 tot 10 werkdagen bouwen en testen. Eerste test
-  op Eriks eigen netwerk rond 11 december, bètaklanten vanaf 17 december.
-- **Ruil:** de toegankelijkheidscheck (nummer 2 in de snijvolgorde) schuift
-  naar 1.1, zodat de ruimte er is. De routerbèta blijft, want de Connector
-  gebruikt dezelfde apparaatherkenning.
-- **Kritiek, deze week starten:** Apple Developer-account op naam van
-  Nexpitch BV. Daarvoor is een D-U-N-S-nummer nodig, dat kan 1 tot 2 weken
-  duren. Zonder ondertekening blokkeert macOS de app. Noodroute: de bèta eerst
-  als Docker bij een IT-partner.
-- **Jurist:** tekst bij het koppelen ("wat de Connector wel en niet doet")
-  meenemen op de juristagenda.
+**Hoeveel tijd is er?** Van 1 december tot de freeze op 8 januari zijn er
+ongeveer 26 werkdagen (zonder kerst en nieuwjaar). De Connector-bèta kost naar
+schatting 8 tot 10 daarvan. Dat is een grove schatting, geen meting. Er blijft
+weinig ruimte over voor tegenvallers.
+
+**De bèta blijft klein.**
+
+- **Wel:** pagina "Netwerk toevoegen" met koppelcode, de Connector kijkt alleen
+  mee (ARP, mDNS, UPnP), apparaten komen in de inventaris met kwetsbaarheden en
+  end-of-life, sleutel intrekken met één klik, eenvoudige ondertekende update.
+- **Niet (naar 1.1):** Windows-app, stapsgewijze uitrol, versie vastzetten voor
+  partners. Scanopdracht en actief zoeken blijven 1.2.
+- **Alleen op uitnodiging:** Erik plus 1 tot 3 bètaklanten of IT-partners.
+
+**De krapste route.** We bouwen eerst de versie die niet op Apple wacht.
+
+| Wanneer | Wat |
+|---|---|
+| wk 49 (1-4 dec) | Erik vraagt het D-U-N-S-nummer en Apple Developer-account voor Nexpitch BV aan |
+| wk 49-50 | Platform: "Netwerk toevoegen", koppelcode, opslag in de inventaris. Connector v0.1 (Go) als Docker-versie |
+| ~11 dec | Eerste test op Eriks eigen netwerk (Docker op een pc of NAS met Linux) |
+| 17 dec | Bèta start met de Docker-versie bij een IT-partner |
+| wk 51-1 | Mac-app bovenop dezelfde code, zodra het Apple-account er is. Toegankelijkheidscheck afbouwen |
+| 8 jan | Freeze |
+
+Let op: Docker op een Mac of Windows-pc ziet het netwerk niet goed. Voor de test
+is een Linux-machine of NAS nodig.
+
+**Wat schuift als eerste als het niet past.**
+
+1. **De Mac-app.** De bèta draait dan in 1.0 alleen als Docker bij een
+   IT-partner. De Mac-app komt in 1.1. Dit is ook de uitwijk als het
+   Apple-account niet op tijd rond is.
+2. **Bètaklanten.** De Connector draait dan alleen bij Erik en één IT-partner,
+   nog niet bij klanten.
+3. **Toegankelijkheidscheck als bèta.** Hij gaat wel mee in 1.0, maar met het
+   label "bèta" en minder controles.
+
+Nooit schuiven: eigen beveiliging, tenantscheiding, pentest, betalen en
+voorwaarden.
+
+**Jurist.** De tekst bij het koppelen ("wat de Connector wel en niet doet") moet
+op de juristagenda.
