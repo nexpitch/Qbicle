@@ -121,7 +121,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { setStartgidsStap } from '@qbicle/platform';
-import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, vraagQbicle, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
+import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, vraagQbicle, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
 import {
@@ -174,6 +174,11 @@ export interface ApiOptions {
   secureCookies: boolean;
   /** Achter een vertrouwde proxy: neem het IP uit X-Forwarded-For. */
   trustProxy: boolean;
+  /**
+   * Publieke kwetsbaarhedenteller voor de website. Weggelaten: één teller die zelf
+   * ophaalt (uit met QBICLE_TELLER_UIT=1). false: endpoint geeft 503.
+   */
+  teller?: KwetsbaarhedenTeller | false;
 }
 
 type Vars = { session: Session | undefined; actor: Actor };
@@ -367,10 +372,13 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   // Qbicle Audit kan op een eigen subdomein draaien (audit.qbicle.nl): die herkomst is ook van ons.
   const allowedOrigins = new Set([new URL(p.config.appOrigin).origin, ...(p.config.auditOrigin ? [new URL(p.config.auditOrigin).origin] : [])]);
 
-  app.use('*', secureHeaders({ crossOriginResourcePolicy: 'same-origin' }));
+  // Publieke routes (/api/v1/publiek/*) mag de website vanaf een ander domein lezen.
+  const striktHeaders = secureHeaders({ crossOriginResourcePolicy: 'same-origin' });
+  const publiekHeaders = secureHeaders({ crossOriginResourcePolicy: 'cross-origin' });
+  app.use('*', (c, next) => (c.req.path.startsWith('/api/v1/publiek/') ? publiekHeaders(c, next) : striktHeaders(c, next)));
   app.use('*', async (c, next) => {
     await next();
-    c.header('Cache-Control', 'no-store');
+    if (!c.res.headers.has('cache-control')) c.header('Cache-Control', 'no-store');
   });
 
   // CSRF: wijzigende aanvragen alleen als JSON en vanaf onze eigen app.
@@ -442,6 +450,25 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   });
 
   v1.get('/gezond', (c) => c.json({ ok: true }));
+
+  // Publieke kwetsbaarhedenteller (website) ------------------------------------------
+  // Geen klantgegevens, geen cookies nodig. Bezoekers krijgen een gecachete stand; de
+  // server haalt de bronnen zelf op (NCSC-NL, NVD, CISA KEV), nooit de bezoeker.
+  const teller =
+    opts.teller === false ? null : (opts.teller ?? (process.env.QBICLE_TELLER_UIT === '1' ? null : new KwetsbaarhedenTeller({
+      nvdApiKey: process.env.QBICLE_NVD_API_KEY || undefined,
+      log: (m) => console.warn(m),
+    })));
+  v1.get('/publiek/kwetsbaarheden-per-uur', async (c) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    const antwoord = teller ? await teller.antwoord() : null;
+    if (!antwoord) {
+      c.header('Cache-Control', 'public, max-age=60');
+      return c.json({ fout: 'niet_beschikbaar', bericht: 'De teller is even niet beschikbaar.' }, 503);
+    }
+    c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    return c.json(antwoord);
+  });
 
   // Inloggen ------------------------------------------------------------------
   v1.post('/auth/inloglink', async (c) => {
