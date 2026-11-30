@@ -37,7 +37,7 @@ async function setup(p: any, web: any, email: string, D: string, mxFail: boolean
   const net = fakeNet(cfg);
   if (mxFail) net.resolveMx = () => Promise.reject(Object.assign(new Error('t'), { code: 'ETIMEOUT' }));
   await drainQueue({ pool: p.pool, net, workerId: 'w', timeoutMinutes: 1 });
-  return { org, cookie };
+  return { org, cookie, post };
 }
 
 describe.skipIf(!hasDb)('e-mailbescherming in de klantomgeving', () => {
@@ -61,6 +61,34 @@ describe.skipIf(!hasDb)('e-mailbescherming in de klantomgeving', () => {
       expect(html).toContain('Staat aan');
       expect(html).toContain('Herkennen van nagemaakte afzenders');
       expect(html).toMatch(/\d van de \d beschermingen staan aan/);
+    } finally {
+      await p.close();
+    }
+  }, 60000);
+
+  it('nagemaakt domein: kiezen bij de bevinding, en het overzicht "Wat is van ons?" op Domeinen', async () => {
+    const p = await createTestPlatform();
+    const web = createWeb(p, { secureCookies: false, trustProxy: false });
+    try {
+      const a = await setup(p, web, 'erik@keuze-voorbeeld.nl', 'keuze-voorbeeld.nl', false, 'business');
+      const page = async (path: string) => (await web.request(path, { headers: { cookie: a.cookie } })).text();
+      const asset = (await p.pool.query("SELECT id FROM asset WHERE organization_id = $1 AND type = 'domein' AND value = 'keuze-voorbeeld.nl'", [a.org])).rows[0].id;
+      let html = await page(`/o/${a.org}/assets/${asset}`);
+      expect(html).toContain('keuze-voorbeeld.com lijkt op');
+      expect(html).toContain('Dit domein is van ons');
+      expect(html).toContain('Niet van ons, blijf kijken');
+
+      const r = await a.post(`/api/v1/organisaties/${a.org}/nagemaakt/beoordelen`, { domein: 'keuze-voorbeeld.com', oordeel: 'niet_van_ons' }, a.cookie);
+      expect(r.status).toBe(200);
+      html = await page(`/o/${a.org}/assets?soort=mail`);
+      expect(html).toContain('Bekend, we blijven kijken');
+      expect(html).toContain('Keuze wijzigen');
+
+      html = await page(`/o/${a.org}/domeinen`);
+      expect(html).toContain('Wat is van ons?');
+      expect(html).toContain('Van ons, bevestigd');
+      expect(html).toMatch(/Niet van ons[\s\S]*keuze-voorbeeld\.com/);
+      expect(html).toContain('Alleen bevestigde domeinen tellen mee');
     } finally {
       await p.close();
     }

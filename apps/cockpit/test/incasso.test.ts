@@ -175,7 +175,7 @@ describe.skipIf(!hasDb)('cockpit: incassobatch en klantaccount (pakketwissel, ma
         ($4, 'mkb', 'maand', 5900, 'actief', now() - interval '1 month', now() - interval '1 hour', NULL, NULL)`,
       [E, F, G, H],
     );
-    await q.query(`INSERT INTO domain (organization_id, name, verification_token) SELECT $1, 'd' || g || '.nl', 'tok' || g FROM generate_series(1, 5) g`, [F]);
+    await q.query(`INSERT INTO domain (organization_id, name, verification_token, verified_at, verification_method) SELECT $1, 'd' || g || '.nl', 'tok' || g, now(), 'dns-txt' FROM generate_series(1, 5) g`, [F]);
     await q.query(`INSERT INTO payment_mandate (organization_id, provider, status, revoked_at) VALUES ($1, 'nep', 'ingetrokken', now())`, [G]);
     await q.query(
       `INSERT INTO payment (organization_id, subscription_id, description, period_start, period_end, amount_excl_cents, vat_cents, amount_incl_cents, status, provider, plan_change)

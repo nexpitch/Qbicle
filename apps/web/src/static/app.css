@@ -586,3 +586,15 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .stand-voor { margin: 0; color: var(--muted); }
 .stand-voor b { color: var(--fg); font-weight: 600; }
 .dagen-input { max-width: 7rem; }
+
+/* Domeinen: wat is van ons? (30-11) */
+.vanons-tellers { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: .95rem; }
+.vanons-groepen { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.vanons-groepen h3 { margin: 0 0 8px; }
+.vanons-groepen ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.vanons-groepen li { display: grid; gap: 2px; }
+.vanons .mono { font-family: var(--f-mono); font-size: .9rem; overflow-wrap: anywhere; }
+.mb-keuze { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 4px; }
+.mb-wat summary { cursor: pointer; font-size: .88rem; font-weight: 600; color: var(--petrol, inherit); }
+.mb-wat ol, .mb-wat ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; }
+.mb-wat code { font-family: var(--f-mono); font-size: .85em; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; overflow-wrap: anywhere; }

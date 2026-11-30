@@ -24,8 +24,9 @@ import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, 
 import { DomeinScanBlok } from './scan.tsx';
 import { OplosBlok } from './oplossen.tsx';
 import { WebProfielSectie } from './webprofiel.tsx';
-import { MailbeschermingSectie } from './mailbescherming.tsx';
-import type { NagemaaktOverzicht } from '@qbicle/platform';
+import { MailbeschermingSectie, NagemaaktKeuze } from './mailbescherming.tsx';
+import type { NagemaaktBeoordeling, NagemaaktOverzicht } from '@qbicle/platform';
+import type { NagemaaktDomein } from '@qbicle/scanner';
 import type { MailbeschermingRegel } from '@qbicle/koppelingen';
 
 /**
@@ -789,7 +790,7 @@ function EmptyState(props: { base: string; demo: boolean; meldingen: Dashboard['
 
 // Alle assets -------------------------------------------------------------------------------
 
-export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefined; gekoppeld?: string[]; mail?: { nagemaakt: NagemaaktOverzicht[]; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
+export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefined; gekoppeld?: string[]; mail?: { nagemaakt: NagemaaktOverzicht[]; oordelen: Map<string, NagemaaktBeoordeling>; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
   const { d, org } = props;
   const base = `/o/${org.id}`;
   const group = ASSET_GROUPS.find((g) => g.key === props.soort);
@@ -829,7 +830,7 @@ export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefine
           ) : null}
         </section>
       ) : null}
-      {group?.key === 'mail' && props.mail ? <MailbeschermingSectie d={d} base={base} google={props.mail.google} nagemaakt={props.mail.nagemaakt} /> : null}
+      {group?.key === 'mail' && props.mail ? <MailbeschermingSectie d={d} base={base} google={props.mail.google} nagemaakt={props.mail.nagemaakt} oordelen={props.mail.oordelen} orgId={org.id} /> : null}
       <section class="card">
         {list.length ? (
           <AssetTable assets={list} base={base} />
@@ -851,6 +852,7 @@ function FindingCard(props: {
   open?: boolean;
   anker?: boolean;
   domainId?: string | null;
+  nagemaakt?: { x: NagemaaktDomein; oordeel?: NagemaaktBeoordeling };
 }) {
   const { f, o } = props;
   return (
@@ -867,6 +869,9 @@ function FindingCard(props: {
       <h3>{f.title}</h3>
       <p>{f.detail}</p>
       {f.certainty === 'mogelijk' || f.certainty === 'onbekend' ? <p class="small">{CERTAINTY_UITLEG[f.certainty]}</p> : null}
+      {props.nagemaakt ? (
+        <NagemaaktKeuze x={props.nagemaakt.x} oordeel={props.nagemaakt.oordeel} orgId={props.orgId} next={`/o/${props.orgId}/assets/${props.assetId}`} />
+      ) : null}
       {f.action && o?.gids ? (
         <OplosBlok f={{ id: f.id, action: f.action }} o={o} orgId={props.orgId} assetId={props.assetId} open={props.open} domainId={props.domainId} />
       ) : f.action ? (
@@ -903,7 +908,14 @@ function FindingCard(props: {
   );
 }
 
-export function AssetPage(props: Ctx & { a: AssetDetail; opl?: AssetOplossingen; uitleg?: string }) {
+/** Domeinnaam uit de titel van een bevinding "<domein> lijkt op ...". */
+export function nagemaaktDomeinUitTitel(title: string): string | null {
+  return /^(\S+) lijkt op /.exec(title)?.[1]?.toLowerCase() ?? null;
+}
+
+export function AssetPage(
+  props: Ctx & { a: AssetDetail; opl?: AssetOplossingen; uitleg?: string; nagemaakt?: Map<string, { x: NagemaaktDomein; oordeel?: NagemaaktBeoordeling }> },
+) {
   const { a, org } = props;
   // Vanuit "Direct aandacht" (?uitleg=actie): die bevinding staat open, anders de eerste.
   const gekozen = props.uitleg ? a.open.findIndex((f) => f.action?.key === props.uitleg) : -1;
@@ -940,6 +952,7 @@ export function AssetPage(props: Ctx & { a: AssetDetail; opl?: AssetOplossingen;
                   open={i === openIdx}
                   anker={i === openIdx}
                   domainId={props.opl?.domainId}
+                  nagemaakt={props.nagemaakt?.get(nagemaaktDomeinUitTitel(f.title) ?? '')}
                 />
               ))
             ) : (
@@ -1081,6 +1094,70 @@ function DnsControleStatus(props: { d: Domain; autoActief: boolean }) {
   return <Controle stand={t.stand} titel={t.titel} tekst={t.tekst} op={d.lastDnsCheck.at} />;
 }
 
+/**
+ * "Wat is van ons?" (Erik, 30-11): in één oogopslag welke domeinen zeker van jullie
+ * zijn, welke nog bevestigd moeten worden en welke je als "niet van ons" hebt
+ * gemarkeerd. Wat Qbicle zelf vindt, komt nooit vanzelf bij "van ons".
+ */
+function WatIsVanOns(props: { domains: Domain[]; ov: DomainOverview }) {
+  const { domains, ov } = props;
+  const bevestigd = domains.filter((d) => d.verified);
+  const open = domains.filter((d) => !d.verified);
+  if (!domains.length && !ov.nietVanOns.length) return null;
+  const herkomst = (naam: string) => (ov.gevondenDoorQbicle.has(naam) ? 'gevonden door Qbicle, door jullie als eigen gemarkeerd' : 'zelf toegevoegd');
+  return (
+    <section class="card vanons" aria-labelledby="vanons-kop">
+      <h2 id="vanons-kop">Wat is van ons?</h2>
+      <div class="vanons-tellers">
+        <span><b>{bevestigd.length}</b> van ons, bevestigd</span>
+        <span><b>{open.length}</b> nog te bevestigen</span>
+        <span><b>{ov.nietVanOns.length}</b> niet van ons</span>
+      </div>
+      <div class="vanons-groepen">
+        <div>
+          <h3><Status kind="ok">Van ons, bevestigd</Status></h3>
+          {bevestigd.length ? (
+            <ul>
+              {bevestigd.map((d) => (
+                <li>
+                  <a class="mono" href={`#domein-${d.name}`}>{d.name}</a>
+                  <span class="small muted">via {d.verificationMethod === 'email' ? 'e-mail' : 'DNS'}, {datum(d.verifiedAt)} · {herkomst(d.name)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p class="small muted">Nog geen.</p>}
+        </div>
+        <div>
+          <h3><Status kind="warn">Nog te bevestigen</Status></h3>
+          {open.length ? (
+            <ul>
+              {open.map((d) => (
+                <li>
+                  <a class="mono" href={`#domein-${d.name}`}>{d.name}</a>
+                  <span class="small muted">{herkomst(d.name)}. Telt pas mee en wordt pas gescand na bevestiging.</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p class="small muted">Niets open.</p>}
+        </div>
+        <div>
+          <h3><Status kind="unk">Niet van ons</Status></h3>
+          {ov.nietVanOns.length ? (
+            <ul>
+              {ov.nietVanOns.map((n) => (
+                <li>
+                  <span class="mono">{n.domein}</span>
+                  <span class="small muted">{n.bron === 'nagemaakt' ? 'lijkt op jullie domein; we blijven kijken' : 'voorgesteld door Qbicle, afgewezen'} · {datum(n.op)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p class="small muted">Geen.</p>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function DomeinenPage(
   props: Ctx & {
     domains: Domain[];
@@ -1125,9 +1202,10 @@ export function DomeinenPage(
           {props.added.ongeldig ? `. Niet herkend als domein: ${props.added.ongeldig}` : ''}.
         </p>
       ) : null}
+      <WatIsVanOns domains={props.domains} ov={ov} />
       <div class="row between">
         <p class="small">
-          {ov.gebruikt} van {ov.limiet} domeinen in je pakket{ov.plan ? '' : ' (zonder abonnement)'} · extra domein {euroKort(ov.extraDomeinCenten)} per maand
+          {ov.gebruikt} van {ov.limiet} domeinen in je pakket{ov.plan ? '' : ' (zonder abonnement)'}. Alleen bevestigde domeinen tellen mee · extra domein {euroKort(ov.extraDomeinCenten)} per maand
         </p>
       </div>
       {over ? (
@@ -1135,8 +1213,8 @@ export function DomeinenPage(
           Je hebt {ov.extra} {ov.extra === 1 ? 'domein' : 'domeinen'} meer dan in je pakket zit. Elk extra domein kost {euroKort(ov.extraDomeinCenten)} per maand (excl. btw) en wordt gewoon bewaakt.
         </p>
       ) : null}
-      {props.domains.map((d) => (
-        <section class="card">
+      {[...props.domains].sort((a, b) => Number(Boolean(b.verified)) - Number(Boolean(a.verified))).map((d) => (
+        <section class="card" id={`domein-${d.name}`}>
           <div class="row between">
             <h2 class="break">{d.name}</h2>
             <div class="row">

@@ -1069,7 +1069,7 @@ async function usageCounts(q: Queryable, organizationId: string): Promise<{ gebr
   const r = await one<{ g: number; d: number }>(
     q,
     `SELECT (SELECT count(*)::int FROM membership WHERE organization_id = $1) AS g,
-            (SELECT count(*)::int FROM domain WHERE organization_id = $1) AS d`,
+            (SELECT count(*)::int FROM domain WHERE organization_id = $1 AND verified_at IS NOT NULL) AS d`,
     [organizationId],
   );
   return { gebruikers: r?.g ?? 0, domeinen: r?.d ?? 0 };

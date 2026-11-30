@@ -93,7 +93,7 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
+import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -453,6 +453,16 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   v1.post('/organisaties/:org/domeinen/suggesties/afwijzen', requireUser, async (c) => {
     const input = await body(c, z.object({ domein: z.string().min(3).max(300) }));
     await wijsSuggestieAf(p, user(c), param(c, 'org'), input.domein);
+    return c.json({ ok: true });
+  });
+  // Nagemaakte domeinen: "van ons" (komt onbevestigd bij de eigen domeinen) of "niet van ons".
+  v1.post('/organisaties/:org/nagemaakt/beoordelen', requireUser, async (c) => {
+    const input = await body(c, z.object({ domein: z.string().min(3).max(300), oordeel: z.enum(['van_ons', 'niet_van_ons']) }));
+    return c.json(await beoordeelNagemaakt(p, user(c), param(c, 'org'), input));
+  });
+  v1.post('/organisaties/:org/nagemaakt/herzien', requireUser, async (c) => {
+    const input = await body(c, z.object({ domein: z.string().min(3).max(300) }));
+    await herzieNagemaakt(p, user(c), param(c, 'org'), input);
     return c.json({ ok: true });
   });
   v1.get('/organisaties/:org/domeinen/:dom', requireUser, async (c) =>

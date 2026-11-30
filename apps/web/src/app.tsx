@@ -22,6 +22,7 @@ import {
   listOrganizationChoices,
   listOrganizationsForUser,
   nagemaakteDomeinen,
+  nagemaaktBeoordelingen,
   markOrganizationUsed,
   organizationDeleteInfo,
   PlatformError,
@@ -54,7 +55,9 @@ import { Layout } from './layout.tsx';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
-import { AssetPage, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
+import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
+import type { NagemaaktBeoordeling } from '@qbicle/platform';
+import type { NagemaaktDomein } from '@qbicle/scanner';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TokenPage } from './pages/aanmelden.tsx';
 import { AbonnementPage, OpzeggenPage, WijzigenPage } from './pages/abonnement-beheer.tsx';
 import {
@@ -238,6 +241,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       const gw = koppelingen.get(ctx.org.id, 'google-workspace');
       mail = {
         nagemaakt: await nagemaakteDomeinen(p, ctx.s.user.id, ctx.org.id),
+        oordelen: await nagemaaktBeoordelingen(p, ctx.s.user.id, ctx.org.id),
         google: { gekoppeld: gw.status === 'actief' || gw.status === 'let_op', regels: gw.mailbescherming },
       };
     }
@@ -252,7 +256,14 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
     ]);
     if (!can(ctx.access, 'scans:starten')) for (const o of opl.perBevinding.values()) o.kanHercontrole = false;
-    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} />);
+    // Nagemaakte domeinen: de keuze "van ons / niet van ons" staat ook bij de bevinding zelf.
+    let nagemaakt: Map<string, { x: NagemaaktDomein; oordeel?: NagemaaktBeoordeling }> | undefined;
+    if (a.open.some((f) => nagemaaktDomeinUitTitel(f.title))) {
+      const [lijst, oordelen] = await Promise.all([nagemaakteDomeinen(p, ctx.s.user.id, ctx.org.id), nagemaaktBeoordelingen(p, ctx.s.user.id, ctx.org.id)]);
+      nagemaakt = new Map();
+      for (const o of lijst) if (o.assetId === a.asset.id) for (const x of o.nagemaakt) nagemaakt.set(x.domein, { x, oordeel: oordelen.get(x.domein) });
+    }
+    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} nagemaakt={nagemaakt} />);
   });
 
   app.get('/o/:org/domeinen', async (c) => {

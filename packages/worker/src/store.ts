@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { many, one } from '@qbicle/platform';
-import { buildWebProfiles, type ScanReport } from '@qbicle/scanner';
+import { many, one, pasNagemaaktOordelenToe } from '@qbicle/platform';
+import { buildWebProfiles, type NagemaaktDomein, type ScanReport } from '@qbicle/scanner';
 import { herinneringVoor, type Finding } from '@qbicle/score';
 
 /**
@@ -45,6 +45,8 @@ export interface StoreResult {
   acties: number;
   /** Nieuwe bevindingen met een vervaldatum (security.txt, certificaat): daarvoor sturen we een herinnering. */
   herinneringen: { findingId: string; assetId: string; key: string; title: string; detail: string }[];
+  /** Nagemaakte domeinen ("niet van ons") waar iets aan veranderde: die melden we. */
+  nagemaaktVeranderd: { domein: string; verandering: string }[];
 }
 
 export class StaleScanError extends Error {
@@ -239,6 +241,11 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
       [domeinAssetId, JSON.stringify({ gecontroleerd: nagemaakt.evidence.gecontroleerd, nagemaakt: nagemaakt.evidence.nagemaakt }), now],
     );
   }
+  // Oordelen van de klant ("van ons" / "niet van ons") toepassen; veranderingen melden.
+  const nagemaaktVeranderd =
+    nagemaakt && (nagemaakt.outcome === 'ok' || nagemaakt.outcome === 'finding') && Array.isArray(nagemaakt.evidence.nagemaakt)
+      ? await pasNagemaaktOordelenToe(client, job.organizationId, nagemaakt.evidence.nagemaakt as NagemaaktDomein[], now)
+      : [];
 
   // 4. Score en afronden -----------------------------------------------------------
   const eerdere = await one<{ n: number }>(
@@ -262,7 +269,7 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
   );
 
   return { assets: assetIds.size, checks: report.checks.length, nieuw, bijgewerkt, opgelost: toResolve.length, urgency: s.urgency,
-    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount, herinneringen };
+    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount, herinneringen, nagemaaktVeranderd };
 }
 
 async function storeVulns(client: pg.PoolClient, findingId: string, f: Finding): Promise<void> {

@@ -1,6 +1,7 @@
-import { mailDienstVoor, type Dashboard, type NagemaaktOverzicht } from '@qbicle/platform';
+import { mailDienstVoor, type Dashboard, type NagemaaktBeoordeling, type NagemaaktOverzicht } from '@qbicle/platform';
+import type { NagemaaktDomein } from '@qbicle/scanner';
 import { beoordeelMailbescherming, samenvattingMailbescherming, type MailbeschermingRegel } from '@qbicle/koppelingen';
-import { datumTijd } from '../layout.tsx';
+import { datum, datumTijd, FormError } from '../layout.tsx';
 
 /**
  * E-mailbescherming (30-11): drie vragen in gewone taal.
@@ -44,7 +45,105 @@ function Regel(props: { r: MailbeschermingRegel; verbergReden?: string }) {
   );
 }
 
-export function MailbeschermingSectie(props: { d: Pick<Dashboard, 'assets' | 'mailMx'>; base: string; google?: { gekoppeld: boolean; regels?: MailbeschermingRegel[] }; nagemaakt: NagemaaktOverzicht[] }) {
+function leeftijd(iso: string | null | undefined, nu: Date): string | null {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  const dagen = Math.floor((nu.getTime() - t) / 86_400_000);
+  const wanneer = datum(new Date(t));
+  if (dagen < 60) return `geregistreerd op ${wanneer} (${dagen} dagen geleden, nieuw)`;
+  const jaren = Math.floor(dagen / 365);
+  return `geregistreerd op ${wanneer} (${jaren >= 1 ? `${jaren} jaar` : `${Math.floor(dagen / 30)} maanden`} geleden)`;
+}
+
+/** Wat een klant wél kan doen tegen het domein van een ander. Qbicle kan het niet weghalen. */
+function WatKunJeDoen(props: { x: NagemaaktDomein }) {
+  const r = props.x.rdap;
+  return (
+    <details class="mb-wat">
+      <summary>Wat kun je doen? (we kunnen het domein van een ander niet weghalen)</summary>
+      <ol class="small">
+        <li>Waarschuw collega’s die facturen betalen en je vaste klanten: jullie mailen nooit vanaf <span class="mono">{props.x.domein}</span> en geven nooit per mail een ander rekeningnummer door.</li>
+        <li>Zet in je maildienst de waarschuwing voor nagemaakte afzenders aan (Gmail: Spoofing en verificatie; Microsoft 365: Anti-phishing in Defender). Zie "Bescherming in je mailbox" hierboven.</li>
+        <li>Zet DMARC op je eigen domein op p=reject, zodat niemand met jóuw domein kan mailen. Dat staat bij je acties als het nog niet zo is.</li>
+        <li>
+          Wordt het echt misbruikt (nepfacturen, phishing)? Meld het bij de registrar{r?.registrar ? ` (${r.registrar})` : ''}
+          {r?.misbruikAdres ? <>: <a href={`mailto:${r.misbruikAdres}`}>{r.misbruikAdres}</a></> : ' (staat in de WHOIS-gegevens)'}, en bij de <a href="https://www.fraudehelpdesk.nl/melden/" rel="noopener" target="_blank">Fraudehelpdesk</a>. Gebruikt het domein Gmail, meld dan ook bij <a href="https://support.google.com/mail/contact/abuse" rel="noopener" target="_blank">Google</a>.
+        </li>
+        <li>Is het domein nog vrij in een andere variant die je belangrijk vindt? Registreer die zelf als verdediging; een .nl- of .com-domein kost meestal 10 tot 20 euro per jaar.</li>
+        <li>Lijkt het op je merknaam en wordt het misbruikt? Een jurist kan op grond van merkrecht vragen het over te dragen. Neem zelf geen contact op met de eigenaar.</li>
+      </ol>
+    </details>
+  );
+}
+
+/**
+ * Keuze bij een nagemaakt domein (Erik, 30-11): van ons of niet van ons.
+ * Gebruikt in het overzicht E-mailbescherming en bij de bevinding zelf.
+ */
+export function NagemaaktKeuze(props: { x: NagemaaktDomein; orgId: string; oordeel?: NagemaaktBeoordeling; nu?: Date; next: string }) {
+  const { x, oordeel } = props;
+  const nu = props.nu ?? new Date();
+  const api = `/api/v1/organisaties/${props.orgId}/nagemaakt`;
+  const r = x.rdap;
+  const oud = leeftijd(r?.geregistreerdOp, nu);
+  return (
+    <div class="mb-keuze stack-sm">
+      <p class="small muted">
+        {r
+          ? <>{r.houder ? <>Houder: <strong>{r.houder}</strong>. </> : 'Houder afgeschermd of een privépersoon (namen van personen tonen we niet). '}{oud ? `${oud[0]!.toUpperCase()}${oud.slice(1)}. ` : ''}{r.registrar ? `Registrar: ${r.registrar.replace(/\.$/, "")}.` : ''}</>
+          : 'Registratiegegevens (houder, leeftijd) konden we niet opvragen.'}
+      </p>
+      {oordeel && !oordeel.verlopen ? (
+        <div class="stack-sm">
+          {oordeel.oordeel === 'van_ons' ? (
+            <p class="small"><span class="status st-ok"><i />Van ons</span> Gemarkeerd op {datum(oordeel.beoordeeldOp)}. Het staat bij je <a href={`/o/${props.orgId}/domeinen#domein-${x.domein}`}>domeinen</a>; bevestig het daar, dan controleren we het ook.</p>
+          ) : (
+            <p class="small"><span class="status st-unk"><i />Bekend, we blijven kijken</span> Niet van ons, gemarkeerd op {datum(oordeel.beoordeeldOp)}. Verandert er iets (nieuwe mailservers, een website), dan melden we het. We vragen het opnieuw op {datum(oordeel.herbeoordelenOp)}.</p>
+          )}
+          {oordeel.verandering ? <p class="small melding warn">Veranderd op {datum(oordeel.veranderdOp)}: {oordeel.verandering}</p> : null}
+          <form data-api={`${api}/herzien`} data-next={props.next}>
+            <input type="hidden" name="domein" value={x.domein} />
+            <button class="linkbtn" type="submit">Keuze wijzigen</button>
+          </form>
+        </div>
+      ) : (
+        <div class="stack-sm">
+          {oordeel?.verlopen ? <p class="small melding warn">Je koos op {datum(oordeel.beoordeeldOp)} "{oordeel.oordeel === 'van_ons' ? 'van ons' : 'niet van ons'}". Klopt dat nog?</p> : null}
+          <div class="row">
+            <form data-api={`${api}/beoordelen`} data-next={props.next}>
+              <FormError />
+              <input type="hidden" name="domein" value={x.domein} />
+              <input type="hidden" name="oordeel" value="van_ons" />
+              <button class="btn secondary" type="submit" data-bezig="Toevoegen…">Dit domein is van ons</button>
+            </form>
+            <form data-api={`${api}/beoordelen`} data-next={props.next}>
+              <input type="hidden" name="domein" value={x.domein} />
+              <input type="hidden" name="oordeel" value="niet_van_ons" />
+              <button class="btn secondary" type="submit">Niet van ons, blijf kijken</button>
+            </form>
+          </div>
+          <p class="small muted">"Van ons" zet het bij je domeinen; het telt pas mee na bevestiging via DNS of mail.</p>
+        </div>
+      )}
+      {oordeel?.oordeel === 'van_ons' && !oordeel.verlopen ? (
+        <details class="mb-wat">
+          <summary>Mail je niet vanaf {x.domein}? Zet het dan dicht</summary>
+          <p class="small">Een eigen domein dat niet mailt, maar wel mailservers heeft, kan misbruikt worden. Laat in de DNS van {x.domein} zetten:</p>
+          <ul class="small mono-lijst">
+            <li>TXT op {x.domein}: <code>v=spf1 -all</code></li>
+            <li>TXT op _dmarc.{x.domein}: <code>v=DMARC1; p=reject</code></li>
+            <li>MX: verwijder {x.mx.length ? x.mx.join(', ') : 'de mailservers'}, of zet één MX met prioriteit 0 en waarde <code>.</code> (null MX)</li>
+          </ul>
+        </details>
+      ) : oordeel?.oordeel === 'niet_van_ons' || !oordeel ? (
+        <WatKunJeDoen x={x} />
+      ) : null}
+    </div>
+  );
+}
+
+export function MailbeschermingSectie(props: { d: Pick<Dashboard, 'assets' | 'mailMx'>; base: string; google?: { gekoppeld: boolean; regels?: MailbeschermingRegel[] }; nagemaakt: NagemaaktOverzicht[]; oordelen?: Map<string, NagemaaktBeoordeling>; orgId?: string }) {
   // Hoofdserver eerst: aspmx.l.google.com vóór alt1.aspmx.l.google.com.
   const hosts = props.d.assets.filter((a) => a.type === 'mailserver').map((a) => a.label).sort((x, y) => x.split('.').length - y.split('.').length || x.localeCompare(y));
   const dienst = mailDienstVoor(hosts);
@@ -126,20 +225,22 @@ export function MailbeschermingSectie(props: { d: Pick<Dashboard, 'assets' | 'ma
             </p>
             {metMail.length ? (
               <ul class="mb-regels">
-                {metMail.map((x) => (
-                  <li class="mb-regel mb-uit">
-                    <div class="row between">
-                      <strong class="mono">{x.domein}</strong>
-                      <span class="status st-warn"><i />Kan mailen</span>
-                    </div>
-                    <p class="small">
-                      {x.mx.length ? `Heeft mailservers (${x.mx.slice(0, 2).join(', ')}).` : 'Heeft een SPF-regel om mee te versturen.'} {x.adres ? 'Er draait ook een website of server.' : ''} Dit kan ook een eerlijk ander bedrijf zijn, of van jullie zelf.
-                    </p>
-                    <p class="small mb-actie">
-                      <a href={`${props.base}/assets/${x.bron.assetId}`}>Bekijk en markeer als "van ons" of geaccepteerd</a>
-                    </p>
-                  </li>
-                ))}
+                {metMail.map((x) => {
+                  const o = props.oordelen?.get(x.domein);
+                  const bekend = o && !o.verlopen && !o.verandering;
+                  return (
+                    <li class={`mb-regel ${bekend ? 'mb-aan' : 'mb-uit'}`}>
+                      <div class="row between">
+                        <strong class="mono">{x.domein}</strong>
+                        {bekend ? <span class="status st-unk"><i />{o!.oordeel === 'van_ons' ? 'Van ons' : 'Bekend'}</span> : <span class="status st-warn"><i />Kan mailen</span>}
+                      </div>
+                      <p class="small">
+                        {x.mx.length ? `Heeft mailservers (${x.mx.slice(0, 2).join(', ')}).` : 'Heeft een SPF-regel om mee te versturen.'} {x.adres ? 'Er draait ook een website of server.' : ''}
+                      </p>
+                      {props.orgId ? <NagemaaktKeuze x={x} orgId={props.orgId} oordeel={o} next={`${props.base}/assets?soort=mail`} /> : null}
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
               <p>

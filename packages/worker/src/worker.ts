@@ -174,6 +174,7 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
     log(`${job.checkKeys ? 'Hercontrole' : 'Scan'} ${job.domainName} klaar: urgentie ${result.urgency}, ${result.nieuw} nieuw, ${result.opgelost} opgelost.`);
     if (result.eerste) await mailFirstScan(ctx, job, result);
     if (result.herinneringen.length) await mailHerinneringen(ctx, job, result.herinneringen);
+    if (result.nagemaaktVeranderd?.length) await mailNagemaaktVeranderd(ctx, job, result.nagemaaktVeranderd);
     return { status: 'klaar', result };
   } catch (err) {
     if (err instanceof StaleScanError) {
@@ -260,6 +261,33 @@ async function mailHerinneringen(ctx: WorkerContext, job: ScanJob, items: StoreR
       } catch {
         // LoggingMailer legt de fout al vast in de cockpit.
       }
+    }
+  }
+}
+
+/** Een domein dat de klant "niet van ons" noemde, kan nu meer (mailen, website): melden. */
+async function mailNagemaaktVeranderd(ctx: WorkerContext, job: ScanJob, lijst: { domein: string; verandering: string }[]): Promise<void> {
+  if (!ctx.mailer) return;
+  const to = await many<{ email: string }>(
+    ctx.pool,
+    `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') ORDER BY u.email LIMIT 10`,
+    [job.organizationId],
+  );
+  const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/assets?soort=mail`;
+  const regels = lijst.map((x) => `- ${x.domein}: ${x.verandering}`).join('\n');
+  for (const { email } of to) {
+    try {
+      await ctx.mailer.send({
+        to: email,
+        subject: `Er veranderde iets bij een domein dat op ${job.domainName} lijkt`,
+        text:
+          `Je gaf aan dat deze domeinen niet van jullie zijn. Sindsdien is er iets veranderd:\n${regels}\n\n` +
+          `Dat kan betekenen dat iemand ze klaarmaakt om mail te sturen die op die van jullie lijkt. ` +
+          `Waarschuw collega's die facturen betalen, en bekijk wat je kunt doen:\n${link}`,
+      });
+    } catch {
+      // LoggingMailer legt de fout al vast in de cockpit.
     }
   }
 }

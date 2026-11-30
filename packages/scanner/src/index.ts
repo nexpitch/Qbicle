@@ -11,3 +11,4 @@ export { detectHosting } from './hosting.ts';
 export * from './verwant.ts';
 export { mxCheck, mailProviderFor, type MailProvider } from './checks/mx.ts';
 export { lookalikeCheck, varianten, type NagemaaktDomein } from './checks/nagemaakt.ts';
+export * from './rdap.ts';
