@@ -1,6 +1,18 @@
 /** @jsxImportSource hono/jsx */
 import { createApi, SESSION_COOKIE, type ApiOptions } from '@qbicle/api/src/app.ts';
-import { KoppelingFout, teststandVoor, vindKoppeling, echteKoppelingAan } from '@qbicle/koppelingen';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import {
+  awsSnelleLink,
+  azureToestemmingsLink,
+  echteKoppelingAan,
+  externeIdVoor,
+  koppelGeheim,
+  KoppelingFout,
+  parseRolArn,
+  qbicleAws,
+  teststandVoor,
+  vindKoppeling,
+} from '@qbicle/koppelingen';
 import {
   aanmeldStand,
   isOidcProvider,
@@ -115,6 +127,7 @@ import { artikel as helpArtikel, zoek as helpZoek } from '@qbicle/help';
 import { loadUsageConfig, statusJson, systeemStatus, type SysteemStatus, type UsageConfig } from '@qbicle/ops';
 import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
 import { KOPPELINGEN } from '@qbicle/koppelingen';
+import { CloudAssetsSectie, CloudKiezenPage, type CloudKoppelInfo } from './pages/cloud.tsx';
 
 /**
  * De web-app voor klanten (Licht-stijl). Server-side gerenderde pagina's;
@@ -292,10 +305,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} />);
   });
 
-  const withOrg = async (c: Context<{ Variables: Vars }>, opts: { telAlsGebruik?: boolean } = {}) => {
+  const withOrg = async (c: Context<{ Variables: Vars }>, arg: string | { telAlsGebruik?: boolean; orgId?: string } = {}) => {
+    const opts = typeof arg === 'string' ? { orgId: arg } : arg;
     const s = needUser(c);
     if (!s) return undefined;
-    const org = await getOrganization(p, s.user.id, c.req.param('org') ?? '');
+    const org = await getOrganization(p, s.user.id, opts.orgId ?? c.req.param('org') ?? '');
     // Een Audit-account (koperbedrijf) hoort niet in de gewone klantomgeving.
     if (org.kind === 'audit') throw new PlatformError('niet_gevonden', 'Deze organisatie bestaat niet.');
     // Voor "Kies een organisatie": de laatst geopende staat bovenaan. De verwijderpagina telt
@@ -397,7 +411,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         google: { gekoppeld: gw.status === 'actief' || gw.status === 'let_op', regels: gw.mailbescherming },
       };
     }
-    return c.html(<AssetsPage user={ctx.user} org={ctx.org} d={d} soort={soort} gekoppeld={gekoppeld} mail={mail} />);
+    return c.html(
+      <AssetsPage user={ctx.user} org={ctx.org} d={d} soort={soort} gekoppeld={gekoppeld} mail={mail}>
+        {soort ? null : <CloudAssetsSectie orgId={ctx.org.id} standen={koppelingen.lijst(ctx.org.id)} />}
+      </AssetsPage>,
+    );
   });
 
   app.get('/o/:org/dekking', async (c) => {
@@ -667,6 +685,70 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<KoppelingenPage user={ctx.user} org={ctx.org} standen={standen} plan={await huidigPakket(ctx.org.id)} partijen={partijen} />);
   });
 
+  // Wizard "Cloud koppelen": stap 1 kiest de cloud, daarna de koppelpagina van die cloud.
+  app.get('/o/:org/koppelingen/cloud', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    return c.html(<CloudKiezenPage user={ctx.user} org={ctx.org} standen={koppelingen.lijst(ctx.org.id)} plan={await huidigPakket(ctx.org.id)} />);
+  });
+
+  // Azure: Microsoft stuurt de beheerder na toestemming hierheen terug, met de tenant-ID.
+  // state = organisatie + HMAC, zodat niemand een tenant aan een andere organisatie kan hangen.
+  const azureState = (org: string) => `${org}.${createHmac('sha256', koppelGeheim()).update(`azure-state:${org}`).digest('base64url').slice(0, 32)}`;
+  const azureStateOk = (state: string) => {
+    const org = state.split('.')[0] ?? '';
+    const a = Buffer.from(azureState(org));
+    const b = Buffer.from(state);
+    return a.length === b.length && timingSafeEqual(a, b) ? org : null;
+  };
+  app.get('/koppelingen/azure/terug', async (c) => {
+    const org = azureStateOk(c.req.query('state') ?? '');
+    const ctx = org ? await withOrg(c, org) : null;
+    if (!ctx) return c.redirect('/inloggen');
+    const echt = echteKoppelingAan('azure', ctx.org.id);
+    const tenant = c.req.query('tenant') ?? '';
+    // Testmodus: de knop wijst direct hierheen met een nep-tenant. Met de vlag aan alleen een echte terugkeer van Microsoft.
+    if ((echt && c.req.query('test')) || c.req.query('admin_consent') !== 'True' || !/^[0-9a-f-]{36}$/i.test(tenant)) {
+      return c.redirect(`/o/${ctx.org.id}/koppelingen/azure?toestemming=mislukt`);
+    }
+    const magWijzigen = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'domeinen:beheren').then(
+      () => true,
+      () => false,
+    );
+    if (magWijzigen) {
+      try {
+        koppelingen.cloudGegevens(ctx.org.id, 'azure', { tenant }, ctx.user.email);
+      } catch (err) {
+        if (!(err instanceof KoppelingFout)) throw err;
+      }
+    }
+    return c.redirect(`/o/${ctx.org.id}/koppelingen/azure`);
+  });
+
+  /** Wat de koppelpagina van een cloud extra nodig heeft (code, links). Geen geheimen. */
+  const cloudInfo = (k: string, org: string, soort: string | undefined): CloudKoppelInfo | undefined => {
+    if (k === 'aws') {
+      const externeId = externeIdVoor(org, koppelGeheim());
+      const qb = qbicleAws();
+      return {
+        awsSoort: soort === 'organisatie' ? 'organisatie' : 'account',
+        externeId,
+        qbicleAccount: qb.rolArn ? (parseRolArn(qb.rolArn)?.account ?? null) : null,
+        snelleLink: soort === 'organisatie' ? null : awsSnelleLink(process.env.QBICLE_AWS_SJABLOON_URL, externeId),
+      };
+    }
+    if (k === 'azure') {
+      const state = azureState(org);
+      const echt = echteKoppelingAan('azure', org);
+      const link = echt ? azureToestemmingsLink(process.env.QBICLE_AZURE_CLIENT_ID, `${p.config.appOrigin}/koppelingen/azure/terug`, state) : null;
+      return {
+        toestemmingsLink: link ?? `/koppelingen/azure/terug?test=1&admin_consent=True&tenant=00000000-0000-4000-8000-000000000000&state=${encodeURIComponent(state)}`,
+        tenant: koppelingen.get(org, 'azure').cloud?.tenant ?? null,
+      };
+    }
+    return undefined;
+  };
+
   app.get('/o/:org/koppelingen/:koppeling', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
@@ -688,6 +770,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         magWijzigen={magWijzigen}
         domeinen={domeinen}
         beta={echteKoppelingAan(k.id, ctx.org.id)}
+        cloud={cloudInfo(k.id, ctx.org.id, c.req.query('soort'))}
       />,
     );
   });

@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import {
+  AWS_ORGANISATIE_STAPPEN,
   CATEGORIEEN,
   inPakket,
   KOPPELINGEN,
@@ -18,6 +19,7 @@ import { Controle, datum, FormError, Layout, Status, Waarom, type NavOrg, type P
 
 /** Artikel in het helpcentrum per koppeling (de rest valt terug op 'waarom koppelen'). */
 const HELP_ARTIKEL: Partial<Record<string, string>> = { 'google-workspace': 'google-workspace-koppelen', microsoft365: 'microsoft-365-koppelen' };
+import { AwsKoppelen, AzureKoppelen, CloudAssetsKaart, CloudflareKoppelen, type CloudKoppelInfo } from './cloud.tsx';
 
 type Ctx = { user: PageUser; org: NavOrg };
 
@@ -134,6 +136,9 @@ const ICOON_PAD: Record<StapScherm['icoon'], string> = {
   delegatie: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
   toevoegen: 'M12 5v14 M5 12h14',
   controleren: 'M20 6L9 17l-5-5',
+  downloaden: 'M12 3v12 M7 10l5 5 5-5 M5 21h14',
+  plakken: 'M9 4h6v3H9z M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2',
+  sleutel: 'M15 7a4 4 0 1 1-3.9 5H9l-1 1-1-1-1 1-1-1 2-2h4.1A4 4 0 0 1 15 7z',
 };
 
 function Icoon(props: { naam: StapScherm['icoon'] }) {
@@ -237,8 +242,8 @@ function DomeinIntro(props: { orgId: string; intro: NonNullable<Verdieping['dome
 function Testmodus() {
   return (
     <p class="melding testmodus" role="note">
-      <b>Testmodus.</b> Koppelingen worden nog niet echt gemaakt. Je kunt de hele route proberen: er wordt niets met Google, Microsoft, AWS
-      of je netwerk verbonden en de uitkomsten zijn voorbeelden.
+      <b>Testmodus.</b> Koppelingen worden nog niet echt gemaakt. Je kunt de hele route proberen: er wordt niets met Google, Microsoft, AWS,
+      Cloudflare of je netwerk verbonden en de uitkomsten zijn voorbeelden.
     </p>
   );
 }
@@ -283,9 +288,16 @@ export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
         const items = KOPPELINGEN.filter((k) => k.categorie === cat.id);
         return (
           <section class="stack" aria-labelledby={`cat-${cat.id}`}>
-            <div class="stack-tight">
-              <h2 id={`cat-${cat.id}`}>{cat.naam}</h2>
-              <p class="small">{cat.uitleg}</p>
+            <div class="row between">
+              <div class="stack-tight">
+                <h2 id={`cat-${cat.id}`}>{cat.naam}</h2>
+                <p class="small">{cat.uitleg}</p>
+              </div>
+              {cat.id === 'cloud' ? (
+                <a class="btn" href={`/o/${org.id}/koppelingen/cloud`}>
+                  Cloud koppelen
+                </a>
+              ) : null}
             </div>
             <div class="koppel-grid">
               {items.map((k) => (
@@ -486,7 +498,7 @@ function AnderePartijen(props: { orgId: string; o: CloudPartijenOverzicht }) {
   );
 }
 
-function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; beta?: boolean }) {
+function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; beta?: boolean; cloud?: CloudKoppelInfo | undefined }) {
   const { orgId, k, s } = props;
   const base = `/api/v1/organisaties/${orgId}/koppelingen/${k.id}`;
   if (!props.magWijzigen) return <p class="small">Alleen een eigenaar of beheerder van je account kan koppelingen starten of intrekken.</p>;
@@ -564,8 +576,17 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
     </form>
   );
   if (s.status === 'wacht_op_it' || s.status === 'fout') {
+    const cloudBlok =
+      k.id === 'aws' && props.cloud ? (
+        <AwsKoppelen orgId={orgId} info={props.cloud} s={s} />
+      ) : k.id === 'cloudflare' ? (
+        <CloudflareKoppelen orgId={orgId} s={s} />
+      ) : k.id === 'azure' && props.cloud ? (
+        <AzureKoppelen orgId={orgId} info={props.cloud} />
+      ) : null;
     return (
       <div class="stack">
+        {cloudBlok}
         <form class="stack" data-api={`${base}/deellink`} data-toon-veld="link" data-toon-in="deellink">
           <FormError />
           <p class="small">Doe je dit niet zelf? Stuur het stappenplan naar je IT-beheerder of IT-partner. De link werkt 7 dagen en toont geen gegevens van je bedrijf.</p>
@@ -600,8 +621,19 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
   return intrekken;
 }
 
-export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; domeinen?: string[] | undefined; beta?: boolean }) {
-  const { org, k, s } = props;
+/** AWS bij "hele organisatie": dezelfde koppeling, andere stappen. */
+function weergave(k: Koppeling, cloud: CloudKoppelInfo | undefined): Koppeling {
+  if (k.id !== 'aws' || cloud?.awsSoort !== 'organisatie' || !k.verdieping) return k;
+  return {
+    ...k,
+    stappen: AWS_ORGANISATIE_STAPPEN.map((x) => x.tekst),
+    verdieping: { ...k.verdieping, schermen: AWS_ORGANISATIE_STAPPEN.map((x) => x.scherm), perStap: [] },
+  };
+}
+
+export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; domeinen?: string[] | undefined; beta?: boolean; cloud?: CloudKoppelInfo | undefined }) {
+  const { org, s } = props;
+  const k = weergave(props.k, props.cloud);
   const beta = Boolean(props.beta && k.beta);
   const nodig = new Set(k.rechten.map((r) => r.naam));
   const extra = s.verleendeRechten.filter((r) => !nodig.has(r));
@@ -622,7 +654,7 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
       {beta ? (
         <p class="melding beta" role="note">
           <b>Bèta.</b> Jullie organisatie doet mee aan de gesloten bèta van {k.naam}. Je geeft eerst toestemming; die leggen we vast en je kunt hem
-          altijd intrekken. De echte uitlezing bij Google wordt nu afgebouwd: tot die klaar is, zie je hier nog voorbeelden.
+          altijd intrekken. De dagelijkse uitlezing wordt nu afgebouwd: tot die klaar is, zie je hier nog voorbeelden of eerlijk “niet gecontroleerd”.
         </p>
       ) : (
         <Testmodus />
@@ -667,7 +699,7 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
               <dt>Hoe lang duurt het</dt>
               <dd>{k.duur}</dd>
             </dl>
-            <Acties orgId={org.id} k={k} s={s} plan={props.plan} magWijzigen={props.magWijzigen} beta={beta} />
+            <Acties orgId={org.id} k={k} s={s} plan={props.plan} magWijzigen={props.magWijzigen} beta={beta} cloud={props.cloud} />
           </section>
 
           {actief ? (
@@ -701,6 +733,8 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
               <p class="small">Voorbeelden in testmodus. Straks staan deze bevindingen ook in je overzicht en actielijst.</p>
             </section>
           ) : null}
+
+          {actief && s.assets ? <CloudAssetsKaart k={k} s={s} /> : null}
 
           <section class="card">
             <h2>Stappenplan voor je IT-beheerder</h2>

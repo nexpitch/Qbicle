@@ -9,12 +9,15 @@
  * lezen staan daarom niet in deze lijst; de test bewaakt dat.
  */
 
+import { AWS_KOPPELING, AZURE_KOPPELING, CLOUDFLARE_KOPPELING } from './cloud/catalogus.ts';
+
 export type KoppelingId =
   | 'microsoft365'
   | 'google-workspace'
   | 'aws'
   | 'azure'
   | 'google-cloud'
+  | 'cloudflare'
   | 'intune'
   | 'unifi'
   | 'meraki'
@@ -53,7 +56,7 @@ export interface VoorbeeldBevinding {
  */
 /** Schematisch scherm bij een stap: waar je klikt. Geen echte schermafbeelding van de dienst. */
 export interface StapScherm {
-  icoon: 'kopieer' | 'inloggen' | 'menu' | 'delegatie' | 'toevoegen' | 'controleren';
+  icoon: 'kopieer' | 'inloggen' | 'menu' | 'delegatie' | 'toevoegen' | 'controleren' | 'downloaden' | 'plakken' | 'sleutel';
   /** Waar het scherm bij hoort, bijv. "Google Admin-console". */
   app: string;
   /** Kruimelpad bovenin, bijv. ["Beveiliging", "Toegangs- en gegevensbeheer"]. */
@@ -346,66 +349,8 @@ export const KOPPELINGEN: Koppeling[] = [
       { urgentie: 'warn', titel: 'Drive mag delen met iedereen op internet', actie: 'Beperk delen tot het eigen domein en vertrouwde partijen.' },
     ],
   },
-  {
-    id: 'aws',
-    naam: 'Amazon Web Services (AWS)',
-    categorie: 'cloud',
-    kort: 'Openbare opslag (S3), open poorten op servers, oude toegangssleutels en logging.',
-    beschikbaarheid: 'testmodus',
-    pakket: 'business',
-    wie: 'Iemand met beheerdersrechten in het AWS-account',
-    duur: 'ongeveer 10 minuten',
-    methode: 'Leesrol via sjabloon',
-    zien: [
-      'Per opslagbucket: openbaar of niet, versleuteld, versiebeheer aan',
-      'Servers en databases die vanaf heel internet bereikbaar zijn',
-      'Of het hoofdaccount (root) MFA heeft',
-      'Toegangssleutels die lang niet vervangen zijn',
-      'Of logging (CloudTrail) aan staat',
-    ],
-    nietZien: ['Bestanden in opslag of gegevens in databases', 'Wachtwoorden of geheime sleutels', 'Wijzigen kunnen we niets'],
-    rechten: [
-      { naam: 'SecurityAudit (door AWS beheerd beleid)', uitleg: 'Instellingen van alle diensten lezen, niet de gegevens zelf.' },
-      { naam: 'ExternalId', uitleg: 'Een geheime code die alleen voor jouw account geldt, zodat niemand anders deze rol kan gebruiken.' },
-    ],
-    stappen: [
-      'Kies in Qbicle AWS en klik op "Sjabloon openen in AWS". Je komt in CloudFormation van je eigen account.',
-      'Het sjabloon maakt één rol "QbicleLezen" aan met het beleid SecurityAudit en jouw ExternalId. Controleer dat en klik op "Stack maken".',
-      'Wacht tot de status "CREATE_COMPLETE" is en kopieer de rol-ARN uit het tabblad Uitvoer.',
-      'Plak de rol-ARN in Qbicle en klik op "Controleren".',
-    ],
-    intrekkenBijDienst: 'AWS-console → CloudFormation → stack "Qbicle" → Verwijderen. De rol verdwijnt dan direct.',
-    voorbeeldBevindingen: [
-      { urgentie: 'crit', titel: 'Bucket "facturen-backup" is voor iedereen leesbaar', actie: 'Zet "Block Public Access" aan op deze bucket.' },
-      { urgentie: 'crit', titel: 'Extern bureaublad (poort 3389) open voor heel internet', actie: 'Sta alleen het IP-adres van kantoor of de VPN toe.' },
-      { urgentie: 'warn', titel: 'Toegangssleutel al 400 dagen niet vervangen', actie: 'Maak een nieuwe sleutel en verwijder de oude.' },
-    ],
-  },
-  {
-    id: 'azure',
-    naam: 'Microsoft Azure',
-    categorie: 'cloud',
-    kort: 'Openbare opslag (Blob), open poorten, adviezen van Defender for Cloud.',
-    beschikbaarheid: 'binnenkort',
-    pakket: 'business',
-    wie: 'Eigenaar van het Azure-abonnement',
-    duur: 'ongeveer 10 minuten',
-    methode: 'Leesrol op abonnement',
-    zien: ['Opslagaccounts met openbare toegang', 'Netwerkregels die poorten openzetten naar internet', 'Adviezen van Defender for Cloud', 'Versleuteling en back-up van servers'],
-    nietZien: ['Bestanden in opslag of gegevens in databases', 'Sleutels van opslagaccounts', 'Wijzigen kunnen we niets'],
-    rechten: [
-      { naam: 'Reader', uitleg: 'Instellingen van alle onderdelen lezen. Geeft geen toegang tot gegevens of sleutels.' },
-      { naam: 'Security Reader', uitleg: 'Beveiligingsadviezen van Microsoft lezen.' },
-    ],
-    stappen: [
-      'Geef eerst toestemming voor de Qbicle-app bij Microsoft 365 (zelfde app).',
-      'Ga in Azure naar Abonnementen → je abonnement → Toegangsbeheer (IAM) → Roltoewijzing toevoegen.',
-      'Kies de rollen Reader en Security Reader en wijs ze toe aan "Qbicle".',
-      'Ga terug naar Qbicle en klik op "Controleren".',
-    ],
-    intrekkenBijDienst: 'Azure-portal → Abonnement → Toegangsbeheer (IAM) → Roltoewijzingen → Qbicle verwijderen.',
-    voorbeeldBevindingen: [{ urgentie: 'crit', titel: 'Opslagaccount staat openbare toegang toe', actie: 'Zet "Allow Blob public access" uit.' }],
-  },
+  AWS_KOPPELING,
+  AZURE_KOPPELING,
   {
     id: 'google-cloud',
     naam: 'Google Cloud',
@@ -447,6 +392,7 @@ export const KOPPELINGEN: Koppeling[] = [
       { urgentie: 'crit', titel: 'Extern bureaublad (poort 3389) open voor heel internet', actie: 'Sta alleen het IP-adres van kantoor of een VPN toe.' },
     ],
   },
+  CLOUDFLARE_KOPPELING,
   {
     id: 'intune',
     naam: 'Microsoft Intune',
