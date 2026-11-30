@@ -16,6 +16,7 @@ import {
   naamLijst,
 } from '@qbicle/score';
 import type { WebProfiel } from '@qbicle/scanner';
+import { mailAssetDeel } from '@qbicle/scanner';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
@@ -50,7 +51,7 @@ export const TYPE_LABELS: Record<string, string> = {
   domein: 'Domein',
   subdomein: 'Subdomein',
   host: 'Server',
-  mailserver: 'Mailserver',
+  mailserver: 'E-mail',
   website: 'Website',
   certificaat: 'Certificaat',
   dienst: 'Dienst',
@@ -104,6 +105,13 @@ export interface DashboardAsset {
   firstSeen: Date;
   /** Namen die alleen naar deze website doorsturen (bijv. nexpitch.com -> www.nexpitch.com); getoond als één website. */
   ookAls?: string[];
+  /** E-mail: de MX-records van deze maildienst (één asset per dienst, niet per record). */
+  mx?: { host: string; priority: number | null }[];
+}
+
+/** Alle mailservers (MX-hosts) uit de e-mailassets; oude assets (één per server) tellen met hun naam. */
+export function mailHostsVan(assets: Pick<DashboardAsset, 'type' | 'label' | 'mx'>[]): string[] {
+  return assets.filter((a) => a.type === 'mailserver').flatMap((a) => (a.mx ? a.mx.map((r) => r.host) : [a.label]));
 }
 
 export interface DashboardAssetGroup {
@@ -253,7 +261,18 @@ interface VulnRow {
 }
 
 function assetLabel(a: Pick<AssetRow, 'type' | 'value'>): string {
+  if (a.type === 'mailserver') {
+    const m = mailAssetDeel(a.value);
+    if (m) return `E-mail voor ${m.domein} · ${m.naam}`;
+  }
   return a.type === 'website' ? a.value.replace(/^https?:\/\//, '').replace(/\/$/, '') : a.value;
+}
+
+function mxUit(v: unknown): DashboardAsset['mx'] {
+  if (!Array.isArray(v)) return undefined;
+  return v
+    .filter((r): r is { host: string; priority?: unknown } => typeof r?.host === 'string')
+    .map((r) => ({ host: r.host, priority: typeof r.priority === 'number' ? r.priority : null }));
 }
 
 function zFor(a: AssetRow): number {
@@ -479,10 +498,20 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   for (const [alias, doel] of aliasNaar) ookAls.set(doel, [...(ookAls.get(doel) ?? []), assetLabel(byId.get(alias)!)]);
   const zichtbaar = activeAssets.filter((a) => !aliasNaar.has(a.id));
 
+  // E-mail: de MX-records per maildienst.
+  const mxRows = await many<{ asset_id: string; value: unknown }>(
+    p.pool,
+    `SELECT aa.asset_id, aa.value FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id
+      WHERE a.organization_id = $1 AND aa.key = 'mail.mx' AND a.status = 'actief'`,
+    [organizationId],
+  );
+  const mxVan = new Map(mxRows.map((r) => [r.asset_id, mxUit(r.value)]));
+
   const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, ok: 3 };
   const assets: DashboardAsset[] = zichtbaar
     .map((a) => ({
       ...(ookAls.has(a.id) ? { ookAls: ookAls.get(a.id)!.sort() } : {}),
+      ...(mxVan.get(a.id) ? { mx: mxVan.get(a.id)! } : {}),
       id: a.id,
       type: a.type,
       typeLabel: TYPE_LABELS[a.type] ?? a.type,
@@ -852,8 +881,9 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       source: a.source,
       managed: a.managed,
       status: a.status,
+      ...(mxUit(attributes.find((r) => r.key === 'mail.mx')?.value) ? { mx: mxUit(attributes.find((r) => r.key === 'mail.mx')?.value)! } : {}),
     },
-    attributes: attributes.filter((r) => r.key !== 'web.profiel').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
+    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
     components: components.map((c) => ({ kind: c.kind, vendor: c.vendor, product: c.product, version: c.version, eolDate: c.eol_date })),
     webProfiel: webProfielUit(attributes),
     open,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { scanDomain } from '../src/scan.ts';
-import { lookalikeCheck, MAX_BEVINDINGEN, varianten } from '../src/checks/nagemaakt.ts';
+import { dmarcStandVan, lookalikeCheck, MAX_BEVINDINGEN, nagemaaktUitleg, spfStandVan, varianten, type NagemaaktDomein } from '../src/checks/nagemaakt.ts';
 import { fakeNet } from './fake-net.ts';
 
 const NOW = new Date('2026-11-30T10:00:00Z');
@@ -30,13 +30,43 @@ describe('nagemaakte domeinen', () => {
     const r = await scanDomain('nexpitch.com', { net, now: NOW, checks: [lookalikeCheck] });
     const c = res(r);
     expect(c.outcome).toBe('finding');
-    expect(c.findings.map((f) => f.title)).toEqual(['nexpitvh.com lijkt op jouw domein en kan mailen']);
+    expect(c.findings.map((f) => f.title)).toEqual(['nexpitvh.com lijkt op jouw domein en kan gebruikt worden voor nepmail']);
     expect(c.findings[0]!.certainty).toBe('mogelijk');
-    expect(c.findings[0]!.detail).toMatch(/mx\.zoho\.eu/);
+    expect(c.findings[0]!.detail).toMatch(/MX-records\) die naar mx\.zoho\.eu wijzen\. Of er echt een mailbox is, kunnen we van buitenaf niet zien/);
+    expect(c.findings[0]!.detail).toMatch(/geen strenge SPF- of DMARC-regel/);
     // Alleen een website: wel in het bewijs, geen bevinding. Alleen SPF zonder adres of MX zien we niet (geen vraag).
     const lijst = c.evidence.nagemaakt as { domein: string; kanMailen: boolean }[];
     expect(lijst.map((x) => x.domein)).toEqual(['nexpitvh.com', 'nexpitch.nl']);
     expect(c.message).toMatch(/Nog 1 met alleen een website/);
+  });
+
+  it('MX met strenge SPF of DMARC reject: geen bevinding; GoDaddy-standaard-MX en parkeerpagina worden herkend', async () => {
+    const net = fakeNet({
+      mx: {
+        'nexpitch.nl': [{ exchange: 'mailstore1.secureserver.net', priority: 10 }, { exchange: 'smtp.secureserver.net', priority: 0 }],
+        'nexpitch.net': [{ exchange: 'mx.example.net', priority: 10 }],
+      },
+      addresses: { 'nexpitch.nl': ['34.102.136.180'] },
+      txt: { 'nexpitch.net': ['v=spf1 -all'] },
+    });
+    const r = await scanDomain('nexpitch.com', { net, now: NOW, checks: [lookalikeCheck] });
+    const lijst = res(r).evidence.nagemaakt as NagemaaktDomein[];
+    const nl = lijst.find((x) => x.domein === 'nexpitch.nl')!;
+    expect(nl).toMatchObject({ kanMailen: true, spfStand: 'geen', dmarc: 'geen', standaardMx: 'GoDaddy', parkeren: 'GoDaddy' });
+    expect(nagemaaktUitleg(nl).zinnen.join(' ')).toMatch(/standaardinstelling van GoDaddy.*mailbox.*parkeerpagina \(GoDaddy\)/);
+    expect(lijst.find((x) => x.domein === 'nexpitch.net')).toMatchObject({ kanMailen: false, spfStand: 'streng' });
+    expect(res(r).findings).toHaveLength(1);
+  });
+
+  it('SPF- en DMARC-stand lezen', () => {
+    expect(spfStandVan(['v=spf1 include:_spf.google.com ~all'])).toEqual({ stand: 'zacht', verzenders: true });
+    expect(spfStandVan(['v=spf1 -all'])).toEqual({ stand: 'streng', verzenders: false });
+    expect(spfStandVan(['v=spf1 +all']).stand).toBe('open');
+    expect(spfStandVan([]).stand).toBe('geen');
+    expect(spfStandVan(null).stand).toBe('onbekend');
+    expect(dmarcStandVan(['v=DMARC1; p=reject'])).toBe('reject');
+    expect(dmarcStandVan(['v=DMARC1; p=none; rua=mailto:x@y.z'])).toBe('none');
+    expect(dmarcStandVan([])).toBe('geen');
   });
 
   it('niets in gebruik: ok, met hoeveel varianten we bekeken', async () => {

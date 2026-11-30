@@ -60,7 +60,7 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(scan!.scanner_version).toBeTruthy();
     const assets = await many<{ type: string; value: string; exposure: string; domain_id: string }>(
       p.pool, 'SELECT type, value, exposure, domain_id FROM asset WHERE organization_id = $1 ORDER BY type', [org]);
-    expect(assets.map((a) => `${a.type}:${a.value}`)).toEqual([`domein:${D}`, `mailserver:${D.replace('.', '-')}.mail.protection.outlook.com`, `website:https://${D}`]);
+    expect(assets.map((a) => `${a.type}:${a.value}`)).toEqual([`domein:${D}`, `mailserver:e-mail:${D}:microsoft365`, `website:https://${D}`]);
     expect(assets.every((a) => a.exposure === 'internet' && a.domain_id === domain)).toBe(true);
     expect(Number((await one<{ n: string }>(p.pool, 'SELECT count(*) AS n FROM check_run WHERE scan_id = $1', [scan!.id]))!.n)).toBeGreaterThan(5);
     expect((await open()).map((f) => f.finding_key)).toContain('dmarc.missing');
@@ -68,6 +68,33 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(snap!.urgency).toBeGreaterThan(0);
     // Hartslag voor de cockpit.
     expect(await one(p.pool, `SELECT scans_klaar FROM worker_heartbeat WHERE worker_id = 'test-worker'`)).toEqual({ scans_klaar: 1 });
+  });
+
+  it('e-mail: één asset per maildienst met de MX-records; oude assets per server gaan erin op, met bevindingen', async () => {
+    cfg.mx![D] = [
+      { exchange: 'aspmx.l.google.com', priority: 1 },
+      { exchange: 'alt1.aspmx.l.google.com', priority: 5 },
+      { exchange: 'alt2.aspmx.l.google.com', priority: 5 },
+    ];
+    // Zoals vóór 30-11: één asset per MX-server, met een (handmatige) bevinding erop.
+    const oud = (await one<{ id: string }>(
+      p.pool,
+      `INSERT INTO asset (organization_id, domain_id, type, value, source, visibility, exposure) VALUES ($1, $2, 'mailserver', 'alt1.aspmx.l.google.com', 'scanner', 'primair', 'internet') RETURNING id`,
+      [org, domain],
+    ))!.id;
+    await p.pool.query(
+      `INSERT INTO finding (asset_id, check_key, finding_key, fingerprint, scan_fingerprint, certainty, title, detail, first_seen, last_seen)
+       VALUES ($1, 'handmatig', 'test.mail', 'fp-mail-oud', 'fp-mail-oud', 'vastgesteld', 'Oude bevinding', 'd', now(), now())`,
+      [oud],
+    );
+    await queue();
+    await drainQueue(ctx());
+    const mail = await many<{ id: string; value: string; status: string }>(p.pool, `SELECT id, value, status FROM asset WHERE type = 'mailserver' ORDER BY value`);
+    expect(mail.map((a) => `${a.value} ${a.status}`)).toEqual(['alt1.aspmx.l.google.com verdwenen', `e-mail:${D}:google-workspace actief`]);
+    const nieuw = mail[1]!.id;
+    const mx = await one<{ value: { host: string; priority: number }[] }>(p.pool, `SELECT value FROM asset_attribute WHERE asset_id = $1 AND key = 'mail.mx'`, [nieuw]);
+    expect(mx!.value.map((r) => `${r.priority} ${r.host}`)).toEqual(['1 aspmx.l.google.com', '5 alt1.aspmx.l.google.com', '5 alt2.aspmx.l.google.com']);
+    expect(await one(p.pool, `SELECT asset_id FROM finding WHERE fingerprint = 'fp-mail-oud'`)).toEqual({ asset_id: nieuw });
   });
 
   it('bewaart verwante domeinen met bewijs bij het domein ("Hoort dit ook bij jullie?")', async () => {

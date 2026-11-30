@@ -3,7 +3,7 @@ import { score, type ScoreResult } from '@qbicle/score';
 import { caaCheck, dnssecCheck } from './checks/dns.ts';
 import { dkimCheck } from './checks/dkim.ts';
 import { dmarcCheck } from './checks/dmarc.ts';
-import { mxCheck } from './checks/mx.ts';
+import { mailAssetValue, mailGroepen, mxCheck, type MailGroep, type MxRecord } from './checks/mx.ts';
 import { lookalikeCheck } from './checks/nagemaakt.ts';
 import { spfCheck } from './checks/spf.ts';
 import { softwareCheck } from './checks/software.ts';
@@ -253,7 +253,7 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     ),
   );
   const findings = results.flatMap((r) => r.findings);
-  const mailAssets = mailserverAssets(results);
+  const mailAssets = mailserverAssets(domain, results);
   const verwanteDomeinen = maxLevel >= 1 && webAssets.length > 0 && !bogus
     ? await vindVerwanteDomeinen(opts.net, domain, results).catch(() => undefined)
     : undefined;
@@ -317,12 +317,28 @@ function aliasResult(check: Check, asset: Asset, doel: string): CheckResult {
   };
 }
 
-/** Elke gevonden mailserver (MX) wordt een asset, zodat het overzicht je mail kent. */
-function mailserverAssets(results: CheckResult[]): Asset[] {
-  const mx = results.find((r) => r.checkKey === 'mail.mx' && r.outcome === 'ok')?.evidence.mx;
-  if (!Array.isArray(mx)) return [];
-  const hosts = [...new Set(mx.map((h) => String(h).toLowerCase().replace(/\.$/, '')).filter(Boolean))];
-  return hosts.map((h) => ({ type: 'mailserver', value: h, source: 'dns', visibility: 'primair' }));
+/** Per maildienst één e-mailasset (niet één per MX-record), zodat het overzicht rustig blijft. */
+function mailserverAssets(domain: string, results: CheckResult[]): Asset[] {
+  return mailAssetGroepen(domain, results).map((g) => ({ type: 'mailserver', value: g.value, source: 'dns', visibility: 'primair' }));
+}
+
+/** De maildiensten met hun MX-records uit de MX-controle van een scan. */
+export function mailGroepenUit(results: Pick<CheckResult, 'checkKey' | 'outcome' | 'evidence'>[]): MailGroep[] {
+  const ev = results.find((r) => r.checkKey === 'mail.mx' && r.outcome === 'ok')?.evidence;
+  if (!ev) return [];
+  const recs = Array.isArray(ev.mxRecords)
+    ? (ev.mxRecords as MxRecord[])
+    : Array.isArray(ev.mx)
+      ? (ev.mx as string[]).map((h) => ({ host: String(h), priority: null }))
+      : [];
+  return mailGroepen(recs);
+}
+
+/** E-mailassets met hun waarde: op het domein waar de mail echt staat (bij www: het hoofddomein). */
+export function mailAssetGroepen(domain: string, results: Pick<CheckResult, 'checkKey' | 'outcome' | 'evidence'>[]): (MailGroep & { value: string })[] {
+  const ev = results.find((r) => r.checkKey === 'mail.mx' && r.outcome === 'ok')?.evidence;
+  const op = typeof ev?.measuredOn === 'string' ? ev.measuredOn : domain;
+  return mailGroepenUit(results).map((g) => ({ ...g, value: mailAssetValue(op, g.key) }));
 }
 
 function bogusResult(check: Check, asset: Asset): CheckResult {

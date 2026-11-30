@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan } from '@qbicle/platform';
-import { buildWebProfiles, type NagemaaktDomein, type ScanReport } from '@qbicle/scanner';
+import { buildWebProfiles, mailAssetGroepen, type NagemaaktDomein, type ScanReport } from '@qbicle/scanner';
 import { herinneringVoor, type Finding } from '@qbicle/score';
 
 /**
@@ -101,6 +101,20 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
           AND status = 'actief' AND NOT (id = ANY($3::uuid[]))`,
       [job.organizationId, job.domainId, [...assetIds.values()]],
     );
+  }
+
+  // E-mail: één asset per maildienst met de MX-records als detail (30-11). Oude assets
+  // van één MX-server (vóór 30-11) gaan op in het asset van hun dienst, met hun bevindingen.
+  for (const g of mailAssetGroepen(report.domain, report.checks)) {
+    const assetId = assetIds.get(assetKey('mailserver', g.value));
+    if (!assetId) continue;
+    await client.query(
+      `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+       VALUES ($1, 'mail.mx', $2, $3, 'vastgesteld')
+       ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+      [assetId, JSON.stringify(g.records), now],
+    );
+    await voegMailserversSamen(client, job.organizationId, job.domainId, assetId, g.records.map((r) => r.host));
   }
 
   // Mailservers die niet meer in de MX staan: verdwenen. Alleen als de MX-opvraging
@@ -287,4 +301,25 @@ async function storeVulns(client: pg.PoolClient, findingId: string, f: Finding):
     );
     await client.query('INSERT INTO finding_vuln (finding_id, cve_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [findingId, v.cveId]);
   }
+}
+
+/**
+ * Oude e-mailassets (één per MX-server) samenvoegen in het asset van hun maildienst:
+ * bevindingen verhuizen mee (behalve een dubbele), het oude asset is daarna verdwenen.
+ */
+export async function voegMailserversSamen(client: pg.PoolClient, organizationId: string, domainId: string, doelId: string, hosts: string[]): Promise<void> {
+  if (!hosts.length) return;
+  const oud = await many<{ id: string }>(
+    client,
+    `SELECT id FROM asset WHERE organization_id = $1 AND domain_id = $2 AND type = 'mailserver' AND value = ANY($3::text[]) AND id <> $4`,
+    [organizationId, domainId, hosts, doelId],
+  );
+  if (!oud.length) return;
+  const ids = oud.map((r) => r.id);
+  await client.query(
+    `UPDATE finding f SET asset_id = $1 WHERE f.asset_id = ANY($2::uuid[])
+       AND NOT EXISTS (SELECT 1 FROM finding g WHERE g.asset_id = $1 AND g.fingerprint = f.fingerprint)`,
+    [doelId, ids],
+  );
+  await client.query(`UPDATE asset SET status = 'verdwenen' WHERE id = ANY($1::uuid[])`, [ids]);
 }

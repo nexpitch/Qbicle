@@ -91,8 +91,8 @@ describe.skipIf(!hasDb)('nagemaakte domeinen: van ons of niet van ons', () => {
     expect(await open()).toEqual(['nexpitch.co']);
     const domains = await listDomains(p, u.userId, org);
     expect(domains.map((d) => [d.name, Boolean(d.verifiedAt)])).toEqual(expect.arrayContaining([['nexpitch.nl', false], ['nexpitch-twee.com', true]]));
-    // Niet meer in de lijst met nagemaakte domeinen: het is nu een eigen domein.
-    expect((await nagemaakteDomeinen(p, u.userId, org))[0]!.nagemaakt.map((x) => x.domein)).toEqual(['nexpitch.co']);
+    // Blijft zichtbaar in de lijst, met "eigen domein" erbij (nog niet bevestigd).
+    expect((await nagemaakteDomeinen(p, u.userId, org))[0]!.nagemaakt.map((x) => [x.domein, x.eigen ?? null])).toEqual([['nexpitch.co', null], ['nexpitch.nl', 'onbevestigd']]);
     // Pakket: alleen bevestigde domeinen tellen.
     expect((await domainOverview(p, u.userId, org, domains)).gebruikt).toBe(1);
   });

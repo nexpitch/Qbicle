@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { scanDomain } from '../src/scan.ts';
-import { mailProviderFor, mxCheck } from '../src/checks/mx.ts';
+import { mailAssetDeel, mailGroepen, mailProviderFor, mxCheck } from '../src/checks/mx.ts';
+import { mailGroepenUit } from '../src/scan.ts';
 import { fakeNet } from './fake-net.ts';
 
 const NOW = new Date('2026-11-30T10:00:00Z');
@@ -23,18 +24,33 @@ const nexpitchAchtig = () => ({
 const mxResult = (r: Awaited<ReturnType<typeof scanDomain>>) => r.checks.find((c) => c.checkKey === 'mail.mx')!;
 
 describe('mailservers (MX) als asset', () => {
-  it('maakt van elke MX een mailserver-asset en herkent Google Workspace', async () => {
+  it('vijf Google-records zijn één e-mailasset (Google Workspace), met de records op prioriteit', async () => {
     const r = await scanDomain('nexpitch-test.nl', { net: fakeNet(nexpitchAchtig()), now: NOW, checks: [mxCheck] });
     expect(mxResult(r).outcome).toBe('ok');
     expect(mxResult(r).evidence.provider).toBe('google-workspace');
-    expect(r.assets.filter((a) => a.type === 'mailserver').map((a) => a.value)).toEqual(['aspmx.l.google.com', 'alt2.aspmx.l.google.com', 'alt4.aspmx.l.google.com', 'alt1.aspmx.l.google.com', 'alt3.aspmx.l.google.com']);
+    expect(r.assets.filter((a) => a.type === 'mailserver').map((a) => a.value)).toEqual(['e-mail:nexpitch-test.nl:google-workspace']);
+    expect(mailAssetDeel('e-mail:nexpitch-test.nl:google-workspace')).toEqual({ domein: 'nexpitch-test.nl', key: 'google-workspace', naam: 'Google Workspace' });
+    const [g] = mailGroepenUit(r.checks);
+    expect(g!.records.map((x) => `${x.priority} ${x.host}`)).toEqual([
+      '1 aspmx.l.google.com', '5 alt1.aspmx.l.google.com', '5 alt2.aspmx.l.google.com', '10 alt3.aspmx.l.google.com', '10 alt4.aspmx.l.google.com',
+    ]);
+  });
+
+  it('alleen echt verschillende maildiensten worden aparte assets', () => {
+    const g = mailGroepen([
+      { host: 'aspmx.l.google.com', priority: 1 },
+      { host: 'mailstore1.secureserver.net', priority: 10 },
+      { host: 'smtp.secureserver.net', priority: 0 },
+    ]);
+    expect(g.map((x) => [x.key, x.naam, x.records.length])).toEqual([['google-workspace', 'Google Workspace', 1], ['secureserver.net', 'secureserver.net', 2]]);
+    expect(mailGroepen([{ host: 'mx1.provider.co.uk', priority: 1 }, { host: 'mx2.provider.co.uk', priority: 2 }]).map((x) => x.key)).toEqual(['provider.co.uk']);
   });
 
   it('kijkt bij www (doorverwijzing naar Wix) naar het hoofddomein', async () => {
     const r = await scanDomain('www.nexpitch-test.nl', { net: fakeNet(nexpitchAchtig()), now: NOW, checks: [mxCheck] });
     expect(mxResult(r).outcome).toBe('ok');
     expect(mxResult(r).evidence.measuredOn).toBe('nexpitch-test.nl');
-    expect(r.assets.some((a) => a.type === 'mailserver' && a.value === 'aspmx.l.google.com')).toBe(true);
+    expect(r.assets.some((a) => a.type === 'mailserver' && a.value === 'e-mail:nexpitch-test.nl:google-workspace')).toBe(true);
   });
 
   it('mislukte opvraging is "onbekend", niet "geen mailservers"', async () => {

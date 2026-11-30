@@ -1,5 +1,5 @@
 import { mailProviderFor } from '@qbicle/scanner';
-import type { AssetGroupKey, Dashboard } from './dashboard.ts';
+import { mailHostsVan, type AssetGroupKey, type Dashboard } from './dashboard.ts';
 
 /**
  * Eerlijke dekking per onderdeel van het overzicht (Erik, 27-11): "niet
@@ -57,7 +57,7 @@ export function dekkingVoor(d: Pick<Dashboard, 'groups' | 'assets' | 'lastScanAt
   const scanned = Boolean(d.lastScanAt);
   const has = (ids: string[]) => ids.some((id) => gekoppeld.includes(id));
   const count = (k: AssetGroupKey) => d.groups.find((g) => g.key === k)?.count ?? 0;
-  const mailHosts = d.assets.filter((a) => a.type === 'mailserver').map((a) => a.label);
+  const mailHosts = mailHostsVan(d.assets);
   const mailDienst = mailDienstVoor(mailHosts);
   const k = (id: string) => `${base}/koppelingen/${id}`;
   const nogNiet = 'Nog niet gescand. De eerste scan start zodra je domein is bevestigd.';

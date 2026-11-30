@@ -80,3 +80,20 @@ misbruik melden bij registrar of Google, Fraudehelpdesk, zelf registreren, juris
 
 Op Domeinen staat "Wat is van ons?" met drie groepen: van ons (bevestigd), nog te bevestigen, niet van ons.
 Alleen bevestigde domeinen tellen voor het pakket.
+
+## E-mail als asset: één per maildienst
+
+De scanner maakt per domein en maildienst één asset (type `mailserver`, soort "E-mail"), bijvoorbeeld
+"E-mail voor nexpitch.com · Google Workspace", met de MX-records (host en prioriteit) als detail
+(`asset_attribute` `mail.mx`). Vijf Google-records zijn dus één asset. Alleen echt verschillende diensten
+(bijv. Google plus een oude server bij een hoster) worden aparte assets. Oude assets per MX-server worden
+bij de volgende scan of door migratie 0036 samengevoegd; hun bevindingen verhuizen mee.
+
+## Nagemaakte domeinen: wat staat vast
+
+Een MX-record is een DNS-instelling, geen bewijs van een mailbox (GoDaddy zet bijv. standaard
+secureserver.net). We sturen geen mail en maken geen verbinding met andermans mailservers.
+Of een nagemaakt domein voor nepmail te gebruiken is, beoordelen we op SPF en DMARC van dat domein:
+SPF met verzenders = ingericht om te versturen; geen of zachte SPF (~all, ?all, +all) zonder DMARC
+quarantine/reject = makkelijk te misbruiken; `-all` of DMARC reject = geen bevinding.
+Een webadres bij een bekende parkeerdienst (GoDaddy, Sedo, Bodis) noemen we "waarschijnlijk een parkeerpagina".

@@ -13,7 +13,14 @@ import { rdapVoor, type RdapInfo } from '../rdap.ts';
  * Eerlijk:
  * - We melden alleen een variant waar iets aan hangt (mailserver, SPF of een
  *   adres). Een geregistreerde naam zonder iets eraan is nog geen dreiging.
- * - "Kan mailen" (MX of SPF) is een bevinding met zekerheid "mogelijk": de naam
+ * - Een MX-record is een DNS-instelling, geen bewijs van een mailbox (veel
+ *   registrars zetten standaard een MX, bijv. GoDaddy: secureserver.net). We
+ *   sturen geen mail en maken geen verbinding met andermans mailservers.
+ * - Of iemand met het domein nepmail kan versturen, beoordelen we op SPF en
+ *   DMARC van dat domein: ingericht om te versturen (SPF met verzenders), of
+ *   geen strenge SPF/DMARC (dan kan iedereen het domein als afzender gebruiken).
+ *   Alleen een MX met "-all" of DMARC reject: geen bevinding.
+ * - Een bevinding heeft zekerheid "mogelijk": de naam
  *   kan ook van een ander, eerlijk bedrijf zijn, of van de klant zelf. De klant
  *   kan hem dan als "van ons" of "niet van ons" markeren.
  * - Lukt het opzoeken bij te veel varianten niet, dan is de uitkomst "onbekend".
@@ -80,8 +87,73 @@ export interface NagemaaktDomein {
   /** Er hangt een website of server aan (A/AAAA). */
   adres: boolean;
   kanMailen: boolean;
+  /** SPF van het nagemaakte domein: geen, streng (-all), zacht (~all/?all), open (+all) of onbekend. */
+  spfStand?: SpfStand;
+  /** DMARC-beleid van het nagemaakte domein. */
+  dmarc?: DmarcStand;
+  /** De MX is de standaardinstelling van een registrar (bijv. "GoDaddy"); vaak zonder mailbox. */
+  standaardMx?: string | null;
+  /** Het webadres wijst naar een bekende parkeerdienst (bijv. "GoDaddy"): waarschijnlijk alleen een parkeerpagina. */
+  parkeren?: string | null;
   /** Openbare registratiegegevens (RDAP), als die op te vragen waren. */
   rdap?: RdapInfo | null;
+}
+
+export type SpfStand = 'geen' | 'streng' | 'zacht' | 'open' | 'onbekend';
+export type DmarcStand = 'reject' | 'quarantine' | 'none' | 'geen' | 'onbekend';
+
+/** Standaard-MX van registrars: er staat een MX, maar vaak zonder mailbox. */
+const STANDAARD_MX: [RegExp, string][] = [[/(^|\.)secureserver\.net$/, 'GoDaddy']];
+/** Adressen van bekende parkeerdiensten (A-record), voorzichtig: "waarschijnlijk". */
+const PARKEREN: [RegExp, string][] = [
+  [/^(34\.102\.136\.180|15\.197\.142\.173|3\.33\.152\.147|76\.223\.105\.230|13\.248\.243\.5)$/, 'GoDaddy'],
+  [/^(91\.195\.240\.\d+|64\.190\.63\.\d+)$/, 'Sedo'],
+  [/^199\.59\.24[23]\.\d+$/, 'Bodis'],
+];
+
+export function spfStandVan(txt: string[] | null): { stand: SpfStand; verzenders: boolean } {
+  if (txt === null) return { stand: 'onbekend', verzenders: false };
+  const rec = txt.find(isSpfRecord);
+  if (!rec) return { stand: 'geen', verzenders: false };
+  const terms = rec.trim().split(/\s+/).slice(1);
+  const verzenders = terms.some((t) => !/^[-~?+]?all$/i.test(t) && !/^(exp|redirect)=/i.test(t));
+  const all = terms.find((t) => /^[-~?+]?all$/i.test(t));
+  const stand: SpfStand = !all ? (terms.some((t) => /^redirect=/i.test(t)) ? 'onbekend' : 'zacht') : all.startsWith('-') ? 'streng' : /^[~?]/.test(all) ? 'zacht' : 'open';
+  return { stand, verzenders };
+}
+
+export function dmarcStandVan(txt: string[] | null): DmarcStand {
+  if (txt === null) return 'onbekend';
+  const rec = txt.find((t) => /^v=DMARC1/i.test(t.trim()));
+  if (!rec) return 'geen';
+  const p = /(?:^|;)\s*p=(\w+)/i.exec(rec)?.[1]?.toLowerCase();
+  return p === 'reject' || p === 'quarantine' ? p : 'none';
+}
+
+/** Kan iedereen dit domein makkelijk als afzender gebruiken (geen strenge SPF en geen strenge DMARC)? */
+export function makkelijkNamaakbaar(x: Pick<NagemaaktDomein, 'spfStand' | 'dmarc'>): boolean {
+  if (!x.spfStand) return true;
+  return x.spfStand !== 'streng' && x.spfStand !== 'onbekend' && x.dmarc !== 'reject' && x.dmarc !== 'quarantine' && x.dmarc !== 'onbekend';
+}
+
+/**
+ * Uitleg in gewone taal: wat staat vast (DNS) en wat niet. Gebruikt in de
+ * bevinding en in E-mailbescherming. Ook voor oudere scans zonder SPF/DMARC-stand.
+ */
+export function nagemaaktUitleg(x: NagemaaktDomein): { label: string; soort: 'warn' | 'unk'; zinnen: string[] } {
+  const zinnen: string[] = [];
+  if (x.mx.length) {
+    zinnen.push(
+      `Er staan mailinstellingen (MX-records) die naar ${x.mx.slice(0, 2).join(', ')} wijzen${x.standaardMx ? `, de standaardinstelling van ${x.standaardMx}` : ''}. Of er echt een mailbox is, kunnen we van buitenaf niet zien.`,
+    );
+  }
+  const makkelijk = makkelijkNamaakbaar(x);
+  if (x.spf) zinnen.push('Er staat een SPF-regel met verzenders: dit domein is ingericht om mail te versturen.');
+  else if (x.spfStand && makkelijk) zinnen.push('Er staat geen strenge SPF- of DMARC-regel. Iemand kan dus makkelijk mail versturen die van dit domein lijkt te komen.');
+  else if (x.spfStand && x.spfStand !== 'onbekend') zinnen.push('SPF of DMARC staat streng: nepmail namens dit domein wordt meestal tegengehouden.');
+  if (x.adres) zinnen.push(x.parkeren ? `Op het webadres staat waarschijnlijk alleen een parkeerpagina (${x.parkeren}).` : 'Er draait ook een website of server.');
+  const label = x.spf ? 'Verstuurt mail' : x.kanMailen && makkelijk ? 'Makkelijk te misbruiken' : x.mx.length ? 'Mailinstellingen' : 'Alleen website';
+  return { label, soort: x.kanMailen ? 'warn' : 'unk', zinnen };
 }
 
 /** Hooguit zoveel RDAP-vragen per scan (alleen voor gevonden domeinen). */
@@ -115,10 +187,24 @@ export const lookalikeCheck: Check = {
       try {
         const [mx, adressen] = await Promise.all([ctx.net.resolveMx(d), ctx.net.resolveAddresses(d)]);
         const hosts = mx.map((m) => m.exchange.toLowerCase().replace(/\.$/, '')).filter((h) => h && h !== '.');
-        // Alleen bij een MX of adres ook de SPF opvragen: scheelt veel vragen.
-        const spf = hosts.length || adressen.length ? (await ctx.net.resolveTxt(d).catch(() => [])).some((t) => isSpfRecord(t) && !/^v=spf1\s+-all\s*$/i.test(t.trim())) : false;
-        if (!hosts.length && !adressen.length && !spf) return null;
-        return { domein: d, mx: hosts, spf, adres: adressen.length > 0, kanMailen: hosts.length > 0 || spf };
+        if (!hosts.length && !adressen.length) return null;
+        // Alleen bij een MX of adres ook SPF en DMARC opvragen: scheelt veel vragen.
+        const [txt, dmarcTxt] = await Promise.all([ctx.net.resolveTxt(d).catch(() => null), ctx.net.resolveTxt(`_dmarc.${d}`).catch(() => null)]);
+        const { stand, verzenders } = spfStandVan(txt);
+        const x: NagemaaktDomein = {
+          domein: d,
+          mx: hosts,
+          spf: verzenders,
+          adres: adressen.length > 0,
+          kanMailen: false,
+          spfStand: stand,
+          dmarc: dmarcStandVan(dmarcTxt),
+          standaardMx: hosts.length && hosts.every((h) => STANDAARD_MX.some(([re]) => re.test(h))) ? STANDAARD_MX.find(([re]) => re.test(hosts[0]!))![1] : null,
+          parkeren: adressen.length ? (PARKEREN.find(([re]) => adressen.some((a) => re.test(a)))?.[1] ?? null) : null,
+        };
+        // Bevinding: ingericht om te versturen, of mailinstellingen zonder strenge SPF/DMARC.
+        x.kanMailen = verzenders || (hosts.length > 0 && makkelijkNamaakbaar(x));
+        return x;
       } catch {
         mislukt++;
         return null;
@@ -138,12 +224,11 @@ export const lookalikeCheck: Check = {
       key: 'lookalike.mail',
       certainty: 'mogelijk',
       discriminator: x.domein,
-      title: `${x.domein} lijkt op jouw domein en kan mailen`,
+      title: x.spf ? `${x.domein} lijkt op jouw domein en is ingericht om te mailen` : `${x.domein} lijkt op jouw domein en kan gebruikt worden voor nepmail`,
       detail:
-        `Het domein ${x.domein} lijkt op ${ctx.orgDomain} en heeft ${x.mx.length ? `mailservers (${x.mx.slice(0, 2).join(', ')})` : 'een SPF-regel om mee te versturen'}. ` +
+        `Het domein ${x.domein} lijkt op ${ctx.orgDomain}. ${nagemaaktUitleg(x).zinnen.join(' ')} ` +
         'Met zo’n domein kan iemand mail sturen die op jouw mail lijkt, bijvoorbeeld een nepfactuur aan je klanten. ' +
-        'Het kan ook van een ander bedrijf zijn, of van jullie zelf. Kies onder de bevinding "Dit domein is van ons" of "Niet van ons, blijf kijken". ' +
-        'Zo niet: waarschuw collega’s en vaste klanten, en zet in Gmail of Microsoft 365 de waarschuwing voor nagemaakte afzenders aan.',
+        'Het kan ook van een ander bedrijf zijn, of van jullie zelf. Kies onder de bevinding "Dit domein is van ons" of "Niet van ons, blijf kijken".',
     }));
     const rest = lijst.length - findings.length;
     return {
@@ -151,9 +236,9 @@ export const lookalikeCheck: Check = {
       findings,
       evidence,
       message: findings.length
-        ? `${mailers.length} ${mailers.length === 1 ? 'domein lijkt' : 'domeinen lijken'} op het jouwe en ${mailers.length === 1 ? 'kan' : 'kunnen'} mailen.${rest > 0 ? ` Nog ${rest} met alleen een website of zonder mail.` : ''} We keken naar ${kandidaten.length} varianten.`
+        ? `${mailers.length} ${mailers.length === 1 ? 'domein lijkt' : 'domeinen lijken'} op het jouwe en ${mailers.length === 1 ? 'kan' : 'kunnen'} gebruikt worden voor mail.${rest > 0 ? ` Nog ${rest} met alleen een website of strenge mailinstellingen.` : ''} We keken naar ${kandidaten.length} varianten.`
         : lijst.length
-          ? `We keken naar ${kandidaten.length} varianten. ${lijst.length} ${lijst.length === 1 ? 'heeft' : 'hebben'} een website, maar geen mail.`
+          ? `We keken naar ${kandidaten.length} varianten. ${lijst.length} ${lijst.length === 1 ? 'is' : 'zijn'} in gebruik, maar niet makkelijk te misbruiken voor mail.`
           : `We keken naar ${kandidaten.length} varianten van ${ctx.orgDomain}. Geen daarvan is in gebruik.`,
     };
   },

@@ -35,7 +35,8 @@ export interface NagemaaktOverzicht {
   assetId: string;
   gecontroleerd: number;
   gecontroleerdOp: Date;
-  nagemaakt: NagemaaktDomein[];
+  /** eigen: het domein staat al bij de eigen domeinen (bijv. na "Dit domein is van ons"). */
+  nagemaakt: (NagemaaktDomein & { eigen?: 'bevestigd' | 'onbevestigd' })[];
 }
 
 /** Na zoveel maanden vragen we opnieuw of het oordeel nog klopt. */
@@ -70,14 +71,19 @@ export async function nagemaakteDomeinen(p: Platform, userId: string, organizati
       ORDER BY a.value`,
     [organizationId],
   );
-  // Domeinen die de klant zelf al heeft, zijn geen nagemaakte domeinen.
-  const eigen = new Set((await many<{ name: string }>(p.pool, 'SELECT name FROM domain WHERE organization_id = $1', [organizationId])).map((r) => r.name));
+  // Domeinen die de klant zelf al heeft: blijven zichtbaar, met "Eigen domein" erbij.
+  const eigen = new Map(
+    (await many<{ name: string; verified: boolean }>(p.pool, 'SELECT name, verified_at IS NOT NULL AS verified FROM domain WHERE organization_id = $1', [organizationId])).map((r) => [
+      r.name,
+      r.verified ? ('bevestigd' as const) : ('onbevestigd' as const),
+    ]),
+  );
   return rows.map((r) => ({
     domein: r.domein,
     assetId: r.asset_id,
     gecontroleerd: Number(r.value?.gecontroleerd ?? 0),
     gecontroleerdOp: r.observed_at,
-    nagemaakt: (Array.isArray(r.value?.nagemaakt) ? r.value.nagemaakt : []).filter((x) => !eigen.has(x.domein)),
+    nagemaakt: (Array.isArray(r.value?.nagemaakt) ? r.value.nagemaakt : []).map((x) => (eigen.has(x.domein) ? { ...x, eigen: eigen.get(x.domein)! } : x)),
   }));
 }
 
@@ -213,3 +219,4 @@ export async function pasNagemaaktOordelenToe(
   }
   return veranderd;
 }
+export { nagemaaktUitleg } from '@qbicle/scanner';
