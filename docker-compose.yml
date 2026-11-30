@@ -2,6 +2,7 @@
 #
 #   docker compose up -d db                                  database starten
 #   docker compose run --rm scanner voorbeeld.nl             één domein scannen
+#   docker compose run --rm scanner voorbeeld.nl --mail      maildiagnose: welke mailservers (MX) ziet de container
 #   docker compose run --rm scanner --bestand /data/testset.txt --uit /data/resultaten
 #                                                            testset scannen (map ./testset)
 #   docker compose run --rm bewaker                          één ronde van de bewakingsagent (cockpit)

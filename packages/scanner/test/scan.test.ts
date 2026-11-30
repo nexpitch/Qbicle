@@ -63,7 +63,7 @@ describe('scanDomain', () => {
     const cfg = healthyConfig(D);
     cfg.addresses![`www.${D}`] = ['203.0.114.11'];
     const r = await scanDomain(D, { net: fakeNet(cfg), now: NOW });
-    expect(r.assets.map((a) => a.value)).toEqual([D, `https://${D}`, `https://www.${D}`]);
+    expect(r.assets.filter((a) => a.type !== 'mailserver').map((a) => a.value)).toEqual([D, `https://${D}`, `https://www.${D}`]);
   });
 
   it('apex die doorstuurt naar www: één keer beoordeeld, geen dubbele bevindingen (Wix-situatie)', async () => {
@@ -104,7 +104,7 @@ describe('scanDomain', () => {
     // Elke onbekende naam onder het domein wijst naar hetzelfde adres (wildcard).
     net.resolveAddresses = async (n) => (n.startsWith('qbicle-') ? ['203.0.114.10'] : orig(n));
     const r = await scanDomain(D, { net, now: NOW });
-    expect(r.assets.map((a) => a.value)).toEqual([D, `https://${D}`]);
+    expect(r.assets.filter((a) => a.type !== 'mailserver').map((a) => a.value)).toEqual([D, `https://${D}`]);
   });
 
   it('kapotte DNSSEC: alleen de DNSSEC-bevinding, de rest onbekend', async () => {

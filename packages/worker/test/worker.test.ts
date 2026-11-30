@@ -60,7 +60,7 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(scan!.scanner_version).toBeTruthy();
     const assets = await many<{ type: string; value: string; exposure: string; domain_id: string }>(
       p.pool, 'SELECT type, value, exposure, domain_id FROM asset WHERE organization_id = $1 ORDER BY type', [org]);
-    expect(assets.map((a) => `${a.type}:${a.value}`)).toEqual([`domein:${D}`, `website:https://${D}`]);
+    expect(assets.map((a) => `${a.type}:${a.value}`)).toEqual([`domein:${D}`, `mailserver:${D.replace('.', '-')}.mail.protection.outlook.com`, `website:https://${D}`]);
     expect(assets.every((a) => a.exposure === 'internet' && a.domain_id === domain)).toBe(true);
     expect(Number((await one<{ n: string }>(p.pool, 'SELECT count(*) AS n FROM check_run WHERE scan_id = $1', [scan!.id]))!.n)).toBeGreaterThan(5);
     expect((await open()).map((f) => f.finding_key)).toContain('dmarc.missing');

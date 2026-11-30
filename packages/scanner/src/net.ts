@@ -188,6 +188,30 @@ export function createNodeNet(opts: NodeNetOptions = {}): Net {
     }
   }
 
+  /**
+   * Voor vragen waar "niet aanwezig" grote gevolgen heeft (MX, SPF op de naam zelf):
+   * zegt de resolver van het systeem "bestaat niet" of "geen record", dan vragen we
+   * het na bij een publieke resolver. Geeft die wél records, dan tellen die (de
+   * resolver van het systeem, bijv. Docker, zat ernaast). Faalt de navraag, dan
+   * weten we het niet en gooien we de fout door: dat wordt "kon niet controleren".
+   */
+  async function askConfirmed<T>(fn: (r: dnsp.Resolver) => Promise<T[]>, confirm: Set<string>): Promise<T[]> {
+    try {
+      const v = await ask(fn);
+      if (v.length || !fallback) return v;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code ?? '';
+      if (!confirm.has(code)) throw e;
+      if (!fallback) return NO_DATA.has(code) ? [] : Promise.reject(e);
+    }
+    try {
+      return await fn(fallback!);
+    } catch (e) {
+      if (NO_DATA.has((e as NodeJS.ErrnoException).code ?? '')) return [];
+      throw e;
+    }
+  }
+
   async function doh(name: string, type: string, extra: Record<string, string> = {}) {
     const u = new URL(dohUrl);
     u.searchParams.set('name', name);
@@ -237,10 +261,13 @@ export function createNodeNet(opts: NodeNetOptions = {}): Net {
       }
     },
     async resolveTxt(name) {
-      const recs = await orEmpty(ask((r) => r.resolveTxt(name)));
+      // DKIM-selectors en andere _-namen: veel vragen, "niet gevonden" is daar normaal.
+      const recs = name.startsWith('_') || name.includes('._')
+        ? await orEmpty(ask((r) => r.resolveTxt(name)))
+        : await askConfirmed((r) => r.resolveTxt(name), NO_DATA);
       return recs.map((chunks) => chunks.join(''));
     },
-    resolveMx: (name) => orEmpty(ask((r) => r.resolveMx(name))),
+    resolveMx: (name) => askConfirmed((r) => r.resolveMx(name), NO_DATA),
     async resolveCaa(name) {
       const recs = await orEmpty(ask((r) => r.resolveCaa(name)));
       return recs.map((r) => {
