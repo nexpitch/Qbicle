@@ -109,5 +109,7 @@ fi
 echo "Kopieer links uit dit venster naar je browser. Regels met 'worker' laten zien wat de scanner doet."
 echo "Stoppen: Ctrl+C."
 echo
+# Vanuit een ander script (bijv. connector-test.sh): niet de browser openen en geen logs volgen.
+if [[ "${QBICLE_GEEN_LOGS:-}" == "aan" ]]; then echo "$PORT_WEB" > .qbicle-web-poort; exit 0; fi
 command -v open >/dev/null && open $URL/aanmelden || true
 docker compose --profile web logs -f --since 1s web worker

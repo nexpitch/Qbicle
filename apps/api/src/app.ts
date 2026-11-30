@@ -1,4 +1,13 @@
 import {
+  listNetwerken,
+  maakNetwerk,
+  getNetwerk,
+  nieuweNetwerkCode,
+  verwijderNetwerk,
+  geefScanopdracht,
+  trekScanopdrachtIn,
+  koppelConnector,
+  ontvangConnectorOverzicht,
   getChecklist,
   updateTask,
   USER_TASK_STATUSES,
@@ -260,7 +269,8 @@ function param(c: Context, name: string): string {
 }
 
 /** Paden die de WordPress-plug-in aanroept: zonder Origin-header en zonder cookie. */
-const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht']);
+/** Ook de Qbicle Connector (server naar server, geen cookie; bewijs is de koppelcode of de sleutel). */
+const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht', '/api/v1/connector/koppelen', '/api/v1/connector/overzicht']);
 
 export function createApi(p: Platform & { assistent?: Assistent | null }, opts: ApiOptions): Hono<Env> {
   const app = new Hono<Env>();
@@ -575,6 +585,38 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/wp/overzicht', async (c) => {
     const sleutel = c.req.header('authorization')?.replace(/^Bearer\s+/i, '');
     return c.json(await ontvangWpOverzicht(p, sleutel, await wpJson(c)));
+  });
+
+  // Qbicle Connector (bèta, achter de vlag QBICLE_CONNECTOR=aan) -----------------------
+  v1.get('/organisaties/:org/netwerken', requireUser, async (c) => c.json(await listNetwerken(p, user(c).userId, param(c, 'org'))));
+  v1.post('/organisaties/:org/netwerken', requireUser, async (c) =>
+    c.json(await maakNetwerk(p, user(c), param(c, 'org'), await body(c, z.object({ naam: z.string().max(200) }))), 201),
+  );
+  v1.get('/organisaties/:org/netwerken/:net', requireUser, async (c) => c.json(await getNetwerk(p, user(c).userId, param(c, 'org'), param(c, 'net'))));
+  v1.post('/organisaties/:org/netwerken/:net/koppelcode', requireUser, async (c) =>
+    c.json(await nieuweNetwerkCode(p, user(c), param(c, 'org'), param(c, 'net')), 201),
+  );
+  v1.delete('/organisaties/:org/netwerken/:net', requireUser, async (c) => {
+    await verwijderNetwerk(p, user(c), param(c, 'org'), param(c, 'net'));
+    return c.json({ ok: true });
+  });
+  v1.post('/organisaties/:org/netwerken/:net/scanopdracht', requireUser, async (c) =>
+    c.json(await geefScanopdracht(p, user(c), param(c, 'org'), param(c, 'net'), await body(c, z.object({ akkoord: z.union([z.boolean(), z.literal('on')]) })).then((b) => ({ akkoord: b.akkoord === true || b.akkoord === 'on' })))),
+  );
+  v1.delete('/organisaties/:org/netwerken/:net/scanopdracht', requireUser, async (c) => {
+    await trekScanopdrachtIn(p, user(c), param(c, 'org'), param(c, 'net'));
+    return c.json({ ok: true });
+  });
+  v1.post('/connector/koppelen', async (c) => {
+    const raw = await wpJson(c);
+    return c.json(
+      await koppelConnector(p, { code: raw.code, subnet: raw.subnet, gateway: raw.gateway, connectorVersie: raw.connectorVersie }, c.get('actor').ip ?? null),
+      201,
+    );
+  });
+  v1.post('/connector/overzicht', async (c) => {
+    const sleutel = c.req.header('authorization')?.replace(/^Bearer\s+/i, '');
+    return c.json(await ontvangConnectorOverzicht(p, sleutel, await wpJson(c)));
   });
 
   v1.post('/organisaties/:org/demodata', requireUser, async (c) => {

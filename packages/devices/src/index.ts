@@ -13,3 +13,7 @@ export * from './vulns/db.ts';
 export * from './eol.ts';
 export * from './findings.ts';
 export * from './discover.ts';
+export * from './lokaal.ts';
+export * from './rapport.ts';
+export * from './scanopdracht.ts';
+export * from './connector-overzicht.ts';

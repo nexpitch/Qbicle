@@ -83,6 +83,7 @@ export function Layout(props: {
                 {org ? link(`/o/${org.id}/acties`, 'Acties', 'acties') : null}
                 {org ? link(`/o/${org.id}/assets`, 'Assets', 'assets') : null}
                 {org ? link(`/o/${org.id}/domeinen`, 'Domeinen', 'domeinen') : null}
+                {org && process.env.QBICLE_CONNECTOR === 'aan' ? link(`/o/${org.id}/apparaten`, 'Apparaten', 'apparaten') : null}
                 {org ? link(`/o/${org.id}/systemen`, 'Systemen', 'systemen') : null}
                 {org ? link(`/o/${org.id}/koppelingen`, 'Koppelingen', 'koppelingen') : null}
                 {org ? link(`/o/${org.id}/account`, 'Account', 'account') : null}

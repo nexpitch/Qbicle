@@ -17,6 +17,7 @@ COPY packages/koppelingen/package.json packages/koppelingen/
 COPY packages/assistent/package.json packages/assistent/
 COPY packages/worker/package.json packages/worker/
 COPY packages/compliance/package.json packages/compliance/
+COPY packages/connector/package.json packages/connector/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY apps/cockpit/package.json apps/cockpit/

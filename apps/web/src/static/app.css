@@ -690,3 +690,9 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .platform-chip.onbekend { background: var(--st-unk-bg); color: var(--st-unk); font-weight: 500; }
 .table td .platform-chip { margin-left: 8px; }
 .platform-uitleg { display: flex; gap: 10px; align-items: flex-start; margin: 0; }
+
+/* Apparaten (Qbicle Connector, bèta) */
+.feiten { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 18px; margin: 0; }
+.feiten dt { font-size: .78rem; color: var(--muted); }
+.feiten dd { margin: 2px 0 0; font-size: .92rem; overflow-wrap: anywhere; }
+pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; font: .82rem/1.5 var(--f-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

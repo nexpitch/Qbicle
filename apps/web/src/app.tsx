@@ -76,6 +76,8 @@ import { ActiesPage } from './pages/acties.tsx';
 import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
+import { ApparatenPage } from './pages/apparaten.tsx';
+import { connectorAan, listNetwerken } from '@qbicle/platform';
 
 /**
  * De web-app voor klanten (Licht-stijl). Server-side gerenderde pagina's;
@@ -497,6 +499,14 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(
       <AuditBestellenPage user={ctx.user} org={ctx.org} packages={p.catalog.auditPackages} catalog={p.catalog} magBestellen={Boolean(b?.magBeheren)} />,
     );
+  });
+
+  // Apparaten via de Qbicle Connector (bèta, alleen met QBICLE_CONNECTOR=aan) ---------
+  app.get('/o/:org/apparaten', async (c) => {
+    if (!connectorAan()) return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    return c.html(<ApparatenPage user={ctx.user} org={ctx.org} o={await listNetwerken(p, ctx.s.user.id, ctx.org.id)} />);
   });
 
   // Register bedrijfskritische systemen ----------------------------------------------

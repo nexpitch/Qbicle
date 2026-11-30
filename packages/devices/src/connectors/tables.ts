@@ -15,12 +15,13 @@ import { isPublicIpv4 } from './util.ts';
  * - isc-dhcpd:   dhcpd.leases (ISC DHCP, pfSense)
  * - windows-dhcp-csv: Get-DhcpServerv4Lease | Export-Csv (Windows DHCP-server)
  * - avahi-browse: `avahi-browse -aprt` (mDNS-aankondigingen: diensten en namen per IP; geen MAC)
+ * - proc-net-arp: /proc/net/arp (Linux; zo leest de Qbicle Connector in Docker de ARP-tabel zonder extra programma's)
  * - dns-sd-macos: Bonjour via `dns-sd -L` en `dns-sd -G` op een Mac (zie scripts/mijn-netwerk.sh):
  *   diensten, model en fabrikant uit de TXT-gegevens die apparaten zelf aankondigen
  *
  * Niveau 2P: de connector luistert of leest tabellen en stuurt zelf niets uit.
  */
-export type TableFormat = 'arp-windows' | 'arp-unix' | 'ip-neigh' | 'dnsmasq' | 'isc-dhcpd' | 'windows-dhcp-csv' | 'avahi-browse' | 'dns-sd-macos';
+export type TableFormat = 'arp-windows' | 'arp-unix' | 'ip-neigh' | 'dnsmasq' | 'isc-dhcpd' | 'windows-dhcp-csv' | 'avahi-browse' | 'dns-sd-macos' | 'proc-net-arp';
 
 export interface TableInput {
   format: TableFormat;
@@ -60,6 +61,13 @@ export function parseTable(input: TableInput): ClientDevice[] {
       for (const l of lines) {
         const m = l.match(new RegExp(`^${IPV4}\\s.*\\blladdr\\s+([0-9a-f:]{17})\\s+(\\w+)`, 'i'));
         if (m && m[3] !== 'FAILED' && m[3] !== 'INCOMPLETE') out.push({ ip: m[1], mac: mac(m[2]), active: m[3] === 'REACHABLE', lastSeen: at });
+      }
+      break;
+    case 'proc-net-arp':
+      // "IP address  HW type  Flags  HW address  Mask  Device"; vlag 0x0 = onvolledig (geen antwoord).
+      for (const l of lines) {
+        const m = l.match(new RegExp(`^${IPV4}\\s+0x[0-9a-f]+\\s+(0x[0-9a-f]+)\\s+([0-9a-f:]{17})\\s`, 'i'));
+        if (m && m[2] !== '0x0' && m[3] !== '00:00:00:00:00:00') out.push({ ip: m[1], mac: mac(m[3]), active: true, lastSeen: at });
       }
       break;
     case 'dnsmasq':

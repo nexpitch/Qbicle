@@ -167,6 +167,7 @@
           blok.querySelectorAll('[data-met-code]').forEach(function (el) { el.hidden = false; });
           blok.querySelectorAll('[data-kopieer-sjabloon]').forEach(function (el) { el.setAttribute('data-kopieer', vul(el.getAttribute('data-kopieer-sjabloon'), false)); });
           blok.querySelectorAll('[data-href-sjabloon]').forEach(function (el) { el.setAttribute('href', vul(el.getAttribute('data-href-sjabloon'), true)); });
+          blok.querySelectorAll('[data-sjabloon-tekst]').forEach(function (el) { el.textContent = vul(el.getAttribute('data-sjabloon-tekst'), false); });
         }
         if (out) { out.focus(); out.select(); }
         return;

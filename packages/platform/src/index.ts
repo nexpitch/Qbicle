@@ -28,6 +28,7 @@ export * from './websiteplatform.ts';
 export * from './acties.ts';
 export * from './demo.ts';
 export * from './wordpress.ts';
+export * from './connector.ts';
 export * from './dnshost.ts';
 export * from './domainoverview.ts';
 export * from './oplossen.ts';

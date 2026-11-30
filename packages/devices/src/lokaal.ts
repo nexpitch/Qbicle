@@ -10,7 +10,7 @@ import type { OuiDb } from './oui.ts';
 import { DEFAULT_PRIVACY } from './privacy.ts';
 import { identifyProviderModem } from './providers.ts';
 import { HttpTransport, type Transport } from './transport.ts';
-import type { Readout, RouterConnector } from './types.ts';
+import type { ClientDevice, Readout, RouterConnector } from './types.ts';
 import { VulnDb } from './vulns/db.ts';
 
 /**
@@ -24,6 +24,8 @@ export interface LocalRunInput {
   /** IP-adres van de gateway (het modem of je router), bijvoorbeeld 192.168.2.254. */
   gateway: string;
   tables: Array<{ format: TableFormat; content: string; capturedAt?: string }>;
+  /** Apparaten uit eigen mDNS-waarnemingen (Qbicle Connector), zonder MAC; gekoppeld op IP. */
+  bonjour?: ClientDevice[];
   oui: OuiDb;
   vulnDb?: VulnDb;
   eolDb?: EolDb;
@@ -37,6 +39,8 @@ export interface LocalRunInput {
    */
   askDevices?: boolean;
   describe?: (ips: string[]) => Promise<Map<string, UpnpDeviceInfo>>;
+  /** Vaste sleutel voor gastapparaten (Connector); zonder: eenmalige sleutel per run. */
+  pseudonymKey?: Buffer;
 }
 
 /** Waar de gegevens over een apparaat vandaan komen, per IP-adres. */
@@ -68,7 +72,8 @@ export async function runLocal(input: LocalRunInput): Promise<LocalRunResult> {
       if (c.hostname && t.format !== 'dns-sd-macos') mark(c.ip, 'naam in het netwerk');
     }
   }
-  const allClients = mergeClients(parsed.map((t) => t.clients));
+  for (const c of input.bonjour ?? []) mark(c.ip, 'Bonjour');
+  const allClients = mergeClients([...parsed.map((t) => t.clients), input.bonjour ?? []]);
   if (input.askDevices) {
     const ips = allClients.map((c) => c.ip!).filter((ip) => ip && ip !== input.gateway);
     const info = await (input.describe ?? ((x: string[]) => describeUpnpDevices(x)))(ips).catch(() => new Map<string, UpnpDeviceInfo>());
@@ -142,7 +147,7 @@ export async function runLocal(input: LocalRunInput): Promise<LocalRunResult> {
               : [],
           clients,
           wanIps: [],
-          warnings: clients.length === 0 ? ['De ARP-tabel van je computer bevat nog geen andere apparaten'] : [],
+          warnings: clients.length === 0 ? ['De ARP-tabel bevat nog geen andere apparaten'] : [],
         };
       },
     },
@@ -156,7 +161,7 @@ export async function runLocal(input: LocalRunInput): Promise<LocalRunResult> {
     eolDb: input.eolDb,
     now,
     // Een eenmalige sleutel: deze test bewaart geen gastapparaten over runs heen.
-    privacy: { ...DEFAULT_PRIVACY, pseudonymKey: randomBytes(32) },
+    privacy: { ...DEFAULT_PRIVACY, pseudonymKey: input.pseudonymKey ?? randomBytes(32) },
   });
   if (input.oui.size === 0) notes.push('Het register met MAC-fabrikanten ontbreekt, daardoor herkennen we minder apparaten.');
   return {
