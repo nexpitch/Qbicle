@@ -314,6 +314,8 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toMatch(/Belangrijkste actie, 1 van \d+|Je enige actie/);
       expect(html).toMatch(/Staat bovenaan van je \d+ acties|Dit is je enige open actie/);
       expect(html).toContain('Urgentie van alles samen');
+      // Voorbeelddata heeft geen urgente actie: dan geen "Direct oppakken" bij het getal.
+      expect(html).not.toMatch(/class="stand-band"[^]*?Direct oppakken[^]*?class="ring-uitleg"/);
       const domHtml = await (await get(`/o/${org}/domeinen`)).text();
       expect(domHtml).toContain('voorbeeldbedrijf.example');
       // Domeinoverzicht bovenaan: per domein status en wat aandacht nodig heeft.

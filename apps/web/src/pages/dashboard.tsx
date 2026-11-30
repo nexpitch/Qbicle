@@ -236,6 +236,16 @@ function Delta(props: { now: number; before: number | null }) {
 }
 
 /**
+ * Het label bij het getal. De urgentie telt alles bij elkaar op, dus veel kleine punten kunnen
+ * samen boven 75 komen terwijl geen enkele actie urgent is. Dan zeggen we niet "Direct oppakken"
+ * (en kleuren we niet rood), maar "Veel open punten" (Erik, 30-11).
+ */
+export function bandVoorStand(b: { key: string; label: string }, level: Level, urgenteActie: boolean): { label: string; level: Level } {
+  if (level !== 'crit' || urgenteActie) return { label: b.label, level };
+  return { label: b.key === 'direct' ? 'Veel open punten' : b.label, level: 'warn' };
+}
+
+/**
  * Stand van zaken, in twee helften die elk één ding zeggen (Erik, 30-11: "spoor bijster").
  * Links het ene getal: de urgentie van alles samen, met daaronder wat het betekent. De bogen
  * eromheen zijn de onderdelen uit "Alles in beeld" (gearceerd = nog niet volledig gecontroleerd).
@@ -248,8 +258,9 @@ function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
   const band = bandLevel(d.band.key);
   // Een lage score bij een onvolledig beeld is geen geruststelling.
   const geruststellend = band === 'ok' || band === 'unk';
-  const lvl: Level = geruststellend && dek.onvolledig ? 'unk' : band;
-  const bandLabel = geruststellend && dek.onvolledig ? 'Nog onvolledig beeld' : d.band.label;
+  const eerlijk = bandVoorStand(d.band, band, d.actions.some((x) => x.level === 'crit'));
+  const lvl: Level = geruststellend && dek.onvolledig ? 'unk' : eerlijk.level;
+  const bandLabel = geruststellend && dek.onvolledig ? 'Nog onvolledig beeld' : eerlijk.label;
   const bogen = d.groups.map((g) => {
     const st = tegelStatus(g, dek.onderdelen.find((x) => x.key === g.key)!);
     return { label: g.label, level: st.level ?? ('none' as const), status: st.status };
