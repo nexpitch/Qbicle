@@ -26,6 +26,7 @@ export * from './cloudpartijen.ts';
 export * from './dashboard.ts';
 export * from './acties.ts';
 export * from './demo.ts';
+export * from './wordpress.ts';
 export * from './dnshost.ts';
 export * from './domainoverview.ts';
 export * from './oplossen.ts';

@@ -14,6 +14,9 @@ export interface Actor {
 export const SYSTEM_ACTOR: Actor = { userId: null };
 
 export type AuditAction =
+  | 'wordpress.koppelcode_gemaakt'
+  | 'wordpress.gekoppeld'
+  | 'wordpress.ingetrokken'
   | 'auth.inloglink_aangevraagd'
   | 'auth.ingelogd'
   | 'auth.uitgelogd'

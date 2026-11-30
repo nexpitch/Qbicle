@@ -60,6 +60,15 @@ describe.skipIf(!hasDb)('API v1', () => {
     expect(await res.json()).toMatchObject({ fout: 'niet_ingelogd' });
   });
 
+  it('WordPress-plug-in: koppelen en overzicht zonder Origin, maar alleen met geldige code of sleutel', async () => {
+    const koppel = await call('POST', '/wp/koppelen', { body: { code: 'QB-AAAAA-AAAAA', site: 'https://x.nl' }, origin: null });
+    expect(koppel.status).toBe(404);
+    const overzicht = await call('POST', '/wp/overzicht', { body: { wordpress: '6.8', php: '8.2' }, origin: null });
+    expect(overzicht.status).toBe(401);
+    // Andere paden blijven CSRF-beschermd.
+    expect((await call('POST', '/auth/inloglink', { body: { email: 'a@b.nl' }, origin: null })).status).toBe(403);
+  });
+
   it('CSRF: wijzigende aanvragen van een andere herkomst of zonder JSON worden geweigerd', async () => {
     expect((await call('POST', '/auth/inloglink', { body: { email: 'a@b.nl' }, origin: 'https://evil.example' })).status).toBe(403);
     expect((await call('POST', '/auth/inloglink', { body: { email: 'a@b.nl' }, origin: null })).status).toBe(403);
