@@ -531,10 +531,12 @@ function Kerncijfers(props: { d: Dashboard; dek: DekkingOverzicht; base: string 
       ...(urgent ? { lvl: 'crit' as const } : {}),
     },
     {
+      // Eén getal, één zin, één knop (Erik 30-11): zeg wát we tellen (soorten assets, niet assets
+      // of tegels) en klik door naar de lijst met precies dezelfde aantallen.
       getal: `${dek.volledig}/${dek.totaal}`,
-      label: 'volledig gecontroleerd',
-      sub: dek.onvolledig ? 'beeld nog niet compleet' : 'alle onderdelen',
-      href: '#alles-kop',
+      label: 'onderdelen volledig gecontroleerd',
+      sub: dekkingSub(dek),
+      href: `${base}/dekking`,
       ...(dek.onvolledig ? { lvl: 'unk' as const } : {}),
     },
     { getal: String(d.counts.resolved), label: 'opgelost', sub: 'in 30 dagen', href: '#veranderd' },
@@ -553,6 +555,12 @@ function Kerncijfers(props: { d: Dashboard; dek: DekkingOverzicht; base: string 
       ))}
     </ul>
   );
+}
+
+/** Korte zin onder het dekkingsgetal: wat er nog mist, zonder geruststellende taal. */
+export function dekkingSub(dek: DekkingOverzicht): string {
+  const delen = [dek.deels ? `${dek.deels} gedeeltelijk` : '', dek.niet ? `${dek.niet} nog niet` : ''].filter(Boolean);
+  return delen.length ? delen.join(', ') : 'alle onderdelen';
 }
 
 /** Waarschuwingen: kort, één regel per melding, met één link. Urgent eerst. */
@@ -813,7 +821,8 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
           We hebben <b>{dek.volledig} van de {dek.totaal}</b> onderdelen volledig gecontroleerd
           {dek.deels ? `, ${dek.deels} gedeeltelijk` : ''}
           {dek.niet ? ` en ${dek.niet} nog niet` : ''}.
-          {dek.onvolledig ? ' Je beeld is nog niet compleet: "niet gecontroleerd" betekent niet dat het in orde is.' : ''}
+          {dek.onvolledig ? ' Je beeld is nog niet compleet: "niet gecontroleerd" betekent niet dat het in orde is.' : ''}{' '}
+          <a href={`${base}/dekking`}>Wat telt mee?</a>
         </p>
         <svg class="dekking-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true">
           <rect class="db-niet" x="0" y="0" width="100" height="8" />
@@ -1734,4 +1743,109 @@ export function systemenSectie(reg: SysteemRegister, base: string): DashSection 
       : 'Leg vast welke software onmisbaar is, wie de eigenaar is en wat er gebeurt bij uitval.',
     eenheid: ['systeem', 'systemen'],
   };
+}
+
+// Wat we gecontroleerd hebben (dekking) --------------------------------------------------------
+
+const DEKKING_KOP: Record<Dekking, string> = { volledig: 'Volledig gecontroleerd', deels: 'Gedeeltelijk gecontroleerd', niet: 'Nog niet gecontroleerd' };
+const DEKKING_LEEG: Record<Dekking, string> = { volledig: 'Nog geen onderdeel helemaal.', deels: 'Geen.', niet: 'Geen.' };
+
+/**
+ * Doorklik van het kerncijfer "x/7 onderdelen volledig gecontroleerd" (Erik 30-11: "wat zijn
+ * die 7?"). Dezelfde dekkingVoor() als de tegel, dus dezelfde aantallen. Per onderdeel: welke
+ * assets erin zitten, wat we bekeken, wat ontbreekt en de ene knop die het beter maakt.
+ */
+export function DekkingPage(props: Ctx & { d: Dashboard; gekoppeld: string[] }) {
+  const { d, org } = props;
+  const base = `/o/${org.id}`;
+  const dek = dekkingVoor(d, props.gekoppeld, base);
+  const volgorde: Dekking[] = ['niet', 'deels', 'volledig'];
+  return (
+    <Layout title="Wat we gecontroleerd hebben" user={props.user} org={org} active="overzicht">
+      <div class="intro">
+        <p class="small">
+          <a href={`${base}/overzicht`}>Overzicht</a> / Wat we gecontroleerd hebben
+        </p>
+        <h1>
+          {dek.volledig} van de {dek.totaal} onderdelen volledig gecontroleerd
+        </h1>
+        <p class="lead">
+          We delen alles wat van jullie aan internet hangt in {dek.totaal} onderdelen in. Een onderdeel telt pas als volledig als we alle controles
+          hebben gedaan die erbij horen. Niet gecontroleerd betekent niet dat het in orde is.
+        </p>
+      </div>
+      <section class="card dekking" aria-label="Samenvatting">
+        <p>
+          <b>{dek.volledig}</b> volledig, <b>{dek.deels}</b> gedeeltelijk, <b>{dek.niet}</b> nog niet. Samen {meervoud(d.counts.assets, 'asset', 'assets')}.
+        </p>
+      </section>
+      {volgorde.map((stand) => {
+        const lijst = dek.onderdelen.filter((o) => o.dekking === stand);
+        return (
+          <section class="dekking-groep" aria-labelledby={`dk-${stand}`} id={`dekking-${stand}`}>
+            <h2 id={`dk-${stand}`}>
+              {DEKKING_KOP[stand]} <span class="muted">({lijst.length})</span>
+            </h2>
+            {lijst.length ? null : <p class="small muted">{DEKKING_LEEG[stand]}</p>}
+            {lijst.map((o) => {
+              const g = ASSET_GROUPS.find((x) => x.key === o.key)!;
+              const assets = d.assets.filter((a) => a.group === o.key);
+              const open = assets.reduce((n, a) => n + a.openFindings, 0);
+              return (
+                <article class={`card dekking-kaart dk-${o.dekking}`} id={`onderdeel-${o.key}`}>
+                  <div class="row between">
+                    <h3 class="asset-soort">
+                      <TileIcon name={o.key} />
+                      {g.label}
+                    </h3>
+                    <span class="tile-niet">{DEKKING_KOP[o.dekking]}</span>
+                  </div>
+                  <p class="small">
+                    {assets.length ? (
+                      <>
+                        {meervoud(assets.length, 'asset', 'assets')}
+                        {open ? `, ${meervoud(open, 'open bevinding', 'open bevindingen')}` : ''}:{' '}
+                        {assets.slice(0, 6).map((a, i) => (
+                          <>
+                            {i ? ', ' : ''}
+                            <a href={`${base}/assets/${a.id}`}>{a.label}</a>
+                            {assets.filter((x) => x.label === a.label).length > 1 ? ` (${a.typeLabel.toLowerCase()})` : ''}
+                          </>
+                        ))}
+                        {assets.length > 6 ? (
+                          <>
+                            {' '}
+                            en <a href={`${base}/assets?soort=${o.key}`}>{assets.length - 6} meer</a>
+                          </>
+                        ) : null}
+                      </>
+                    ) : (
+                      'Nog geen assets gevonden.'
+                    )}
+                  </p>
+                  <p>
+                    <b>Bekeken:</b> {o.gekeken}
+                  </p>
+                  {o.nietGekeken ? (
+                    <p>
+                      <b>Wat ontbreekt:</b> {o.nietGekeken}
+                    </p>
+                  ) : null}
+                  {o.actie ? (
+                    <a class="btn" href={o.actie.href}>
+                      {o.actie.label}
+                    </a>
+                  ) : null}
+                </article>
+              );
+            })}
+          </section>
+        );
+      })}
+      <p class="small muted">
+        De tegels Koppelingen en Systemen op het overzicht tellen niet mee in deze {dek.totaal}: dat zijn geen soorten assets, maar de manier waarop we meer
+        kunnen zien (koppelingen) en je eigen lijst met bedrijfskritische systemen.
+      </p>
+    </Layout>
+  );
 }
