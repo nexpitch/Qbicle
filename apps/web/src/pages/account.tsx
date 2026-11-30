@@ -465,6 +465,19 @@ export function AccountPage(props: Ctx & { a: AccountData }) {
       <Bedrijfsgegevens {...props} magNaam={magNaam} magFactuur={magFactuur} />
       <Contactpersonen {...props} magWijzigen={magNaam} />
       <Gebruikers {...props} />
+      {a.access.role === 'eigenaar' && a.access.via === 'lid' ? (
+        <section class="card stack-sm" aria-labelledby="opruimen-kop">
+          <h2 id="opruimen-kop">Organisatie verwijderen</h2>
+          <p class="small">
+            Per ongeluk dubbel aangemeld, of een testorganisatie? Een organisatie zonder betalingen en zonder andere gebruikers kun je zelf verwijderen.
+          </p>
+          <div>
+            <a class="btn danger small-btn" href={`/o/${props.org.id}/verwijderen`}>
+              Bekijk wat er verdwijnt
+            </a>
+          </div>
+        </section>
+      ) : null}
     </Layout>
   );
 }

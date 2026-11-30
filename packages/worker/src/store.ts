@@ -192,6 +192,26 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
     );
   }
 
+  // Doorstuurwebsites (nexpitch.com -> www.nexpitch.com): onthouden bij de website die
+  // doorstuurt, zodat het dashboard ze als één website toont. Alleen na een volledige scan.
+  if (!partial && report.websiteAliassen) {
+    for (const a of report.assets.filter((x) => x.type === 'website')) {
+      const assetId = assetIds.get(assetKey('website', a.value));
+      if (!assetId) continue;
+      const doel = report.websiteAliassen[a.value];
+      if (doel) {
+        await client.query(
+          `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+           VALUES ($1, 'web.zelfde_als', $2, $3, 'vastgesteld')
+           ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+          [assetId, JSON.stringify(doel), now],
+        );
+      } else {
+        await client.query(`DELETE FROM asset_attribute WHERE asset_id = $1 AND key = 'web.zelfde_als'`, [assetId]);
+      }
+    }
+  }
+
   // Verwante domeinen ("Hoort dit ook bij jullie?") bij het domein zelf. Alleen als de
   // scanner ze deze keer echt naliep; anders blijft de vorige stand staan.
   const domeinAssetId = assetIds.get(assetKey('domein', report.domain));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BREVO_ENDPOINT, BrevoMailer, ConsoleMailer, MailError, mailerFromEnv } from '../src/index.ts';
+import { BREVO_ENDPOINT, BrevoMailer, ConsoleMailer, describeMailer, MailError, mailerFromEnv } from '../src/index.ts';
 
 const KEY = 'nep-sleutel-alleen-voor-tests-1234567890';
 
@@ -68,6 +68,25 @@ describe('Brevo-mailer', () => {
     const m = new BrevoMailer({ apiKey: KEY, from: { email: 'a@qbicle.nl', name: 'Q' }, fetch: f.fn, sleep: noSleep });
     await expect(m.send(mail)).rejects.toThrow('HTTP 401 (unauthorized)');
     expect(f.calls).toHaveLength(1);
+  });
+
+  it('neemt de melding van Brevo mee (bijv. IP niet toegestaan), maar nooit een sleutel', async () => {
+    const f = fakeFetch([
+      new Response('{"code":"unauthorized","message":"We have detected you are using an unrecognised IP address 1.2.3.4. xkeysib-abc123"}', { status: 401 }),
+    ]);
+    const m = new BrevoMailer({ apiKey: KEY, from: { email: 'a@qbicle.nl', name: 'Q' }, fetch: f.fn, sleep: noSleep });
+    const err = (await m.send(mail).catch((e: Error) => e)) as Error;
+    expect(err.message).toContain('unrecognised IP address');
+    expect(err.message).not.toContain('xkeysib-abc123');
+    expect(err.message).not.toContain(KEY);
+  });
+
+  it('beschrijft de actieve mailer zonder sleutel', () => {
+    const m = new BrevoMailer({ apiKey: KEY, from: { email: 'a@qbicle.nl', name: 'Q' }, sandbox: true });
+    expect(describeMailer(m)).toContain('Brevo, afzender a@qbicle.nl');
+    expect(describeMailer(m)).toContain('SANDBOX');
+    expect(describeMailer(m)).not.toContain(KEY);
+    expect(describeMailer(new ConsoleMailer())).toContain('NIET via Brevo');
   });
 
   it('lekt de sleutel niet bij loggen van het object', () => {

@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { DomainInputError, isSameOrSubdomain, normalizeDomain } from '@qbicle/scanner';
 import { audit, SYSTEM_ACTOR, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
-import { isUniqueViolation, many, one, withTransaction } from './db.ts';
+import { isUniqueViolation, many, one, withTransaction, type Queryable } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { hit, LIMITS } from './ratelimit.ts';
@@ -145,9 +145,40 @@ async function loadDomain(p: Platform, organizationId: string, domainId: string)
   return row;
 }
 
+const AL_BEVESTIGD_ELDERS =
+  'Dit domein is al bevestigd door een andere organisatie in Qbicle. Is het van jullie? Neem contact op met support, dan zoeken we het samen uit.';
+
+/**
+ * Eén domeinnaam, één plek (Erik, 30-11-2026). Een domein mag niet in een tweede
+ * organisatie van dezelfde gebruiker komen (dubbele aanmelding), en niet bij een
+ * andere organisatie zodra iemand het bevestigd heeft: niemand claimt zomaar
+ * andermans domein. Een nog niet bevestigd domein van een vreemde blokkeert niet,
+ * zodat niemand een domein kan "bezetten" zonder het te bewijzen.
+ */
+async function assertDomeinVrij(q: Queryable, name: string, organizationId: string, userId: string | null): Promise<void> {
+  const eigen = userId
+    ? await one<{ org: string }>(
+        q,
+        `SELECT o.name AS org FROM domain d JOIN organization o ON o.id = d.organization_id
+           JOIN membership m ON m.organization_id = o.id AND m.user_id = $3
+          WHERE d.name = $1 AND d.organization_id <> $2 LIMIT 1`,
+        [name, organizationId, userId],
+      )
+    : undefined;
+  if (eigen) {
+    throw new PlatformError(
+      'conflict',
+      `${name} staat al in je organisatie "${eigen.org}". Een domein kan maar in één organisatie staan. Gebruik die organisatie, of verwijder het domein daar eerst.`,
+    );
+  }
+  const elders = await one(q, 'SELECT 1 FROM domain WHERE name = $1 AND organization_id <> $2 AND verified_at IS NOT NULL LIMIT 1', [name, organizationId]);
+  if (elders) throw new PlatformError('conflict', AL_BEVESTIGD_ELDERS);
+}
+
 export async function addDomain(p: Platform, actor: UserActor, organizationId: string, input: { name: string }): Promise<Domain> {
   await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
   const name = withoutWww(parseDomain(input.name));
+  await assertDomeinVrij(p.pool, name, organizationId, actor.userId);
   await hit(p.pool, LIMITS.domeinPerOrg, organizationId);
   try {
     const row = await one<DomainRow>(
@@ -255,6 +286,7 @@ export async function renameDomain(p: Platform, actor: UserActor, organizationId
   const row = await loadDomain(p, organizationId, domainId);
   const name = withoutWww(parseDomain(input.name));
   if (name === row.name) return toDomain(row);
+  await assertDomeinVrij(p.pool, name, organizationId, actor.userId);
   try {
     return await withTransaction(p.pool, async (q) => {
       const gearchiveerd = await archiveAssets(q, row.id);
@@ -397,6 +429,7 @@ export async function verifyDomainByDns(
     const fresh = await loadDomain(p, organizationId, domainId);
     return { verified: fresh.verified_at !== null, domain: toDomain(fresh), message: `${tekst.titel} ${tekst.tekst}`, controle };
   }
+  if (!row.verified_at) await assertDomeinVrij(p.pool, row.name, organizationId, null);
   const updated = await one<DomainRow>(
     p.pool,
     `UPDATE domain SET verified_at = COALESCE(verified_at, now()), verification_method = COALESCE(verification_method, 'dns-txt'),
@@ -432,11 +465,16 @@ export async function checkPendingDomains(p: Pick<Platform, 'pool' | 'dns'>): Pr
     const check = await checkTxtRecord(p, r.name, r.verification_token);
     await recordDnsCheck(p, r.id, check.uitkomst);
     if (check.uitkomst !== 'gevonden') continue;
+    // Al bevestigd door een andere organisatie: niet automatisch overnemen (de klant ziet de melding bij de knop).
     const res = await p.pool.query(
       `UPDATE domain SET verified_at = now(), verification_method = 'dns-txt', verification_checked_at = now()
-        WHERE id = $1 AND verified_at IS NULL`,
+        WHERE id = $1 AND verified_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM domain o WHERE o.name = domain.name AND o.id <> domain.id AND o.verified_at IS NOT NULL)`,
       [r.id],
-    );
+    ).catch((err) => {
+      if (isUniqueViolation(err)) return { rowCount: 0 };
+      throw err;
+    });
     if (res.rowCount) {
       verified++;
       await audit(p.pool, SYSTEM_ACTOR, {
@@ -497,6 +535,8 @@ export async function confirmEmailVerification(p: Platform, token: string, actor
       [hashToken(token)],
     );
     if (!ch) throw invalid;
+    const doel = await one<{ name: string; organization_id: string; verified_at: Date | null }>(q, 'SELECT name, organization_id, verified_at FROM domain WHERE id = $1', [ch.domain_id]);
+    if (doel && !doel.verified_at) await assertDomeinVrij(q, doel.name, doel.organization_id, null);
     const d = await one<{ name: string; organization_id: string; verified_at: Date | null }>(
       q,
       `UPDATE domain SET verified_at = COALESCE(verified_at, now()), verification_method = COALESCE(verification_method, 'email'),
