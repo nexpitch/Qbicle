@@ -192,6 +192,10 @@ services:
       QBICLE_HANDELSNAAM: ${QBICLE_HANDELSNAAM:-}
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
+      # Qbicle Assistent: alleen met een Anthropic-sleutel en QBICLE_ASSISTENT=beta of aan (zie docs/assistent.md).
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      QBICLE_ASSISTENT: ${QBICLE_ASSISTENT:-}
+      QBICLE_ASSISTENT_CAP_DOLLAR: ${QBICLE_ASSISTENT_CAP_DOLLAR:-}
     ports:
       # Andere poort op je computer: QBICLE_WEB_PORT=3300 (scripts/klantomgeving.sh kiest zelf een vrije).
       - "${QBICLE_WEB_PORT:-3000}:3000"
