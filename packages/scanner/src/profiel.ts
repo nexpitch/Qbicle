@@ -1,6 +1,7 @@
 import type { VulnDb } from '@qbicle/devices';
 import { profielOnderdeel, type ProfielOnderdeel } from './checks/software.ts';
 import { eolSnapshot } from './kennis/eol.ts';
+import { wpSnapshot } from './kennis/wordpress-org.ts';
 import { sharedVulnDb } from './kennis/index.ts';
 import type { HttpResponse } from './net.ts';
 import { beoordeel, detectAll, vulnsFor } from './software.ts';
@@ -129,6 +130,10 @@ export function onderdelenUitAntwoord(res: HttpResponse, now: Date, db: VulnDb =
 }
 
 /** Stand van de kennis over updates (datum van de endoflife.date-snapshot). */
+export function wpStand(): string | null {
+  return wpSnapshot()?.stand ?? null;
+}
+
 export function kennisStand(): string | null {
   return eolSnapshot()?.stand ?? null;
 }
