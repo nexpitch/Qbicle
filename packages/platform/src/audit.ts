@@ -46,6 +46,7 @@ export type AuditAction =
   | 'domein.suggestie_afgewezen'
   | 'domein.nagemaakt_beoordeeld'
   | 'domein.nagemaakt_herzien'
+  | 'website.platform_opgegeven'
   | 'scan.aangevraagd'
   | 'scan.hercontrole'
   | 'registratie.aangevraagd'

@@ -18,7 +18,8 @@ export interface WebsitePlatform {
   status: 'herkend' | 'onbekend' | 'niet-bekeken';
   /** Bijvoorbeeld "WordPress" of "Wix"; leeg als niet herkend. */
   naam: string;
-  zekerheid: 'zeker' | 'waarschijnlijk' | null;
+  /** "opgegeven": de klant heeft het zelf bevestigd of verbeterd; dat gaat voor op de herkenning. */
+  zekerheid: 'zeker' | 'waarschijnlijk' | 'opgegeven' | null;
   beheer: PlatformBeheer | null;
   /** Korte toevoeging, bijvoorbeeld "webwinkel met WooCommerce" of "bij WP Engine". */
   extra: string | null;
@@ -47,7 +48,87 @@ const NIET_BEKEKEN: WebsitePlatform = {
 /** Eigen CMS/webwinkel op een server: de klant of webbouwer werkt bij. Volgorde = voorkeur. */
 const EIGEN = ['cms', 'webwinkel'] as const;
 
-export function websitePlatform(p: Pick<WebProfiel, 'onderdelen' | 'hosting'> | null | undefined): WebsitePlatform {
+/**
+ * Wat de klant zelf over het platform zei ("Deze site draait op Wix. Klopt dat?").
+ * Opgeslagen per website als asset_attribute 'web.platform_klant' (zekerheid 'opgegeven').
+ */
+export interface PlatformKeuze {
+  /** Sleutel uit PLATFORM_KEUZES, of 'klopt' als de klant de herkenning bevestigde. */
+  keuze: string;
+  naam: string;
+  /** Hostingtype voor de eigenaar per bevinding (zie ownerFor in de scanner). */
+  soort: 'platform' | 'hosting' | 'cloud';
+}
+
+/** Keuzelijst bij "Klopt niet". Platforms uit het hostingtype-advies (27-11) plus hosting en eigen server. */
+export const PLATFORM_KEUZES: { key: string; label: string; naam: string; soort: PlatformKeuze['soort'] }[] = [
+  { key: 'wix', label: 'Wix', naam: 'Wix', soort: 'platform' },
+  { key: 'squarespace', label: 'Squarespace', naam: 'Squarespace', soort: 'platform' },
+  { key: 'shopify', label: 'Shopify', naam: 'Shopify', soort: 'platform' },
+  { key: 'lightspeed', label: 'Lightspeed', naam: 'Lightspeed eCom', soort: 'platform' },
+  { key: 'jimdo', label: 'Jimdo', naam: 'Jimdo', soort: 'platform' },
+  { key: 'wordpress-com', label: 'WordPress.com (niet zelf gehost)', naam: 'WordPress.com', soort: 'platform' },
+  { key: 'webflow', label: 'Webflow', naam: 'Webflow', soort: 'platform' },
+  { key: 'hosting', label: 'Bij een hostingpartij, bijvoorbeeld WordPress bij Strato of TransIP', naam: 'een hostingpartij', soort: 'hosting' },
+  { key: 'eigen-server', label: 'Op een eigen server of VPS', naam: 'een eigen server', soort: 'cloud' },
+];
+
+/** Leest de opgeslagen keuze; alles wat niet klopt telt als "geen keuze". */
+export function platformKeuzeUit(v: unknown): PlatformKeuze | null {
+  const o = v as Partial<PlatformKeuze> | null;
+  if (!o || typeof o.keuze !== 'string' || typeof o.naam !== 'string' || !['platform', 'hosting', 'cloud'].includes(String(o.soort))) return null;
+  return { keuze: o.keuze, naam: o.naam.slice(0, 100), soort: o.soort as PlatformKeuze['soort'] };
+}
+
+/** Hostingtype voor de eigenaar per bevinding: de keuze van de klant gaat voor op de herkenning. */
+export function effectiveHosting(
+  p: Pick<WebProfiel, 'hosting'> | null | undefined,
+  keuze: PlatformKeuze | null | undefined,
+): { naam: string; soort: string } | null {
+  if (keuze) return { naam: keuze.naam, soort: keuze.soort };
+  return p?.hosting ? { naam: p.hosting.naam, soort: p.hosting.soort } : null;
+}
+
+export function websitePlatform(
+  p: Pick<WebProfiel, 'onderdelen' | 'hosting'> | null | undefined,
+  keuze?: PlatformKeuze | null,
+): WebsitePlatform {
+  if (keuze) return opgegeven(herkenningVan(p), keuze);
+  return herkenningVan(p);
+}
+
+/** Wat de klant opgaf, met wat we zelf zagen waar dat past (bijv. WordPress bij een hostingpartij). */
+function opgegeven(auto: WebsitePlatform, k: PlatformKeuze): WebsitePlatform {
+  if (k.soort === 'platform') {
+    return {
+      status: 'herkend',
+      naam: k.naam,
+      zekerheid: 'opgegeven',
+      beheer: 'platform',
+      extra: null,
+      bron: 'door jou opgegeven',
+      updates: `${k.naam} werkt de software en de beveiligingsupdates zelf bij; daar heb je geen invloed op en hoef je niets aan te doen. Wat wel bij jou ligt: wie er mag inloggen (zet tweestapsverificatie aan) en de apps of koppelingen die je toevoegt.`,
+    };
+  }
+  const waar = k.soort === 'cloud' ? 'op een eigen server' : 'bij een hostingpartij';
+  if (auto.status === 'herkend' && auto.beheer === 'zelf') {
+    return { ...auto, zekerheid: 'opgegeven', extra: [auto.extra, waar].filter(Boolean).join(', '), bron: 'door jou opgegeven' };
+  }
+  return {
+    status: 'herkend',
+    naam: k.soort === 'cloud' ? 'Eigen server' : 'Hostingpartij',
+    zekerheid: 'opgegeven',
+    beheer: 'zelf',
+    extra: null,
+    bron: 'door jou opgegeven',
+    updates:
+      k.soort === 'cloud'
+        ? 'Op een eigen server regelt je IT-partner of webbouwer de updates van het besturingssysteem, de webserver en de website zelf. Vraag na wie dat doet.'
+        : 'De hostingpartij beheert de server. De website zelf (CMS, plug-ins, thema) werk jij of je webbouwer bij.',
+  };
+}
+
+export function herkenningVan(p: Pick<WebProfiel, 'onderdelen' | 'hosting'> | null | undefined): WebsitePlatform {
   if (!p) return NIET_BEKEKEN;
   const onderdelen = Array.isArray(p.onderdelen) ? p.onderdelen : [];
 

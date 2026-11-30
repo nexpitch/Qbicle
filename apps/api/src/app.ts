@@ -129,7 +129,7 @@ import {
   getDealVoortgang,
   DEAL_ROLLEN,
 } from '@qbicle/platform';
-import { setStartgidsStap } from '@qbicle/platform';
+import { setStartgidsStap, setWebsitePlatform } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
@@ -773,6 +773,12 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.get('/organisaties/:org/assets/:asset', requireUser, async (c) =>
     c.json(await getAssetDetail(p, user(c).userId, param(c, 'org'), param(c, 'asset'))),
   );
+  // "Deze site draait op Wix. Klopt dat?" De keuze van de klant gaat voor op de herkenning.
+  v1.post('/organisaties/:org/assets/:asset/platform', requireUser, async (c) => {
+    const input = await body(c, z.object({ actie: z.enum(['klopt', 'keuze']), keuze: z.string().max(40).optional() }));
+    const k = input.actie === 'klopt' ? { klopt: true as const } : input.keuze === 'herkennen' ? { herkennen: true as const } : { keuze: input.keuze ?? '' };
+    return c.json(await setWebsitePlatform(p, user(c), param(c, 'org'), param(c, 'asset'), k));
+  });
   // WordPress-plug-in ---------------------------------------------------------------
   v1.get('/organisaties/:org/assets/:asset/wordpress', requireUser, async (c) =>
     c.json(await wpKoppeling(p, user(c).userId, param(c, 'org'), param(c, 'asset'))),
