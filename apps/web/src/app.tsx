@@ -26,6 +26,7 @@ import {
   nagemaakteDomeinen,
   nagemaaktBeoordelingen,
   markOrganizationUsed,
+  vindDomeinBijGebruiker,
   organizationDeleteInfo,
   PlatformError,
   syncPayment,
@@ -232,12 +233,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} />);
   });
 
-  const withOrg = async (c: Context<{ Variables: Vars }>) => {
+  const withOrg = async (c: Context<{ Variables: Vars }>, opts: { telAlsGebruik?: boolean } = {}) => {
     const s = needUser(c);
     if (!s) return undefined;
     const org = await getOrganization(p, s.user.id, c.req.param('org') ?? '');
-    // Voor "Kies een organisatie": de laatst geopende staat bovenaan.
-    await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
+    // Voor "Kies een organisatie": de laatst geopende staat bovenaan. De verwijderpagina telt
+    // niet mee, anders lijkt een lege organisatie ineens de actieve.
+    if (opts.telAlsGebruik !== false) await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
     return { s, org: { id: org.id, name: org.name }, user: s.user, access: org.access };
   };
 
@@ -368,6 +370,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const overview = await domainOverview(p, ctx.s.user.id, ctx.org.id, domains);
     const q = c.req.query();
     const added = q.toegevoegd !== undefined ? { aantal: Number(q.toegevoegd) || 0, bestaatAl: Number(q.bestaat) || 0, ongeldig: (q.ongeldig ?? '').slice(0, 300) } : undefined;
+    // Domeinen die niet zijn toegevoegd omdat ze al ergens anders staan: per domein waar, en wat je kunt doen.
+    const namen = (v: string | undefined) => [...new Set((v ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z0-9.-]{3,253}$/.test(x)))].slice(0, 20);
+    const elders = await Promise.all(
+      namen(q.elders).map(async (domein) => ({ domein, waar: await vindDomeinBijGebruiker(p.pool, domein, ctx.org.id, ctx.s.user.id) })),
+    );
     return c.html(
       <DomeinenPage
         user={ctx.user}
@@ -382,6 +389,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         overview={overview}
         added={added}
         perDomein={perDomein}
+        elders={elders}
+        bevestigdElders={namen(q.bevestigd)}
+        verplaatst={q.verplaatst?.slice(0, 300)}
       />,
     );
   });
@@ -422,6 +432,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       can(ctx.access, 'leden:uitnodigen') ? listInvitations(p, uid, ctx.org.id) : null,
       magFacturen ? getBilling(p, uid, ctx.org.id) : null,
     ]);
+    // Alleen een lege organisatie kan de eigenaar zelf verwijderen; anders tonen we de knop niet.
+    const magVerwijderen =
+      ctx.access.role === 'eigenaar' && ctx.access.via === 'lid' ? (await organizationDeleteInfo(p, uid, ctx.org.id)).blokkades.length === 0 : false;
     const pakket = b?.toegang !== 'geen_abonnement' ? b?.abonnement?.pakket : null;
     return c.html(
       <AccountPage
@@ -435,13 +448,14 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
           invitations,
           maxGebruikers: pakket ? pakket.limieten.gebruikers : null,
           pakketNaam: pakket ? pakket.naam : null,
+          magVerwijderen,
         }}
       />,
     );
   });
 
   app.get('/o/:org/verwijderen', async (c) => {
-    const ctx = await withOrg(c);
+    const ctx = await withOrg(c, { telAlsGebruik: false });
     if (!ctx) return c.redirect('/inloggen');
     const info = await organizationDeleteInfo(p, ctx.s.user.id, ctx.org.id);
     return c.html(<OrganisatieVerwijderenPage user={ctx.user} org={ctx.org} info={info} />);

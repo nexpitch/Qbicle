@@ -40,27 +40,76 @@ describe.skipIf(!hasDb)('organisatiekeuze in de web-app', () => {
     expect(aanmelden).toContain('Je bent al ingelogd');
   });
 
-  it('keuzelijst met details, opruimen van een lege dubbele organisatie', async () => {
+  it('keuzelijst met labels; alleen een lege organisatie krijgt een verwijderknop, en alleen met vinkje', async () => {
     const { cookie, body } = await aanmeldenEnInloggen('Dubbel BV');
     const ik = (await (await web.request('/api/v1/ik', { headers: { cookie } })).json()) as any;
     const uid = ik.gebruiker.id as string;
+    const actief = (body.registratie?.organizationId ?? ik.organisaties[0].id) as string;
+    await p.pool.query("INSERT INTO domain (organization_id, name, verification_token) VALUES ($1, 'dubbel.nl', 'x')", [actief]);
     // Een tweede, lege organisatie met (bijna) dezelfde naam, zoals oude testdata.
     const leeg = (await p.pool.query("INSERT INTO organization (name, kind, created_by) VALUES ('DUBBEL BV', 'klant', $1) RETURNING id", [uid])).rows[0].id;
     await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')", [leeg, uid]);
-    await web.request(`/o/${body.registratie?.organizationId ?? ik.organisaties[0].id}/overzicht`, { headers: { cookie } });
+    await web.request(`/o/${actief}/overzicht`, { headers: { cookie } });
 
     const kies = await (await web.request('/overzicht', { headers: { cookie } })).text();
     expect(kies).toContain('meerdere organisaties met dezelfde naam');
-    expect(kies).toContain('Nog geen domeinen');
-    expect(kies).toContain('Laatst gebruikt');
+    expect(kies).toContain('Actief, laatst gebruikt');
+    expect(kies).toContain('Leeg, geen domeinen of scans');
     expect(kies).toContain(`/o/${leeg}/verwijderen`);
+    expect(kies).not.toContain(`/o/${actief}/verwijderen`);
+    expect(kies).not.toContain('Opruimen');
 
+    // De actieve organisatie: de pagina legt uit waarom niet, zonder formulier; de API weigert ook met vinkje.
+    const actiefPagina = await (await web.request(`/o/${actief}/verwijderen`, { headers: { cookie } })).text();
+    expect(actiefPagina).toContain('Deze organisatie kun je niet verwijderen');
+    expect(actiefPagina).not.toContain('data-method="DELETE"');
+    expect((await req(`/api/v1/organisaties/${actief}`, 'DELETE', { bevestigd: 'ja' }, cookie)).status).toBe(409);
+    const account = await (await web.request(`/o/${actief}/account`, { headers: { cookie } })).text();
+    expect(account).not.toContain('Lege organisatie verwijderen');
+
+    // De lege: duidelijk welke het is, geen lijst met andere organisaties van dezelfde naam.
     const pagina = await (await web.request(`/o/${leeg}/verwijderen`, { headers: { cookie } })).text();
-    expect(pagina).toContain('definitief verwijderen');
-    expect((await req(`/api/v1/organisaties/${leeg}`, 'DELETE', { bevestiging: 'fout' }, cookie)).status).toBe(400);
-    const weg = await req(`/api/v1/organisaties/${leeg}`, 'DELETE', { bevestiging: 'dubbel bv' }, cookie);
+    expect(pagina).toContain('Lege organisatie verwijderen');
+    expect(pagina).toContain('Aangemaakt');
+    expect(pagina).toContain('name="bevestigd"');
+    expect(pagina).not.toContain(`/o/${actief}/overzicht`);
+    // Pagina opnieuw laden of teruggaan verwijdert niets.
+    await web.request(`/o/${leeg}/verwijderen`, { headers: { cookie } });
+    expect((await p.pool.query('SELECT 1 FROM organization WHERE id = $1', [leeg])).rowCount).toBe(1);
+    // De verwijderpagina bekijken maakt de lege organisatie niet "laatst gebruikt".
+    expect(await (await web.request('/overzicht', { headers: { cookie } })).text()).toContain('Actief, laatst gebruikt');
+    expect((await p.pool.query('SELECT 1 FROM org_laatst_gebruikt WHERE organization_id = $1', [leeg])).rowCount).toBe(0);
+    // Zonder bevestiging: niets.
+    expect((await req(`/api/v1/organisaties/${leeg}`, 'DELETE', {}, cookie)).status).toBe(400);
+    expect((await req(`/api/v1/organisaties/${leeg}`, 'DELETE', { bevestigd: 'nee' }, cookie)).status).toBe(400);
+    expect((await p.pool.query('SELECT 1 FROM organization WHERE id = $1', [leeg])).rowCount).toBe(1);
+    const weg = await req(`/api/v1/organisaties/${leeg}`, 'DELETE', { bevestigd: 'ja' }, cookie);
     expect(weg.status, await weg.clone().text()).toBe(200);
+    expect((await p.pool.query('SELECT 1 FROM organization WHERE id = $1', [actief])).rowCount).toBe(1);
     const na = await (await web.request('/overzicht?verwijderd=DUBBEL%20BV', { headers: { cookie } })).text();
     expect(na).toContain('is verwijderd');
+  });
+
+  it('domein in je andere organisatie: duidelijke melding en verplaatsen via de pagina', async () => {
+    const { cookie } = await aanmeldenEnInloggen('Verplaats BV');
+    const ik = (await (await web.request('/api/v1/ik', { headers: { cookie } })).json()) as any;
+    const uid = ik.gebruiker.id as string;
+    const hier = ik.organisaties.find((o: any) => o.name === 'Verplaats BV').id as string;
+    const daar = (await p.pool.query("INSERT INTO organization (name, kind, created_by) VALUES ('Oude test', 'klant', $1) RETURNING id", [uid])).rows[0].id;
+    await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')", [daar, uid]);
+    const dom = (await p.pool.query("INSERT INTO domain (organization_id, name, verification_token) VALUES ($1, 'privacyminds.nl', 'x') RETURNING id", [daar])).rows[0].id;
+
+    const lijst = (await (await req(`/api/v1/organisaties/${hier}/domeinen/lijst`, 'POST', { domeinen: 'privacyminds.nl' }, cookie)).json()) as any;
+    expect(lijst).toMatchObject({ aantal: 0, bestaatAl: 0, eldersTekst: 'privacyminds.nl' });
+    const pagina = await (await web.request(`/o/${hier}/domeinen?toegevoegd=0&bestaat=0&elders=privacyminds.nl&bevestigd=`, { headers: { cookie } })).text();
+    expect(pagina).toContain('staat in je organisatie');
+    expect(pagina).toContain('Oude test');
+    expect(pagina).toContain('Verplaats naar Verplaats BV');
+    expect(pagina).not.toContain('stond er al');
+
+    expect((await req(`/api/v1/organisaties/${hier}/domeinen/verplaatsen`, 'POST', { domeinId: dom }, cookie)).status).toBe(400);
+    const ok = await req(`/api/v1/organisaties/${hier}/domeinen/verplaatsen`, 'POST', { domeinId: dom, bevestigd: 'ja' }, cookie);
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    expect((await p.pool.query('SELECT organization_id FROM domain WHERE id = $1', [dom])).rows[0].organization_id).toBe(hier);
   });
 });

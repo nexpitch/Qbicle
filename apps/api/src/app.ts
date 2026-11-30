@@ -46,6 +46,7 @@ import {
   createClientForPartner,
   createOrganization,
   deleteOrganization,
+  moveDomain,
   getDomain,
   getOrganization,
   grantPartnerAccess,
@@ -465,11 +466,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     return c.json(await renameOrganization(p, user(c), param(c, 'org'), name));
   });
 
-  // Lege of dubbele organisatie opruimen: alleen de eigenaar, alleen zonder betaalgeschiedenis
-  // en zonder andere gebruikers, en alleen na het intypen van de naam (zie orgbeheer.ts).
+  // Lege organisatie verwijderen: alleen de eigenaar, alleen zonder gegevens, betaalgeschiedenis
+  // of andere gebruikers, en alleen met een expliciete bevestiging (zie orgbeheer.ts).
   v1.delete('/organisaties/:org', requireUser, async (c) => {
-    const input = await body(c, z.object({ bevestiging: z.string().max(300) }));
-    const r = await deleteOrganization(p, user(c), param(c, 'org'), input.bevestiging);
+    const input = await body(c, z.object({ bevestigd: z.union([z.literal('ja'), z.literal(true)]).optional(), bevestiging: z.string().max(300).optional() }));
+    const r = await deleteOrganization(p, user(c), param(c, 'org'), { bevestigd: input.bevestigd !== undefined, naam: input.bevestiging });
     return c.json({ verwijderd: r.name });
   });
 
@@ -539,8 +540,16 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       aantal: resultaten.filter((r) => r.status === 'toegevoegd').length,
       bestaatAl: resultaten.filter((r) => r.status === 'bestaat_al').length,
       ongeldigTekst: ongeldig.join(', '),
+      // Nooit stil overslaan: per domein waarom het niet is toegevoegd.
+      eldersTekst: resultaten.filter((r) => r.status === 'in_eigen_organisatie').map((r) => r.domein).join(','),
+      bevestigdTekst: resultaten.filter((r) => r.status === 'elders_bevestigd').map((r) => r.domein).join(','),
       resultaten,
     }, 201);
+  });
+  v1.post('/organisaties/:org/domeinen/verplaatsen', requireUser, async (c) => {
+    const input = await body(c, z.object({ domeinId: z.string().max(64), bevestigd: z.string().max(10).optional() }));
+    if (!input.bevestigd) throw new PlatformError('ongeldige_invoer', 'Vink aan dat je het domein wilt verplaatsen.');
+    return c.json(await moveDomain(p, user(c), param(c, 'org'), input.domeinId));
   });
   v1.post('/organisaties/:org/domeinen/suggesties/afwijzen', requireUser, async (c) => {
     const input = await body(c, z.object({ domein: z.string().min(3).max(300) }));

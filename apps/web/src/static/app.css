@@ -604,7 +604,8 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 /* Kies een organisatie: kaarten met wat elke organisatie onderscheidt. */
 .orgkeuze { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; max-width: 780px; width: 100%; }
 .orgkaart { gap: 10px; }
-.orgkaart.dubbel { border-left: 3px solid var(--st-warn-dot); }
+.orgkaart-leeg { background: var(--surface-2, transparent); }
+.orgkaart-label .status { width: auto; white-space: nowrap; }
 .orgkaart-kop { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .orgkaart-kop h2 { font-size: 1.25rem; }
 .orgkaart-link { color: var(--fg); text-decoration: none; }
@@ -679,6 +680,12 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
   .domein-tabel td:nth-child(3) { grid-column: 1 / -1; }
   .domein-tabel td.hide-sm { display: none; }
 }
+/* Domeinen: niet toegevoegd omdat ze al ergens anders staan. */
+.elders-lijst { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.elders-lijst > li { border-top: 1px solid var(--line); padding-top: 12px; }
+.elders-lijst > li:first-child { border-top: 0; padding-top: 0; }
+.elders-lijst p { margin: 0; }
+.kop-domeinen { font-family: var(--f-mono); font-size: .95rem; color: var(--fg); overflow-wrap: anywhere; margin-top: 2px; }
 .stand-voor { margin: 0; color: var(--muted); }
 .stand-voor b { color: var(--fg); font-weight: 600; }
 

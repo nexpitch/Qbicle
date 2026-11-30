@@ -32,6 +32,8 @@ export interface AccountData {
   /** Gebruikers volgens het pakket, of null zonder abonnement. */
   maxGebruikers: number | null;
   pakketNaam: string | null;
+  /** Lege organisatie waarvan deze gebruiker de eigenaar is: alleen dan de verwijderknop. */
+  magVerwijderen?: boolean;
 }
 
 /** Wat ontbreekt er nog voor een correcte factuur? */
@@ -465,15 +467,13 @@ export function AccountPage(props: Ctx & { a: AccountData }) {
       <Bedrijfsgegevens {...props} magNaam={magNaam} magFactuur={magFactuur} />
       <Contactpersonen {...props} magWijzigen={magNaam} />
       <Gebruikers {...props} />
-      {a.access.role === 'eigenaar' && a.access.via === 'lid' ? (
+      {a.magVerwijderen ? (
         <section class="card stack-sm" aria-labelledby="opruimen-kop">
-          <h2 id="opruimen-kop">Organisatie verwijderen</h2>
-          <p class="small">
-            Per ongeluk dubbel aangemeld, of een testorganisatie? Een organisatie zonder betalingen en zonder andere gebruikers kun je zelf verwijderen.
-          </p>
+          <h2 id="opruimen-kop">Lege organisatie</h2>
+          <p class="small">Deze organisatie heeft geen domeinen en geen scans. Per ongeluk aangemaakt? Dan kun je haar verwijderen.</p>
           <div>
-            <a class="btn danger small-btn" href={`/o/${props.org.id}/verwijderen`}>
-              Bekijk wat er verdwijnt
+            <a class="btn secondary small-btn" href={`/o/${props.org.id}/verwijderen`}>
+              Lege organisatie verwijderen
             </a>
           </div>
         </section>

@@ -127,25 +127,47 @@ describe.skipIf(!hasDb)('organisatiekeuze en opruimen', () => {
     expect(lijst.map((o) => o.id)).toEqual([actueel, oud, leeg]);
   });
 
-  it('een lege organisatie verwijderen kan alleen met de juiste naam', async () => {
+  it('markeert lege organisaties, zodat alleen die een verwijderknop krijgen', async () => {
+    const lijst = await listOrganizationChoices(p, eigenaar.userId);
+    const per = new Map(lijst.map((o) => [o.id, o.leeg]));
+    expect(per.get(actueel)).toBe(false);
+    expect(per.get(oud)).toBe(false);
+    expect(per.get(leeg)).toBe(true);
+  });
+
+  it('een lege organisatie verwijderen kan alleen met een expliciete bevestiging', async () => {
     const info = await organizationDeleteInfo(p, eigenaar.userId, leeg);
-    expect(info.blokkades).toEqual([]);
-    expect(info.zelfdeNaam.map((z) => z.id).sort()).toEqual([oud, actueel].sort());
-    await expect(deleteOrganization(p, eigenaar, leeg, 'iets anders')).rejects.toMatchObject({ code: 'ongeldige_invoer' });
-    await deleteOrganization(p, eigenaar, leeg, ' nexpitch ');
+    expect(info).toMatchObject({ blokkades: [], leeg: true, name: 'Nexpitch' });
+    // Zonder vinkje, met een verkeerde naam of met een lege bevestiging: er gebeurt niets.
+    await expect(deleteOrganization(p, eigenaar, leeg, {})).rejects.toMatchObject({ code: 'ongeldige_invoer' });
+    await expect(deleteOrganization(p, eigenaar, leeg, { bevestigd: false })).rejects.toMatchObject({ code: 'ongeldige_invoer' });
+    await expect(deleteOrganization(p, eigenaar, leeg, { naam: 'iets anders' })).rejects.toMatchObject({ code: 'ongeldige_invoer' });
+    expect((await listOrganizationsForUser(p, eigenaar.userId)).map((o) => o.id)).toContain(leeg);
+    await deleteOrganization(p, eigenaar, leeg, { bevestigd: true });
     expect((await listOrganizationsForUser(p, eigenaar.userId)).map((o) => o.id)).not.toContain(leeg);
     const log = await p.pool.query("SELECT detail FROM audit_log WHERE action = 'org.verwijderd' AND organization_id = $1", [leeg]);
     expect(log.rows).toHaveLength(1);
   });
 
-  it('een oude testorganisatie met domeinen en scans kan weg; de andere houdt haar domein', async () => {
-    const info = await organizationDeleteInfo(p, eigenaar.userId, oud);
-    expect(info.blokkades).toEqual([]);
-    expect(info.gevolgen).toMatchObject({ domeinen: ['nexpitch.com'], scans: 1 });
-    await deleteOrganization(p, eigenaar, oud, 'nexpitch');
+  it('een organisatie met domeinen of scans kun je nooit zelf verwijderen, ook niet met bevestiging', async () => {
+    for (const id of [oud, actueel]) {
+      const info = await organizationDeleteInfo(p, eigenaar.userId, id);
+      expect(info.leeg).toBe(false);
+      expect(info.blokkades.join(' ')).toMatch(/in gebruik/);
+      await expect(deleteOrganization(p, eigenaar, id, { bevestigd: true, naam: 'nexpitch' })).rejects.toMatchObject({ code: 'conflict' });
+    }
     const rest = await listOrganizationChoices(p, eigenaar.userId);
-    expect(rest.map((o) => o.id)).toEqual([actueel]);
-    expect(rest[0]!.domeinen).toContain('nexpitch.com');
+    expect(rest.map((o) => o.id).sort()).toEqual([actueel, oud].sort());
+  });
+
+  it('een losse asset zonder domein telt ook als in gebruik', async () => {
+    const metAsset = (await createOrganization(p, eigenaar, { name: 'Met asset', kind: 'klant' })).id;
+    await p.pool.query(
+      "INSERT INTO asset (organization_id, type, value, source, visibility) VALUES ($1, 'website', 'https://los.example', 'handmatig', 'primair')",
+      [metAsset],
+    );
+    expect((await organizationDeleteInfo(p, eigenaar.userId, metAsset)).blokkades.join(' ')).toMatch(/in gebruik/);
+    expect((await listOrganizationChoices(p, eigenaar.userId)).find((o) => o.id === metAsset)?.leeg).toBe(false);
   });
 
   it('hetzelfde domein kan niet in een tweede organisatie van dezelfde gebruiker', async () => {
@@ -160,7 +182,7 @@ describe.skipIf(!hasDb)('organisatiekeuze en opruimen', () => {
     await checkoutSubscription(p, eigenaar, betaald);
     const i1 = await organizationDeleteInfo(p, eigenaar.userId, betaald);
     expect(i1.blokkades.join(' ')).toMatch(/betalingen/);
-    await expect(deleteOrganization(p, eigenaar, betaald, 'Met betaling')).rejects.toMatchObject({ code: 'conflict' });
+    await expect(deleteOrganization(p, eigenaar, betaald, { bevestigd: true })).rejects.toMatchObject({ code: 'conflict' });
 
     const gedeeld = (await createOrganization(p, eigenaar, { name: 'Gedeeld', kind: 'klant' })).id;
     await inviteMember(p, eigenaar, gedeeld, { email: 'collega@keuze.nl', role: 'lezer' });
@@ -169,10 +191,10 @@ describe.skipIf(!hasDb)('organisatiekeuze en opruimen', () => {
     expect((await organizationDeleteInfo(p, eigenaar.userId, gedeeld)).blokkades.join(' ')).toMatch(/andere gebruiker/);
     const alsBeheerder = await organizationDeleteInfo(p, collega.userId, gedeeld);
     expect(alsBeheerder.blokkades.join(' ')).toMatch(/Alleen de eigenaar/);
-    await expect(deleteOrganization(p, collega, gedeeld, 'Gedeeld')).rejects.toMatchObject({ code: 'conflict' });
+    await expect(deleteOrganization(p, collega, gedeeld, { bevestigd: true })).rejects.toMatchObject({ code: 'conflict' });
 
     const vreemde = await loginAs(p, 'vreemde@elders.nl');
-    await expect(deleteOrganization(p, vreemde, actueel, 'nexpitch')).rejects.toMatchObject({ code: 'niet_gevonden' });
+    await expect(deleteOrganization(p, vreemde, actueel, { bevestigd: true })).rejects.toMatchObject({ code: 'niet_gevonden' });
   });
 });
 
@@ -203,5 +225,42 @@ describe.skipIf(!hasDb)('één domeinnaam, één bevestigde eigenaar', () => {
     await expect(addDomain(p, c, orgC, { name: 'gedeeld.nl' })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/al bevestigd/) });
     // De database dwingt het ook af.
     await expect(p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'dns-txt' WHERE id = $1", [dB.id])).rejects.toThrow(/domain_bevestigd_uniek/);
+  });
+});
+
+describe.skipIf(!hasDb)('domein staat al in een andere organisatie van jou', () => {
+  let p: TestPlatform;
+  beforeAll(async () => {
+    p = await createTestPlatform();
+  });
+  afterAll(async () => p?.close());
+
+  it('lijst toevoegen zegt per domein waar het staat, en verplaatsen neemt scans en bevindingen mee', async () => {
+    const { addDomains, moveDomain } = await import('../src/index.ts');
+    const u = await loginAs(p, 'erik@verplaats.nl');
+    const oud = (await createOrganization(p, u, { name: 'Oud', kind: 'klant' })).id;
+    const nieuw = (await createOrganization(p, u, { name: 'Nieuw', kind: 'klant' })).id;
+    const d = await addDomain(p, u, oud, { name: 'privacyminds.nl' });
+    const asset = (await p.pool.query("INSERT INTO asset (organization_id, domain_id, type, value, source, visibility) VALUES ($1, $2, 'domein', 'privacyminds.nl', 'scanner', 'primair') RETURNING id", [oud, d.id])).rows[0].id;
+    await p.pool.query("INSERT INTO finding (asset_id, check_key, finding_key, fingerprint, scan_fingerprint, certainty, title, detail, first_seen, last_seen) VALUES ($1, 'dmarc', 'dmarc.missing', 'f1', 'f1', 'vastgesteld', 't', 'd', now(), now())", [asset]);
+    await p.pool.query("INSERT INTO scan (domain_id, trigger, status) VALUES ($1, 'handmatig', 'klaar')", [d.id]);
+
+    const r = await addDomains(p, u, nieuw, 'privacyminds.nl, nieuw-domein.nl');
+    expect(r).toEqual([
+      expect.objectContaining({ invoer: 'privacyminds.nl', status: 'in_eigen_organisatie', domein: 'privacyminds.nl', bericht: expect.stringMatching(/je organisatie "Oud"/) }),
+      expect.objectContaining({ invoer: 'nieuw-domein.nl', status: 'toegevoegd' }),
+    ]);
+
+    // Iemand die alleen in de nieuwe organisatie beheerder is, kan niet uit de oude halen.
+    const vreemde = await loginAs(p, 'vreemde@verplaats.nl');
+    await expect(moveDomain(p, vreemde, nieuw, d.id)).rejects.toMatchObject({ code: 'niet_gevonden' });
+
+    await moveDomain(p, u, nieuw, d.id);
+    const na = await p.pool.query('SELECT organization_id FROM domain WHERE id = $1', [d.id]);
+    expect(na.rows[0].organization_id).toBe(nieuw);
+    const a = await p.pool.query('SELECT organization_id, domain_id FROM asset WHERE id = $1', [asset]);
+    expect(a.rows[0]).toEqual({ organization_id: nieuw, domain_id: d.id });
+    expect((await p.pool.query('SELECT count(*)::int AS n FROM scan WHERE domain_id = $1', [d.id])).rows[0].n).toBe(1);
+    expect((await p.pool.query("SELECT count(*)::int AS n FROM audit_log WHERE action = 'domein.verplaatst'")).rows[0].n).toBe(2);
   });
 });
