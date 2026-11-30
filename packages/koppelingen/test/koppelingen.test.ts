@@ -60,11 +60,11 @@ describe('teststand', () => {
     expect(t.testToestemming(org, 'aws', 'mislukt').status).toBe('fout');
     const s = t.testToestemming(org, 'aws', 'te_veel_rechten');
     expect(s.status).toBe('let_op');
-    expect(s.verleendeRechten).toContain('AdministratorAccess');
+    expect(s.verleendeRechten).toContain('ReadOnlyAccess');
   });
 
   it('weigert binnenkort, buiten pakket, verkeerde volgorde en verlopen links', () => {
-    expect(() => t.starten(org, 'azure', 'business', 'x')).toThrow(/binnenkort/);
+    expect(() => t.starten(org, 'intune', 'business', 'x')).toThrow(/binnenkort/);
     expect(() => t.starten(org, 'unifi', 'mkb', 'x')).toThrow(/Business/);
     expect(() => t.testToestemming(org, 'meraki', 'gelukt')).toThrow(/Start eerst/);
     expect(() => t.starten(org, 'bestaat-niet', 'mkb', 'x')).toThrow(/bestaat niet/);

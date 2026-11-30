@@ -99,7 +99,31 @@ import {
 } from '@qbicle/platform';
 import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
-import { echteKoppelingAan, KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor, type KoppelingId } from '@qbicle/koppelingen';
+import {
+  awsAccountSjabloon,
+  awsOrganisatieSjabloon,
+  AwsFout,
+  AzureFout,
+  beoordeelCloudflare,
+  CloudflareFout,
+  controleerAwsRol,
+  controleerAzure,
+  controleerKlantArn,
+  echteKoppelingAan,
+  externeIdVoor,
+  koppelGeheim,
+  KoppelingFout,
+  KOPPELINGEN,
+  laatsteVier,
+  leesCloudflare,
+  lijktCloudflareToken,
+  PARTIJ_SOORTEN,
+  qbicleAws,
+  qbicleSleutels,
+  teststandVoor,
+  verifieerCloudflareToken,
+  type KoppelingId,
+} from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
@@ -210,6 +234,8 @@ const schemas = {
   }),
   testKoppeling: z.object({ uitkomst: z.enum(['gelukt', 'te_veel_rechten', 'mislukt']).default('gelukt') }),
   betaToestemming: z.object({ versie: z.string().min(1).max(100), akkoord: z.union([z.literal(true), z.literal('on'), z.literal('ja')]) }),
+  awsControleren: z.object({ rolArn: z.string().max(300), soort: z.enum(['account', 'organisatie']).default('account') }),
+  cloudflareControleren: z.object({ token: z.string().max(200) }),
 };
 
 function clientIp(c: Context, trustProxy: boolean): string | null {
@@ -735,6 +761,67 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
       });
     }
     return c.json(stand);
+  });
+  // Cloudkoppelingen ------------------------------------------------------------------
+  // AWS: het CloudFormation-bestand met de externe ID van deze organisatie (geen geheim, wel per klant).
+  v1.get('/organisaties/:org/koppelingen/aws/sjabloon', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const organisatie = c.req.query('soort') === 'organisatie';
+    const externeId = externeIdVoor(org, koppelGeheim());
+    const sjabloon = organisatie ? awsOrganisatieSjabloon(qbicleAws(), externeId) : awsAccountSjabloon(qbicleAws(), externeId);
+    c.header('content-disposition', `attachment; filename="qbicle-aws-${organisatie ? 'organisatie' : 'account'}.json"`);
+    c.header('cache-control', 'no-store');
+    return c.body(JSON.stringify(sjabloon, null, 2) + '\n', 200, { 'content-type': 'application/json; charset=utf-8' });
+  });
+  // Eén knop "Controleren": in testmodus nagebootst, met de vlag aan echt bij AWS / Cloudflare / Microsoft.
+  v1.post('/organisaties/:org/koppelingen/aws/controleren', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const { rolArn, soort } = await body(c, schemas.awsControleren);
+    const fout = controleerKlantArn(rolArn, qbicleAws());
+    if (fout) throw new PlatformError('ongeldige_invoer', fout);
+    viaKoppeling(() => koppelingen.cloudGegevens(org, 'aws', { rolArn: rolArn.trim(), soort }, user(c).email));
+    const sleutels = qbicleSleutels();
+    if (!echteKoppelingAan('aws', org) || !sleutels) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, 'aws', 'gelukt')));
+    try {
+      const r = await controleerAwsRol(rolArn.trim(), externeIdVoor(org, koppelGeheim()), sleutels);
+      return c.json(viaKoppeling(() => koppelingen.echtGecontroleerd(org, 'aws', { teVeel: r.teVeel, notitie: `Rol aangenomen in account ${r.account} met jullie code. Tijdelijke toegang, niets bewaard behalve de rol-ARN.` })));
+    } catch (e) {
+      if (!(e instanceof AwsFout)) throw e;
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'aws', e.code === 'onverwacht' ? 'AWS gaf een onverwacht antwoord. Probeer het over een paar minuten opnieuw.' : e.message)));
+    }
+  });
+  v1.post('/organisaties/:org/koppelingen/cloudflare/controleren', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const token = (await body(c, schemas.cloudflareControleren)).token.trim();
+    if (!lijktCloudflareToken(token)) throw new PlatformError('ongeldige_invoer', 'Dit lijkt geen Cloudflare-token. Een token is 40 tekens lang. Gebruik niet de Global API Key.');
+    viaKoppeling(() => koppelingen.cloudGegevens(org, 'cloudflare', { tokenEinde: laatsteVier(token) }, user(c).email));
+    if (!echteKoppelingAan('cloudflare', org)) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, 'cloudflare', 'gelukt')));
+    try {
+      // Het token blijft alleen in dit verzoek. Bewaren gebeurt pas met de kluis (bouwplan stap 2), versleuteld.
+      await verifieerCloudflareToken(token);
+      const uitkomst = beoordeelCloudflare(await leesCloudflare(token));
+      return c.json(viaKoppeling(() => koppelingen.echtGecontroleerd(org, 'cloudflare', { teVeel: uitkomst.teVeelRechten, uitkomst, notitie: 'Token gecontroleerd en één keer gelezen. Het token is niet bewaard.' })));
+    } catch (e) {
+      if (!(e instanceof CloudflareFout)) throw e;
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'cloudflare', e.message)));
+    }
+  });
+  v1.post('/organisaties/:org/koppelingen/azure/controleren', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const tenant = koppelingen.get(org, 'azure').cloud?.tenant;
+    if (!tenant) throw new PlatformError('conflict', 'Geef eerst toestemming bij Microsoft (stap 1).');
+    if (!echteKoppelingAan('azure', org)) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, 'azure', 'gelukt')));
+    try {
+      const r = await controleerAzure(tenant);
+      return c.json(viaKoppeling(() => koppelingen.echtGecontroleerd(org, 'azure', { teVeel: [], notitie: `Toegang tot ${r.abonnementen.length} ${r.abonnementen.length === 1 ? 'abonnement' : 'abonnementen'} gecontroleerd.` })));
+    } catch (e) {
+      if (!(e instanceof AzureFout)) throw e;
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'azure', e.message)));
+    }
   });
   v1.post('/organisaties/:org/koppelingen/:koppeling/interesse', requireUser, async (c) => {
     const org = param(c, 'org');

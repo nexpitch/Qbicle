@@ -888,7 +888,7 @@ function EmptyState(props: { base: string; demo: boolean }) {
 
 // Alle assets -------------------------------------------------------------------------------
 
-export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefined; gekoppeld?: string[]; mail?: { nagemaakt: NagemaaktOverzicht[]; oordelen: Map<string, NagemaaktBeoordeling>; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
+export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; soort: string | undefined; gekoppeld?: string[]; mail?: { nagemaakt: NagemaaktOverzicht[]; oordelen: Map<string, NagemaaktBeoordeling>; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
   const { d, org } = props;
   const base = `/o/${org.id}`;
   const group = ASSET_GROUPS.find((g) => g.key === props.soort);
@@ -936,6 +936,7 @@ export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefine
           <p class="small">{o && o.dekking === 'niet' ? 'Nog niet gecontroleerd, dus hier staat nog niets.' : 'Hier hebben we nog niets van in beeld.'}</p>
         )}
       </section>
+      {props.children as any}
     </Layout>
   );
 }

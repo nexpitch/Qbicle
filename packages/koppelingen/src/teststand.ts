@@ -4,6 +4,11 @@ import { testRuwCloud, testRuwWorkspace, TEST_NU } from './google/testmodus.ts';
 import { beoordeelWorkspace } from './google/workspace.ts';
 import type { MailbeschermingRegel } from './google/mailbescherming.ts';
 import { inPakket, vindKoppeling, type Koppeling, type KoppelingId, type VoorbeeldBevinding } from './catalogus.ts';
+import { beoordeelAws, testRuwAws } from './cloud/aws.ts';
+import { beoordeelAzure, testRuwAzure } from './cloud/azure.ts';
+import { beoordeelCloudflare, testRuwCloudflare } from './cloud/cloudflare.ts';
+import type { CloudAsset, CloudUitkomst } from './cloud/types.ts';
+import type { Dekking } from './google/client.ts';
 
 /**
  * Testmodus voor koppelingen. Er wordt niets met een echte dienst verbonden:
@@ -41,6 +46,22 @@ export interface KoppelingStand {
   interesse: boolean;
   /** Bèta: toestemming van de klant (versie van de tekst, wie, wanneer). */
   betaToestemming: { versie: string; door: string; op: Date } | null;
+  /** Cloud: internetgerichte onderdelen die we via de koppeling vonden (komen in het register). */
+  assets?: CloudAsset[];
+  /** Cloud: per onderdeel gecontroleerd of niet. Niet gecontroleerd is niet in orde. */
+  dekking?: Dekking[];
+  /** Cloud: wat de klant invulde. Nooit een token of sleutel: alleen de laatste 4 tekens. */
+  cloud?: CloudGegevens;
+}
+
+export interface CloudGegevens {
+  /** AWS: één account of de hele organisatie. */
+  soort?: 'account' | 'organisatie';
+  rolArn?: string;
+  /** Azure: tenant (komt terug van Microsoft na toestemming). */
+  tenant?: string;
+  /** Cloudflare: laatste 4 tekens van het token, ter herkenning. */
+  tokenEinde?: string;
 }
 
 export class KoppelingFout extends Error {
@@ -64,7 +85,13 @@ interface Gedeeld {
 }
 
 /** Nagebootst "te veel" recht per koppeling, in de taal van die dienst. */
-const TE_VEEL_TEST: Partial<Record<KoppelingId, string>> = { 'google-workspace': 'drive.readonly', 'google-cloud': 'roles/storage.objectViewer' };
+const TE_VEEL_TEST: Partial<Record<KoppelingId, string>> = {
+  'google-workspace': 'drive.readonly',
+  'google-cloud': 'roles/storage.objectViewer',
+  aws: 'ReadOnlyAccess',
+  azure: 'Contributor (Bijdrager)',
+  cloudflare: 'Zone → DNS → Bewerken',
+};
 
 const DEEL_DAGEN = 7;
 const DEEL_PREFIX = 'qbk_';
@@ -90,9 +117,21 @@ function leeg(id: KoppelingId): KoppelingStand {
   };
 }
 
-/** Google: de echte beoordeling op voorbeelddata. Andere koppelingen: de voorbeelden uit de catalogus. */
-function testBevindingen(k: Koppeling): VoorbeeldBevinding[] {
-  const u = k.id === 'google-workspace' ? beoordeelWorkspace(testRuwWorkspace(), TEST_NU) : k.id === 'google-cloud' ? beoordeelCloud(testRuwCloud()) : null;
+/** Cloud: de echte beoordeling op voorbeelddata (testmodus). */
+function testCloud(k: Koppeling, s: KoppelingStand): CloudUitkomst | null {
+  if (k.id === 'aws') return beoordeelAws(testRuwAws(s.cloud?.soort === 'organisatie'));
+  if (k.id === 'azure') return beoordeelAzure(testRuwAzure());
+  if (k.id === 'cloudflare') return beoordeelCloudflare(testRuwCloudflare());
+  if (k.id === 'google-cloud') {
+    const u = beoordeelCloud(testRuwCloud());
+    return { ...u, assets: u.assets.map((a) => ({ ...a, soort: a.soort === 'url' ? 'api' : a.soort === 'domein' ? 'dns-zone' : a.soort, scannen: a.openbaar && a.soort !== 'bucket' })) };
+  }
+  return null;
+}
+
+/** Google Workspace: de echte beoordeling op voorbeelddata. Cloud: zie testCloud. Andere: de voorbeelden uit de catalogus. */
+function testBevindingen(k: Koppeling, cloud: CloudUitkomst | null): VoorbeeldBevinding[] {
+  const u = k.id === 'google-workspace' ? beoordeelWorkspace(testRuwWorkspace(), TEST_NU) : cloud;
   if (!u) return structuredClone(k.voorbeeldBevindingen);
   return u.bevindingen.map(({ urgentie, titel, actie }) => ({ urgentie, titel, actie }));
 }
@@ -151,6 +190,9 @@ export class KoppelingenTeststand {
     const s = this.stand(org, k.id);
     if (s.status === 'actief' || s.status === 'let_op') throw new KoppelingFout('verkeerde_stap', 'Deze koppeling is al actief.');
     Object.assign(s, { ...leeg(k.id), interesse: s.interesse, logboek: s.logboek, betaToestemming: s.betaToestemming });
+    delete s.assets;
+    delete s.dekking;
+    delete s.cloud;
     s.status = 'wacht_op_it';
     s.gestartOp = this.now();
     this.log(s, `Koppeling gestart door ${door}. Wacht op toestemming van IT.`);
@@ -201,7 +243,12 @@ export class KoppelingenTeststand {
     }
     s.gekoppeldOp = nu;
     s.laatsteRonde = nu;
-    s.bevindingen = testBevindingen(k);
+    const cloud = testCloud(k, s);
+    s.bevindingen = testBevindingen(k, cloud);
+    if (cloud) {
+      s.assets = cloud.assets;
+      s.dekking = cloud.dekking;
+    }
     if (k.id === 'google-workspace') s.mailbescherming = beoordeelWorkspace(testRuwWorkspace(), TEST_NU).mailbescherming;
     this.log(s, 'Toestemming gevonden. Rechten gecontroleerd.');
     this.log(s, `Eerste ronde: instellingen gelezen, ${s.bevindingen.length} bevindingen.`);
@@ -218,9 +265,58 @@ export class KoppelingenTeststand {
     s.verleendeRechten = [];
     s.bevindingen = [];
     delete s.mailbescherming;
+    delete s.assets;
+    delete s.dekking;
+    delete s.cloud;
     s.melding = null;
     for (const [h, g] of this.links) if (g.organizationId === org && g.koppeling === k.id) this.links.delete(h);
     this.log(s, `Ingetrokken door ${door}. Sleutels en tokens gewist; opgehaalde instellingen worden binnen 30 dagen verwijderd.`);
+    return structuredClone(s);
+  }
+
+  /**
+   * Cloud: leg vast wat de klant invulde (rol-ARN, soort, laatste 4 tekens van een token).
+   * Een token of sleutel zelf komt hier nooit: die gaat versleuteld naar de kluis, of wordt niet bewaard.
+   */
+  cloudGegevens(org: string, id: string, gegevens: CloudGegevens, door: string): KoppelingStand {
+    const k = this.koppeling(id);
+    const s = this.stand(org, k.id);
+    if (s.status !== 'wacht_op_it' && s.status !== 'fout') throw new KoppelingFout('verkeerde_stap', 'Start eerst de koppeling.');
+    s.cloud = { ...s.cloud, ...gegevens };
+    const wat = gegevens.rolArn ? `rol ${gegevens.rolArn}` : gegevens.tokenEinde ? `token eindigend op …${gegevens.tokenEinde}` : gegevens.tenant ? `tenant ${gegevens.tenant}` : gegevens.soort ? `keuze ${gegevens.soort === 'organisatie' ? 'hele organisatie' : 'één account'}` : 'gegevens';
+    this.log(s, `Ingevuld door ${door}: ${wat}.`);
+    return structuredClone(s);
+  }
+
+  /**
+   * Echte controle gelukt (vlag aan). Zolang de dagelijkse uitlezing nog niet gebouwd is, staan
+   * alle onderdelen eerlijk op "niet gecontroleerd" tenzij er een uitkomst is meegegeven.
+   */
+  echtGecontroleerd(org: string, id: string, r: { teVeel: string[]; uitkomst?: CloudUitkomst; notitie: string }): KoppelingStand {
+    const k = this.koppeling(id);
+    const s = this.stand(org, k.id);
+    if (s.status !== 'wacht_op_it' && s.status !== 'fout') throw new KoppelingFout('verkeerde_stap', 'Start eerst de koppeling.');
+    const nu = this.now();
+    s.status = r.teVeel.length ? 'let_op' : 'actief';
+    s.melding = r.teVeel.length ? 'Er zijn meer rechten gegeven dan Qbicle nodig heeft. We gebruiken ze niet, maar haal ze voor de zekerheid weg.' : null;
+    s.verleendeRechten = [...k.rechten.map((x) => x.naam), ...r.teVeel];
+    s.gekoppeldOp = nu;
+    s.laatsteRonde = r.uitkomst ? nu : null;
+    s.bevindingen = r.uitkomst ? r.uitkomst.bevindingen.map(({ urgentie, titel, actie }) => ({ urgentie, titel, actie })) : [];
+    s.assets = r.uitkomst?.assets ?? [];
+    s.dekking = r.uitkomst?.dekking ?? [{ onderdeel: 'alles', status: 'niet_gecontroleerd', reden: 'De koppeling werkt. De dagelijkse uitlezing wordt nog gebouwd.' }];
+    this.log(s, r.notitie);
+    return structuredClone(s);
+  }
+
+  /** Echte controle mislukt (vlag aan): melding in gewone taal, geen technische details. */
+  echtMislukt(org: string, id: string, melding: string): KoppelingStand {
+    const k = this.koppeling(id);
+    const s = this.stand(org, k.id);
+    if (s.status !== 'wacht_op_it' && s.status !== 'fout') throw new KoppelingFout('verkeerde_stap', 'Start eerst de koppeling.');
+    s.status = 'fout';
+    s.melding = melding;
+    this.log(s, 'Controle mislukt.');
     return structuredClone(s);
   }
 
