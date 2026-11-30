@@ -1,4 +1,4 @@
-import type { Asset, Finding } from '@qbicle/score';
+import type { Asset, Finding, HerinneringDagen } from '@qbicle/score';
 import { score, type ScoreResult } from '@qbicle/score';
 import { caaCheck, dnssecCheck } from './checks/dns.ts';
 import { dkimCheck } from './checks/dkim.ts';
@@ -51,6 +51,8 @@ export interface ScanOptions {
   checks?: Check[];
   /** Wordt aangeroepen zodra een check klaar is (voor live voortgang). Mag niet gooien. */
   onCheck?: (result: CheckResult) => void;
+  /** Dagen van tevoren voor herinneringen (instelling van de klant). */
+  herinneringDagen?: HerinneringDagen;
 }
 
 export interface WebsiteNote {
@@ -224,14 +226,14 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     if (bogus && check.key !== 'dns.dnssec') {
       jobs.push(Promise.resolve(bogusResult(check, domainAsset)));
     } else if (check.appliesTo === 'domein') {
-      jobs.push(runCheck(check, { domain, orgDomain, asset: domainAsset, net: opts.net, now, memo }));
+      jobs.push(runCheck(check, { domain, orgDomain, asset: domainAsset, net: opts.net, now, memo, herinneringDagen: opts.herinneringDagen }));
     } else if (webAssets.length > 0) {
       for (const asset of webAssets) {
         const doel = aliassen[asset.value];
         jobs.push(
           doel && !EIGEN_CHECKS_ALIAS.has(check.key)
             ? Promise.resolve(aliasResult(check, asset, doel))
-            : runCheck(check, { domain, orgDomain, asset, net: opts.net, now, memo }),
+            : runCheck(check, { domain, orgDomain, asset, net: opts.net, now, memo, herinneringDagen: opts.herinneringDagen }),
         );
       }
     } else {
@@ -333,7 +335,7 @@ function bogusResult(check: Check, asset: Asset): CheckResult {
     outcome: 'unknown',
     findings: [],
     evidence: { reason: 'dnssec-bogus' },
-    message: 'Door de DNSSEC-fout geven veel resolvers geen antwoord voor dit domein, dus dit is niet gecontroleerd.',
+    message: `Door de DNSSEC-fout geven veel resolvers geen antwoord voor ${asset.value}, dus dit is niet gecontroleerd.`,
     durationMs: 0,
   };
 }
@@ -354,8 +356,8 @@ function noWebsiteResult(check: Check, asset: Asset, websites: WebsiteNote[]): C
     message: internal
       ? 'De website wijst naar een intern of gereserveerd adres; daar maakt Qbicle geen verbinding mee.'
       : unknown
-        ? 'We konden niet vaststellen of er een website op dit domein draait.'
-        : 'Op dit domein en op www draait geen website.',
+        ? `We konden niet vaststellen of er een website op ${asset.value} draait.`
+        : `Op ${asset.value} en op www draait geen website.`,
     durationMs: 0,
   };
 }

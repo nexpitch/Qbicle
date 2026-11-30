@@ -1,4 +1,7 @@
 import {
+  getChecklist,
+  updateTask,
+  USER_TASK_STATUSES,
   cancelSubscription,
   checkoutSubscription,
   completeSignup,
@@ -26,6 +29,8 @@ import {
   requestInvoicePayment,
   removeContact,
   setContact,
+  getHerinneringen,
+  setHerinneringen,
   BILLING_INTERVALS,
   acceptInvitation,
   addDomain,
@@ -91,7 +96,7 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
+import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -135,6 +140,7 @@ const schemas = {
   renameOrg: z.object({ name: z.string().max(200) }),
   changeRole: z.object({ role }),
   invite: z.object({ email, role: role.default('lezer') }),
+  herinneringen: z.record(z.string().max(40), z.union([z.number(), z.string().max(4), z.null()])),
   contact: z.object({ naam: z.string().max(200).nullish(), email: z.string().max(320).nullish(), telefoon: z.string().max(40).nullish() }),
   createClient: z.object({ name: z.string().max(200) }),
   grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer') }),
@@ -167,6 +173,14 @@ const schemas = {
     kvk: z.string().max(20).nullish(),
     btwNummer: z.string().max(30).nullish(),
     referentie: z.string().max(100).nullish(),
+  }),
+  actie: z.object({
+    status: z.enum(USER_TASK_STATUSES).optional(),
+    note: z.string().max(2000).nullish(),
+    reason: z.string().max(2000).nullish(),
+    // Een leeg keuzeveld in een formulier is "niemand".
+    assignedTo: z.enum(['zelf', 'it-partner', 'webbouwer', 'hosting', '']).nullish(),
+    assigneeName: z.string().max(200).nullish(),
   }),
   cloudPartij: z.object({
     partijId: z.string().max(40).optional(),
@@ -389,6 +403,12 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     const input = await body(c, schemas.contact);
     return c.json(await setContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '', input));
   });
+  // Herinneringen: hoeveel dagen van tevoren (security.txt, certificaat).
+  v1.get('/organisaties/:org/herinneringen', requireUser, async (c) => c.json(await getHerinneringen(p, user(c).userId, param(c, 'org'))));
+  v1.put('/organisaties/:org/herinneringen', requireUser, async (c) => {
+    const input = await body(c, schemas.herinneringen);
+    return c.json(await setHerinneringen(p, user(c), param(c, 'org'), input));
+  });
   v1.delete('/organisaties/:org/contactpersonen/:soort', requireUser, async (c) => {
     await removeContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '');
     return c.body(null, 204);
@@ -446,6 +466,16 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     await wijsSuggestieAf(p, user(c), param(c, 'org'), input.domein);
     return c.json({ ok: true });
   });
+  // Nagemaakte domeinen: "van ons" (komt onbevestigd bij de eigen domeinen) of "niet van ons".
+  v1.post('/organisaties/:org/nagemaakt/beoordelen', requireUser, async (c) => {
+    const input = await body(c, z.object({ domein: z.string().min(3).max(300), oordeel: z.enum(['van_ons', 'niet_van_ons']) }));
+    return c.json(await beoordeelNagemaakt(p, user(c), param(c, 'org'), input));
+  });
+  v1.post('/organisaties/:org/nagemaakt/herzien', requireUser, async (c) => {
+    const input = await body(c, z.object({ domein: z.string().min(3).max(300) }));
+    await herzieNagemaakt(p, user(c), param(c, 'org'), input);
+    return c.json({ ok: true });
+  });
   v1.get('/organisaties/:org/domeinen/:dom', requireUser, async (c) =>
     c.json(await getDomain(p, user(c).userId, param(c, 'org'), param(c, 'dom'))),
   );
@@ -494,6 +524,16 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
 
   // Live voortgang van één scan (de scanpagina vraagt dit elke paar seconden op).
   v1.get('/organisaties/:org/scans/:scan', requireUser, async (c) => c.json(await getScan(p, user(c).userId, param(c, 'org'), param(c, 'scan'))));
+
+  // Checklist: acties afvinken (zie packages/platform/src/acties.ts).
+  v1.get('/organisaties/:org/acties', requireUser, async (c) => c.json(await getChecklist(p, user(c).userId, param(c, 'org'))));
+  v1.post('/organisaties/:org/acties/:actie', requireUser, async (c) => {
+    const key = c.req.param('actie');
+    if (!/^[a-z0-9][a-z0-9-]{0,99}$/.test(key)) throw new PlatformError('niet_gevonden', 'Deze actie bestaat niet.');
+    const { assignedTo, ...rest } = await body(c, schemas.actie);
+    await updateTask(p, user(c), param(c, 'org'), key, { ...rest, ...(assignedTo === undefined ? {} : { assignedTo: assignedTo || null }) });
+    return c.json({ ok: true });
+  });
 
   // Dashboard -------------------------------------------------------------------------
   v1.get('/organisaties/:org/dashboard', requireUser, async (c) => c.json(await getDashboard(p, user(c).userId, param(c, 'org'))));

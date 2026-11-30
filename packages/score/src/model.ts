@@ -288,6 +288,7 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'web.server_update_achter': { b: 1, action: 'server-bijwerken', voorlopig: true },
   'web.securitytxt_missing': { b: 3, action: 'securitytxt-plaatsen' },
   'web.securitytxt_expired': { b: 2, action: 'securitytxt-plaatsen', voorlopig: true },
+  'web.securitytxt_bijna_verlopen': { b: 1, action: 'securitytxt-plaatsen', voorlopig: true },
 
   // Infra-inventaris. Tellen alleen mee als de inventaris bevindingen aanlevert;
   // Light-rapporten veranderen er niet door. Kalibratie in de pilot, daarna eigen modelversie (infra-2027.x).

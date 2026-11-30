@@ -460,6 +460,30 @@ label.vink input { width: 18px; height: 18px; accent-color: var(--petrol); }
 .scan-stappen .stap-uitleg { color: var(--muted); font-size: .84rem; font-weight: 400; }
 [data-scan-vast] strong { display: block; }
 [data-scan-vast] .hint { display: block; color: inherit; opacity: .85; font-size: .84rem; }
+.scan-nu { font-weight: 600; color: var(--petrol); }
+.scan-nu::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--aqua); margin-right: 8px; vertical-align: middle; animation: scan-puls 1s ease-in-out infinite; }
+.scan-controles { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.scan-controles li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 8px; background: var(--surface-2); animation: controle-in .3s ease-out; }
+.scan-controles .stap-tekst { display: grid; gap: 2px; min-width: 0; }
+.scan-controles .stap-uitleg { color: var(--muted); font-size: .84rem; overflow-wrap: anywhere; }
+.scan-controles li[data-bezig] .status i { animation: scan-puls 1s ease-in-out infinite; }
+@keyframes controle-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .scan-nu::before, .scan-controles li, .scan-controles li .status i { animation: none; } }
+
+/* Checklist: acties afvinken */
+.checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.checklist-item { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; background: var(--surface); }
+.checklist-item.is-klaar { background: var(--surface-2); }
+.checklist-item h3 { margin: 0; }
+.checklist-item form { display: grid; gap: 6px; }
+.checklist-item .row form { display: inline-grid; }
+.checklist-item .notitie { border-left: 3px solid var(--line-strong); padding-left: 10px; }
+.checklist-item fieldset { border: 0; padding: 0; margin: 0; }
+.checklist-item legend { font-weight: 600; margin-bottom: 4px; }
+.checklist-item .radio { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.checklist-voortgang { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.logboek { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.logboek li { display: grid; gap: 2px; font-size: .92rem; border-left: 2px solid var(--line); padding-left: 10px; }
 
 /* Controle-status: altijd zichtbaar óf, wanneer en met welke uitkomst we iets gecontroleerd hebben.
    Eén vorm voor de hele app (DNS-controle, hercontrole, koppelingen, updates). */
@@ -622,3 +646,20 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .mini-knop { justify-self: start; border: 1px solid var(--line-strong); border-radius: 4px; padding: 4px 8px; font-weight: 700; position: relative; }
 .mini-knop.klik, .mini-veld.klik { border: 2px solid var(--petrol); color: var(--petrol); box-shadow: 0 0 0 3px rgba(3, 77, 108, .15); }
 .mini-hier { margin-left: 6px; font-size: .64rem; text-transform: uppercase; letter-spacing: .04em; background: var(--petrol); color: #fff; border-radius: 3px; padding: 1px 4px; }
+
+.kop-domeinen { font-family: var(--f-mono); font-size: .95rem; color: var(--fg); overflow-wrap: anywhere; margin-top: 2px; }
+.stand-voor { margin: 0; color: var(--muted); }
+.stand-voor b { color: var(--fg); font-weight: 600; }
+.dagen-input { max-width: 7rem; }
+
+/* Domeinen: wat is van ons? (30-11) */
+.vanons-tellers { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: .95rem; }
+.vanons-groepen { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.vanons-groepen h3 { margin: 0 0 8px; }
+.vanons-groepen ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.vanons-groepen li { display: grid; gap: 2px; }
+.vanons .mono { font-family: var(--f-mono); font-size: .9rem; overflow-wrap: anywhere; }
+.mb-keuze { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 4px; }
+.mb-wat summary { cursor: pointer; font-size: .88rem; font-weight: 600; color: var(--petrol, inherit); }
+.mb-wat ol, .mb-wat ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; }
+.mb-wat code { font-family: var(--f-mono); font-size: .85em; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; overflow-wrap: anywhere; }

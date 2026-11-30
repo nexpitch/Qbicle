@@ -61,3 +61,22 @@ variant met een MX, SPF of adres. **Kan mailen** (MX of SPF) is een bevinding
 `lookalike.mail` met zekerheid *mogelijk* (hooguit 5), want het kan ook een eerlijk
 ander bedrijf of de klant zelf zijn; markeren als geaccepteerd kan. Mislukt het opzoeken
 bij meer dan 30% van de varianten, dan is de uitkomst *onbekend*.
+
+## Nagemaakte domeinen: van ons of niet van ons
+
+Bij elk nagemaakt domein kiest de klant (bij de bevinding of in E-mailbescherming):
+
+- **Dit domein is van ons**: het domein komt bij de eigen domeinen, onbevestigd. Het telt pas mee
+  (pakket, scans) na bevestiging via DNS of mail. Nooit stil: gevonden domeinen komen nooit vanzelf bij "van ons".
+  Advies voor een eigen domein dat niet mailt: `v=spf1 -all`, DMARC `p=reject`, MX weghalen of null-MX.
+- **Niet van ons, blijf kijken**: de bevinding is bekend en telt niet meer mee in de urgentie, maar blijft zichtbaar.
+  Komen er nieuwe mailservers, een website of een SPF-regel bij, dan gaat de bevinding weer open en krijgen
+  eigenaar en beheerders een mail.
+
+Elke keuze vervalt na 12 maanden (herbeoordeling). Houder (alleen organisaties, nooit personen), leeftijd en
+registrar komen uit RDAP (rdap.org, hooguit 10 domeinen per scan). Qbicle kan het domein van een ander niet
+weghalen; de kaart "Wat kun je doen?" geeft de stappen (waarschuwen, nagemaakte afzenders in Gmail/M365,
+misbruik melden bij registrar of Google, Fraudehelpdesk, zelf registreren, jurist bij merkrecht).
+
+Op Domeinen staat "Wat is van ons?" met drie groepen: van ons (bevestigd), nog te bevestigen, niet van ons.
+Alleen bevestigde domeinen tellen voor het pakket.

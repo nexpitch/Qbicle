@@ -146,7 +146,7 @@ describe('mailt dit domein? (fout 2)', () => {
     delete cfg.txt![`selector1._domainkey.${D}`];
     const { keys, by } = await scan(D, cfg);
     expect(keys).toEqual(['dmarc.missing_no_mail', 'spf.missing_no_mail']);
-    expect(by('mail.spf').findings[0]!.detail).toContain('Verstuur je vanaf dit domein echt geen mail');
+    expect(by('mail.spf').findings[0]!.detail).toContain('echt geen mail (ook geen nieuwsbrief');
     expect(by('mail.spf').findings[0]!.detail).not.toContain('ontvangt mail');
   });
 

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { many, one } from '@qbicle/platform';
-import { buildWebProfiles, type ScanReport } from '@qbicle/scanner';
-import type { Finding } from '@qbicle/score';
+import { many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan } from '@qbicle/platform';
+import { buildWebProfiles, type NagemaaktDomein, type ScanReport } from '@qbicle/scanner';
+import { herinneringVoor, type Finding } from '@qbicle/score';
 
 /**
  * Schrijft het rapport van één scan weg: assets, checks, bevindingen en score.
@@ -43,6 +43,10 @@ export interface StoreResult {
   eerste: boolean;
   /** Aantal acties uit het scoremodel. */
   acties: number;
+  /** Nieuwe bevindingen met een vervaldatum (security.txt, certificaat): daarvoor sturen we een herinnering. */
+  herinneringen: { findingId: string; assetId: string; key: string; title: string; detail: string }[];
+  /** Nagemaakte domeinen ("niet van ons") waar iets aan veranderde: die melden we. */
+  nagemaaktVeranderd: { domein: string; verandering: string }[];
 }
 
 export class StaleScanError extends Error {
@@ -127,6 +131,7 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
 
   // 3. Bevindingen -----------------------------------------------------------------
   let nieuw = 0;
+  const herinneringen: StoreResult['herinneringen'] = [];
   let bijgewerkt = 0;
   const seen = new Set<string>();
   for (const f of report.findings) {
@@ -159,6 +164,7 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
       );
       findingId = r!.id;
       nieuw++;
+      if (herinneringVoor(f.key)) herinneringen.push({ findingId, assetId, key: f.key, title: f.title, detail: f.detail });
     }
     await storeVulns(client, findingId, f);
   }
@@ -235,6 +241,11 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
       [domeinAssetId, JSON.stringify({ gecontroleerd: nagemaakt.evidence.gecontroleerd, nagemaakt: nagemaakt.evidence.nagemaakt }), now],
     );
   }
+  // Oordelen van de klant ("van ons" / "niet van ons") toepassen; veranderingen melden.
+  const nagemaaktVeranderd =
+    nagemaakt && (nagemaakt.outcome === 'ok' || nagemaakt.outcome === 'finding') && Array.isArray(nagemaakt.evidence.nagemaakt)
+      ? await pasNagemaaktOordelenToe(client, job.organizationId, nagemaakt.evidence.nagemaakt as NagemaaktDomein[], now)
+      : [];
 
   // 4. Score en afronden -----------------------------------------------------------
   const eerdere = await one<{ n: number }>(
@@ -257,8 +268,11 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
     [job.id, now, report.scannerVersion, report.maxLevel],
   );
 
+  // 5. Checklist: afgevinkte acties bevestigen of terugzetten op "nog niet opgelost".
+  await verifyChecklistAfterScan(client, job.organizationId, job.id);
+
   return { assets: assetIds.size, checks: report.checks.length, nieuw, bijgewerkt, opgelost: toResolve.length, urgency: s.urgency,
-    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount };
+    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount, herinneringen, nagemaaktVeranderd };
 }
 
 async function storeVulns(client: pg.PoolClient, findingId: string, f: Finding): Promise<void> {

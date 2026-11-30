@@ -1,3 +1,4 @@
+import { herinneringDagen } from '@qbicle/score';
 import type { TlsInfo } from '../net.ts';
 import type { Check, CheckContext, FindingDraft } from '../types.ts';
 import { hostOf } from './web.ts';
@@ -102,11 +103,14 @@ export const certificateCheck: Check = {
     evidence.lifetimeDays = lifetimeDays;
     const shortLived = lifetimeDays <= SHORT_LIVED_DAYS;
     if (daysLeft >= 0 && err !== 'CERT_HAS_EXPIRED') {
-      if (daysLeft <= (shortLived ? 7 : 14)) {
+      // Herinnering: standaard twee weken van tevoren, instelbaar. Kortlopende certificaten
+      // (bijvoorbeeld Let's Encrypt) verlengen zichzelf vlak voor het einde: daar hoogstens een week.
+      const dagen = herinneringDagen('certificaat', ctx.herinneringDagen);
+      if (daysLeft <= (shortLived ? Math.min(7, dagen) : dagen)) {
         findings.push({
           key: 'cert.expires_14d',
           certainty: 'vastgesteld',
-          title: shortLived ? 'Het certificaat verloopt binnen een week' : 'Het certificaat verloopt binnen twee weken',
+          title: `Het certificaat van ${host} verloopt op ${dateNl}`,
           detail: `Het certificaat van ${host} verloopt op ${dateNl}, over ${daysLeft} dagen.`,
         });
       } else if (!shortLived && daysLeft <= 30) {

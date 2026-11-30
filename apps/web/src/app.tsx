@@ -22,6 +22,7 @@ import {
   listOrganizationChoices,
   listOrganizationsForUser,
   nagemaakteDomeinen,
+  nagemaaktBeoordelingen,
   markOrganizationUsed,
   organizationDeleteInfo,
   PlatformError,
@@ -45,7 +46,9 @@ import {
   findDnsHost,
   getAssetDetail,
   getAssetOplossingen,
+  getHerinneringen,
   getDashboard,
+  getChecklist,
   listDomains,
   resolveAccess,
 } from '@qbicle/platform';
@@ -53,7 +56,9 @@ import { Layout } from './layout.tsx';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
-import { AssetPage, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
+import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
+import type { NagemaaktBeoordeling } from '@qbicle/platform';
+import type { NagemaaktDomein } from '@qbicle/scanner';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TokenPage } from './pages/aanmelden.tsx';
 import { AbonnementPage, OpzeggenPage, WijzigenPage } from './pages/abonnement-beheer.tsx';
 import {
@@ -64,6 +69,7 @@ import {
   WelkomPage,
 } from './pages/abonnement.tsx';
 import { ScanPage } from './pages/scan.tsx';
+import { ActiesPage } from './pages/acties.tsx';
 import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
@@ -218,9 +224,26 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       koppelingenSectie(standen, await huidigPakket(ctx.org.id), `/o/${ctx.org.id}`),
       systemenSectie(await listSystemen(p, ctx.s.user.id, ctx.org.id), `/o/${ctx.org.id}`),
     ];
+    const checklist = await getChecklist(p, ctx.s.user.id, ctx.org.id, d.actions);
     return c.html(
-      <DashboardPage user={ctx.user} org={ctx.org} d={d} b={b} demo={demo} extra={extra} gekoppeld={gekoppeld} alBekend={c.req.query('al-bekend') !== undefined} />,
+      <DashboardPage
+        user={ctx.user}
+        org={ctx.org}
+        d={d}
+        b={b}
+        demo={demo}
+        extra={extra}
+        gekoppeld={gekoppeld}
+        checklist={checklist}
+        alBekend={c.req.query('al-bekend') !== undefined}
+      />,
     );
+  });
+
+  app.get('/o/:org/acties', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    return c.html(<ActiesPage user={ctx.user} org={ctx.org} c={await getChecklist(p, ctx.s.user.id, ctx.org.id)} />);
   });
 
   app.get('/o/:org/assets', async (c) => {
@@ -237,6 +260,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       const gw = koppelingen.get(ctx.org.id, 'google-workspace');
       mail = {
         nagemaakt: await nagemaakteDomeinen(p, ctx.s.user.id, ctx.org.id),
+        oordelen: await nagemaaktBeoordelingen(p, ctx.s.user.id, ctx.org.id),
         google: { gekoppeld: gw.status === 'actief' || gw.status === 'let_op', regels: gw.mailbescherming },
       };
     }
@@ -251,7 +275,14 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
     ]);
     if (!can(ctx.access, 'scans:starten')) for (const o of opl.perBevinding.values()) o.kanHercontrole = false;
-    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} />);
+    // Nagemaakte domeinen: de keuze "van ons / niet van ons" staat ook bij de bevinding zelf.
+    let nagemaakt: Map<string, { x: NagemaaktDomein; oordeel?: NagemaaktBeoordeling }> | undefined;
+    if (a.open.some((f) => nagemaaktDomeinUitTitel(f.title))) {
+      const [lijst, oordelen] = await Promise.all([nagemaakteDomeinen(p, ctx.s.user.id, ctx.org.id), nagemaaktBeoordelingen(p, ctx.s.user.id, ctx.org.id)]);
+      nagemaakt = new Map();
+      for (const o of lijst) if (o.assetId === a.asset.id) for (const x of o.nagemaakt) nagemaakt.set(x.domein, { x, oordeel: oordelen.get(x.domein) });
+    }
+    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} nagemaakt={nagemaakt} />);
   });
 
   app.get('/o/:org/domeinen', async (c) => {
@@ -313,12 +344,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const uid = ctx.s.user.id;
     const magFacturen = can(ctx.access, 'abonnement:lezen');
-    const [details, contacts, members, invitations, b] = await Promise.all([
+    const [details, contacts, members, invitations, b, herinneringen] = await Promise.all([
       magFacturen ? getBillingDetails(p, uid, ctx.org.id) : null,
       listContacts(p, uid, ctx.org.id),
       listMembers(p, uid, ctx.org.id),
       can(ctx.access, 'leden:uitnodigen') ? listInvitations(p, uid, ctx.org.id) : null,
       magFacturen ? getBilling(p, uid, ctx.org.id) : null,
+      getHerinneringen(p, uid, ctx.org.id),
     ]);
     const pakket = b?.toegang !== 'geen_abonnement' ? b?.abonnement?.pakket : null;
     return c.html(
@@ -333,6 +365,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
           invitations,
           maxGebruikers: pakket ? pakket.limieten.gebruikers : null,
           pakketNaam: pakket ? pakket.naam : null,
+          herinneringen,
         }}
       />,
     );
