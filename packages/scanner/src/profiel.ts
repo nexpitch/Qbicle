@@ -29,6 +29,8 @@ export interface WebProfiel {
   website: string;
   /** Stand van de kennis over updates (endoflife.date-snapshot), of null. */
   kennisStand: string | null;
+  /** Stand van de WordPress.org-gegevens over plug-ins en thema's, of null. */
+  wpStand?: string | null;
   onderdelen: ProfielOnderdeel[];
   maatregelen: Maatregel[];
   /** Versleuteling zoals de server die met ons afsprak, bijvoorbeeld "TLSv1.3". */
@@ -109,6 +111,7 @@ export function buildWebProfiles(checks: CheckResult[]): WebProfiel[] {
       versie: 1,
       website: site,
       kennisStand: (sw?.evidence.kennisStand as string | null | undefined) ?? null,
+      wpStand: (sw?.evidence.wpStand as string | null | undefined) ?? null,
       onderdelen,
       maatregelen,
       tls: protocol,

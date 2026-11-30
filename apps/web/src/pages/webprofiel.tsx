@@ -152,6 +152,30 @@ function UpdatesControle(props: { p: Profiel }) {
   );
 }
 
+/**
+ * Alleen bij een website op WordPress: wat we van buitenaf niet zien, en dat de
+ * Qbicle-plug-in voor WordPress (alleen-lezen) dat straks wel laat zien.
+ */
+export function WordPressKaart(props: { p: Profiel }) {
+  const { p } = props;
+  if (!p.onderdelen.some((o) => o.key === 'wordpress')) return null;
+  const n = p.onderdelen.filter((o) => o.categorie === 'plugin' || o.categorie === 'thema').length;
+  return (
+    <div class="todo stack-xs" data-wordpress-kaart>
+      <div class="row">
+        <p>
+          <b>Volledig zicht op je WordPress</b>
+        </p>
+        <span class="badge">Binnenkort</span>
+      </div>
+      <p class="small">
+        Van buitenaf zien we alleen wat je voorpagina laadt{n ? ` (nu ${n} ${n === 1 ? "plug-in of thema" : "plug-ins en thema's"})` : ''}. Met de Qbicle-plug-in voor WordPress zien we
+        straks alle plug-ins, klaarstaande updates en je PHP-versie. Hij kijkt alleen mee en verandert niets.
+      </p>
+    </div>
+  );
+}
+
 export function WebProfielSectie(props: { p: Profiel }) {
   const { p } = props;
   const server = p.onderdelen.filter((o) => SERVER.has(o.categorie));
@@ -169,7 +193,12 @@ export function WebProfielSectie(props: { p: Profiel }) {
         <h2 id="sw-kop">Software en server</h2>
         <p class="small">
           Wat iedere bezoeker van {host} kan zien, laatst bekeken {datumTijd(p.gezienOp)}.
-          {p.kennisStand ? ` Gegevens over updates: endoflife.date, stand ${datum(p.kennisStand)}.` : ''}
+          {p.kennisStand ? ` Gegevens over updates: endoflife.date, stand ${datum(p.kennisStand)}` : ''}
+          {p.wpStand && p.onderdelen.some((o) => o.categorie === 'plugin' || o.categorie === 'thema')
+            ? `${p.kennisStand ? ';' : ' Gegevens over updates:'} plug-ins en thema's van WordPress.org, stand ${datum(p.wpStand)}.`
+            : p.kennisStand
+              ? '.'
+              : ''}
         </p>
       </div>
       <UpdatesControle p={p} />
@@ -203,6 +232,7 @@ export function WebProfielSectie(props: { p: Profiel }) {
         eigenServer={p.hosting?.soort === 'cloud'}
       />
       <Groep titel="Website · meestal je webbouwer" items={site} />
+      <WordPressKaart p={p} />
 
       {p.maatregelen.length ? (
         <div class="stack-sm">
