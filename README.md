@@ -99,7 +99,7 @@ apps/
   api/              HTTP-API (Hono), los te draaien of later achter Next.js
 db/migrations/      SQL-migraties voor PostgreSQL
 scripts/            hulpscripts (migraties, MAC-prefixregister ophalen)
-docs/               uitleg over scanner en scoremodel
+docs/               uitleg over scanner en scoremodel; roadmap dekking: docs/roadmap-dekking.md
 ```
 
 Later komen hier `apps/web` (Next.js: website en app) en `apps/worker` (scan-worker met pg-boss) bij.
