@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createOrganization, getAssetDetail, getDashboard, inviteMember, acceptInvitation, extractToken, seedDemoData, sourcesFor } from '../src/index.ts';
+import { certEinde, createOrganization, getAssetDetail, getDashboard, inviteMember, acceptInvitation, extractToken, seedDemoData, sourcesFor } from '../src/index.ts';
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 
@@ -12,6 +12,21 @@ describe('bronnen per bevinding', () => {
       [{ finding_id: 'x', cve_id: 'CVE-2024-21762', euvd_id: 'EUVD-2024-1', cvss: '9.8', in_kev: true, epss: null }],
     );
     expect(s.map((x) => x.name)).toEqual(['php.net', 'NVD CVE-2024-21762', 'EUVD EUVD-2024-1', 'CISA KEV (wordt actief misbruikt)']);
+  });
+});
+
+describe('einddatum van een certificaat', () => {
+  const gezien = new Date('2026-11-30T10:00:00Z');
+  it('leest de zinnen van de scanner', () => {
+    expect(certEinde("Geldig tot 9 februari 2027, uitgegeven door Let's Encrypt.", gezien)).toEqual(new Date('2027-02-09T00:00:00Z'));
+    expect(certEinde('Het certificaat van www.x.nl verloopt op 12 december 2026, over 12 dagen.', gezien)).toEqual(new Date('2026-12-12T00:00:00Z'));
+    expect(certEinde('Het certificaat van www.x.nl is verlopen op 1 november 2026.', gezien)).toEqual(new Date('2026-11-01T00:00:00Z'));
+    expect(certEinde('Het certificaat verloopt over 10 dagen.', gezien)).toEqual(new Date('2026-12-10T10:00:00Z'));
+  });
+  it('verzint niets als de tekst geen datum noemt', () => {
+    expect(certEinde('We konden geen beveiligde verbinding maken.', gezien)).toBeNull();
+    expect(certEinde('Geldig tot 9 brumaire 2027', gezien)).toBeNull();
+    expect(certEinde(null, gezien)).toBeNull();
   });
 });
 
@@ -44,6 +59,7 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(d.nextStep.title).toMatch(/domein toe/);
     expect(d.meldingen[0]!.text).toMatch(/nog geen domein/);
     expect(d.trend).toEqual([]);
+    expect(d.vervaldatums).toEqual([]);
     expect(d.scanPlan).toEqual({ status: 'geen_domein', volgende: null });
   });
 
@@ -65,6 +81,10 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(d.trend.length).toBe(13);
     expect(Math.max(...d.trend.map((t) => t.urgency))).toBeGreaterThan(d.trend.at(-1)!.urgency);
     expect(d.trend.at(-1)!.urgency).toBe(d.urgency);
+    expect(d.trend.at(-1)!.acties).toBe(d.counts.actions);
+    // Vervaldatums: het certificaat dat binnenkort verloopt staat bovenaan.
+    expect(d.vervaldatums.length).toBeGreaterThanOrEqual(2);
+    expect(d.vervaldatums[0]!.op.getTime()).toBeLessThan(d.vervaldatums[1]!.op.getTime());
     expect(d.urgencyBefore).toBeGreaterThan(d.urgency);
     expect(d.coverage!.pct).toBeGreaterThan(80);
     expect(d.meldingen.some((m) => /verloopt binnen 14 dagen/.test(m.text))).toBe(true);

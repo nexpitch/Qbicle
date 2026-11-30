@@ -114,7 +114,6 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
           <h1>{org.name}</h1>
           <p class="small">
             {d.lastScanAt ? `Laatst bijgewerkt ${wanneer(d.lastScanAt)}` : 'Nog geen scan afgerond'}
-            {` · ${dek.volledig} van ${dek.totaal} onderdelen gecontroleerd`}
             {` · ${scanPlanText(d)}`}
           </p>
         </div>
@@ -136,34 +135,55 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
 
       <Stand d={d} dek={dek} base={base} />
 
+      {d.meldingen.length ? <Waarschuwingen meldingen={d.meldingen} /> : null}
+
       {d.hasData ? (
-        <AandachtCard d={d} base={base} />
+        <div class="ov-rij">
+          <AandachtKort d={d} base={base} />
+          <VerloopCard trend={d.trend} />
+        </div>
       ) : (
-        <EmptyState base={base} demo={props.demo} meldingen={d.meldingen} />
+        <EmptyState base={base} demo={props.demo} />
       )}
 
       <AllesCard d={d} base={base} extra={props.extra ?? []} dek={dek} />
 
       {d.hasData ? (
-        <details class="historie" id="historie">
-          <summary>
-            <span>
-              <h2>Geschiedenis</h2>
-              <small>
-                Urgentie over tijd, {d.counts.resolved} opgelost en {d.counts.new} nieuw in 30 dagen, en wat er gebeurde
-              </small>
-            </span>
-          </summary>
-          <div class="dash-cols">
-            <TrendCard trend={d.trend} />
-            <div class="stack-lg">
-              <ChangesCard d={d} base={base} />
-              <ActivityCard d={d} />
-            </div>
-          </div>
-        </details>
+        <div class="ov-rij drie">
+          <ChangesCard d={d} base={base} />
+          <VervalCard d={d} base={base} />
+          <ActivityCard d={d} />
+        </div>
       ) : null}
       {d.hasData && props.demo ? <DemoForm base={base} again /> : null}
+    </Layout>
+  );
+}
+
+/** Alle acties op een eigen pagina; het overzicht toont alleen de belangrijkste vijf. */
+export function ActiesPage(props: Ctx & { d: Dashboard }) {
+  const { d, org } = props;
+  const base = `/o/${org.id}`;
+  return (
+    <Layout title="Acties" user={props.user} org={org} active="acties">
+      <div class="intro">
+        <p class="small">
+          <a href={`${base}/overzicht`}>Overzicht</a> / Acties
+        </p>
+        <h1>Acties</h1>
+        <p class="lead">
+          {d.counts.actions
+            ? `${meervoud(d.counts.actions, 'actie', 'acties')} om je risico te verlagen, de belangrijkste eerst.${d.counts.actionsZelf ? ` ${d.counts.actionsZelf} kun je zelf doen, met uitleg.` : ''}`
+            : 'Hier komt alles wat je kunt doen om je risico te verlagen, de belangrijkste eerst.'}
+        </p>
+      </div>
+      {d.hasData ? (
+        <AandachtCard d={d} base={base} />
+      ) : (
+        <section class="card">
+          <p class="small">Nog niets om op te pakken: we hebben nog niets gecontroleerd. {scanPlanText(d)}.</p>
+        </section>
+      )}
     </Layout>
   );
 }
@@ -239,23 +259,7 @@ function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
           {s.label}
         </a>
       </div>
-      {d.hasData ? (
-        <p class="stand-voet">
-          <a href="#acties">
-            <b>{d.counts.actions}</b>open {d.counts.actions === 1 ? 'actie' : 'acties'}
-            {d.counts.actionsZelf ? `, ${d.counts.actionsZelf} kun je zelf doen` : ''}
-          </a>
-          <a href="#alles-kop">
-            <b>
-              {dek.volledig} van {dek.totaal}
-            </b>
-            onderdelen volledig gecontroleerd
-          </a>
-          <a href="#historie">
-            <b>{d.counts.resolved}</b>opgelost in 30 dagen
-          </a>
-        </p>
-      ) : null}
+      {d.hasData ? <Kerncijfers d={d} dek={dek} base={base} /> : null}
     </section>
   );
 }
@@ -397,7 +401,7 @@ function AandachtCard(props: { d: Dashboard; base: string }) {
         </ul>
       ) : null}
       {rest.length ? (
-        <details class="more">
+        <details class="more" open>
           <summary>Nog {rest.length} {rest.length === 1 ? 'actie' : 'acties'} voor later</summary>
           <ol class="actions" start={top.length + 1}>
             {rest.map((a, i) => (
@@ -410,60 +414,128 @@ function AandachtCard(props: { d: Dashboard; base: string }) {
   );
 }
 
-/** Eén reeks, dus geen legenda; de titel noemt hem. Lijn 2px, banden als rustige hulplijnen. */
-function TrendCard(props: { trend: TrendPoint[] }) {
+/** Dag en maand, voor de as van een grafiek. */
+function asDatum(d: Date | string): string {
+  return kort(d);
+}
+
+/**
+ * Verloop over 12 weken als twee kleine grafieken onder elkaar (elk een eigen as, geen dubbele as):
+ * de urgentie (lijn, 0 tot 100) en het aantal open acties (staafjes). Eén reeks per grafiek,
+ * dus geen legenda; de kop noemt hem. Zweven toont de waarde, een tabel staat eronder.
+ */
+function VerloopCard(props: { trend: TrendPoint[] }) {
   const t = props.trend;
   const W = 640;
-  const H = 180;
-  const pad = { l: 34, r: 44, t: 12, b: 26 };
+  const pad = { l: 44, r: 40, t: 12, b: 24 };
   const iw = W - pad.l - pad.r;
-  const ih = H - pad.t - pad.b;
   const x = (i: number) => pad.l + (t.length <= 1 ? iw : (i / (t.length - 1)) * iw);
-  const y = (v: number) => pad.t + ih - (v / 100) * ih;
-  const path = t.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.urgency).toFixed(1)}`).join(' ');
-  const area = t.length ? `${path} L${x(t.length - 1).toFixed(1)},${y(0)} L${x(0).toFixed(1)},${y(0)} Z` : '';
-  const last = t.at(-1);
   const ticks = t.length > 2 ? [0, Math.floor((t.length - 1) / 2), t.length - 1] : t.map((_, i) => i);
+  const asLabels = (H: number) =>
+    ticks.map((i) => (
+      <text class="trend-axis" x={x(i)} y={H - 6} text-anchor={i === 0 ? 'start' : i === t.length - 1 ? 'end' : 'middle'}>
+        {asDatum(t[i]!.at)}
+      </text>
+    ));
+
+  // Urgentie: lijn.
+  const H1 = 150;
+  const ih1 = H1 - pad.t - pad.b;
+  const y1 = (v: number) => pad.t + ih1 - (v / 100) * ih1;
+  const path = t.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y1(p.urgency).toFixed(1)}`).join(' ');
+  const area = t.length ? `${path} L${x(t.length - 1).toFixed(1)},${y1(0)} L${x(0).toFixed(1)},${y1(0)} Z` : '';
+  const last = t.at(-1);
+
+  // Open acties: staafjes met afgeronde bovenkant, vanaf de basislijn.
+  const H2 = 120;
+  const ih2 = H2 - pad.t - pad.b;
+  const maxA = Math.max(4, ...t.map((p) => p.acties));
+  const stap = Math.max(1, Math.ceil(maxA / 2));
+  const top = stap * 2;
+  const y2 = (v: number) => pad.t + ih2 - (v / top) * ih2;
+  const slot = t.length > 1 ? iw / (t.length - 1) : iw;
+  const bw = Math.max(6, Math.min(22, slot - 6));
+  const bx = (i: number) => Math.min(Math.max(x(i) - bw / 2, pad.l), W - pad.r - bw);
+  const r = Math.min(4, bw / 2);
+  const bar = (i: number, v: number) => {
+    const h = y2(0) - y2(v);
+    if (h <= 0) return '';
+    const x0 = bx(i);
+    const rr = Math.min(r, h);
+    return `M${x0},${y2(0)} V${y2(v) + rr} Q${x0},${y2(v)} ${x0 + rr},${y2(v)} H${x0 + bw - rr} Q${x0 + bw},${y2(v)} ${x0 + bw},${y2(v) + rr} V${y2(0)} Z`;
+  };
+
   return (
-    <section class="card" aria-labelledby="trend-kop">
+    <section class="card verloop" id="verloop" aria-labelledby="verloop-kop">
       <div class="row between">
-        <h2 id="trend-kop">Urgentie over tijd</h2>
-        <span class="small">laatste 12 weken, lager is beter</span>
+        <h2 id="verloop-kop">Verloop</h2>
+        <span class="small">laatste 12 weken</span>
       </div>
       {t.length < 2 ? (
-        <p class="small">Na de volgende scan zie je hier hoe je urgentie verandert.</p>
+        <p class="leeg-grafiek">
+          Na de volgende wekelijkse controle zie je hier hoe je urgentie en het aantal open acties veranderen. We tonen alleen wat we echt gemeten hebben.
+        </p>
       ) : (
         <>
-          <svg class="trend" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Urgentie van ${t[0]!.urgency} naar ${last!.urgency}`}>
-            {[25, 50, 75].map((v) => (
-              <g>
-                <line class="trend-grid" x1={pad.l} x2={W - pad.r} y1={y(v)} y2={y(v)} />
-                <text class="trend-axis" x={pad.l - 6} y={y(v) + 4} text-anchor="end">
-                  {v}
-                </text>
-              </g>
-            ))}
-            <line class="trend-base" x1={pad.l} x2={W - pad.r} y1={y(0)} y2={y(0)} />
-            <path class="trend-area" d={area} />
-            <path class="trend-line" d={path} />
-            {ticks.map((i) => (
-              <text class="trend-axis" x={x(i)} y={H - 6} text-anchor={i === 0 ? 'start' : i === t.length - 1 ? 'end' : 'middle'}>
-                {kort(t[i]!.at)}
+          <figure class="grafiek">
+            <figcaption>
+              <b>Urgentie</b> <span class="small">0 tot 100, lager is beter</span>
+            </figcaption>
+            <svg class="trend" viewBox={`0 0 ${W} ${H1}`} role="img" aria-label={`Urgentie van ${t[0]!.urgency} naar ${last!.urgency} in ${t.length - 1} weken`}>
+              {[50, 100].map((v) => (
+                <g>
+                  <line class="trend-grid" x1={pad.l} x2={W - pad.r} y1={y1(v)} y2={y1(v)} />
+                  <text class="trend-axis" x={pad.l - 6} y={y1(v) + 4} text-anchor="end">
+                    {v}
+                  </text>
+                </g>
+              ))}
+              <line class="trend-base" x1={pad.l} x2={W - pad.r} y1={y1(0)} y2={y1(0)} />
+              <path class="trend-area" d={area} />
+              <path class="trend-line" d={path} />
+              {asLabels(H1)}
+              {t.map((p, i) => (
+                <g class="trend-pt">
+                  <circle class="trend-hit" cx={x(i)} cy={y1(p.urgency)} r="12">
+                    <title>{`Week van ${asDatum(p.at)}: urgentie ${p.urgency}`}</title>
+                  </circle>
+                  <circle class="trend-dot" cx={x(i)} cy={y1(p.urgency)} r="4" />
+                </g>
+              ))}
+              <circle class="trend-end" cx={x(t.length - 1)} cy={y1(last!.urgency)} r="5" />
+              <text class="trend-endlabel" x={x(t.length - 1) + 9} y={y1(last!.urgency) + 4}>
+                {last!.urgency}
               </text>
-            ))}
-            {t.map((p, i) => (
-              <g class="trend-pt">
-                <circle class="trend-hit" cx={x(i)} cy={y(p.urgency)} r="12">
-                  <title>{`${kort(p.at)}: urgentie ${p.urgency}`}</title>
-                </circle>
-                <circle class="trend-dot" cx={x(i)} cy={y(p.urgency)} r="4" />
-              </g>
-            ))}
-            <circle class="trend-end" cx={x(t.length - 1)} cy={y(last!.urgency)} r="5" />
-            <text class="trend-endlabel" x={x(t.length - 1) + 9} y={y(last!.urgency) + 4}>
-              {last!.urgency}
-            </text>
-          </svg>
+            </svg>
+          </figure>
+          <figure class="grafiek">
+            <figcaption>
+              <b>Open acties</b> <span class="small">aantal per week</span>
+            </figcaption>
+            <svg class="trend" viewBox={`0 0 ${W} ${H2}`} role="img" aria-label={`Open acties van ${t[0]!.acties} naar ${last!.acties}`}>
+              {[stap, top].map((v) => (
+                <g>
+                  <line class="trend-grid" x1={pad.l} x2={W - pad.r} y1={y2(v)} y2={y2(v)} />
+                  <text class="trend-axis" x={pad.l - 6} y={y2(v) + 4} text-anchor="end">
+                    {v}
+                  </text>
+                </g>
+              ))}
+              {t.map((p, i) => (
+                <g class="staaf">
+                  <path class={`staaf-vul${i === t.length - 1 ? ' nu' : ''}`} d={bar(i, p.acties)} />
+                  <rect class="trend-hit" x={bx(i) - 3} y={pad.t} width={bw + 6} height={ih2}>
+                    <title>{`Week van ${asDatum(p.at)}: ${meervoud(p.acties, 'open actie', 'open acties')}`}</title>
+                  </rect>
+                </g>
+              ))}
+              <line class="trend-base" x1={pad.l} x2={W - pad.r} y1={y2(0)} y2={y2(0)} />
+              <text class="trend-endlabel" x={bx(t.length - 1) + bw + 6} y={y2(last!.acties) + 4}>
+                {last!.acties}
+              </text>
+              {asLabels(H2)}
+            </svg>
+          </figure>
           <details class="more">
             <summary>Toon als tabel</summary>
             <table class="table">
@@ -471,6 +543,7 @@ function TrendCard(props: { trend: TrendPoint[] }) {
                 <tr>
                   <th>Week</th>
                   <th class="num">Urgentie</th>
+                  <th class="num">Open acties</th>
                 </tr>
               </thead>
               <tbody>
@@ -478,6 +551,7 @@ function TrendCard(props: { trend: TrendPoint[] }) {
                   <tr>
                     <td>{datum(p.at)}</td>
                     <td class="num">{p.urgency}</td>
+                    <td class="num">{p.acties}</td>
                   </tr>
                 ))}
               </tbody>
@@ -493,13 +567,14 @@ function ChangesCard(props: { d: Dashboard; base: string }) {
   const { d } = props;
   return (
     <section class="card" id="veranderd" aria-labelledby="veranderd-kop">
-      <h2 id="veranderd-kop">Sinds vorige maand</h2>
+      <h2 id="veranderd-kop">Veranderingen</h2>
+      <p class="small">De afgelopen 30 dagen</p>
       {d.resolved.length === 0 && d.added.length === 0 ? <p class="small">Geen veranderingen in de afgelopen 30 dagen.</p> : null}
       {d.resolved.length ? (
         <div class="stack-sm">
           <p class="kpi-label">Opgelost ({d.resolved.length})</p>
           <ul class="list">
-            {d.resolved.slice(0, 5).map((r) => (
+            {d.resolved.slice(0, 3).map((r) => (
               <li class="list-item">
                 <span class="check" aria-hidden="true">✓</span>
                 <div class="stack-xs">
@@ -517,7 +592,7 @@ function ChangesCard(props: { d: Dashboard; base: string }) {
         <div class="stack-sm">
           <p class="kpi-label">Nieuw gevonden ({d.added.length})</p>
           <ul class="list">
-            {d.added.slice(0, 4).map((r) => (
+            {d.added.slice(0, 3).map((r) => (
               <li class="list-item">
                 <span class="dot lvl-warn" aria-hidden="true"></span>
                 <div class="stack-xs">
@@ -541,13 +616,153 @@ function ActivityCard(props: { d: Dashboard }) {
     <section class="card" aria-labelledby="activiteit-kop">
       <h2 id="activiteit-kop">Activiteit</h2>
       <ul class="timeline">
-        {props.d.activity.map((a) => (
+        {props.d.activity.slice(0, 6).map((a) => (
           <li>
             <span class="small">{wanneer(a.at)}</span>
             {a.href ? <a href={a.href}>{a.text}</a> : <span>{a.text}</span>}
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+/**
+ * Vier kerncijfers onder de scanring, elk met doorklik. Rustig: alleen getal en label,
+ * de kleur alleen waar iets urgent is.
+ */
+function Kerncijfers(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
+  const { d, dek, base } = props;
+  const urgent = d.actions.filter((a) => a.level === 'crit').length;
+  const items: { getal: string; label: string; sub: string; href: string; lvl?: Level }[] = [
+    {
+      getal: String(d.counts.actions),
+      label: d.counts.actions === 1 ? 'open actie' : 'open acties',
+      sub: urgent ? `${urgent} urgent` : d.counts.actionsZelf ? `${d.counts.actionsZelf} kun je zelf` : 'belangrijkste eerst',
+      href: `${base}/acties`,
+      ...(urgent ? { lvl: 'crit' as const } : {}),
+    },
+    {
+      getal: `${dek.volledig}/${dek.totaal}`,
+      label: 'volledig gecontroleerd',
+      sub: dek.onvolledig ? 'beeld nog niet compleet' : 'alle onderdelen',
+      href: '#alles-kop',
+      ...(dek.onvolledig ? { lvl: 'unk' as const } : {}),
+    },
+    { getal: String(d.counts.resolved), label: 'opgelost', sub: 'in 30 dagen', href: '#veranderd' },
+    { getal: String(d.counts.new), label: 'nieuw gevonden', sub: 'in 30 dagen', href: '#veranderd' },
+  ];
+  return (
+    <ul class="kerncijfers" aria-label="Kerncijfers">
+      {items.map((k) => (
+        <li>
+          <a href={k.href}>
+            <b class={k.lvl ? `kc-${k.lvl}` : undefined}>{k.getal}</b>
+            <span>{k.label}</span>
+            <small>{k.sub}</small>
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Waarschuwingen: kort, één regel per melding, met één link. Urgent eerst. */
+function Waarschuwingen(props: { meldingen: Dashboard['meldingen'] }) {
+  const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, ok: 3 };
+  const lijst = [...props.meldingen].sort((x, y) => order[x.level] - order[y.level]);
+  return (
+    <section class="waarschuwingen" aria-label="Waarschuwingen">
+      <ul>
+        {lijst.map((m) => (
+          <li class={`wl-${m.level}`}>
+            <span class={`dot lvl-${m.level}`} aria-hidden="true"></span>
+            <p>{m.text}</p>
+            {m.href ? (
+              <a class="small" href={m.href}>
+                {m.linkText ?? 'Bekijken'}
+              </a>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Wat nu aandacht vraagt: maximaal vijf korte regels; de details staan op de pagina Acties. */
+function AandachtKort(props: { d: Dashboard; base: string }) {
+  const { d, base } = props;
+  const top = d.actions.slice(0, 5);
+  return (
+    <section class="card aandacht-kort" id="acties" aria-labelledby="aandacht-kop">
+      <div class="row between">
+        <h2 id="aandacht-kop">Wat nu aandacht vraagt</h2>
+        {d.actions.length ? <a href={`${base}/acties`}>Alle {meervoud(d.actions.length, 'actie', 'acties')}</a> : null}
+      </div>
+      {top.length === 0 ? (
+        <p class="melding ok">We vonden niets dat je nu moet oppakken. We blijven alles bewaken.</p>
+      ) : (
+        <ol class="kort-lijst">
+          {top.map((a) => (
+            <li>
+              <a href={a.assets[0] ? `${base}/assets/${a.assets[0].id}?uitleg=${encodeURIComponent(a.key)}#uitleg` : `${base}/acties`}>
+                <Status kind={a.level}>{LEVEL_LABEL[a.level]}</Status>
+                <span class="kort-titel">{a.title}</span>
+                <span class="kort-meta">
+                  {a.assets[0] ? <span class="kort-asset">{a.assets[0].label}</span> : null}
+                  {a.assets.length > 1 ? ` en ${a.assets.length - 1} meer` : ''}
+                  {' · '}
+                  {ZELF_TE_DOEN.has(a.key) ? 'Kun je zelf' : FOR_WHO_LABELS[a.forWho]}
+                </span>
+              </a>
+            </li>
+          ))}
+        </ol>
+      )}
+      {d.actions.length > top.length ? (
+        <a class="btn secondary klein" href={`${base}/acties`}>
+          Bekijk alle acties
+        </a>
+      ) : null}
+    </section>
+  );
+}
+
+function dagenTot(op: Date, now = new Date()): number {
+  return Math.round((new Date(dag(op)).getTime() - new Date(dag(now)).getTime()) / 86400000);
+}
+
+/** Aankomende einddatums, eerstvolgende eerst. Alleen wat we echt gezien hebben. */
+function VervalCard(props: { d: Dashboard; base: string }) {
+  const lijst = props.d.vervaldatums.slice(0, 5);
+  return (
+    <section class="card" aria-labelledby="verval-kop">
+      <h2 id="verval-kop">Binnenkort verlopen</h2>
+      <p class="small">Certificaten (het slotje in de browser)</p>
+      {lijst.length === 0 ? (
+        <p class="small">We kennen nog geen einddatums. Na de volgende controle zie je hier wanneer certificaten verlopen.</p>
+      ) : (
+        <ul class="list">
+          {lijst.map((v) => {
+            const n = dagenTot(v.op);
+            const lvl: Level = n <= 14 ? 'crit' : n <= 30 ? 'warn' : 'ok';
+            return (
+              <li class="list-item">
+                <span class={`dot lvl-${lvl}`} aria-hidden="true"></span>
+                <div class="stack-xs">
+                  <p>
+                    <a href={`${props.base}/assets/${v.asset.id}`}>{v.asset.label}</a>
+                  </p>
+                  <p class="small">
+                    {n < 0 ? `Verlopen op ${datum(v.op)}` : n === 0 ? 'Verloopt vandaag' : `Verloopt over ${meervoud(n, 'dag', 'dagen')}, op ${datum(v.op)}`}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
@@ -719,7 +934,8 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
       <div class="tiles">
         {d.groups.map((g) => {
           const o = dek.onderdelen.find((x) => x.key === g.key)!;
-          const bevindingen = d.assets.filter((a) => a.group === g.key).reduce((n, a) => n + a.openFindings, 0);
+          const inGroep = new Set(d.assets.filter((a) => a.group === g.key).map((a) => a.id));
+          const acties = d.actions.filter((a) => a.assets.some((x) => inGroep.has(x.id))).length;
           const detail = `${base}/assets?soort=${g.key}`;
           const { level, status } = tegelStatus(g, o);
           const knop =
@@ -733,7 +949,7 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
               href={detail}
               level={level}
               status={status}
-              aantal={`${meervoud(g.count, 'asset', 'assets')} · ${meervoud(bevindingen, 'bevinding', 'bevindingen')}`}
+              aantal={!g.count && o.dekking === 'niet' ? 'Nog niets in beeld' : `${meervoud(g.count, 'asset', 'assets')} · ${meervoud(acties, 'open actie', 'open acties')}`}
               toelichting={o.gekeken}
               nietGekeken={g.withIssues ? null : o.nietGekeken}
               knop={knop}
@@ -759,7 +975,7 @@ function DemoForm(props: { base: string; again?: boolean }) {
   );
 }
 
-function EmptyState(props: { base: string; demo: boolean; meldingen: Dashboard['meldingen'] }) {
+function EmptyState(props: { base: string; demo: boolean }) {
   return (
     <section class="card empty-state">
       <h2>Hier komt je overzicht</h2>
