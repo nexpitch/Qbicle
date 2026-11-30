@@ -35,6 +35,7 @@ import {
   confirmEmailVerification,
   createClientForPartner,
   createOrganization,
+  deleteOrganization,
   getDomain,
   getOrganization,
   grantPartnerAccess,
@@ -354,6 +355,14 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   v1.patch('/organisaties/:org', requireUser, async (c) => {
     const { name } = await body(c, schemas.renameOrg);
     return c.json(await renameOrganization(p, user(c), param(c, 'org'), name));
+  });
+
+  // Lege of dubbele organisatie opruimen: alleen de eigenaar, alleen zonder betaalgeschiedenis
+  // en zonder andere gebruikers, en alleen na het intypen van de naam (zie orgbeheer.ts).
+  v1.delete('/organisaties/:org', requireUser, async (c) => {
+    const input = await body(c, z.object({ bevestiging: z.string().max(300) }));
+    const r = await deleteOrganization(p, user(c), param(c, 'org'), input.bevestiging);
+    return c.json({ verwijderd: r.name });
   });
 
   // Leden en uitnodigingen ----------------------------------------------------------
