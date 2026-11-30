@@ -6,10 +6,37 @@ import { many, one, type Queryable } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { can } from './roles.ts';
+import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { NORMAAL_VENSTER, signalenVoorAsset, sorteerSignalen, waarnemingen, type Ernst, type FeitWaarde, type Feiten } from './bewaking-regels.ts';
 import { dreigingsnieuwsVoor, type Dreigingsnieuws } from './dreigingsnieuws.ts';
 
 export * from './bewaking-regels.ts';
+
+/**
+ * De dagelijkse bewakingsronde: alleen de lichte, passieve controles die de
+ * bewaking nodig heeft (DNS, één TLS-verbinding, de homepage). Geen cookiecheck,
+ * geen nagemaakte domeinen, niets uitproberen. De volledige scan blijft wekelijks.
+ */
+export const BEWAKING_CHECKS = [
+  'mail.mx', 'mail.spf', 'mail.dmarc', 'mail.dkim', 'dns.dnssec', 'dns.caa',
+  'tls.certificate', 'web.https_redirect', 'web.headers', 'web.software',
+] as const;
+
+/** Niet vaker dan eens per zoveel uur een ronde per domein (ook niet na een volledige scan). */
+export const BEWAKING_RONDE_UUR = 20;
+
+/** Dagelijkse ronde aan? Standaard ja; QBICLE_BEWAKING_DAGELIJKS=0 zet hem uit (dan alleen de wekelijkse scan). */
+export function bewakingDagelijks(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.QBICLE_BEWAKING_DAGELIJKS !== '0';
+}
+
+/**
+ * Na hoeveel uur zonder geslaagde controle een domein "achterloopt". Dan zeggen we
+ * dat eerlijk ("niet gecontroleerd"), in plaats van "rustig".
+ */
+export function bewakingAchterUur(dagelijks = bewakingDagelijks()): number {
+  return dagelijks ? 48 : (SCAN_INTERVAL_DAYS + 1) * 24;
+}
 
 /**
  * Bewaking: na elke scan vergelijken we wat we zagen met wat normaal is voor elk
@@ -150,7 +177,96 @@ export interface BewakingRonde {
   leer: boolean;
 }
 
+/** Een domein waarvan de laatste geslaagde controle te lang geleden is. */
+export interface AchterDomein {
+  name: string;
+  /** Laatste geslaagde controle (volledige scan of dagelijkse ronde). */
+  laatstOk: Date;
+}
+
+export type StandSoort = 'direct' | 'aandacht' | 'achter' | 'rustig' | 'leren' | 'uit' | 'geen_domein';
+
+/**
+ * De stand in één getal, één zin en één knop (Erik, 29-11: keep it simple).
+ * Nooit "rustig" als we niet echt keken: een domein dat achterloopt, gaat voor.
+ */
+export interface BewakingStand {
+  soort: StandSoort;
+  getal: number;
+  /** Wat het getal telt, kort ("om nu na te kijken"). */
+  eenheid: string;
+  zin: string;
+  knop: { label: string; href: string };
+}
+
+const nlDatum = (d: Date) =>
+  new Date(d).toLocaleString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Amsterdam' });
+
+/** Pure functie: maakt de stand uit de feiten (los te testen). */
+export function bewakingStand(f: {
+  base: string;
+  domeinen: number;
+  abonnement: boolean;
+  crit: number;
+  warn: number;
+  achter: AchterDomein[];
+  laatst: Date | null;
+}): BewakingStand {
+  const bekijk = { label: 'Bekijk de bewaking', href: `${f.base}/bewaking` };
+  if (f.crit) {
+    return { soort: 'direct', getal: f.crit, eenheid: f.crit === 1 ? 'wijziging om nu na te kijken' : 'wijzigingen om nu na te kijken',
+      zin: 'We zagen iets wat op misbruik kan wijzen. Kijk vandaag of jullie dit zelf deden.', knop: { label: 'Nu nakijken', href: `${f.base}/bewaking#afwijkend` } };
+  }
+  if (f.achter.length) {
+    const a = f.achter[0]!;
+    const meer = f.achter.length > 1 ? ` (en ${f.achter.length - 1} ander${f.achter.length === 2 ? '' : 'e'} domein${f.achter.length === 2 ? '' : 'en'})` : '';
+    return { soort: 'achter', getal: f.achter.length, eenheid: f.achter.length === 1 ? 'domein niet gecontroleerd' : 'domeinen niet gecontroleerd',
+      zin: `We konden ${a.name}${meer} sinds ${nlDatum(a.laatstOk)} niet controleren. Dat betekent niet dat alles in orde is. We zoeken uit waarom.`, knop: bekijk };
+  }
+  if (f.warn) {
+    return { soort: 'aandacht', getal: f.warn, eenheid: f.warn === 1 ? 'wijziging om te beoordelen' : 'wijzigingen om te beoordelen',
+      zin: 'Er is iets veranderd. Klopt dit? Eén klik is genoeg.', knop: { label: 'Beoordelen', href: `${f.base}/bewaking#afwijkend` } };
+  }
+  if (!f.domeinen) {
+    return { soort: 'geen_domein', getal: 0, eenheid: 'domeinen bewaakt', zin: 'Bevestig een domein; daarna begint de bewaking vanzelf.', knop: { label: 'Naar domeinen', href: `${f.base}/domeinen` } };
+  }
+  if (!f.abonnement) {
+    return { soort: 'uit', getal: 0, eenheid: 'controles gepland', zin: 'De bewaking loopt alleen met een abonnement. Wat je nu ziet, is de stand van de laatste scan.', knop: { label: 'Kies een pakket', href: `${f.base}/abonnement` } };
+  }
+  if (!f.laatst) {
+    return { soort: 'leren', getal: 0, eenheid: 'afwijkingen', zin: 'De eerste controle loopt. Daarmee leggen we vast wat normaal is voor jouw assets.', knop: bekijk };
+  }
+  return { soort: 'rustig', getal: 0, eenheid: 'afwijkingen', zin: `Rustig. Laatste controle ${nlDatum(f.laatst)}.`, knop: bekijk };
+}
+
+/**
+ * Domeinen (bevestigd, met abonnement) waarvan de laatste geslaagde controle ouder is
+ * dan `bewakingAchterUur()`. Een domein waarvan de eerste scan nog loopt, telt niet mee.
+ */
+export async function achterlopendeDomeinen(q: Queryable, organizationId: string, now = new Date(), achterUur = bewakingAchterUur()): Promise<AchterDomein[]> {
+  const rows = await many<{ name: string; laatst_ok: Date }>(
+    q,
+    `SELECT d.name, x.laatst_ok FROM domain d
+       CROSS JOIN LATERAL (SELECT max(s.finished_at) AS laatst_ok FROM scan s
+                            WHERE s.domain_id = d.id AND s.status = 'klaar' AND (s.check_keys IS NULL OR s.check_keys = $2::text[])) x
+      WHERE d.organization_id = $1 AND d.verified_at IS NOT NULL AND x.laatst_ok IS NOT NULL
+        AND x.laatst_ok < $3::timestamptz - make_interval(hours => $4)
+        AND NOT EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name)
+        AND EXISTS (SELECT 1 FROM subscription sub WHERE sub.organization_id = d.organization_id
+                     AND sub.status IN ('proef', 'actief', 'achterstallig', 'opgezegd'))
+      ORDER BY x.laatst_ok, d.name`,
+    [organizationId, [...BEWAKING_CHECKS], now, achterUur],
+  );
+  return rows.map((r) => ({ name: r.name, laatstOk: r.laatst_ok }));
+}
+
 export interface BewakingOverzicht {
+  /** Eén getal, één zin, één knop. */
+  stand: BewakingStand;
+  /** Domeinen die we te lang niet konden controleren ("niet gecontroleerd" is niet "in orde"). */
+  achter: AchterDomein[];
+  /** Elke dag een korte ronde (standaard), of alleen de wekelijkse scan. */
+  dagelijks: boolean;
   open: BewakingSignaal[];
   /** Normale veranderingen (info) en afgehandelde signalen van de laatste 30 dagen. */
   rustig: BewakingSignaal[];
@@ -210,7 +326,7 @@ const AGENT_CHECKS: Record<string, string[]> = {
   website: ['web.https_redirect', 'web.headers', 'web.cookies', 'web.version_disclosure', 'web.software', 'web.security_txt'],
 };
 const AGENT_FEITEN: Record<string, string[]> = {
-  mail: ['mail.mx', 'mail.spf', 'mail.dmarc', 'mail.dkim', 'dns.dnssec', 'dns.caa'],
+  mail: ['mail.mx', 'mail.spf', 'mail.dmarc', 'mail.dkim', 'dns.dnssec', 'dns.caa', 'dns.ns'],
   certificaat: ['tls.uitgever', 'tls.certificaat'],
   website: ['web.https', 'web.headers', 'web.software', 'web.hosting', 'web.adressen'],
   ontdekking: ['dns.websites', 'ct.namen', 'ct.uitgevers'],
@@ -221,7 +337,11 @@ export async function getBewaking(p: Platform, userId: string, organizationId: s
   return bewakingVoor(p.pool, organizationId, { ...opts, magBeoordelen: can(access, 'bevindingen:accepteren') });
 }
 
-export async function bewakingVoor(q: Queryable, organizationId: string, opts: { koppelingen?: string[]; magBeoordelen?: boolean } = {}): Promise<BewakingOverzicht> {
+export async function bewakingVoor(
+  q: Queryable,
+  organizationId: string,
+  opts: { koppelingen?: string[]; magBeoordelen?: boolean; dagelijks?: boolean; now?: Date } = {},
+): Promise<BewakingOverzicht> {
   const open = (await many<SignaalRow>(q, `${SIGNAAL_SQL} WHERE s.organization_id = $1 AND s.status IN ('nieuw', 'niet_herkend') AND s.ernst <> 'info'
       ORDER BY CASE s.ernst WHEN 'crit' THEN 0 ELSE 1 END, s.created_at DESC LIMIT 50`, [organizationId])).map(toSignaal);
   const rustig = (await many<SignaalRow>(q, `${SIGNAAL_SQL} WHERE s.organization_id = $1
@@ -268,14 +388,15 @@ export async function bewakingVoor(q: Queryable, organizationId: string, opts: {
     `SELECT count(DISTINCT w.asset_id)::int AS n FROM asset_waarneming w JOIN asset a ON a.id = w.asset_id WHERE a.organization_id = $1`,
     [organizationId],
   );
-  const stand = (key: string) => {
+  const agentStand = (key: string) => {
     const rows = perCheck.filter((r) => AGENT_CHECKS[key]!.includes(r.check_key));
     const laatst = rows.reduce<Date | null>((m, r) => (!m || r.laatst > m ? r.laatst : m), null);
     return { laatst, controles: rows.reduce((n, r) => n + r.n, 0) };
   };
   const openVan = (key: string) => open.filter((s) => AGENT_FEITEN[key]?.includes(s.feit)).length;
-  const ritme = 'Elke week, van buitenaf';
-  const actiefAls = (key: string) => (stand(key).laatst ? 'actief' : 'niet_actief') as BewakingAgent['status'];
+  const dagelijks = opts.dagelijks ?? bewakingDagelijks();
+  const ritme = dagelijks ? 'Elke dag een korte controle, elke week een volledige scan' : 'Elke week, van buitenaf';
+  const actiefAls = (key: string) => (agentStand(key).laatst ? 'actief' : 'niet_actief') as BewakingAgent['status'];
   const koppelingen = new Set(opts.koppelingen ?? []);
   const base = `/o/${organizationId}`;
 
@@ -290,9 +411,9 @@ export async function bewakingVoor(q: Queryable, organizationId: string, opts: {
   const nieuwsActief = Boolean(nieuws.stand && Date.now() - new Date(nieuws.stand).getTime() < 3 * 86400000);
   const nieuwsOpen = open.filter((s) => s.feit.startsWith('nieuws.')).length;
   const agents: BewakingAgent[] = [
-    { key: 'mail', naam: 'Mail en domein', wat: 'Mailservers, SPF, DMARC, DKIM, DNSSEC en CAA: wie mag namens jullie mailen en waar gaat jullie mail heen.', status: actiefAls('mail'), ...stand('mail'), open: openVan('mail'), ritme },
-    { key: 'certificaat', naam: 'Certificaten', wat: 'Geldigheid en uitgever van de certificaten. Een onverwachte uitgever kan op overname wijzen.', status: actiefAls('certificaat'), ...stand('certificaat'), open: openVan('certificaat'), ritme },
-    { key: 'website', naam: 'Websites en software', wat: 'Server, hosting, https, beveiligingsinstellingen en zichtbare software met updatestatus.', status: actiefAls('website'), ...stand('website'), open: openVan('website'), ritme },
+    { key: 'mail', naam: 'Mail en domein', wat: 'Nameservers, mailservers, SPF, DMARC, DKIM, DNSSEC en CAA: wie beheert je domein, wie mag namens jullie mailen en waar gaat jullie mail heen.', status: actiefAls('mail'), ...agentStand('mail'), open: openVan('mail'), ritme },
+    { key: 'certificaat', naam: 'Certificaten', wat: 'Geldigheid en uitgever van de certificaten. Een onverwachte uitgever kan op overname wijzen.', status: actiefAls('certificaat'), ...agentStand('certificaat'), open: openVan('certificaat'), ritme },
+    { key: 'website', naam: 'Websites en software', wat: 'Server, hosting, https, beveiligingsinstellingen en zichtbare software met updatestatus.', status: actiefAls('website'), ...agentStand('website'), open: openVan('website'), ritme },
     {
       key: 'nieuws', naam: 'Dreigingsnieuws', wat: 'Komt er een lek in het nieuws dat criminelen al misbruiken, dan kijken we meteen of die software bij jullie draait. Alleen versies vergelijken, nooit uitproberen.',
       status: nieuwsActief ? 'actief' : 'niet_actief', laatst: nieuws.stand, controles: nieuws.items.length, open: nieuwsOpen, ritme: 'Elke dag, uit de CISA-lijst van actief misbruikte lekken',
@@ -318,11 +439,30 @@ export async function bewakingVoor(q: Queryable, organizationId: string, opts: {
     {
       key: 'apparaten', naam: 'Apparaten en open poorten', wat: 'Nieuwe apparaten op je netwerk en diensten die vanaf internet bereikbaar zijn.',
       status: 'niet_actief', laatst: null, controles: 0, open: 0, ritme: 'Dagelijks, via de Qbicle Connector of je router',
-      nodig: { tekst: 'Hiervoor is de Qbicle Connector of een routerkoppeling nodig (bèta).', href: `${base}/koppelingen`, label: 'Naar koppelingen' },
+      nodig: { tekst: 'Komt met de Qbicle Connector (maart). Poorten van buitenaf scannen we alleen met jouw schriftelijke opdracht; dat staat nog uit.', href: `${base}/koppelingen`, label: 'Naar koppelingen' },
     },
   ];
 
-  return { open, rustig, agents, rondes, magBeoordelen: opts.magBeoordelen ?? false, bekendNormaal: bekend?.n ?? 0, nieuws };
+  const now = opts.now ?? new Date();
+  const achter = await achterlopendeDomeinen(q, organizationId, now, bewakingAchterUur(dagelijks));
+  const telling = await one<{ domeinen: number; abonnement: boolean }>(
+    q,
+    `SELECT (SELECT count(*)::int FROM domain d WHERE d.organization_id = $1 AND d.verified_at IS NOT NULL) AS domeinen,
+            EXISTS (SELECT 1 FROM subscription sub WHERE sub.organization_id = $1
+                     AND sub.status IN ('proef', 'actief', 'achterstallig', 'opgezegd')) AS abonnement`,
+    [organizationId],
+  );
+  const laatsteOk = rondes.find((r) => r.status === 'klaar') ?? null;
+  const stand = bewakingStand({
+    base,
+    domeinen: telling?.domeinen ?? 0,
+    abonnement: telling?.abonnement ?? false,
+    crit: open.filter((s) => s.ernst === 'crit').length,
+    warn: open.filter((s) => s.ernst === 'warn').length,
+    achter,
+    laatst: laatsteOk?.at ?? null,
+  });
+  return { stand, achter, dagelijks, open, rustig, agents, rondes, magBeoordelen: opts.magBeoordelen ?? false, bekendNormaal: bekend?.n ?? 0, nieuws };
 }
 
 export type Oordeel = 'verwacht' | 'niet_herkend';

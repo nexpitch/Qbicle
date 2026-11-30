@@ -4,6 +4,7 @@ import { controleTijd, FormError, Layout, Waarom, type NavOrg, type PageUser } f
 
 const SOORT_TEKEN: Record<Notificatie['soort'], 'crit' | 'warn' | 'unk' | 'ok'> = {
   urgent: 'crit',
+  bewaking: 'warn',
   herinnering: 'warn',
   herbeoordelen: 'warn',
   koppeling: 'warn',
@@ -81,7 +82,7 @@ export function MeldingenPage(props: { user: PageUser; org: NavOrg; m: Notificat
           <h2>Mail bij meldingen</h2>
           <p class="muted">
             {m.mail
-              ? 'Aan. We mailen je bij herinneringen, de eerste scan en veranderingen bij domeinen die op het jouwe lijken.'
+              ? 'Aan. We mailen je bij herinneringen, de eerste scan, afwijkingen die de bewaking ziet en veranderingen bij domeinen die op het jouwe lijken.'
               : 'Uit. Je ziet meldingen alleen hier en bij het belletje.'}{' '}
             Dit geldt alleen voor jou.
           </p>

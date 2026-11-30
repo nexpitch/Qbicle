@@ -42,69 +42,51 @@ function agentStatus(a: BewakingAgent) {
 
 // Kaart op het overzicht ----------------------------------------------------------------
 
-export function BewakingKaart(props: { b: BewakingOverzicht; base: string }) {
-  const { b, base } = props;
-  const laatst = laatsteRonde(b);
-  const alleenLeer = b.rondes.filter((r) => r.status === 'klaar').every((r) => r.leer);
-  const actief = b.agents.filter((a) => a.status !== 'niet_actief');
-  const top = b.open.slice(0, 3);
+const STAND_KIND = { direct: 'crit', aandacht: 'warn', achter: 'unk', rustig: 'ok', leren: 'unk', uit: 'unk', geen_domein: 'unk' } as const;
+const STAND_LABEL = {
+  direct: 'Direct nakijken',
+  aandacht: 'Beoordelen',
+  achter: 'Niet gecontroleerd',
+  rustig: 'Rustig',
+  leren: 'Aan het leren',
+  uit: 'Staat uit',
+  geen_domein: 'Nog niet gestart',
+} as const;
+
+/** Eén getal, één zin, één knop. Gedeeld door de kaart op het overzicht en de pagina. */
+export function BewakingStandBlok(props: { b: BewakingOverzicht; kop?: 'h2' | 'none' }) {
+  const { stand } = props.b;
+  const kind = STAND_KIND[stand.soort];
   return (
-    <section class="card bewaking-kaart" id="bewaking" aria-labelledby="bewaking-kop">
-      <div class="row between">
-        <h2 id="bewaking-kop">Bewaking</h2>
-        <span class="small">
-          {laatst ? `Laatste controle ${wanneer(laatst.at)} · ${laatst.controles} controles` : 'Nog geen controle afgerond'}
-        </span>
+    <div class={`bw-stand bw-${kind}`}>
+      <p class="bw-getal" aria-label={`${stand.getal} ${stand.eenheid}`}>
+        <b>{stand.getal}</b>
+        <span>{stand.eenheid}</span>
+      </p>
+      <div class="bw-tekst">
+        <Status kind={kind}>{STAND_LABEL[stand.soort]}</Status>
+        <p>{stand.zin}</p>
       </div>
-      {top.length ? (
-        <ul class="list">
-          {top.map((s) => (
-            <li class="list-item">
-              <span class={`dot lvl-${s.ernst}`} aria-hidden="true"></span>
-              <div class="stack-xs">
-                <p>
-                  <strong>{s.titel}</strong>
-                </p>
-                <p class="small">
-                  {ERNST_LABEL[s.ernst]} · {s.asset.label} · {wanneer(s.createdAt)}
-                </p>
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : !laatst ? (
-        <p class="small">Na de eerste controle leren we wat normaal is voor jouw assets.</p>
-      ) : alleenLeer ? (
-        <p class="melding">We hebben vastgelegd wat normaal is voor {b.bekendNormaal} assets. Vanaf de volgende controle melden we hier wat afwijkt.</p>
-      ) : (
-        <p class="melding ok">Rustig: niets afwijkends sinds de vorige controle.</p>
-      )}
-      {b.nieuws.stand ? (
-        <p class="small">
-          <a href={`${base}/bewaking#nieuws`}>Dreigingsnieuws</a>: {nieuwsZin(b.nieuws.items)}
-        </p>
-      ) : null}
-      <ul class="agent-chips" aria-label="Je agents">
-        {b.agents.map((a) => (
-          <li class={`agent-chip ${a.status}`}>
-            <span class={`dot ${a.status === 'niet_actief' ? '' : a.open ? 'lvl-warn' : 'lvl-ok'}`} aria-hidden="true"></span>
-            {a.naam}
-            <span class="sr-only">: {a.status === 'niet_actief' ? 'nog niet actief' : a.open ? `${a.open} afwijkingen` : 'rustig'}</span>
-          </li>
-        ))}
-      </ul>
-      <div class="row between">
-        <span class="small">
-          {actief.length} van {b.agents.length} agents actief · {b.agents[0]?.ritme.toLowerCase()}
-        </span>
-        <a class="btn secondary small-btn" href={`${base}/bewaking`}>
-          {b.open.length ? 'Bekijk en beoordeel' : 'Bekijk de bewaking'}
-        </a>
-      </div>
-    </section>
+      <a class={`btn ${stand.soort === 'direct' ? '' : 'secondary'}`} href={stand.knop.href}>
+        {stand.knop.label}
+      </a>
+    </div>
   );
 }
 
+export function BewakingKaart(props: { b: BewakingOverzicht; base: string }) {
+  const { b } = props;
+  const actief = b.agents.filter((a) => a.status !== 'niet_actief');
+  return (
+    <section class="card bewaking-kaart stack-sm" id="bewaking" aria-labelledby="bewaking-kop">
+      <h2 id="bewaking-kop">Bewaking</h2>
+      <BewakingStandBlok b={b} />
+      <p class="small muted">
+        {actief.length} van {b.agents.length} agents actief · {b.dagelijks ? 'elke dag een korte controle' : 'elke week'} · van buitenaf, we proberen niets uit
+      </p>
+    </section>
+  );
+}
 
 // Dreigingsnieuws ---------------------------------------------------------------------------
 
@@ -290,46 +272,7 @@ function rondeTekst(r: BewakingRonde): string {
   return `${delen}. ${n === 1 ? '1 afwijking' : `${n} afwijkingen`} gemeld${crit ? `, waarvan ${crit} direct nakijken` : ''}.`;
 }
 
-/** Vraag Qbicle: uitleg in gewone taal over je eigen situatie. Alleen-lezen. */
-function VraagSectie(props: { org: string; aan: boolean }) {
-  const voorbeelden = ['Wat moet ik deze week als eerste doen?', 'Waarom staat mijn score zo hoog?', 'Raakt het laatste nieuws ons?'];
-  return (
-    <section class="card stack-sm" id="vraag" aria-labelledby="vraag-kop">
-      <h2 id="vraag-kop">Vraag Qbicle</h2>
-      {!props.aan ? (
-        <p class="small">Vraag Qbicle staat op deze server nog niet aan.</p>
-      ) : (
-        <>
-          <p class="small">
-            Stel een vraag over je eigen situatie. Qbicle antwoordt in gewone taal, alleen op basis van wat we bij jullie zagen. Het kan niets
-            wijzigen, en we bewaren je vraag niet.
-          </p>
-          <form class="stack-sm" data-api={`/api/v1/organisaties/${props.org}/vraag`} data-toon-veld="tekst" data-toon-in="vraag-antwoord" data-bezig="Even nadenken…">
-            <FormError />
-            <label class="stack-xs">
-              Je vraag
-              <input name="vraag" type="text" required minlength={3} maxlength={500} autocomplete="off" placeholder={voorbeelden[0]} list="vraag-voorbeelden" />
-            </label>
-            <datalist id="vraag-voorbeelden">
-              {voorbeelden.map((v) => (
-                <option value={v} />
-              ))}
-            </datalist>
-            <div>
-              <button class="btn" type="submit">
-                Vraag
-              </button>
-            </div>
-          </form>
-          <p id="vraag-antwoord" class="melding vraag-antwoord" aria-live="polite" hidden></p>
-          <p class="small muted">Antwoorden worden gemaakt door een AI-model. Twijfel je, vraag het dan je IT-partner.</p>
-        </>
-      )}
-    </section>
-  );
-}
-
-export function BewakingPage(props: Ctx & { b: BewakingOverzicht; kanalen?: MeldkanalenInfo; vraagAan?: boolean }) {
+export function BewakingPage(props: Ctx & { b: BewakingOverzicht; kanalen?: MeldkanalenInfo }) {
   const { b, org } = props;
   const base = `/o/${org.id}`;
   const laatst = laatsteRonde(b);
@@ -350,18 +293,41 @@ export function BewakingPage(props: Ctx & { b: BewakingOverzicht; kanalen?: Meld
         </p>
       </div>
 
-      <section class="stack" aria-labelledby="afwijkend-kop">
+      <BewakingStandBlok b={b} />
+
+      {b.achter.length ? (
+        <section class="melding stack-xs" aria-labelledby="achter-kop">
+          <p id="achter-kop">
+            <strong>Niet gecontroleerd</strong>
+          </p>
+          <ul class="stappen">
+            {b.achter.map((a) => (
+              <li>
+                {a.name}: laatste geslaagde controle {wanneer(a.laatstOk)}.
+              </li>
+            ))}
+          </ul>
+          <p class="small">
+            Zolang we niet kunnen kijken, weten we niet of er iets veranderde. Dat is iets anders dan "in orde". Meestal ligt het aan onze kant of aan een
+            tijdelijke storing; we proberen het elke dag opnieuw.
+          </p>
+        </section>
+      ) : null}
+
+      <section class="stack" id="afwijkend" aria-labelledby="afwijkend-kop">
         <h2 id="afwijkend-kop">Wat afwijkt van normaal</h2>
         {b.open.length === 0 ? (
-          <p class={`melding ${laatst ? 'ok' : ''}`}>
-            {laatst ? 'Niets afwijkends. Alles wat we konden controleren is zoals normaal.' : 'Na de eerste controle leren we wat normaal is.'}
+          <p class={`melding ${laatst && !b.achter.length ? 'ok' : ''}`}>
+            {!laatst
+              ? 'Na de eerste controle leren we wat normaal is.'
+              : b.achter.length
+                ? 'Niets afwijkends bij wat we wel konden controleren. Een deel konden we te lang niet controleren (zie hierboven).'
+                : 'Niets afwijkends. Alles wat we konden controleren is zoals normaal.'}
           </p>
         ) : (
           b.open.map((s) => <SignaalKaart s={s} org={org.id} magBeoordelen={b.magBeoordelen} />)
         )}
       </section>
-
-      <VraagSectie org={org.id} aan={Boolean(props.vraagAan)} />
 
       <NieuwsSectie b={b} />
 

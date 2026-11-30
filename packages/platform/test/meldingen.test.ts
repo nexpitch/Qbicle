@@ -35,6 +35,23 @@ describe('meldingen afleiden (één bron)', () => {
     expect(m.at(-1)!.soort).toBe('scan');
   });
 
+  it('bewaking: open afwijkingen en een domein dat we niet konden controleren', () => {
+    const m = bouwMeldingen('/o/x', {
+      findings: [],
+      scans: [],
+      reviews: [],
+      signalen: [
+        { id: 's1', ernst: 'crit', titel: 'De mail van voorbeeld.nl gaat naar een andere partij', label: 'voorbeeld.nl', created_at: dagen(0) },
+        { id: 's2', ernst: 'warn', titel: 'Nieuwe website zichtbaar: shop.voorbeeld.nl', label: 'voorbeeld.nl', created_at: dagen(1) },
+      ],
+      achter: [{ name: 'voorbeeld.nl', laatstOk: new Date('2026-11-20T08:00:00Z') }],
+    }, [], NU);
+    expect(m.find((x) => x.sleutel === 'bewaking:s1')).toMatchObject({ soort: 'urgent', groep: 'aandacht', href: '/o/x/bewaking#afwijkend' });
+    expect(m.find((x) => x.sleutel === 'bewaking:s1')!.titel).toMatch(/^Direct nakijken: /);
+    expect(m.find((x) => x.sleutel === 'bewaking:s2')).toMatchObject({ soort: 'bewaking' });
+    expect(m.find((x) => x.sleutel === 'achter:voorbeeld.nl:2026-11-20')).toMatchObject({ soort: 'bewaking', href: '/o/x/bewaking' });
+  });
+
   it('urgent alleen bij zeker vastgesteld, recent en zwaar', () => {
     const m = bouwMeldingen('/o/x', {
       findings: [f('4', 'cert.invalid', dagen(2)), f('5', 'cert.invalid', dagen(2), 'mogelijk'), f('6', 'cert.invalid', dagen(45))],

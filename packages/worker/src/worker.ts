@@ -48,12 +48,17 @@ export function newWorkerId(): string {
   return `${hostname().slice(0, 60)}:${process.pid}:${randomBytes(3).toString('hex')}`;
 }
 
-/** Pakt de oudste scan uit de wachtrij; twee workers pakken nooit dezelfde. */
+/**
+ * Pakt de volgende scan uit de wachtrij; twee workers pakken nooit dezelfde. Wat de
+ * klant zelf start (scan of hercontrole) gaat voor, daarna volledige scans (ook de eerste),
+ * en als laatste de dagelijkse bewakingsrondes, zodat niemand
+ * achter de dagelijkse bewaking hoeft te wachten.
+ */
 export async function claimNextScan(pool: pg.Pool, workerId: string): Promise<ScanJob | null> {
   const r = await one<{ id: string; domain_id: string; domain_name: string; organization_id: string; max_level: number; attempts: number; check_keys: string[] | null }>(
     pool,
     `WITH next AS (
-       SELECT id FROM scan WHERE status = 'wachtrij' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
+       SELECT id FROM scan WHERE status = 'wachtrij' ORDER BY (trigger = 'handmatig') DESC, (check_keys IS NULL) DESC, created_at FOR UPDATE SKIP LOCKED LIMIT 1
      )
      UPDATE scan s SET status = 'bezig', started_at = now(), finished_at = NULL, claimed_by = $1
        FROM next, domain d
@@ -376,7 +381,7 @@ async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): P
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
-      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') ORDER BY u.email LIMIT 10`,
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND u.meldingen_mail ORDER BY u.email LIMIT 10`,
     [job.organizationId],
   );
   const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/bewaking`;
@@ -416,7 +421,6 @@ export async function meldKanalen(ctx: WorkerContext, organizationId: string, m:
     ctx.log?.(`Teams/Slack-melding mislukt: ${err instanceof Error ? err.message : err}`);
   }
 }
-
 export async function heartbeat(pool: pg.Pool, workerId: string, delta: { klaar?: number; mislukt?: number } = {}): Promise<void> {
   await pool.query(
     `INSERT INTO worker_heartbeat AS h (worker_id, scans_klaar, scans_mislukt) VALUES ($1, $2, $3)

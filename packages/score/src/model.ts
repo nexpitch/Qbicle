@@ -9,7 +9,7 @@
  * de versie, zodat oude rapporten niet veranderen.
  */
 
-export const MODEL_VERSION = 'light-2026.11-v0.6';
+export const MODEL_VERSION = 'light-2026.11-v0.7';
 
 /**
  * v0.2, na de eerste testset (22 domeinen, 26-11-2026):

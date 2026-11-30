@@ -130,7 +130,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { setStartgidsStap } from '@qbicle/platform';
-import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, vraagQbicle, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
+import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
 import {
@@ -299,7 +299,6 @@ const schemas = {
     gepauzeerd: z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]).optional(),
     drempel: z.enum(['crit', 'warn']).optional(),
   }),
-  vraag: z.object({ vraag: z.string().trim().min(3).max(500) }),
   testPayment: z.object({ uitkomst: z.enum(['betaald', 'mislukt', 'geannuleerd']) }),
   scanopdracht: z.object({
     naam: z.string().max(120),
@@ -1028,12 +1027,6 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const r = await afmeldenEmailKanaal(p, token);
     if (!r) throw new PlatformError('niet_gevonden', 'Je bent al afgemeld, of de link is niet geldig.');
     return c.json(r);
-  });
-
-  // Vraag Qbicle: uitleg in gewone taal, alleen-lezen ---------------------------------
-  v1.post('/organisaties/:org/vraag', requireUser, async (c) => {
-    const { vraag } = await body(c, schemas.vraag);
-    return c.json(await vraagQbicle(p, user(c), param(c, 'org'), vraag));
   });
 
   // Poortscan met scanopdracht (achter feature-vlag QBICLE_POORTSCAN) ----------------

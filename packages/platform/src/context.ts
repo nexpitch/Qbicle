@@ -6,7 +6,6 @@ import type { PaymentProvider } from './payments.ts';
 import type { ViesClient } from './btw.ts';
 import type { AanmeldConfig } from './oidc.ts';
 import type { Kluis } from './kluis.ts';
-import type { VraagClient } from './vraag.ts';
 import type { IpBron } from './poortscan.ts';
 
 export interface PlatformConfig {
@@ -85,8 +84,6 @@ export interface Platform {
   kluis?: Kluis;
   /** Algemene webhook (Zapier, Make, eigen systeem) aan? Feature-vlag QBICLE_WEBHOOK_AAN, uit tot na de pentest. */
   webhookAan?: boolean;
-  /** Taalmodel voor Vraag Qbicle (alleen-lezen uitleg). Zonder: Vraag Qbicle staat uit. */
-  vraag?: VraagClient;
   /** RIPE/RDAP, reverse DNS en webbestand voor de poortscan. Zonder: de echte bronnen. */
   ipbron?: IpBron;
 }

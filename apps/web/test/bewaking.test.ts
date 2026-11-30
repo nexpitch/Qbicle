@@ -56,7 +56,8 @@ describe.skipIf(!hasDb)('bewakingspagina', () => {
     expect(html).toContain('Eerste controle: vastgelegd wat normaal is.');
     const overzicht = await (await web.request(`/o/${org}/overzicht`, { headers: { cookie } })).text();
     expect(overzicht).toContain('id="bewaking"');
-    expect(overzicht).toContain('Bekijk en beoordeel');
+    expect(overzicht).toContain('class="bw-stand');
+    expect(overzicht).toMatch(/Nu nakijken|Beoordelen/);
   });
 
   it('"Dit herken ik niet" toont de noodstappen; "Dit klopt" sluit het signaal', async () => {

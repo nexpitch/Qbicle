@@ -4,6 +4,7 @@ import { assetLabel, CRIT_WEIGHT } from './dashboard.ts';
 import { many, one } from './db.ts';
 import { PlatformError } from './errors.ts';
 import { authorize } from './organizations.ts';
+import { achterlopendeDomeinen, type AchterDomein } from './bewaking.ts';
 
 /**
  * Notificaties (het belletje). Eén bron: alles wordt afgeleid uit wat Qbicle al weet
@@ -15,7 +16,7 @@ import { authorize } from './organizations.ts';
  * Alleen "gelezen" slaan we op (melding_gelezen, melding_gelezen_tot).
  */
 
-export type MeldingSoort = 'urgent' | 'herinnering' | 'herbeoordelen' | 'koppeling' | 'scan';
+export type MeldingSoort = 'urgent' | 'bewaking' | 'herinnering' | 'herbeoordelen' | 'koppeling' | 'scan';
 export type MeldingGroep = 'aandacht' | 'info';
 
 export interface Notificatie {
@@ -66,6 +67,10 @@ interface Bron {
   findings: { id: string; asset_id: string; type: string; value: string; finding_key: string; title: string; certainty: string; first_seen: Date }[];
   scans: { id: string; name: string; finished_at: Date }[];
   reviews: { action_key: string; review_at: Date }[];
+  /** Bewaking: open afwijkingen (urgent of aandacht) die de klant nog moet beoordelen. */
+  signalen?: { id: string; ernst: 'crit' | 'warn'; titel: string; label: string; created_at: Date }[];
+  /** Bewaking: domeinen die we te lang niet konden controleren. */
+  achter?: AchterDomein[];
 }
 
 /** Puur, voor tests: zet de bronnen om in meldingen (zonder gelezen-stand). */
@@ -86,6 +91,29 @@ export function bouwMeldingen(base: string, b: Bron, koppelingen: KoppelingMeldi
     if (!w || w.b < CRIT_WEIGHT) continue;
     if (f.certainty !== 'vastgesteld' && f.certainty !== 'opgegeven') continue;
     out.push({ sleutel: `bevinding:${f.id}`, soort: 'urgent', groep: 'aandacht', titel: f.title, over: label, at: f.first_seen, href: uitleg });
+  }
+  for (const s of b.signalen ?? []) {
+    out.push({
+      sleutel: `bewaking:${s.id}`,
+      soort: s.ernst === 'crit' ? 'urgent' : 'bewaking',
+      groep: 'aandacht',
+      titel: s.ernst === 'crit' ? `Direct nakijken: ${s.titel}` : s.titel,
+      over: s.label,
+      at: s.created_at,
+      href: `${base}/bewaking#afwijkend`,
+    });
+  }
+  for (const a of b.achter ?? []) {
+    out.push({
+      // Per dag van de laatste geslaagde controle: lukt het weer en loopt het daarna opnieuw achter, dan is het een nieuwe melding.
+      sleutel: `achter:${a.name}:${a.laatstOk.toISOString().slice(0, 10)}`,
+      soort: 'bewaking',
+      groep: 'aandacht',
+      titel: `${a.name} is al een tijd niet gecontroleerd`,
+      over: 'Dat betekent niet dat alles in orde is.',
+      at: a.laatstOk,
+      href: `${base}/bewaking`,
+    });
   }
   for (const r of b.reviews) {
     out.push({
@@ -121,7 +149,7 @@ async function laadBronnen(p: Platform, organizationId: string): Promise<Bron> {
   const urgentKeys = Object.entries(WEIGHTS)
     .filter(([, w]) => w.b >= CRIT_WEIGHT)
     .map(([k]) => k);
-  const [findings, scans, reviews] = await Promise.all([
+  const [findings, scans, reviews, signalen, achter] = await Promise.all([
     many<Bron['findings'][number]>(
       p.pool,
       `SELECT f.id, f.asset_id, a.type, a.value, f.finding_key, f.title, f.certainty, f.first_seen
@@ -143,8 +171,17 @@ async function laadBronnen(p: Platform, organizationId: string): Promise<Bron> {
       `SELECT action_key, review_at FROM action_task WHERE organization_id = $1 AND status = 'genegeerd' AND review_at IS NOT NULL AND review_at <= now()`,
       [organizationId],
     ),
+    many<NonNullable<Bron['signalen']>[number]>(
+      p.pool,
+      `SELECT s.id, s.ernst, s.titel, CASE WHEN a.type = 'website' THEN regexp_replace(a.value, '^https?://', '') ELSE a.value END AS label, s.created_at
+         FROM bewaking_signaal s JOIN asset a ON a.id = s.asset_id
+        WHERE s.organization_id = $1 AND s.status IN ('nieuw', 'niet_herkend') AND s.ernst IN ('crit', 'warn')
+        ORDER BY s.created_at DESC LIMIT 20`,
+      [organizationId],
+    ),
+    achterlopendeDomeinen(p.pool, organizationId),
   ]);
-  return { findings, scans, reviews };
+  return { findings, scans, reviews, signalen, achter };
 }
 
 /** De meldingen van een organisatie voor deze gebruiker, met wat hij al las. */

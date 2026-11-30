@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { MemoryMailer, many, one } from '@qbicle/platform';
+import { BEWAKING_CHECKS, MemoryMailer, many, one } from '@qbicle/platform';
 import { healthSummary, loadUsageConfig } from '@qbicle/ops';
 import { scanDomain, type TlsInfo } from '@qbicle/scanner';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../platform/test/support/db.ts';
 import { fakeNet, healthyConfig, type FakeNetConfig } from '../../scanner/test/fake-net.ts';
-import { claimNextScan, drainQueue, planScans, runScanJob, type WorkerContext } from '../src/index.ts';
+import { claimNextScan, DEFAULT_PLANNER, drainQueue, planScans, runScanJob, type WorkerContext } from '../src/index.ts';
 
 const D = 'drukkerij-eva.nl';
 
@@ -276,9 +276,39 @@ describe.skipIf(!hasDb)('scan-worker', () => {
        VALUES ($1, 'mkb', 'jaar', 4900, 'actief')`,
       [org],
     );
-    expect(await planScans(p.pool, undefined, new Date(Date.now() + 86400_000))).toEqual([]); // nog vers
-    expect(await planScans(p.pool, undefined, in8d)).toEqual([expect.objectContaining({ reason: 'periodiek' })]);
-    expect(await planScans(p.pool, undefined, in8d)).toEqual([]); // staat al in de wachtrij
+    const wekelijks = { ...DEFAULT_PLANNER, dagelijks: false };
+    expect(await planScans(p.pool, wekelijks, new Date(Date.now() + 86400_000))).toEqual([]); // nog vers
+    expect(await planScans(p.pool, wekelijks, in8d)).toEqual([expect.objectContaining({ reason: 'periodiek' })]);
+    expect(await planScans(p.pool, wekelijks, in8d)).toEqual([]); // staat al in de wachtrij
+  });
+
+  it('plant elke dag een korte bewakingsronde met alleen de bewakingschecks', async () => {
+    await queue();
+    await drainQueue(ctx());
+    const morgen = new Date(Date.now() + 22 * 3600_000);
+    expect(await planScans(p.pool, undefined, morgen)).toEqual([]); // geen abonnement: geen bewaking
+    await p.pool.query(
+      `INSERT INTO subscription (organization_id, plan, billing_interval, monthly_price_cents, status)
+       VALUES ($1, 'mkb', 'jaar', 4900, 'actief')`,
+      [org],
+    );
+    expect(await planScans(p.pool, undefined, new Date(Date.now() + 3600_000))).toEqual([]); // net een volledige scan gehad
+    expect(await planScans(p.pool, undefined, morgen)).toEqual([expect.objectContaining({ reason: 'dagelijks' })]);
+    const r = (await one<{ check_keys: string[]; trigger: string }>(p.pool, `SELECT check_keys, trigger FROM scan WHERE status = 'wachtrij'`))!;
+    expect(r.trigger).toBe('bewaking');
+    expect(r.check_keys).toEqual([...BEWAKING_CHECKS]);
+    expect(await planScans(p.pool, undefined, morgen)).toEqual([]); // staat al in de wachtrij
+    // De ronde draait als gedeeltelijke scan: geen eerste-scanmail, geen nieuwe score.
+    await drainQueue(ctx());
+    expect((await one<{ status: string }>(p.pool, `SELECT status FROM scan WHERE check_keys IS NOT NULL`))!.status).toBe('klaar');
+    expect(await planScans(p.pool, { ...DEFAULT_PLANNER, dagelijks: false }, new Date(Date.now() + 2 * 86400_000))).toEqual([]);
+  });
+
+  it('wat de klant zelf start, gaat voor de geplande rondes', async () => {
+    await p.pool.query(`INSERT INTO scan (domain_id, trigger, max_level, check_keys, created_at) VALUES ($1, 'bewaking', 1, $2, now() - interval '1 hour')`, [domain, [...BEWAKING_CHECKS]]);
+    await p.pool.query(`INSERT INTO scan (domain_id, trigger, max_level) VALUES ($1, 'handmatig', 1)`, [domain]);
+    const job = await claimNextScan(p.pool, 'w1');
+    expect(job!.checkKeys).toBeNull();
   });
 
   it('mailt eigenaren na de eerste geslaagde scan, niet na de volgende', async () => {

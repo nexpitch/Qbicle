@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { many, SCAN_INTERVAL_DAYS, SCAN_MAX_FAILURES, SCAN_RETRY_HOURS, withTransaction } from '@qbicle/platform';
+import { BEWAKING_CHECKS, BEWAKING_RONDE_UUR, bewakingDagelijks, many, SCAN_INTERVAL_DAYS, SCAN_MAX_FAILURES, SCAN_RETRY_HOURS, withTransaction } from '@qbicle/platform';
 
 /**
  * De planner zet scans in de wachtrij:
@@ -10,6 +10,12 @@ import { many, SCAN_INTERVAL_DAYS, SCAN_MAX_FAILURES, SCAN_RETRY_HOURS, withTran
  * - na een mislukte scan: opnieuw na `retryHours`, hooguit `maxFailures` keer
  *   achter elkaar. Daarna wacht het domein tot iemand zelf een scan start.
  *
+ * - dagelijks (bewaking): een korte ronde met alleen de bewakingschecks
+ *   (BEWAKING_CHECKS) voor domeinen met abonnement waarvan de eerste volledige scan
+ *   klaar is. Niet als er de laatste 20 uur al een ronde of volledige scan was.
+ *   Een mislukte ronde proberen we de volgende dag weer; de klant ziet dan
+ *   "niet gecontroleerd" (nooit "rustig").
+ *
  * Alleen bevestigde domeinen die niet op de opt-outlijst staan.
  */
 
@@ -17,15 +23,22 @@ export interface PlannerOptions {
   intervalDays: number;
   retryHours: number;
   maxFailures: number;
+  /** Dagelijkse bewakingsronde (standaard aan, QBICLE_BEWAKING_DAGELIJKS=0 zet hem uit). */
+  dagelijks?: boolean;
 }
 
 /** Zelfde regels als wat de klant ziet (packages/platform/src/scanstatus.ts). */
-export const DEFAULT_PLANNER: PlannerOptions = { intervalDays: SCAN_INTERVAL_DAYS, retryHours: SCAN_RETRY_HOURS, maxFailures: SCAN_MAX_FAILURES };
+export const DEFAULT_PLANNER: PlannerOptions = {
+  intervalDays: SCAN_INTERVAL_DAYS,
+  retryHours: SCAN_RETRY_HOURS,
+  maxFailures: SCAN_MAX_FAILURES,
+  dagelijks: bewakingDagelijks(),
+};
 
 export interface PlannedScan {
   id: string;
   domain: string;
-  reason: 'eerste' | 'periodiek' | 'na-fout';
+  reason: 'eerste' | 'periodiek' | 'na-fout' | 'dagelijks';
 }
 
 /** Vaste sleutel voor het slot: twee workers plannen nooit tegelijk (geen dubbele scans). */
@@ -34,7 +47,7 @@ const PLANNER_LOCK = 0x51b1c1e;
 export async function planScans(pool: pg.Pool, opts: PlannerOptions = DEFAULT_PLANNER, now = new Date()): Promise<PlannedScan[]> {
   return withTransaction(pool, async (q) => {
     await q.query('SELECT pg_advisory_xact_lock($1)', [PLANNER_LOCK]);
-    return many<PlannedScan>(
+    const volledig = await many<PlannedScan>(
       q,
       `WITH stats AS (
          SELECT d.id, d.name,
@@ -67,5 +80,24 @@ export async function planScans(pool: pg.Pool, opts: PlannerOptions = DEFAULT_PL
                  (SELECT reason FROM due WHERE due.id = scan.domain_id) AS reason`,
       [now, opts.intervalDays, opts.retryHours, opts.maxFailures],
     );
+    if (!(opts.dagelijks ?? true)) return volledig;
+    // Daarna de dagelijkse rondes; domeinen die net een volledige scan kregen, staan al in de wachtrij.
+    const dagelijks = await many<PlannedScan>(
+      q,
+      `INSERT INTO scan (domain_id, trigger, max_level, check_keys)
+       SELECT d.id, 'bewaking', 1, $2::text[] FROM domain d
+        WHERE d.verified_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name)
+          AND NOT EXISTS (SELECT 1 FROM scan s WHERE s.domain_id = d.id AND s.status IN ('wachtrij', 'bezig'))
+          AND EXISTS (SELECT 1 FROM scan s WHERE s.domain_id = d.id AND s.status = 'klaar' AND s.check_keys IS NULL)
+          AND EXISTS (SELECT 1 FROM subscription sub WHERE sub.organization_id = d.organization_id
+                       AND sub.status IN ('proef', 'actief', 'achterstallig', 'opgezegd'))
+          AND NOT EXISTS (SELECT 1 FROM scan s WHERE s.domain_id = d.id
+                           AND (s.check_keys IS NULL OR s.check_keys = $2::text[])
+                           AND s.created_at > $1::timestamptz - make_interval(hours => $3))
+       RETURNING id, (SELECT name FROM domain WHERE domain.id = scan.domain_id) AS domain, 'dagelijks' AS reason`,
+      [now, [...BEWAKING_CHECKS], BEWAKING_RONDE_UUR],
+    );
+    return [...volledig, ...dagelijks];
   });
 }

@@ -32,8 +32,11 @@ export interface Waarneming {
   feiten: Feiten;
 }
 
-/** Hoeveel vorige waarnemingen samen "normaal" bepalen. */
-export const NORMAAL_VENSTER = 4;
+/**
+ * Hoeveel vorige waarnemingen samen "normaal" bepalen. Met een dagelijkse ronde is
+ * dat ongeveer een week: wisselende adressen van een CDN tellen dan als normaal.
+ */
+export const NORMAAL_VENSTER = 7;
 
 const KLAAR = new Set(['ok', 'finding', 'not_applicable']);
 const uniekGesorteerd = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))].sort();
@@ -74,6 +77,8 @@ export function waarnemingen(report: ScanReport): Waarneming[] {
       }
       case 'dns.dnssec':
         if (typeof e.hasDs === 'boolean') f['dns.dnssec'] = e.bogus ? 'kapot' : e.hasDs && e.validated ? 'aan' : 'uit';
+        // Nameservers: alleen als het opvragen lukte en er antwoord was (leeg = niet gemeten, geen feit).
+        if (Array.isArray(e.ns) && e.ns.length) f['dns.ns'] = uniekGesorteerd((e.ns as string[]).map((h) => h.toLowerCase().replace(/\.$/, '')));
         break;
       case 'dns.caa': {
         const recs = Array.isArray(e.records) ? (e.records as { tag: string; value: string }[]) : [];
@@ -160,6 +165,8 @@ const eraf = (voor: FeitWaarde, na: FeitWaarde) => lijst(voor).filter((x) => !li
 
 /** Grofweg de partij achter een servernaam: de laatste twee delen (outlook.com, google.com). */
 const partij = (h: string) => h.split('.').slice(-2).join('.');
+/** Partij achter een nameserver: de naam zonder extensie (TransIP gebruikt transip.net, .nl én .eu). */
+const nsPartij = (h: string) => h.split('.').slice(-2, -1)[0] ?? h;
 
 const DMARC_STERKTE: Record<string, number> = { geen: 0, onbekend: 0, none: 1, quarantine: 2, reject: 3 };
 const DMARC_UITLEG: Record<string, string> = {
@@ -261,6 +268,22 @@ export function beoordeel(
       if (na === 'kapot') return s('crit', `De DNS-beveiliging van ${naam} is kapot`, 'DNSSEC klopt niet meer. Veel bezoekers en mailservers kunnen jullie domein nu niet vinden.', 'Laat dit vandaag herstellen door wie je DNS beheert.');
       if (na === 'aan') return s('info', `DNSSEC staat nu aan voor ${naam}`, 'Het domein is beter beschermd tegen vervalste DNS-antwoorden.', 'Niets te doen.');
       return s('warn', `DNSSEC staat niet meer aan voor ${naam}`, 'De DNS-beveiliging is uitgezet. Dat gebeurt vaak bij een verhuizing naar een andere DNS-partij.', `${WEL_HERKEND} Anders: vraag je DNS-beheerder DNSSEC weer aan te zetten.`);
+    case 'dns.ns': {
+      const oudePartijen = new Set(lijst(voor).map(nsPartij));
+      const nieuw = erbij(voor, na);
+      if (nieuw.length && nieuw.every((h) => !oudePartijen.has(nsPartij(h))) && lijst(na).every((h) => !oudePartijen.has(nsPartij(h)))) {
+        return s(
+          'crit',
+          `De DNS van ${naam} wordt nu bij een andere partij beheerd`,
+          `De nameservers zijn veranderd van ${tekst(voor)} naar ${tekst(na)}. Wie de nameservers beheert, bepaalt waar je website en mail naartoe gaan. Is dit geen bewuste verhuizing, dan kan iemand je domein hebben overgenomen.`,
+          `${WEL_HERKEND} ${NIET_HERKEND}`,
+        );
+      }
+      if (nieuw.some((h) => !oudePartijen.has(nsPartij(h)))) {
+        return s('warn', `Er beheert een extra partij de DNS van ${naam}`, `Erbij: ${nieuw.join(', ')}. Was: ${tekst(voor)}. Dat hoort soms bij een verhuizing of een extra beschermlaag.`, `${WEL_HERKEND} ${NIET_HERKEND}`);
+      }
+      return s('info', `De nameservers van ${naam} zijn aangepast`, `Was: ${tekst(voor)}. Nu: ${tekst(na)}. Het blijft dezelfde DNS-partij.`, 'Niets te doen.');
+    }
     case 'dns.caa':
       if (lijst(na).length === 0) return s('warn', `Elke partij mag weer certificaten uitgeven voor ${naam}`, `De CAA-regel is weg. Was: ${tekst(voor)}.`, `${WEL_HERKEND} Anders: laat de CAA-regel terugzetten.`);
       return s('info', `Gewijzigd wie certificaten mag uitgeven voor ${naam}`, `Was: ${tekst(voor)}. Nu: ${tekst(na)}.`, 'Niets te doen als je IT-partner dit deed.');

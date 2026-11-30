@@ -45,6 +45,5 @@ export * from './bewaking.ts';
 export * from './dreigingsnieuws.ts';
 export * from './kluis.ts';
 export * from './meldkanalen.ts';
-export * from './vraag.ts';
 export * from './kwetsbaarheden-teller.ts';
 export * from './poortscan.ts';
