@@ -121,7 +121,9 @@ import {
   qbicleAws,
   qbicleSleutels,
   teststandVoor,
+  TokenCloudFout,
   verifieerCloudflareToken,
+  vindTokenCloud,
   type KoppelingId,
 } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
@@ -236,6 +238,7 @@ const schemas = {
   betaToestemming: z.object({ versie: z.string().min(1).max(100), akkoord: z.union([z.literal(true), z.literal('on'), z.literal('ja')]) }),
   awsControleren: z.object({ rolArn: z.string().max(300), soort: z.enum(['account', 'organisatie']).default('account') }),
   cloudflareControleren: z.object({ token: z.string().max(200) }),
+  tokenControleren: z.object({ token: z.string().max(200) }),
 };
 
 function clientIp(c: Context, trustProxy: boolean): string | null {
@@ -807,6 +810,25 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     } catch (e) {
       if (!(e instanceof CloudflareFout)) throw e;
       return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'cloudflare', e.message)));
+    }
+  });
+  // Hetzner, DigitalOcean (en later meer): zelfde patroon als Cloudflare. Token één keer gebruikt, niet bewaard.
+  v1.post('/organisaties/:org/koppelingen/:koppeling/token-controleren', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const tc = vindTokenCloud(c.req.param('koppeling') ?? '');
+    if (!tc) throw new PlatformError('niet_gevonden', 'Deze koppeling werkt niet met een token.');
+    const token = (await body(c, schemas.tokenControleren)).token.trim();
+    if (!tc.lijkt(token)) throw new PlatformError('ongeldige_invoer', tc.vormFout);
+    viaKoppeling(() => koppelingen.cloudGegevens(org, tc.id, { tokenEinde: laatsteVier(token) }, user(c).email));
+    if (!echteKoppelingAan(tc.id, org)) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, tc.id, 'gelukt')));
+    try {
+      await tc.verifieer(token);
+      const uitkomst = await tc.lees(token);
+      return c.json(viaKoppeling(() => koppelingen.echtGecontroleerd(org, tc.id, { teVeel: uitkomst.teVeelRechten, uitkomst, notitie: 'Token gecontroleerd en één keer gelezen. Het token is niet bewaard.' })));
+    } catch (e) {
+      if (!(e instanceof TokenCloudFout)) throw e;
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, tc.id, e.message)));
     }
   });
   v1.post('/organisaties/:org/koppelingen/azure/controleren', requireUser, async (c) => {

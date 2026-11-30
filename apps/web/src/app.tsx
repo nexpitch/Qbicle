@@ -526,7 +526,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/koppelingen/cloud', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    return c.html(<CloudKiezenPage user={ctx.user} org={ctx.org} standen={koppelingen.lijst(ctx.org.id)} plan={await huidigPakket(ctx.org.id)} />);
+    const standen = koppelingen.lijst(ctx.org.id);
+    const actief = new Set(standen.filter((x) => x.status === 'actief' || x.status === 'let_op').map((x) => x.id));
+    const o = await listCloudPartijen(p, ctx.user.id, ctx.org.id, actief).catch(() => null);
+    const anders = o ? { herkend: o.suggesties.length, nietGecontroleerd: o.geregistreerd.filter((g) => g.controle !== 'via_koppeling').length } : undefined;
+    return c.html(<CloudKiezenPage user={ctx.user} org={ctx.org} standen={standen} plan={await huidigPakket(ctx.org.id)} anders={anders} />);
   });
 
   // Azure: Microsoft stuurt de beheerder na toestemming hierheen terug, met de tenant-ID.

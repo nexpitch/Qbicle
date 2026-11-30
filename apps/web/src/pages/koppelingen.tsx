@@ -16,7 +16,7 @@ import {
 } from '@qbicle/koppelingen';
 import type { CloudPartijenOverzicht, GeregistreerdePartij } from '@qbicle/platform';
 import { Controle, datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
-import { AwsKoppelen, AzureKoppelen, CloudAssetsKaart, CloudflareKoppelen, type CloudKoppelInfo } from './cloud.tsx';
+import { AwsKoppelen, AzureKoppelen, CloudAssetsKaart, CloudflareKoppelen, TokenKoppelen, type CloudKoppelInfo } from './cloud.tsx';
 
 type Ctx = { user: PageUser; org: NavOrg };
 
@@ -580,6 +580,8 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
         <CloudflareKoppelen orgId={orgId} s={s} />
       ) : k.id === 'azure' && props.cloud ? (
         <AzureKoppelen orgId={orgId} info={props.cloud} />
+      ) : k.id === 'hetzner' || k.id === 'digitalocean' ? (
+        <TokenKoppelen orgId={orgId} id={k.id} s={s} />
       ) : null;
     return (
       <div class="stack">

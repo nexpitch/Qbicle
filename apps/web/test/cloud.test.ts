@@ -34,7 +34,9 @@ describe.skipIf(!hasDb)('cloud koppelen (testmodus)', () => {
   it('wizard: vier clouds, één keuze per regel; knop vanaf Koppelingen', async () => {
     expect(await (await page(`/o/${org}/koppelingen`)).text()).toContain(`/o/${org}/koppelingen/cloud`);
     const html = await (await page(`/o/${org}/koppelingen/cloud`)).text();
-    for (const id of ['aws', 'cloudflare', 'azure', 'google-cloud']) expect(html).toContain(`/o/${org}/koppelingen/${id}"`);
+    for (const id of ['aws', 'cloudflare', 'azure', 'google-cloud', 'hetzner', 'digitalocean']) expect(html).toContain(`/o/${org}/koppelingen/${id}"`);
+    expect(html).toContain('Andere aanbieder');
+    expect(html).toContain(`/o/${org}/koppelingen#andere-partijen`);
     expect(html).toContain('Stap 1 van 3');
     expect(html).toContain('niet gecontroleerd');
   });
@@ -103,5 +105,27 @@ describe.skipIf(!hasDb)('cloud koppelen (testmodus)', () => {
     const s = (await (await json(`${base}/controleren`, {})).json()) as any;
     expect(s.status).toBe('actief');
     expect(s.assets.some((a: any) => a.waarde === 'klant.voorbeeld.nl')).toBe(true);
+  });
+  it('Hetzner en DigitalOcean: token plakken, vorm controleren, alleen de laatste vier tekens', async () => {
+    for (const [id, token, fout] of [
+      ['hetzner', 'Q'.repeat(60) + 'WXYZ', 'Hetzner'],
+      ['digitalocean', `dop_v1_${'a'.repeat(60)}beef`, 'dop_v1_'],
+    ] as const) {
+      const base = `/api/v1/organisaties/${org}/koppelingen/${id}`;
+      await json(`${base}/starten`, {});
+      const html = await (await page(`/o/${org}/koppelingen/${id}`)).text();
+      expect(html).toContain(`${base}/token-controleren`);
+      const slecht = await json(`${base}/token-controleren`, { token: 'kort' });
+      expect(slecht.status).toBe(400);
+      expect(((await slecht.json()) as any).bericht).toContain(fout);
+      const r = await json(`${base}/token-controleren`, { token });
+      expect(r.status).toBe(200);
+      const s = (await r.json()) as any;
+      expect(s.status).toBe('actief');
+      expect(JSON.stringify(s)).not.toContain(token);
+      expect(s.cloud.tokenEinde).toBe(token.slice(-4));
+      expect(s.assets.length).toBeGreaterThan(3);
+    }
+    expect((await json(`/api/v1/organisaties/${org}/koppelingen/aws/token-controleren`, { token: 'x' })).status).toBe(404);
   });
 });

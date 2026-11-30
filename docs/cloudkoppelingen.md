@@ -72,6 +72,33 @@ Zone → Zone, Zone → DNS en Zone → Zone-instellingen, op alle zones. Regels
 Wat we ophalen: zones, A/AAAA/CNAME-records (records die niet via Cloudflare lopen leveren een IP voor de scan),
 SSL-modus, Altijd HTTPS en minimale TLS-versie.
 
+## Hetzner Cloud en DigitalOcean (30-11-2026)
+
+Zelfde patroon als Cloudflare: de klant plakt een token met alleen leesrechten, wij gebruiken het één keer bij
+"Controleren" en bewaren het niet (bewaren pas versleuteld met de kluis). Eén route voor beide:
+`POST /api/v1/organisaties/:org/koppelingen/:koppeling/token-controleren`. Een nieuwe aanbieder met een plak-token
+= één regel in `packages/koppelingen/src/cloud/token-clouds.ts`, een module (lees + beoordeel) en een catalogusregel.
+
+| | Hetzner Cloud | DigitalOcean |
+| --- | --- | --- |
+| Token | Per project, recht "Read" | Custom scopes: droplet, reserved_ip, load_balancer, firewall, domain (alleen read) |
+| Bewust niet | Read & Write, Robot (dedicated), Hetzner DNS | database:read (geeft het wachtwoord), app:read (omgevingsvariabelen), Spaces/volumes |
+| Vinden | Servers + IP's, vaste/zwevende IP's, load balancers, firewallregels | Droplets + IP's, vaste IP's, load balancers, firewallregels, DNS-records |
+| Bevindingen | Gevaarlijke poort open voor internet (crit), server zonder firewall (warn), los IP (ok) | idem, firewall via droplet-id of tag |
+| Rechten controleren | Kan niet (geen opvraag-API): eerlijk "niet gecontroleerd" | Kan niet zonder token:read: eerlijk "niet gecontroleerd" |
+
+Beide staan in het MKB-pakket (keuze voor Erik, net als Cloudflare). Een ontbrekend leesrecht (403) zet alleen
+dat onderdeel op "niet gecontroleerd" en noemt het recht. Vlag: `QBICLE_ECHTE_KOPPELINGEN=hetzner,digitalocean`.
+
+## Andere aanbieders
+
+De wizard heeft een vaste rij "Andere aanbieder" met één getal: aanbieders die de scan bij de klant herkende
+(DNS, servernaam, netwerk) maar die nog niet zijn vastgelegd, of vastgelegde partijen zonder koppeling. De knop
+gaat naar "Andere partijen" op de pagina Koppelingen (handmatig of bevestigen). In `config/cloud-partijen.json`
+wijzen Hetzner, DigitalOcean en Cloudflare nu naar hun koppeling ("koppeling mogelijk"), en zijn Vercel, Netlify,
+Vultr, Heroku en Fly.io toegevoegd met herkenningsnamen (geen ASN: niet gecontroleerd in RIPEstat). Vercel,
+Netlify en Vultr krijgen geen koppeling: hun tokens mogen alles.
+
 ## Volgorde van voorkeur voor toegang
 
 1. Rol of toestemming zonder geheim bij de klant (AWS-rol met externe ID, Microsoft-toestemming, GCP-leesrol).
