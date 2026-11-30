@@ -333,25 +333,3 @@ export function BetalingPage(props: Ctx & { pay: Payment; invoice?: Invoice | un
   );
 }
 
-export function KiesOrganisatiePage(props: { user: PageUser; orgs: NavOrg[] }) {
-  return (
-    <Layout title="Kies een organisatie" user={props.user}>
-      <section class="card narrow">
-        <h1>Kies een organisatie</h1>
-        {props.orgs.length === 0 ? (
-          <p>
-            Je hebt nog geen organisatie. <a href="/aanmelden">Kies een pakket</a> om te beginnen.
-          </p>
-        ) : (
-          <ul class="stack">
-            {props.orgs.map((o) => (
-              <li>
-                <a href={`/o/${o.id}/overzicht`}>{o.name}</a>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </Layout>
-  );
-}
