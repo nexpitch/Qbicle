@@ -122,4 +122,29 @@ describe.skipIf(!hasDb)('bewaking: wat is normaal en wat is veranderd', () => {
     expect(b.rondes.at(-1)).toMatchObject({ leer: true });
     expect(b.rondes[0]).toMatchObject({ leer: false, signalen: { crit: 0, warn: 1, info: 0 } });
   });
+
+  it('nameservers naar een andere partij: urgent, en het belletje toont het', async () => {
+    cfg.ns = { [D]: ['ns1.transip.nl', 'ns2.transip.eu'] };
+    await ronde();
+    cfg.ns = { [D]: ['ana.ns.cloudflare.com', 'bob.ns.cloudflare.com'] };
+    await ronde();
+    expect((await signalen()).filter((x) => x.feit === 'dns.ns')).toEqual([expect.objectContaining({ ernst: 'crit' })]);
+    const b = await bewakingVoor(p.pool, org);
+    expect(b.stand).toMatchObject({ soort: 'direct', getal: 1 });
+  });
+
+  it('een domein dat we te lang niet konden controleren heet "niet gecontroleerd", nooit "rustig"', async () => {
+    await p.pool.query(
+      `INSERT INTO subscription (organization_id, plan, billing_interval, monthly_price_cents, status) VALUES ($1, 'mkb', 'jaar', 4900, 'actief')`,
+      [org],
+    );
+    await ronde();
+    expect((await bewakingVoor(p.pool, org)).stand.soort).toBe('rustig');
+    const over3d = new Date(Date.now() + 3 * 86400_000);
+    const b = await bewakingVoor(p.pool, org, { now: over3d, dagelijks: true });
+    expect(b.achter.map((a) => a.name)).toEqual([D]);
+    expect(b.stand).toMatchObject({ soort: 'achter', getal: 1 });
+    // Met alleen de wekelijkse scan is drie dagen nog op tijd.
+    expect((await bewakingVoor(p.pool, org, { now: over3d, dagelijks: false })).stand.soort).toBe('rustig');
+  });
 });

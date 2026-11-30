@@ -4,6 +4,7 @@ import { controleTijd, FormError, Layout, Waarom, type NavOrg, type PageUser } f
 
 const SOORT_TEKEN: Record<Notificatie['soort'], 'crit' | 'warn' | 'unk' | 'ok'> = {
   urgent: 'crit',
+  bewaking: 'warn',
   herinnering: 'warn',
   herbeoordelen: 'warn',
   koppeling: 'warn',

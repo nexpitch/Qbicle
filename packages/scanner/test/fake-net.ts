@@ -16,6 +16,8 @@ export interface FakeNetConfig {
   txt?: Record<string, string[] | Error>;
   mx?: Record<string, { exchange: string; priority: number }[]>;
   caa?: Record<string, { tag: string; value: string; critical: number }[]>;
+  /** Nameservers per zone (optioneel; zonder: geen NS-antwoord). */
+  ns?: Record<string, string[]>;
   addresses?: Record<string, string[] | Error>;
   ptr?: Record<string, string[]>;
   dnssec?: Record<string, DnssecStatus | null>;
@@ -38,6 +40,7 @@ export function fakeNet(cfg: FakeNetConfig): Net & { requests: string[] } {
     resolveTxt: (n) => val(cfg.txt?.[follow(n)], []),
     resolveMx: (n) => val(cfg.mx?.[follow(n)], []),
     resolveCaa: (n) => val(cfg.caa?.[follow(n)], []),
+    resolveNs: (n) => val(cfg.ns?.[n], []),
     resolveAddresses: (n) => val(cfg.addresses?.[follow(n)], []),
     resolveCname: async (n) => (cfg.cname?.[n] ? [cfg.cname[n]!] : []),
     reverse: (ip) => val(cfg.ptr?.[ip], []),

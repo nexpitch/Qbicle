@@ -103,6 +103,7 @@ services:
       QBICLE_SCANNER_INFO_URL: ${QBICLE_SCANNER_INFO_URL:-https://qbicle.example/scanner}
       QBICLE_DOH_URL: ${QBICLE_DOH_URL:-https://cloudflare-dns.com/dns-query}
       QBICLE_SCAN_INTERVAL_DAGEN: ${QBICLE_SCAN_INTERVAL_DAGEN:-7}
+      QBICLE_BEWAKING_DAGELIJKS: ${QBICLE_BEWAKING_DAGELIJKS:-1}
       # Lokale testopstelling: zonder Brevo-sleutel gaat de mail "eerste scan klaar" naar de log.
       NODE_ENV: development
       BREVO_API_KEY: ${BREVO_API_KEY:-}

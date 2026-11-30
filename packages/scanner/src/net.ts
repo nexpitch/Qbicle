@@ -30,6 +30,8 @@ export interface Net {
   reverse?(ip: string): Promise<string[]>;
   /** DNSSEC-status via een validerende resolver; null als dat niet lukte. */
   dnssec(name: string): Promise<DnssecStatus | null>;
+  /** Nameservers (NS) van een zone. Optioneel: alleen voor de bewaking (wie beheert de DNS). */
+  resolveNs?(name: string): Promise<string[]>;
   tlsHandshake(host: string, port?: number): Promise<TlsInfo>;
   /** Eén HTTP(S)-verzoek, zonder redirects te volgen. */
   httpGet(url: string): Promise<HttpResponse>;
@@ -268,6 +270,9 @@ export function createNodeNet(opts: NodeNetOptions = {}): Net {
       return recs.map((chunks) => chunks.join(''));
     },
     resolveMx: (name) => askConfirmed((r) => r.resolveMx(name), NO_DATA),
+    async resolveNs(name) {
+      return orEmpty(ask((r) => r.resolveNs(name)));
+    },
     async resolveCaa(name) {
       const recs = await orEmpty(ask((r) => r.resolveCaa(name)));
       return recs.map((r) => {

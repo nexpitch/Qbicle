@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { signalenVoorAsset, uitgeverNietToegestaan, vergelijk } from '../src/bewaking-regels.ts';
+import { bewakingStand } from '../src/bewaking.ts';
 
 const domein = { type: 'domein', value: 'voorbeeld.nl' };
 const site = { type: 'website', value: 'https://voorbeeld.nl' };
@@ -30,6 +31,13 @@ describe('bewakingsregels', () => {
     expect(signalenVoorAsset(domein, { 'mail.mx': ['mx.andere.example'] }, [voor])[0]).toMatchObject({ ernst: 'crit' });
   });
 
+  it('nameservers: helemaal naar een andere partij is urgent, erbij is aandacht, zelfde partij is normaal', () => {
+    const voor = { 'dns.ns': ['ns1.transip.nl', 'ns2.transip.eu'] };
+    expect(signalenVoorAsset(domein, { 'dns.ns': ['ana.ns.cloudflare.com', 'bob.ns.cloudflare.com'] }, [voor])[0]).toMatchObject({ ernst: 'crit' });
+    expect(signalenVoorAsset(domein, { 'dns.ns': ['ns1.transip.nl', 'ns2.transip.eu', 'ns.vreemd.example'] }, [voor])[0]).toMatchObject({ ernst: 'warn' });
+    expect(signalenVoorAsset(domein, { 'dns.ns': ['ns0.transip.net', 'ns1.transip.nl'] }, [{ 'dns.ns': ['ns0.transip.net', 'ns2.transip.eu'] }])[0]).toMatchObject({ ernst: 'info' });
+  });
+
   it('CAA: alleen zeker "niet toegestaan" bij bekende uitgevers', () => {
     expect(uitgeverNietToegestaan("Let's Encrypt", ['letsencrypt.org'])).toBe(false);
     expect(uitgeverNietToegestaan('Google Trust Services', ['letsencrypt.org', 'pki.goog'])).toBe(false);
@@ -47,5 +55,29 @@ describe('bewakingsregels', () => {
     const s = signalenVoorAsset(site, { 'web.headers': ['x-content-type-options'] }, [{ 'web.headers': ['strict-transport-security', 'x-content-type-options'] }]);
     expect(s[0]).toMatchObject({ ernst: 'warn' });
     expect(s[0]!.uitleg).toContain('strict-transport-security');
+  });
+});
+
+describe('stand van de bewaking: één getal, één zin, één knop', () => {
+  const basis = { base: '/o/x', domeinen: 1, abonnement: true, crit: 0, warn: 0, achter: [], laatst: new Date('2026-12-18T07:00:00Z') };
+  const achter = [{ name: 'voorbeeld.nl', laatstOk: new Date('2026-12-15T07:00:00Z') }];
+
+  it('urgent gaat voor alles', () => {
+    expect(bewakingStand({ ...basis, crit: 2, warn: 1, achter })).toMatchObject({ soort: 'direct', getal: 2, knop: { href: '/o/x/bewaking#afwijkend' } });
+  });
+
+  it('niet gecontroleerd is nooit "rustig", ook zonder afwijkingen', () => {
+    const s = bewakingStand({ ...basis, achter });
+    expect(s).toMatchObject({ soort: 'achter', getal: 1 });
+    expect(s.zin).toContain('voorbeeld.nl');
+    expect(s.zin).toContain('niet dat alles in orde is');
+  });
+
+  it('rustig alleen met abonnement, een domein en een geslaagde controle', () => {
+    expect(bewakingStand(basis).soort).toBe('rustig');
+    expect(bewakingStand({ ...basis, warn: 1 })).toMatchObject({ soort: 'aandacht', getal: 1, knop: { label: 'Beoordelen' } });
+    expect(bewakingStand({ ...basis, abonnement: false }).soort).toBe('uit');
+    expect(bewakingStand({ ...basis, domeinen: 0 }).soort).toBe('geen_domein');
+    expect(bewakingStand({ ...basis, laatst: null }).soort).toBe('leren');
   });
 });

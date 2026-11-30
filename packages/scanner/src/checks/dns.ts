@@ -62,7 +62,11 @@ export const dnssecCheck: Check = {
         message: 'We konden DNSSEC nu niet controleren omdat de validerende resolver geen antwoord gaf.',
       };
     }
-    const evidence = { ...s, measuredOn: domain, asked: name };
+    // Nameservers erbij voor de bewaking (wie beheert de DNS). Lukt dat niet, dan null: geen feit.
+    const ns = net.resolveNs
+      ? await memo(`ns:${domain}`, () => net.resolveNs!(domain)).then((x) => [...new Set(x.map((h) => h.toLowerCase().replace(/\.$/, '')))].sort(), () => null)
+      : null;
+    const evidence = { ...s, measuredOn: domain, asked: name, ns };
     if (s.bogus) {
       return {
         outcome: 'finding',
