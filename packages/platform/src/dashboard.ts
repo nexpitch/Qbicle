@@ -71,7 +71,7 @@ export const FOR_WHO_LABELS: Record<ForWho, string> = {
 };
 
 /** Vanaf dit gewicht (na alle factoren) is een bevinding rood. */
-const CRIT_WEIGHT = 30;
+export const CRIT_WEIGHT = 30;
 const TREND_WEEKS = 12;
 const CHANGE_DAYS = 30;
 const DAY = 24 * 60 * 60 * 1000;
@@ -260,7 +260,7 @@ interface VulnRow {
   epss: string | null;
 }
 
-function assetLabel(a: Pick<AssetRow, 'type' | 'value'>): string {
+export function assetLabel(a: { type: string; value: string }): string {
   if (a.type === 'mailserver') {
     const m = mailAssetDeel(a.value);
     if (m) return `E-mail voor ${m.domein} · ${m.naam}`;

@@ -20,7 +20,7 @@ import type {
 import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
-import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, tijd, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, tijd, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { DomeinScanBlok } from './scan.tsx';
 import { OplosBlok } from './oplossen.tsx';
 import { ChecklistVoortgang } from './acties.tsx';
@@ -233,6 +233,7 @@ function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
           <div class="stand-band">
             <Status kind={lvl}>{bandLabel}</Status>
             <Delta now={d.urgency} before={d.urgencyBefore} />
+            <Waarom artikel="score-begrijpen">Wat betekent dit getal?</Waarom>
           </div>
         ) : null}
         {s.voor ? (
@@ -1378,7 +1379,10 @@ export function DomeinenPage(
             <div class="grid">
               <div class="stack-sm">
                 <h3>Via DNS (aangeraden)</h3>
-                <p class="small">Zet deze TXT-regel bij je domeinbeheerder, of stuur hem naar je IT-partner. Het kan een uur duren voor hij zichtbaar is.</p>
+                <p class="small">
+                  Zet deze TXT-regel bij je domeinbeheerder, of stuur hem naar je IT-partner. Het kan een uur duren voor hij zichtbaar is.{' '}
+                  <Waarom artikel="domein-bevestigen">Hulp nodig?</Waarom>
+                </p>
                 <p class="small">
                   <a href={`/o/${org.id}/domeinen/${d.id}/waar`}>Weet je niet waar je domein staat? Wij zoeken het op.</a>
                 </p>

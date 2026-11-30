@@ -1,6 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import { ACCEPT_REVIEW_MONTHS, FOR_WHO_LABELS, TASK_STATUS_LABELS, type Checklist, type ChecklistItem, type ChecklistSummary, type TaskLogEntry } from '@qbicle/platform';
-import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { tijdstip } from './scan.tsx';
 
 /**
@@ -263,7 +263,8 @@ export function ActiesPage(props: Ctx & { c: Checklist }) {
         </p>
         <h1>Checklist</h1>
         <p class="lead">
-          Vink af wat is opgepakt. De volgende scan controleert of het echt is opgelost. Alles wat je hier doet, komt met naam en tijd in het logboek.
+          Vink af wat is opgepakt. De volgende scan controleert of het echt is opgelost. Alles wat je hier doet, komt met naam en tijd in het logboek.{' '}
+          <Waarom artikel="bevinding-oplossen">Zo werkt het</Waarom>
         </p>
       </div>
       <section class="card stack">

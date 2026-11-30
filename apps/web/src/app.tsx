@@ -73,6 +73,13 @@ import { ActiesPage } from './pages/acties.tsx';
 import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
+import { MeldingenPage } from './pages/meldingen.tsx';
+import { StatusPage } from './pages/status.tsx';
+import { HelpArtikelPage, HelpContactPage, HelpPage } from './pages/help.tsx';
+import { artikel as helpArtikel, zoek as helpZoek } from '@qbicle/help';
+import { loadUsageConfig, statusJson, systeemStatus, type SysteemStatus, type UsageConfig } from '@qbicle/ops';
+import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
+import { KOPPELINGEN } from '@qbicle/koppelingen';
 
 /**
  * De web-app voor klanten (Licht-stijl). Server-side gerenderde pagina's;
@@ -538,6 +545,80 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         err.code === 'verlopen' ? 410 : 404,
       );
     }
+  });
+
+  // Meldingen (belletje) -----------------------------------------------------------------
+  const koppelingMeldingen = (org: string): KoppelingMeldingInput[] =>
+    koppelingen
+      .lijst(org)
+      .filter((k) => k.status === 'fout' || k.status === 'let_op')
+      .map((k) => ({ id: k.id, naam: KOPPELINGEN.find((x) => x.id === k.id)?.naam ?? k.id, status: k.status as 'fout' | 'let_op', melding: k.melding, sinds: k.laatsteRonde ?? k.gekoppeldOp }));
+
+  app.get('/o/:org/meldingen', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const m = await getMeldingen(p, ctx.s.user.id, ctx.org.id, koppelingMeldingen(ctx.org.id));
+    return c.html(<MeldingenPage user={ctx.user} org={ctx.org} m={m} />);
+  });
+
+  // Systeemstatus (openbaar, zonder klantgegevens) ----------------------------------------
+  let usageConfig: UsageConfig | undefined;
+  let statusCache: { at: number; s: SysteemStatus } | undefined;
+  const huidigeStatus = async (): Promise<SysteemStatus> => {
+    if (statusCache && Date.now() - statusCache.at < 30_000) return statusCache.s;
+    usageConfig ??= loadUsageConfig();
+    const s = await systeemStatus({ pool: p.pool, config: usageConfig });
+    statusCache = { at: Date.now(), s };
+    return s;
+  };
+  // Optioneel: de organisatie uit ?org= voor de kop (alleen als je er lid van bent).
+  const optioneleOrg = async (c: Context<{ Variables: Vars }>) => {
+    const s = c.get('session');
+    const id = c.req.query('org');
+    if (!s || !id || !/^[0-9a-f-]{36}$/i.test(id)) return undefined;
+    const org = await getOrganization(p, s.user.id, id).catch(() => null);
+    return org ? { id: org.id, name: org.name } : undefined;
+  };
+  app.get('/status', async (c) => {
+    const s = c.get('session');
+    return c.html(<StatusPage s={await huidigeStatus()} user={s?.user} org={await optioneleOrg(c)} />);
+  });
+  app.get('/status.json', async (c) => {
+    c.header('Cache-Control', 'public, max-age=30');
+    return c.json(statusJson(await huidigeStatus()));
+  });
+
+  // Helpcentrum (openbaar; vragen stellen alleen ingelogd) ------------------------------------
+  app.get('/help', async (c) => {
+    const q = c.req.query('q')?.trim().slice(0, 120);
+    return c.html(<HelpPage user={c.get('session')?.user} org={await optioneleOrg(c)} q={q || undefined} treffers={q ? helpZoek(q) : undefined} />);
+  });
+  app.get('/help/contact', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const orgs = (await listOrganizationChoices(p, s.user.id)).map((o) => ({ id: o.id, name: o.name }));
+    const verstuurd = c.req.query('verstuurd');
+    const ref = c.req.header('referer');
+    let van: string | undefined;
+    try {
+      van = ref ? new URL(ref).pathname : undefined;
+    } catch {
+      van = undefined;
+    }
+    return c.html(
+      <HelpContactPage
+        user={s.user}
+        org={await optioneleOrg(c)}
+        orgs={orgs}
+        van={van && !van.startsWith('/help/contact') ? van : undefined}
+        verstuurd={verstuurd && /^\d{1,9}$/.test(verstuurd) ? verstuurd : undefined}
+      />,
+    );
+  });
+  app.get('/help/:slug', async (c) => {
+    const a = helpArtikel(c.req.param('slug'));
+    if (!a) return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
+    return c.html(<HelpArtikelPage a={a} user={c.get('session')?.user} org={await optioneleOrg(c)} />);
   });
 
   // Betalen ----------------------------------------------------------------------------

@@ -85,10 +85,6 @@ export function Layout(props: {
                 {org ? link(`/o/${org.id}/domeinen`, 'Domeinen', 'domeinen') : null}
                 {org ? link(`/o/${org.id}/systemen`, 'Systemen', 'systemen') : null}
                 {org ? link(`/o/${org.id}/koppelingen`, 'Koppelingen', 'koppelingen') : null}
-                {org ? link(`/o/${org.id}/account`, 'Account', 'account') : null}
-                <form data-api="/api/v1/auth/uitloggen" data-next="/inloggen">
-                  <button class="linkbtn" type="submit">Uitloggen</button>
-                </form>
               </nav>
             ) : (
               <nav aria-label="Hoofdmenu">
@@ -96,12 +92,87 @@ export function Layout(props: {
                 {link('/inloggen', 'Inloggen', 'inloggen')}
               </nav>
             )}
+            {props.minimal ? null : <TopHulp user={user} org={org} active={props.active} />}
           </div>
         </header>
         <main class="wrap">{props.children}</main>
-        <footer class="foot">Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw</footer>
+        <footer class="foot">
+          Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw · <a href="/help">Help</a> · <a href="/status">Systeemstatus</a>
+        </footer>
       </body>
     </html>
+  );
+}
+
+/**
+ * Rechts in de kop, zoals in elke rustige app: status van Qbicle zelf (vinkje), helpcentrum (?),
+ * meldingen (belletje met puntje) en je profiel. Zonder JavaScript werken het alle vier als
+ * gewone links; app.js vult alleen het puntje en de kleur van het vinkje in.
+ */
+function TopHulp(props: { user?: PageUser | undefined; org?: NavOrg | undefined; active?: string | undefined }) {
+  const { user, org } = props;
+  return (
+    <div class="top-hulp">
+      <a class="top-icoon" href="/status" data-status-bron="/status.json" aria-label="Systeemstatus van Qbicle" title="Systeemstatus">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
+          <path d="M8 12.4l2.6 2.6L16 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span class="status-stip" data-status-stip hidden></span>
+      </a>
+      <a class="top-icoon" href={org ? `/help?org=${org.id}` : '/help'} aria-label="Helpcentrum" title="Helpcentrum" aria-current={props.active === 'help' ? 'page' : undefined}>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
+          <path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          <circle cx="12" cy="17" r="1.1" fill="currentColor" />
+        </svg>
+      </a>
+      {user && org ? (
+        <a
+          class="top-icoon"
+          href={`/o/${org.id}/meldingen`}
+          data-meldingen-teller={`/api/v1/organisaties/${org.id}/meldingen/aantal`}
+          aria-label="Meldingen"
+          title="Meldingen"
+          aria-current={props.active === 'meldingen' ? 'page' : undefined}
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+            <path d="M10 20.2a2.2 2.2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          <span class="melding-stip" data-melding-stip hidden></span>
+          <span class="sr-only" data-melding-tekst></span>
+        </a>
+      ) : null}
+      {user ? (
+        <details class="profiel">
+          <summary aria-label="Profiel en uitloggen" title={user.email}>
+            <span class="profiel-letter" aria-hidden="true">{(user.email[0] ?? '?').toUpperCase()}</span>
+          </summary>
+          <div class="profiel-menu">
+            <p class="profiel-mail">{user.email}</p>
+            {org ? <a href={`/o/${org.id}/account`} aria-current={props.active === 'account' ? 'page' : undefined}>Account</a> : null}
+            {org ? <a href={`/o/${org.id}/meldingen#mail`}>Mail bij meldingen</a> : null}
+            <a href="/overzicht">Andere organisatie</a>
+            <form data-api="/api/v1/auth/uitloggen" data-next="/inloggen">
+              <button class="linkbtn" type="submit">Uitloggen</button>
+            </form>
+          </div>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Contextuele uitleg: een korte "Waarom?"-link naar het artikel in het helpcentrum.
+ * Gebruik hem naast een getal, status of stap die vragen kan oproepen.
+ */
+export function Waarom(props: { artikel: string; anker?: string; children?: Child }) {
+  return (
+    <a class="waarom" href={`/help/${props.artikel}${props.anker ? `#${props.anker}` : ''}`}>
+      {props.children ?? 'Waarom?'}
+    </a>
   );
 }
 

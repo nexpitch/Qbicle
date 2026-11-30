@@ -12,7 +12,7 @@ import {
   type Member,
   type Role,
 } from '@qbicle/platform';
-import { datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { datum, FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { AccountNav } from './abonnement-beheer.tsx';
 import { LANDEN } from '../landen.ts';
 
@@ -456,7 +456,8 @@ function Herinneringen(props: { orgId: string; items: HerinneringInstelling[]; m
       <h2 id="herinneringen-kop">Herinneringen</h2>
       <p class="small">
         Qbicle houdt bij wanneer iets verloopt. Zoveel dagen van tevoren krijg je een melding op je overzicht, een actie met de stappen en een mail
-        naar je contact bij een urgent lek, je algemene contact en de beheerders. Een agenda is niet nodig.
+        naar je contact bij een urgent lek, je algemene contact en de beheerders. Een agenda is niet nodig.{' '}
+        <Waarom artikel="herinneringen">Meer over herinneringen</Waarom>
       </p>
       <form class="stack" data-api={`/api/v1/organisaties/${props.orgId}/herinneringen`} data-method="PUT">
         <FormError />

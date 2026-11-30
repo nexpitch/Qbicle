@@ -30,6 +30,13 @@ import {
   removeContact,
   setContact,
   getHerinneringen,
+  getMeldingen,
+  countOngelezen,
+  markeerGelezen,
+  setMeldingenMail,
+  type KoppelingMeldingInput,
+  hit,
+  LIMITS,
   setHerinneringen,
   BILLING_INTERVALS,
   acceptInvitation,
@@ -97,7 +104,7 @@ import {
   type Session,
 } from '@qbicle/platform';
 import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
-import { recordUsage } from '@qbicle/ops';
+import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -141,6 +148,15 @@ const schemas = {
   changeRole: z.object({ role }),
   invite: z.object({ email, role: role.default('lezer') }),
   herinneringen: z.record(z.string().max(40), z.union([z.number(), z.string().max(4), z.null()])),
+  meldingGelezen: z.object({ sleutel: z.string().max(200).optional() }),
+  meldingenMail: z.object({ aan: z.union([z.boolean(), z.enum(['ja', 'nee'])]) }),
+  supportVraag: z.object({
+    onderwerp: z.string().trim().min(1).max(200),
+    bericht: z.string().trim().min(1).max(5000),
+    organisatie: z.string().max(40).optional(),
+    categorie: z.enum(TICKET_CATEGORIES).optional(),
+    pagina: z.string().max(300).optional(),
+  }),
   contact: z.object({ naam: z.string().max(200).nullish(), email: z.string().max(320).nullish(), telefoon: z.string().max(40).nullish() }),
   createClient: z.object({ name: z.string().max(200) }),
   grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer') }),
@@ -742,6 +758,59 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
   v1.delete('/organisaties/:org/cloudpartijen/:id', requireUser, async (c) => {
     await removeCloudPartij(p, user(c), param(c, 'org'), param(c, 'id'));
     return c.body(null, 204);
+  });
+
+  // Meldingen (het belletje) -------------------------------------------------------------
+  // Afgeleid uit bevindingen, herinneringen, scans en koppelingen (één bron, zie meldingen.ts).
+  const koppelingMeldingen = (org: string): KoppelingMeldingInput[] =>
+    koppelingen
+      .lijst(org)
+      .filter((k) => k.status === 'fout' || k.status === 'let_op')
+      .map((k) => ({
+        id: k.id,
+        naam: KOPPELINGEN.find((x) => x.id === k.id)?.naam ?? k.id,
+        status: k.status as 'fout' | 'let_op',
+        melding: k.melding,
+        sinds: k.laatsteRonde ?? k.gekoppeldOp,
+      }));
+  v1.get('/organisaties/:org/meldingen', requireUser, async (c) =>
+    c.json(await getMeldingen(p, user(c).userId, param(c, 'org'), koppelingMeldingen(param(c, 'org')))),
+  );
+  v1.get('/organisaties/:org/meldingen/aantal', requireUser, async (c) => {
+    const n = await countOngelezen(p, user(c).userId, param(c, 'org'), koppelingMeldingen(param(c, 'org')));
+    return c.json({ ongelezen: n });
+  });
+  v1.post('/organisaties/:org/meldingen/gelezen', requireUser, async (c) => {
+    const { sleutel } = await body(c, schemas.meldingGelezen);
+    await markeerGelezen(p, user(c).userId, param(c, 'org'), sleutel);
+    return c.body(null, 204);
+  });
+  v1.put('/ik/meldingen-mail', requireUser, async (c) => {
+    const { aan } = await body(c, schemas.meldingenMail);
+    await setMeldingenMail(p, user(c).userId, aan === true || aan === 'ja');
+    return c.body(null, 204);
+  });
+
+  // Support: een vraag vanuit het helpcentrum wordt een ticket in de cockpit. ----------------
+  v1.post('/support', requireUser, async (c) => {
+    const u = user(c);
+    const b = await body(c, schemas.supportVraag);
+    await hit(p.pool, LIMITS.supportVraagPerGebruiker, u.userId);
+    let organizationId: string | null = null;
+    if (b.organisatie) {
+      // Alleen een organisatie waar je zelf bij hoort; anders zonder organisatie.
+      organizationId = (await getOrganization(p, u.userId, b.organisatie).catch(() => null))?.id ?? null;
+    }
+    const pagina = b.pagina && b.pagina.startsWith('/') ? b.pagina.slice(0, 300) : null;
+    const t = await createTicket(p.pool, { kind: 'klant', userId: u.userId }, {
+      subject: b.onderwerp,
+      body: pagina ? `${b.bericht}\n\n(Gestuurd vanaf ${pagina})` : b.bericht,
+      channel: 'app',
+      organizationId,
+      requesterEmail: u.email ?? null,
+      category: b.categorie ?? null,
+    });
+    return c.json({ nummer: t.number }, 201);
   });
 
   app.route('/api/v1', v1);
