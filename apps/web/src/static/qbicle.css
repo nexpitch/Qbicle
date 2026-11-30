@@ -154,7 +154,19 @@ a.tag:hover { border-color: var(--accent); color: var(--accent); }
 .stand-tekst h2 { font-size: clamp(1.3rem, 2.6vw, 1.7rem); line-height: 1.2; letter-spacing: -.02em; max-width: 30ch; }
 .stand-tekst p { color: var(--muted); max-width: 62ch; }
 .stand-tekst .btn { justify-self: start; margin-top: 4px; }
-.stand-band { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.stand-band { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px; }
+/* Links het ene getal met zijn betekenis, rechts de ene actie. */
+.stand-score { display: grid; justify-items: center; gap: 10px; max-width: 230px; text-align: center; }
+.stand-kop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0; }
+.stand-kop .eyebrow { margin: 0; }
+.stand-tekst p.stand-waarom { color: var(--fg); font-weight: 500; margin: 0; }
+.stand-voor { display: grid; gap: 4px; color: var(--muted); }
+.stand-voor ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.stand-voor li a { font-weight: 600; }
+.stand-voorbeeld { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.stand-voorbeeld p { margin: 0; flex: 1 1 40ch; }
+.stand-score .ring-uitleg { max-width: 26ch; margin: 0; }
+.stand-score .ring-uitleg.small { font-size: .75rem; }
 /* Kerncijfers onder de ring: vier getallen, elk een doorklik. */
 .kerncijfers {
   grid-column: 1 / -1; list-style: none; margin: 2px 0 0; padding: 18px 0 0; border-top: 1px solid var(--line);
@@ -173,6 +185,7 @@ a.tag:hover { border-color: var(--accent); color: var(--accent); }
 @media (max-width: 760px) { .kerncijfers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) {
   .stand { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .stand-score { justify-self: center; }
 }
 
 .ring { display: grid; justify-items: center; gap: 8px; }

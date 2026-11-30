@@ -217,7 +217,7 @@ export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
   return (
     <Layout title="Koppelingen" user={props.user} org={org} active="koppelingen">
       <div class="intro">
-        <span class="eyebrow">Systemen, opslag en apparaten</span>
+        <span class="eyebrow">Alleen-lezen toegang</span>
         <h1>Koppelingen</h1>
         <p class="lead">
           Van buiten zien we wat iedereen op internet ziet. Met een koppeling kijken we ook naar de instellingen erachter: wie beheerder is, of

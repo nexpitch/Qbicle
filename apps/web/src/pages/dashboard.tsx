@@ -19,7 +19,7 @@ import type {
   TrendPoint,
 } from '@qbicle/platform';
 import { platformLabel, type WebsitePlatform } from '@qbicle/platform';
-import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
+import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, DEMO_DOMAIN, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
 import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, tijd, Status, type NavOrg, type PageUser } from '../layout.tsx';
@@ -143,6 +143,8 @@ export function DashboardPage(
         </p>
       ) : null}
 
+      <VoorbeeldMelding namen={d.domains.namen} base={base} magVerwijderen={props.demo} />
+
       <Stand d={d} dek={dek} base={base} />
 
       {d.meldingen.length ? <Waarschuwingen meldingen={d.meldingen} /> : null}
@@ -237,10 +239,21 @@ function Delta(props: { now: number; before: number | null }) {
 }
 
 /**
- * Stand van zaken: de scanring met de urgentie in het midden, één zin, één knop.
- * Elke boog is een onderdeel uit "Alles in beeld", in de kleur van zijn eerlijke status
- * (gearceerd = gedeeltelijk, leeg gearceerd = niet gecontroleerd). Vervangt de losse
- * "volgende stap" en de vier kerncijfers; die cijfers staan als één rustige regel eronder.
+ * Het label bij het getal. De urgentie telt alles bij elkaar op, dus veel kleine punten kunnen
+ * samen boven 75 komen terwijl geen enkele actie urgent is. Dan zeggen we niet "Direct oppakken"
+ * (en kleuren we niet rood), maar "Veel open punten" (Erik, 30-11).
+ */
+export function bandVoorStand(b: { key: string; label: string }, level: Level, urgenteActie: boolean): { label: string; level: Level } {
+  if (level !== 'crit' || urgenteActie) return { label: b.label, level };
+  return { label: b.key === 'direct' ? 'Veel open punten' : b.label, level: 'warn' };
+}
+
+/**
+ * Stand van zaken, in twee helften die elk één ding zeggen (Erik, 30-11: "spoor bijster").
+ * Links het ene getal: de urgentie van alles samen, met daaronder wat het betekent. De bogen
+ * eromheen zijn de onderdelen uit "Alles in beeld" (gearceerd = nog niet volledig gecontroleerd).
+ * Rechts de ene actie: welke het is, waarom hij bovenaan staat, waar hij over gaat
+ * (met wat dat onderdeel is en bij welk domein het hoort) en één knop.
  */
 function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
   const { d, dek, base } = props;
@@ -248,28 +261,60 @@ function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
   const band = bandLevel(d.band.key);
   // Een lage score bij een onvolledig beeld is geen geruststelling.
   const geruststellend = band === 'ok' || band === 'unk';
-  const lvl: Level = geruststellend && dek.onvolledig ? 'unk' : band;
-  const bandLabel = geruststellend && dek.onvolledig ? 'Nog onvolledig beeld' : d.band.label;
+  const eerlijk = bandVoorStand(d.band, band, d.actions.some((x) => x.level === 'crit'));
+  const lvl: Level = geruststellend && dek.onvolledig ? 'unk' : eerlijk.level;
+  const bandLabel = geruststellend && dek.onvolledig ? 'Nog onvolledig beeld' : eerlijk.label;
   const bogen = d.groups.map((g) => {
     const st = tegelStatus(g, dek.onderdelen.find((x) => x.key === g.key)!);
     return { label: g.label, level: st.level ?? ('none' as const), status: st.status };
   });
+  const a = s.actie;
   return (
     <section class="stand" aria-labelledby="volgende-stap">
-      <Ring urgentie={d.hasData ? d.urgency : null} bogen={bogen} dek={dek} />
-      <div class="stand-tekst">
+      <div class="stand-score">
+        <Ring urgentie={d.hasData ? d.urgency : null} bogen={bogen} dek={dek} />
         {d.hasData ? (
           <div class="stand-band">
             <Status kind={lvl}>{bandLabel}</Status>
             <Delta now={d.urgency} before={d.urgencyBefore} />
           </div>
         ) : null}
-        {s.voor ? (
+        {d.hasData ? <p class="ring-uitleg">Urgentie van alles samen. Hoe hoger, hoe meer haast.</p> : null}
+        <p class="ring-uitleg small">
+          Elke boog is één van je {dek.totaal} onderdelen. Gearceerd: nog niet volledig gecontroleerd.
+        </p>
+      </div>
+      <div class="stand-tekst">
+        {a ? (
+          <p class="stand-kop">
+            <span class="eyebrow">{a.totaal > 1 ? `Belangrijkste actie, 1 van ${a.totaal}` : 'Je enige actie'}</span>
+          </p>
+        ) : null}
+        <h2 id="volgende-stap">{s.title}</h2>
+        {a ? <p class="stand-waarom">{a.waarom}</p> : null}
+        {a && a.assets.length ? (
+          <div class="stand-voor">
+            <span>Gaat over</span>
+            <ul>
+              {a.assets.slice(0, 3).map((x) => (
+                <li>
+                  <a class="break" href={`${base}/assets/${x.id}`}>
+                    {x.label}
+                  </a>
+                  <span class="small">
+                    {` ${x.soort.toLowerCase()}, ${(EXPOSURE_LABEL[x.exposure] ?? 'onbekend').toLowerCase()}`}
+                    {x.domein && !x.label.includes(x.domein) ? `, bij ${x.domein}` : ''}
+                  </span>
+                </li>
+              ))}
+              {a.assets.length > 3 ? <li class="small">en nog {a.assets.length - 3}</li> : null}
+            </ul>
+          </div>
+        ) : s.voor ? (
           <p class="stand-voor">
             Gaat over <b class="break">{s.voor}</b>
           </p>
         ) : null}
-        <h2 id="volgende-stap">{s.title}</h2>
         <p>{s.text}</p>
         <a class="btn" href={s.href}>
           {s.label}
@@ -321,12 +366,9 @@ function Ring(props: { urgentie: number | null; bogen: { label: string; level: L
           {props.urgentie === null ? '–' : String(props.urgentie)}
         </text>
         <text class="ring-eenheid" x="84" y="116" text-anchor="middle">
-          {props.urgentie === null ? 'nog geen score' : 'urgentie'}
+          {props.urgentie === null ? 'nog geen score' : 'van 100'}
         </text>
       </svg>
-      <p class="ring-uitleg" aria-hidden="true">
-        Elke boog is een onderdeel hieronder
-      </p>
     </div>
   );
 }
@@ -913,6 +955,37 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
   );
 }
 
+/**
+ * Voorbeelddata staat tussen je eigen gegevens: zeg dat bovenaan, in één zin, met één knop
+ * om het weg te halen. Anders lijkt "TP-Link Deco" of "vpn.voorbeeldbedrijf.example" iets van
+ * jezelf (Erik, 30-11). Telt mee in alle cijfers, dus ook dat zeggen we.
+ */
+export function VoorbeeldMelding(props: { namen: string[]; base: string; magVerwijderen?: boolean }) {
+  if (!props.namen.includes(DEMO_DOMAIN)) return null;
+  const eigen = props.namen.filter((n) => n !== DEMO_DOMAIN);
+  return (
+    <div class="melding testmodus stand-voorbeeld" role="note">
+      <p>
+        <b>Je ziet voorbeelddata.</b> Alles bij <b class="break">{DEMO_DOMAIN}</b>, met de apparaten en het netwerk erbij, is verzonnen en telt mee in de
+        cijfers op deze pagina.{' '}
+        {eigen.length ? (
+          <>
+            Je eigen {eigen.length === 1 ? 'domein' : 'domeinen'}: <span class="break">{eigen.join(', ')}</span>.
+          </>
+        ) : null}
+      </p>
+      {props.magVerwijderen ? (
+        <form data-api={`/api/v1/organisaties${props.base.slice(2)}/demodata`} data-method="DELETE" data-bevestig="Voorbeelddata weghalen? Je eigen domeinen blijven gewoon staan.">
+          <FormError />
+          <button class="btn secondary" type="submit">
+            Voorbeelddata weghalen
+          </button>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
 function DemoForm(props: { base: string; again?: boolean }) {
   const api = `/api/v1/organisaties${props.base.slice(2)}/demodata`;
   const vul = (
@@ -973,6 +1046,7 @@ export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefine
         <h1>{group ? group.label : 'Alle assets'}</h1>
         <p class="lead">{group ? group.uitleg : 'Alles wat we van jullie in beeld hebben, met wat de meeste aandacht vraagt bovenaan.'}</p>
       </div>
+      <VoorbeeldMelding namen={d.domains.namen} base={base} />
       <nav class="filters" aria-label="Soort asset">
         <a href={`${base}/assets`} aria-current={group ? undefined : 'page'}>
           Alles <span>{d.counts.assets}</span>
@@ -1597,6 +1671,7 @@ export function DomeinenPage(
           {props.added.ongeldig ? `. Niet herkend als domein: ${props.added.ongeldig}` : ''}.
         </p>
       ) : null}
+      <VoorbeeldMelding namen={props.domains.map((x) => x.name)} base={`/o/${org.id}`} />
       {props.perDomein?.length ? <DomeinOverzicht perDomein={props.perDomein} base={`/o/${org.id}`} /> : null}
       <WatIsVanOns domains={props.domains} ov={ov} />
       <div class="row between">
@@ -1798,6 +1873,7 @@ function DomeinOverzicht(props: { perDomein: DomeinStand[]; base: string }) {
                   <a class="break" href={`#domein-${x.naam}`}>
                     {x.naam}
                   </a>
+                  {x.naam === DEMO_DOMAIN ? <span class="asset-uitleg">Voorbeelddata, verzonnen</span> : null}
                 </td>
                 <td>
                   <Status kind={STAND_KIND[x.stand]}>{STAND_LABEL[x.stand]}</Status>
