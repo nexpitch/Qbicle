@@ -270,8 +270,10 @@ export function makeSoftwareCheck(db: () => VulnDb = sharedVulnDb): Check {
         }
       }
 
+      const plek = await hostingFor(ctx, host, onderdelen);
       const evidence = {
-        hosting: await hostingFor(ctx, host, onderdelen),
+        hosting: plek.hosting,
+        signalen: plek.signalen,
         software: software.map((s) => ({
           product: s.product?.name ?? s.rawProduct,
           version: s.version,
@@ -295,15 +297,47 @@ export function makeSoftwareCheck(db: () => VulnDb = sharedVulnDb): Check {
   };
 }
 
-/** Hostingpartij uit CNAME en PTR (DNS, niveau 0) plus wat de softwareherkenning al zag. Fouten = niet herkend. */
-async function hostingFor(ctx: CheckContext, host: string, onderdelen: ProfielOnderdeel[]): Promise<HostingInfo | null> {
+/** Ruwe aanwijzingen waar de website draait: voor de herkenning van cloud- en hostingpartijen. */
+export interface PlekSignalen {
+  cnames: string[];
+  ptrs: string[];
+  ip: string | null;
+  /** Netwerkeigenaar (ASN) van het IP-adres, via een openbare DNS-opzoeking; null als onbekend. */
+  asn: number | null;
+}
+
+/**
+ * Hostingpartij uit CNAME en PTR (DNS, niveau 0) plus wat de softwareherkenning al zag. Fouten = niet herkend.
+ * Het ASN komt uit de openbare DNS-dienst van Team Cymru (origin.asn.cymru.com): ook niveau 0,
+ * we sturen alleen het IP-adres van de website, dat iedereen kan opvragen.
+ */
+async function hostingFor(ctx: CheckContext, host: string, onderdelen: ProfielOnderdeel[]): Promise<{ hosting: HostingInfo | null; signalen: PlekSignalen }> {
   const safe = (p: Promise<string[]> | undefined) => (p ?? Promise.resolve([])).catch(() => [] as string[]);
   const cnames = await ctx.memo(`cname:${host}`, () => safe(ctx.net.resolveCname?.(host)));
   const addrs = await ctx.memo(`addr:${host}`, () => safe(ctx.net.resolveAddresses(host)));
-  const v4 = addrs.find((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a));
+  const v4 = addrs.find((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a)) ?? null;
   const ptrs = v4 ? await ctx.memo(`ptr:${v4}`, () => safe(ctx.net.reverse?.(v4))) : [];
+  const asn = v4 ? await ctx.memo(`asn:${v4}`, () => asnVan(ctx, v4)) : null;
   const pf = onderdelen.find((o) => o.categorie === 'platform') ?? onderdelen.find((o) => o.categorie === 'cdn');
-  return detectHosting({ cnames, ptrs, platform: pf ? { naam: pf.naam, categorie: pf.categorie as 'platform' | 'cdn' } : null });
+  const hosting = detectHosting({ cnames, ptrs, platform: pf ? { naam: pf.naam, categorie: pf.categorie as 'platform' | 'cdn' } : null });
+  return { hosting, signalen: { cnames, ptrs, ip: v4, asn } };
+}
+
+/** "20857 | 37.97.128.0/17 | NL | ripencc | 2013-01-01" → 20857. Bij meerdere netwerken het eerste. */
+export function asnUitCymru(txt: string[]): number | null {
+  for (const t of txt) {
+    const n = Number(t.split('|')[0]?.trim().split(/\s+/)[0]);
+    if (Number.isInteger(n) && n > 0) return n;
+  }
+  return null;
+}
+
+async function asnVan(ctx: CheckContext, ip: string): Promise<number | null> {
+  try {
+    return asnUitCymru(await ctx.net.resolveTxt(`${ip.split('.').reverse().join('.')}.origin.asn.cymru.com`));
+  } catch {
+    return null;
+  }
 }
 
 function dedupe(list: DetectedSoftware[]): DetectedSoftware[] {

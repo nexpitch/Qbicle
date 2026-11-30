@@ -81,4 +81,18 @@ describe.skipIf(!hasDb)('koppelingen (testmodus)', () => {
     });
     expect(vreemd.status).toBe(403);
   });
+  it('andere partijen: catalogus met lokale partijen, "Anders, namelijk" en eerlijke status', async () => {
+    let html = await (await page(`/o/${org}/koppelingen`)).text();
+    expect(html).toContain('Andere partijen, ook lokaal');
+    for (const n of ['TransIP', 'Leaseweb', 'Hostnet', 'Hetzner', 'Synology NAS', 'Anders, namelijk']) expect(html).toContain(n);
+    const api = `/api/v1/organisaties/${org}/cloudpartijen`;
+    expect((await json(api, { partijId: 'leaseweb', waarvoor: 'servers', eigenNaam: '', soort: 'hosting' })).status).toBe(201);
+    expect((await json(api, { partijId: 'anders', eigenNaam: 'Serverhuis Zwolle', soort: 'datacenter' })).status).toBe(201);
+    const dubbel = await json(api, { partijId: 'leaseweb' });
+    expect(dubbel.status).toBe(409);
+    html = await (await page(`/o/${org}/koppelingen`)).text();
+    expect(html).toContain('Serverhuis Zwolle');
+    expect(html).toContain('Niet gecontroleerd');
+    expect(html).not.toMatch(/Leaseweb[^<]*<\/b>\s*<span[^>]*>In orde/);
+  });
 });

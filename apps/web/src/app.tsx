@@ -7,6 +7,7 @@ import {
   one,
   getSysteem,
   listSystemen,
+  listCloudPartijen,
   getBilling,
   getBillingDetails,
   getInvoice,
@@ -39,6 +40,7 @@ import {
   domainOverview,
   findDnsHost,
   getAssetDetail,
+  getAssetOplossingen,
   getDashboard,
   listDomains,
   resolveAccess,
@@ -81,6 +83,7 @@ function loadStatic(): Map<string, StaticFile> {
   const files = new Map<string, StaticFile>();
   const add = (name: string, path: string, type: string) => files.set(name, { body: readFileSync(path), type });
   add('app.css', join(here, 'static/app.css'), 'text/css; charset=utf-8');
+  add('qbicle.css', join(here, 'static/qbicle.css'), 'text/css; charset=utf-8');
   add('app.js', join(here, 'static/app.js'), 'text/javascript; charset=utf-8');
   add('woordmerk.png', join(here, 'static/woordmerk.png'), 'image/png');
   add('icoon.png', join(here, 'static/icoon.png'), 'image/png');
@@ -224,8 +227,12 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/assets/:asset', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    const a = await getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset'));
-    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} />);
+    const [a, opl] = await Promise.all([
+      getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
+      getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
+    ]);
+    if (!can(ctx.access, 'scans:starten')) for (const o of opl.perBevinding.values()) o.kanHercontrole = false;
+    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} />);
   });
 
   app.get('/o/:org/domeinen', async (c) => {
@@ -432,7 +439,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/koppelingen', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    return c.html(<KoppelingenPage user={ctx.user} org={ctx.org} standen={koppelingen.lijst(ctx.org.id)} plan={await huidigPakket(ctx.org.id)} />);
+    const standen = koppelingen.lijst(ctx.org.id);
+    const actief = new Set<string>(standen.filter((s) => s.status === 'actief' || s.status === 'let_op').map((s) => s.id));
+    const partijen = await listCloudPartijen(p, ctx.s.user.id, ctx.org.id, actief);
+    return c.html(<KoppelingenPage user={ctx.user} org={ctx.org} standen={standen} plan={await huidigPakket(ctx.org.id)} partijen={partijen} />);
   });
 
   app.get('/o/:org/koppelingen/:koppeling', async (c) => {
