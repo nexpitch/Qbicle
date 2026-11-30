@@ -89,7 +89,7 @@ describe.skipIf(!hasDb)('meerdere domeinen', () => {
     const domains = await listDomains(p, ad.userId, org);
     const ov = await domainOverview(p, ad.userId, org, domains);
     const sm = ov.summaries.get(domains[0]!.id)!;
-    expect(sm.assets).toBe(15);
+    expect(sm.assets).toBe(16);
     expect(sm.openFindings).toBeGreaterThan(5);
     expect(ov.suggesties).toEqual([]);
   });

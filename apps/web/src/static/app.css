@@ -683,3 +683,10 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .mb-wat summary { cursor: pointer; font-size: .88rem; font-weight: 600; color: var(--petrol, inherit); }
 .mb-wat ol, .mb-wat ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; }
 .mb-wat code { font-family: var(--f-mono); font-size: .85em; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; overflow-wrap: anywhere; }
+
+/* Platform van een website (WordPress, Wix ...): label in de lijst en in de kop. */
+.platform-chip { display: inline-flex; align-items: center; gap: 6px; font: 600 .78rem/1 var(--f-ui); padding: 5px 9px; border-radius: 999px; background: #E3EEF9; color: #2C5E91; white-space: nowrap; vertical-align: middle; }
+.platform-chip.beheer-platform { background: var(--st-ok-bg); color: var(--st-ok); }
+.platform-chip.onbekend { background: var(--st-unk-bg); color: var(--st-unk); font-weight: 500; }
+.table td .platform-chip { margin-left: 8px; }
+.platform-uitleg { display: flex; gap: 10px; align-items: flex-start; margin: 0; }

@@ -52,6 +52,7 @@ const ASSETS: DemoAsset[] = [
   { key: 'mail', type: 'mailserver', value: 'voorbeeldbedrijf-example.mail.protection.outlook.com', visibility: 'primair', exposure: 'internet', days: 84 },
   { key: 'shop-sub', type: 'subdomein', value: `webshop.${D}`, visibility: 'subdomein', exposure: 'internet', days: 84 },
   { key: 'shop', type: 'website', value: `https://webshop.${D}`, visibility: 'subdomein', exposure: 'internet', days: 84 },
+  { key: 'nieuws', type: 'website', value: `https://nieuws.${D}`, visibility: 'subdomein', exposure: 'internet', days: 30 },
   { key: 'oud', type: 'subdomein', value: `oud.${D}`, visibility: 'alleen-ct', exposure: 'internet', days: 84 },
   { key: 'vpn', type: 'host', value: `vpn.${D}`, visibility: 'subdomein', exposure: 'internet', category: 'firewall', days: 70 },
   { key: 'm365', type: 'cloudresource', value: `Microsoft 365 (${D})`, visibility: null, exposure: 'cloud', managed: 'ja', days: 56 },
@@ -245,12 +246,26 @@ const DEMO_SITES: { asset: string; ptr: string; headers: Record<string, string>;
     tls: 'TLSv1.2',
     ok: { https: true, hsts: false, csp: false, framing: false, xcto: false, referrer: false, versies: false, cookies: true, securitytxt: false },
   },
+  {
+    // Websiteplatform: Wix werkt alles zelf bij (label "Wix", geen updates voor de klant).
+    asset: 'nieuws',
+    ptr: 'unalocated.63.wixsite.com',
+    headers: { server: 'Pepyaka', 'x-wix-request-id': 'demo' },
+    body: '<img src="https://static.wixstatic.com/media/voorbeeld.jpg">',
+    tls: 'TLSv1.3',
+    ok: { https: true, hsts: true, csp: false, framing: true, xcto: true, referrer: true, versies: true, cookies: true, securitytxt: false },
+  },
 ];
 
 const MAATREGEL_LABELS: Record<string, { label: string; uitleg: string }> = {
   ...MAATREGEL_TEKST,
   ...Object.fromEntries(HEADER_MAATREGELEN.map((m) => [m.key, { label: m.label, uitleg: m.uitleg }])),
 };
+
+function platformVan(onderdelen: WebProfiel['onderdelen']): { naam: string; categorie: 'platform' | 'cdn' } | null {
+  const o = onderdelen.find((x) => x.categorie === 'platform');
+  return o ? { naam: o.naam, categorie: 'platform' } : null;
+}
 
 export function demoWebProfiel(site: (typeof DEMO_SITES)[number], value: string, now: Date): WebProfiel {
   const onderdelen = onderdelenUitAntwoord({ url: `${value}/`, status: 200, headers: site.headers, setCookies: site.setCookies ?? [], body: site.body }, now);
@@ -266,7 +281,7 @@ export function demoWebProfiel(site: (typeof DEMO_SITES)[number], value: string,
     ],
     tls: site.tls,
     achterCdn: false,
-    hosting: detectHosting({ cnames: [], ptrs: [site.ptr] }),
+    hosting: detectHosting({ cnames: [], ptrs: [site.ptr], platform: platformVan(onderdelen) }),
   };
 }
 
