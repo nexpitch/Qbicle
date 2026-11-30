@@ -62,6 +62,11 @@ export interface StapScherm {
 }
 
 export interface Verdieping {
+  /**
+   * Maak de pagina persoonlijk met het domein van de klant. {domein} wordt vervangen door een
+   * geverifieerd domein van de organisatie.
+   */
+  domeinIntro?: { titel: string; uitleg: string };
   /** Per korte stap een icoon en schematisch scherm (zelfde volgorde als stappen). Altijd zichtbaar. */
   schermen?: StapScherm[];
   /** Om te kopiëren in de klantomgeving en op de IT-pagina. waarde null = nog niet beschikbaar (met uitleg). */
@@ -174,10 +179,10 @@ export const KOPPELINGEN: Koppeling[] = [
       'Wie (super)beheerder is, en accounts die lang niet zijn gebruikt',
       'Gmail-instellingen: automatisch doorsturen naar buiten, POP en IMAP',
       'Of Drive-bestanden met iedereen op internet gedeeld mogen worden',
-      'Apps van andere partijen met toegang tot mail of Drive',
+      'Welke apps van andere partijen toegang hebben gekregen tot mail of Drive (alleen de naam van de app, niet de mail zelf)',
       'Je domeinen, zodat de domeinscan ook SPF, DKIM en DMARC van je mail controleert',
     ],
-    nietZien: ['De inhoud van mails, documenten, chats of agenda’s', 'Wachtwoorden', 'Wijzigen kunnen we niets: alle rechten zijn alleen-lezen'],
+    nietZien: ['De inhoud van mails, documenten, chats of agenda’s', 'Wachtwoorden', 'Privé-accounts die eindigen op @gmail.com', 'Wijzigen kunnen we niets: alle rechten zijn alleen-lezen'],
     rechten: [
       { naam: 'admin.directory.user.readonly', uitleg: 'Lijst van accounts lezen, met beheerdersrol, tweestapsverificatie en laatste inlog.' },
       { naam: 'admin.directory.domain.readonly', uitleg: 'Domeinen in de omgeving lezen.' },
@@ -185,19 +190,25 @@ export const KOPPELINGEN: Koppeling[] = [
       { naam: 'cloud-identity.policies.readonly', uitleg: 'Instellingen van Gmail en Drive lezen, zoals doorsturen en delen.' },
     ],
     stappen: [
-      'Kopieer hierboven het nummer van Qbicle (de Client-ID) en de regel met de vier leesrechten.',
+      'Kopieer hierboven het nummer (Client-ID) en de regel met de vier leesrechten.',
       'Ga naar admin.google.com en log in als superbeheerder: het account dat alles mag in jullie Google Workspace.',
       'Open het menu (☰) en ga naar Beveiliging → Toegangs- en gegevensbeheer → API-besturingselementen. Klik bij Domeinbrede delegatie op "Beheer domeinbrede delegatie".',
       'Klik op "Nieuw toevoegen". Plak het nummer bij Client-ID en de regel met rechten bij OAuth-scopes, en klik op "Autoriseren".',
-      'Ga terug naar Qbicle, vul het e-mailadres van die superbeheerder in en klik op "Controleren".',
+      'Ga terug naar deze pagina, vul het e-mailadres van die superbeheerder in en klik op "Controleren".',
     ],
     intrekkenBijDienst: 'Google Admin-console → Beveiliging → Toegangs- en gegevensbeheer → API-besturingselementen → Beheer domeinbrede delegatie → Qbicle → Verwijderen.',
     verdieping: {
+      domeinIntro: {
+        titel: 'Koppel de Google Workspace van {domein}',
+        uitleg:
+          'Gmail met jullie eigen domein (zoals naam@{domein}) hoort bij Google Workspace. Het gaat dus om de zakelijke omgeving van {domein}, niet om privé-accounts die eindigen op @gmail.com: daar kijken we niet in.',
+      },
       kopieer: [
         {
-          label: 'Nummer van Qbicle (Client-ID)',
+          label: 'Het nummer dat Google moet toelaten (Client-ID)',
           waarde: null,
-          uitleg: 'In testmodus nog niet beschikbaar. Zodra Qbicle live is, staat hier het nummer van Qbicle bij Google: een lange reeks cijfers.',
+          uitleg:
+            'Dit nummer is van Qbicle, niet van jullie. Google herkent er de app aan die mag meekijken. In testmodus nog niet beschikbaar; straks staat hier een lange reeks cijfers.',
         },
         {
           label: 'Vier leesrechten (OAuth-scopes)',
@@ -210,7 +221,7 @@ export const KOPPELINGEN: Koppeling[] = [
           icoon: 'kopieer',
           app: 'Qbicle',
           elementen: [
-            { tekst: 'Nummer van Qbicle (Client-ID)', soort: 'veld' },
+            { tekst: 'Nummer (Client-ID)', soort: 'veld' },
             { tekst: 'Vier leesrechten (OAuth-scopes)', soort: 'veld' },
             { tekst: 'Kopieer', soort: 'knop', klik: true },
           ],
@@ -254,9 +265,9 @@ export const KOPPELINGEN: Koppeling[] = [
       ],
       begrippen: [
         { term: 'Superbeheerder', uitleg: 'Het account met alle rechten in jullie Google Workspace, vaak van de eigenaar of de IT-partner. Alleen een superbeheerder mag een app als Qbicle toegang geven, en alleen namens een superbeheerder laat Google de beveiligingsinstellingen zien.' },
-        { term: 'Client-ID', uitleg: 'Het vaste nummer waarmee Qbicle zich bij Google meldt, zoals een klantnummer. Zo weet Google welke app de toegang krijgt. Het is geen wachtwoord en niet geheim.' },
+        { term: 'Client-ID', uitleg: 'Het vaste nummer waarmee Qbicle zich bij Google meldt, zoals een klantnummer. Het is van Qbicle, niet van jullie: zo weet Google welke app de toegang krijgt. Het is geen wachtwoord en niet geheim.' },
         { term: 'OAuth-scopes', uitleg: 'Googles woord voor de rechten: de lijst van wat Qbicle mag. Alle vier eindigen op "readonly", dus alleen bekijken en nooit wijzigen.' },
-        { term: 'Domeinbrede delegatie', uitleg: 'Googles naam voor: een app mag namens een beheerder meekijken in de instellingen van het hele bedrijf. Met alleen leesrechten kan Qbicle kijken, niet aankomen.' },
+        { term: 'Domeinbrede delegatie', uitleg: 'Googles naam voor: een app mag namens een beheerder meekijken in de instellingen van het hele bedrijf. Daarom vul je hier het nummer van Qbicle in: zo zeg je tegen Google welke app dat mag, en met welke rechten. Met alleen leesrechten kan Qbicle kijken, niet aankomen. Jullie beheerder kan het altijd weer verwijderen; dan stopt de toegang direct.' },
         { term: 'Wat Qbicle nooit leest', uitleg: 'De inhoud van mails, documenten, chats en agenda’s, en wachtwoorden. Daarvoor vragen we geen rechten. Krijgt Qbicle per ongeluk toch meer, dan waarschuwt Qbicle zelf.' },
       ],
       perStap: [

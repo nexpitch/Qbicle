@@ -201,11 +201,41 @@ function StappenLijst(props: { k: Koppeling }) {
   );
 }
 
+/** "Koppel de Google Workspace van jouwbedrijf.nl": persoonlijk, met de geverifieerde domeinen van de organisatie. */
+function DomeinIntro(props: { orgId: string; intro: NonNullable<Verdieping['domeinIntro']>; domeinen: string[] }) {
+  const { intro, domeinen } = props;
+  const vul = (t: string, d: string) => t.replaceAll('{domein}', d);
+  if (!domeinen.length) {
+    return (
+      <section class="card domein-intro">
+        <h2>{vul(intro.titel, 'jullie domein')}</h2>
+        <p>
+          Verifieer eerst het domein van jullie mail onder <a href={`/o/${props.orgId}/domeinen`}>Domeinen</a>. Qbicle koppelt alleen een Google Workspace
+          waarvan het hoofddomein bij jullie hoort.
+        </p>
+      </section>
+    );
+  }
+  const eerste = domeinen[0]!;
+  return (
+    <section class="card domein-intro">
+      <h2>{vul(intro.titel, domeinen.length === 1 ? eerste : domeinen.join(' of '))}</h2>
+      <p>{vul(intro.uitleg, eerste)}</p>
+      {domeinen.length > 1 ? (
+        <p class="small">
+          Jullie hebben meer domeinen bevestigd. Het hoofddomein van jullie Google Workspace (het domein van de eerste beheerder) moet één daarvan
+          zijn: {domeinen.join(', ')}.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 function Testmodus() {
   return (
     <p class="melding testmodus" role="note">
-      <b>Testmodus.</b> Koppelingen worden nog niet echt gemaakt. Je kunt de hele route proberen: er wordt niets met Microsoft, AWS of je
-      netwerk verbonden en de uitkomsten zijn voorbeelden.
+      <b>Testmodus.</b> Koppelingen worden nog niet echt gemaakt. Je kunt de hele route proberen: er wordt niets met Google, Microsoft, AWS
+      of je netwerk verbonden en de uitkomsten zijn voorbeelden.
     </p>
   );
 }
@@ -539,7 +569,7 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
   return intrekken;
 }
 
-export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean }) {
+export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; domeinen?: string[] | undefined }) {
   const { org, k, s } = props;
   const nodig = new Set(k.rechten.map((r) => r.naam));
   const extra = s.verleendeRechten.filter((r) => !nodig.has(r));
@@ -555,6 +585,7 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
         <p class="lead">{k.kort}</p>
       </div>
       <Testmodus />
+      {k.verdieping?.domeinIntro && props.domeinen ? <DomeinIntro orgId={org.id} intro={k.verdieping.domeinIntro} domeinen={props.domeinen} /> : null}
 
       <div class="koppel-detail">
         <div class="stack">

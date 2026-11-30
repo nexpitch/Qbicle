@@ -514,8 +514,18 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       () => true,
       () => false,
     );
+    // Persoonlijk maken met het domein van de klant (alleen als de koppeling daarom vraagt).
+    const domeinen = k.verdieping?.domeinIntro ? (await listDomains(p, ctx.s.user.id, ctx.org.id)).filter((d) => d.verified).map((d) => d.name) : undefined;
     return c.html(
-      <KoppelingDetailPage user={ctx.user} org={ctx.org} k={k} s={koppelingen.get(ctx.org.id, k.id)} plan={await huidigPakket(ctx.org.id)} magWijzigen={magWijzigen} />,
+      <KoppelingDetailPage
+        user={ctx.user}
+        org={ctx.org}
+        k={k}
+        s={koppelingen.get(ctx.org.id, k.id)}
+        plan={await huidigPakket(ctx.org.id)}
+        magWijzigen={magWijzigen}
+        domeinen={domeinen}
+      />,
     );
   });
 

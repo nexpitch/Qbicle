@@ -71,6 +71,9 @@ describe.skipIf(!hasDb)('koppelingen (testmodus)', () => {
     expect(detail).toContain('Kopieer mail');
     expect(detail.match(/class="mini-scherm"/g)?.length).toBe(5);
     expect(detail).toContain('geen schermafbeeldingen');
+    // Persoonlijk: zonder bevestigd domein eerst verifiëren; nooit privé-Gmail.
+    expect(detail).toContain('Koppel de Google Workspace van jullie domein');
+    expect(detail).toContain('@gmail.com');
     expect(detail).not.toMatch(/<details[^>]*open/);
     const base = `/api/v1/organisaties/${org}/koppelingen/google-workspace`;
     expect((await json(`${base}/starten`, {})).status).toBe(200);
