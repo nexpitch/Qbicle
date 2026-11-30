@@ -177,13 +177,32 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toContain('Stuur naar je webbouwer');
       expect(html).toContain('data-href-sjabloon="mailto:?subject=Verzoek%3A%20Qbicle-plug-in%20installeren%20op%20www.voorbeeldbedrijf.example');
       expect(html).not.toMatch(/style="/);
-      // Persoonsgegevens per jaar (voorbeeld): tabel, termijn kiezen en het verzoek aan de webbouwer.
+      // Persoonsgegevens (voorbeeld): per onderdeel een termijn, per formulier uitgesplitst, één knop naar de webbouwer.
       expect(html).toContain('Persoonsgegevens op je website');
-      expect(html).toContain('ouder dan je bewaartermijn');
-      expect(html).toContain('Vraag je webbouwer een bewaartermijn van 1 jaar in te stellen');
+      expect(html).toContain('Bewaartermijn per onderdeel');
+      expect(html).toContain('name="aantal_formulier"');
+      expect(html).toContain('name="bewaren_reactie" value="1" checked');
+      expect(html).toContain('Sollicitatie');
+      expect(html).toContain('name="form_elementor__7b21e04"');
+      expect(html).toContain('wp_offertes_oud');
+      expect(html).toContain('Opslaan en verzoek naar je webbouwer');
       expect(html).toContain('geen juridisch advies');
-      expect(await get(`${pagina}?pg=6`)).toContain('Vraag je webbouwer een bewaartermijn van 6 maanden in te stellen');
-      expect(await get(`${pagina}?pg=999`)).toContain('bewaartermijn van 1 jaar');
+      const termijnen = (body: unknown) =>
+        web.request(`/api/v1/organisaties/${org}/assets/${rows[0]!.id}/wordpress/bewaartermijnen`, {
+          method: 'PUT',
+          headers: { origin: ORIGIN, 'content-type': 'application/json', cookie },
+          body: JSON.stringify(body),
+        });
+      expect((await termijnen({ aantal_formulier: '0', eenheid_formulier: 'maanden' })).status).toBe(400);
+      const opgeslagen = (await (await termijnen({ aantal_formulier: '3', eenheid_formulier: 'jaar', form_elementor__7b21e04: '6', actie: 'webbouwer' })).json()) as any;
+      expect(opgeslagen.termijnen).toMatchObject({ formulier: 36, 'form:elementor:7b21e04': 6 });
+      expect(decodeURIComponent(opgeslagen.mailto)).toContain('Formulieren: verwijderen na 3 jaar');
+      expect(decodeURIComponent(opgeslagen.mailto)).toContain('Sollicitatie (pagina Werken bij): 6 maanden');
+      html = await get(pagina);
+      expect(html).toContain('Je hebt deze termijn zelf ingesteld.');
+      expect(html).toMatch(/name="aantal_formulier"[^>]*value="3"/);
+      // Terug naar de termijn van de sectie.
+      expect((await (await termijnen({ form_elementor__7b21e04: 'sectie' })).json() as any).termijnen['form:elementor:7b21e04']).toBeUndefined();
 
       const code = (await (await json(`/api/v1/organisaties/${org}/assets/${rows[0]!.id}/wordpress/koppelcode`, {}, cookie)).json()) as any;
       expect(code.code).toMatch(/^QB-[2-9A-Z]{5}-[2-9A-Z]{5}$/);

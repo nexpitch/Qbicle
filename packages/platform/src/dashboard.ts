@@ -16,7 +16,7 @@ import {
   naamLijst,
 } from '@qbicle/score';
 import type { WebProfiel, WpOverzicht } from '@qbicle/scanner';
-import { beoordeelInventaris, mailAssetDeel, wpInventarisUit } from '@qbicle/scanner';
+import { beoordeelInventaris, mailAssetDeel, schoonTermijnen, wpInventarisUit } from '@qbicle/scanner';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
@@ -843,14 +843,12 @@ export function webProfielUit(attrs: { key: string; value: unknown; observed_at:
 }
 
 /** Het overzicht van de WordPress-plug-in, beoordeeld met de kennis van nu. */
-/** Termijnen die de klant kan kiezen voor formulierinzendingen (maanden). */
-export const PG_KEUZE_TERMIJNEN = [6, 12, 24] as const;
-
-export function wordpressUit(attrs: { key: string; value: unknown; observed_at: Date }[], now: Date, pgTermijn = 12): (WpOverzicht & { ontvangenOp: Date }) | null {
+export function wordpressUit(attrs: { key: string; value: unknown; observed_at: Date }[], now: Date): (WpOverzicht & { ontvangenOp: Date }) | null {
   const a = attrs.find((x) => x.key === 'wp.inventaris');
   const inv = a ? wpInventarisUit(a.value) : null;
-  const termijn = (PG_KEUZE_TERMIJNEN as readonly number[]).includes(pgTermijn) ? pgTermijn : 12;
-  return a && inv ? { ...beoordeelInventaris(inv, now, undefined, termijn), ontvangenOp: a.observed_at } : null;
+  const t = attrs.find((x) => x.key === 'wp.bewaartermijnen');
+  const termijnen = (t && schoonTermijnen((t.value as { termijnen?: unknown } | null)?.termijnen)) || {};
+  return a && inv ? { ...beoordeelInventaris(inv, now, undefined, termijnen), ontvangenOp: a.observed_at } : null;
 }
 
 // Detail per asset ------------------------------------------------------------------------
@@ -882,7 +880,7 @@ export interface AssetDetail {
   closed: AssetFindingDetail[];
 }
 
-export async function getAssetDetail(p: Platform, userId: string, organizationId: string, assetId: string, opts: { pgTermijn?: number } = {}): Promise<AssetDetail> {
+export async function getAssetDetail(p: Platform, userId: string, organizationId: string, assetId: string): Promise<AssetDetail> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   if (!isUuid(assetId)) throw notFound('Dit asset');
   const a = await one<AssetRow & { source: string }>(
@@ -970,10 +968,10 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       ...(mxUit(attributes.find((r) => r.key === 'mail.mx')?.value) ? { mx: mxUit(attributes.find((r) => r.key === 'mail.mx')?.value)! } : {}),
       ...(a.type === 'website' ? { platform: websitePlatform(webProfielUit(attributes)) } : {}),
     },
-    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
+    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris' && r.key !== 'wp.bewaartermijnen').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
     components: components.map((c) => ({ kind: c.kind, vendor: c.vendor, product: c.product, version: c.version, eolDate: c.eol_date })),
     webProfiel: webProfielUit(attributes),
-    wordpress: wordpressUit(attributes, new Date(), opts.pgTermijn),
+    wordpress: wordpressUit(attributes, new Date()),
     open,
     closed: findings.filter((f) => f.resolved_at || f.accepted_at).map(detail),
   };

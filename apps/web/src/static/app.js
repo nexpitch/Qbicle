@@ -174,6 +174,12 @@
       blijft = true;
       if (form.dataset.nextVeld) {
         var dest = pick(r.json, form.dataset.nextVeld);
+        if (dest && String(dest).indexOf('mailto:') === 0) {
+          // E-mailprogramma openen en daarna de pagina bijwerken met wat er net is opgeslagen.
+          location.href = dest;
+          setTimeout(function () { location.reload(); }, 800);
+          return;
+        }
         if (dest) { location.href = dest; return; }
       }
       if (form.dataset.next) { location.href = nextUrl(form.dataset.next, r.json); return; }

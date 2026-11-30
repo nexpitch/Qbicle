@@ -690,3 +690,9 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .platform-chip.onbekend { background: var(--st-unk-bg); color: var(--st-unk); font-weight: 500; }
 .table td .platform-chip { margin-left: 8px; }
 .platform-uitleg { display: flex; gap: 10px; align-items: flex-start; margin: 0; }
+
+/* Bewaartermijnen per onderdeel en per formulier (persoonsgegevens WordPress) */
+.pg-termijn { border: 0; padding: 0; margin: 0; min-width: 0; }
+.pg-termijn select, .pg-termijn input[type="number"], select.pg-keuze { width: auto; }
+.pg-termijn input[type="number"] { width: 6em; border: 1px solid var(--line-strong); border-radius: 8px; padding: 11px 12px; font: 400 1rem var(--f-ui); background: #fff; color: var(--fg); }
+select.pg-keuze { max-width: 13em; padding: 8px 10px; }

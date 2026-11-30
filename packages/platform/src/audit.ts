@@ -17,6 +17,7 @@ export type AuditAction =
   | 'wordpress.koppelcode_gemaakt'
   | 'wordpress.gekoppeld'
   | 'wordpress.ingetrokken'
+  | 'wordpress.bewaartermijnen_gewijzigd'
   | 'auth.inloglink_aangevraagd'
   | 'auth.ingelogd'
   | 'auth.uitgelogd'
