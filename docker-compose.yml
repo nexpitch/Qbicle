@@ -12,6 +12,7 @@
 #   docker compose --profile web up web                      klantomgeving op http://localhost:3000
 #   docker compose --profile cockpit up cockpit              interne cockpit op http://localhost:3100
 #                                                            (makkelijker: bash scripts/cockpit.sh)
+#   bash scripts/mijn-netwerk.sh                             eerste test eigen netwerk (Mac), zie docs/eerste-netwerktest.md
 services:
   db:
     image: postgres:16
@@ -120,6 +121,16 @@ services:
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
     restart: unless-stopped
     entrypoint: ["npx", "--no-install", "tsx", "packages/worker/src/cli.ts"]
+
+  # Eerste test eigen netwerk: start via scripts/mijn-netwerk.sh (maakt de ARP-tabel op de Mac).
+  apparaten:
+    build: .
+    profiles: ["tools"]
+    environment:
+      QBICLE_OUI_FILE: /data/oui.csv
+    volumes:
+      - ./netwerk:/data
+    entrypoint: ["npx", "--no-install", "tsx", "packages/devices/src/cli.ts"]
 
   api:
     build: .

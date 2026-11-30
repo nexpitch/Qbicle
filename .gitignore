@@ -15,3 +15,6 @@ geheim/
 
 # Rapporten van de assistent-testset (lokaal)
 rapporten/
+
+# Eerste netwerktest: bevat MAC-adressen en namen van apparaten (persoonsgegevens)
+netwerk/
