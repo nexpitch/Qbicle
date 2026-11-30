@@ -680,8 +680,8 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
         wieTekst: 'Je kunt de eerste stappen zelf doen. Voor misbruik melden of het domein claimen helpt je IT-partner of een jurist.',
         duur: 'Ongeveer 15 minuten',
         stappen: [
-          'Is dit domein van jullie zelf (of van een zusterbedrijf)? Markeer de bevinding dan als geaccepteerd.',
-          'Zo niet: waarschuw collega’s die facturen betalen en je vaste klanten. Zeg dat jullie nooit van dit domein mailen en nooit per mail een ander rekeningnummer doorgeven.',
+          `Is ${ctx.naam} van jullie zelf (of van een zusterbedrijf)? Markeer de bevinding dan als geaccepteerd.`,
+          `Zo niet: waarschuw collega’s die facturen betalen en je vaste klanten. Zeg dat jullie nooit van ${ctx.naam} mailen en nooit per mail een ander rekeningnummer doorgeven.`,
           'Zet in je maildienst de waarschuwing voor nagemaakte afzenders aan (Gmail: Spoofing en verificatie; Microsoft 365: Anti-phishing in Defender).',
           'Wordt het domein echt misbruikt? Meld het bij de registrar van het domein (staat in de WHOIS) en bij de Fraudehelpdesk.',
         ],

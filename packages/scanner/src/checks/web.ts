@@ -212,7 +212,7 @@ export const headersCheck: Check = {
         key: 'web.csp_missing',
         certainty: 'vastgesteld',
         title: 'Geen Content-Security-Policy',
-        detail: 'De website vertelt de browser niet welke scripts en bronnen zijn toegestaan. Dat maakt misbruik via ingevoegde scripts makkelijker.',
+        detail: `${host} vertelt de browser niet welke scripts en bronnen zijn toegestaan. Dat maakt misbruik via ingevoegde scripts makkelijker.`,
       });
     }
 
@@ -221,7 +221,7 @@ export const headersCheck: Check = {
         key: 'web.xcto_missing',
         certainty: 'vastgesteld',
         title: 'X-Content-Type-Options ontbreekt',
-        detail: 'Zonder "nosniff" kan een browser bestanden anders uitvoeren dan bedoeld.',
+        detail: `${host} stuurt geen "nosniff" mee. Een browser kan bestanden dan anders uitvoeren dan bedoeld.`,
       });
     }
 
@@ -232,7 +232,7 @@ export const headersCheck: Check = {
         key: 'web.framing_unprotected',
         certainty: 'vastgesteld',
         title: 'De website kan in andermans pagina worden ingesloten',
-        detail: 'Er is geen frame-ancestors of X-Frame-Options ingesteld. Een nepsite kan je pagina dan onzichtbaar insluiten om klikken te misleiden.',
+        detail: `${host} heeft geen frame-ancestors of X-Frame-Options ingesteld. Een nepsite kan je pagina dan onzichtbaar insluiten om klikken te misleiden.`,
       });
     }
 
@@ -241,7 +241,7 @@ export const headersCheck: Check = {
         key: 'web.referrer_missing',
         certainty: 'vastgesteld',
         title: 'Geen Referrer-Policy ingesteld',
-        detail: 'De website legt niet vast welke adresgegevens naar andere sites mogen worden meegestuurd.',
+        detail: `${host} legt niet vast welke adresgegevens naar andere sites mogen worden meegestuurd.`,
       });
     }
 
@@ -284,7 +284,7 @@ export const cookiesCheck: Check = {
         key: 'web.cookie_insecure',
         certainty: 'vastgesteld',
         title: 'Cookies kunnen over een onbeveiligde verbinding worden verstuurd',
-        detail: `Deze cookies missen de Secure-vlag: ${insecure.join(', ')}.`,
+        detail: `Deze cookies van ${host} missen de Secure-vlag: ${insecure.join(', ')}.`,
       });
     }
     if (noHttpOnly.length) {
@@ -293,7 +293,7 @@ export const cookiesCheck: Check = {
         // Sommige cookies moeten door scripts gelezen kunnen worden; daarom "mogelijk".
         certainty: 'mogelijk',
         title: 'Cookies zijn leesbaar voor scripts op de pagina',
-        detail: `Deze sessie- of inlogcookies missen de HttpOnly-vlag: ${noHttpOnly.join(', ')}. Een ingevoegd script kan ze dan stelen en zo een sessie overnemen.`,
+        detail: `Deze sessie- of inlogcookies van ${host} missen de HttpOnly-vlag: ${noHttpOnly.join(', ')}. Een ingevoegd script kan ze dan stelen en zo een sessie overnemen.`,
       });
     }
     return { outcome: findings.length ? 'finding' : 'ok', findings, evidence };
@@ -372,7 +372,7 @@ export const versionDisclosureCheck: Check = {
           key: 'web.version_disclosed',
           certainty: 'vastgesteld',
           title: 'De website vertelt welke softwareversie hij gebruikt',
-          detail: `We zien: ${unique.map((s) => `${s.product} ${s.version}`).join(', ')}. Of die versies bekende kwetsbaarheden hebben, controleren we in een volgende stap.`,
+          detail: `Op ${host} zien we: ${unique.map((s) => `${s.product} ${s.version}`).join(', ')}. Of die versies bekende kwetsbaarheden hebben, controleren we in een volgende stap.`,
         },
       ],
     };

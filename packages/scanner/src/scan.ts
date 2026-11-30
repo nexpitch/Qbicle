@@ -333,7 +333,7 @@ function bogusResult(check: Check, asset: Asset): CheckResult {
     outcome: 'unknown',
     findings: [],
     evidence: { reason: 'dnssec-bogus' },
-    message: 'Door de DNSSEC-fout geven veel resolvers geen antwoord voor dit domein, dus dit is niet gecontroleerd.',
+    message: `Door de DNSSEC-fout geven veel resolvers geen antwoord voor ${asset.value}, dus dit is niet gecontroleerd.`,
     durationMs: 0,
   };
 }
@@ -354,8 +354,8 @@ function noWebsiteResult(check: Check, asset: Asset, websites: WebsiteNote[]): C
     message: internal
       ? 'De website wijst naar een intern of gereserveerd adres; daar maakt Qbicle geen verbinding mee.'
       : unknown
-        ? 'We konden niet vaststellen of er een website op dit domein draait.'
-        : 'Op dit domein en op www draait geen website.',
+        ? `We konden niet vaststellen of er een website op ${asset.value} draait.`
+        : `Op ${asset.value} en op www draait geen website.`,
     durationMs: 0,
   };
 }

@@ -111,6 +111,12 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
       <div class="dash-head">
         <div class="intro">
           <h1>{org.name}</h1>
+          {d.domains.namen.length ? (
+            <p class="kop-domeinen" aria-label="Domeinen">
+              {d.domains.namen.slice(0, 4).join(' · ')}
+              {d.domains.namen.length > 4 ? ` · en ${d.domains.namen.length - 4} meer` : ''}
+            </p>
+          ) : null}
           <p class="small">
             {d.lastScanAt ? `Laatst bijgewerkt ${wanneer(d.lastScanAt)}` : 'Nog geen scan afgerond'}
             {` · ${dek.volledig} van ${dek.totaal} onderdelen gecontroleerd`}
@@ -231,6 +237,11 @@ function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
             <Status kind={lvl}>{bandLabel}</Status>
             <Delta now={d.urgency} before={d.urgencyBefore} />
           </div>
+        ) : null}
+        {s.voor ? (
+          <p class="stand-voor">
+            Gaat over <b class="break">{s.voor}</b>
+          </p>
         ) : null}
         <h2 id="volgende-stap">{s.title}</h2>
         <p>{s.text}</p>

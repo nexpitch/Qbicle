@@ -194,7 +194,7 @@ export function makeSoftwareCheck(db: () => VulnDb = sharedVulnDb): Check {
         const backport = sw.backportDistro
           ? ` Let op: de server meldt ${sw.backportDistro}. Zo'n distributie zet beveiligingsfixes vaak terug zonder het versienummer te verhogen, dus vraag je hostingpartij of de updates van ${sw.backportDistro} zijn geïnstalleerd.`
           : '';
-        const seenVia = `De website meldt ${name}${vz} (${sw.bronUitleg})`;
+        const seenVia = `${host} meldt ${name}${vz} (${sw.bronUitleg})`;
 
         if (hits.length > 0) {
           // Alleen een actief misbruikt lek (KEV) zonder voorwaarde, op een versie die de website zelf
