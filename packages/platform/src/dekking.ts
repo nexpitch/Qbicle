@@ -73,7 +73,7 @@ export function dekkingVoor(d: Pick<Dashboard, 'groups' | 'assets' | 'lastScanAt
           ? {
               key: g.key,
               dekking: 'volledig',
-              gekeken: count('websites') ? 'Certificaten, beveiligde verbinding, software en beveiligingsinstellingen.' : 'We vonden geen websites op je domein.',
+              gekeken: count('websites') ? 'Certificaten, beveiligde verbinding, software en beveiligingsinstellingen. Apart: toegankelijkheid van de voorpagina.' : 'We vonden geen websites op je domein.',
               nietGekeken: null,
               actie: null,
             }

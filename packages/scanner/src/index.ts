@@ -15,3 +15,5 @@ export * from './verwant.ts';
 export { mxCheck, mailProviderFor, mailGroepen, mailGroepNaam, mailAssetValue, mailAssetDeel, type MailProvider, type MailGroep, type MxRecord } from './checks/mx.ts';
 export { lookalikeCheck, varianten, nagemaaktUitleg, makkelijkNamaakbaar, spfStandVan, dmarcStandVan, type NagemaaktDomein, type SpfStand, type DmarcStand } from './checks/nagemaakt.ts';
 export * from './rdap.ts';
+export * from './toegankelijkheid.ts';
+export { toegankelijkheidCheck } from './checks/toegankelijkheid.ts';

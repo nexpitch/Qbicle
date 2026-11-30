@@ -1,4 +1,4 @@
-import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, detectHosting, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
+import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, beoordeelToegankelijkheid, detectHosting, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
 import type { Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { withTransaction } from './db.ts';
@@ -284,6 +284,35 @@ const DEMO_SITES: { asset: string; ptr: string; headers: Record<string, string>;
   },
 ];
 
+/**
+ * Voorbeeldpagina's voor de toegankelijkheidscheck: www heeft een paar punten, shop veel,
+ * nieuws (Wix) wordt pas in de browser opgebouwd en is dus eerlijk "niet gecontroleerd".
+ */
+const DEMO_A11Y_HTML: Record<string, string> = {
+  www: `<!doctype html><html lang="nl"><head><title>Voorbeeldbedrijf | Installatietechniek</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+<header><a href="/"><img src="/wp-content/uploads/logo.png" alt="Voorbeeldbedrijf"></a>
+<nav><a href="/diensten">Diensten</a> <a href="/over-ons">Over ons</a> <a href="/contact">Contact</a></nav>
+<a href="https://www.linkedin.com/company/voorbeeldbedrijf"><i class="fab fa-linkedin"></i></a></header>
+<main><h1>Duurzame installaties voor je bedrijf</h1><p>Wij ontwerpen, plaatsen en onderhouden warmtepompen en zonnepanelen voor bedrijven in de regio.</p>
+<img src="/wp-content/uploads/2026/05/team-op-dak.jpg"><img src="/wp-content/uploads/2026/04/warmtepomp.jpg">
+<h2>Onze diensten</h2><p>Advies, installatie en onderhoud.</p><h2>Contact</h2>
+<form><label for="naam">Naam</label><input id="naam" name="naam"><input type="email" name="email" placeholder="Je e-mailadres"><button type="submit">Verstuur</button></form>
+</main><footer><a href="/privacy">Privacyverklaring</a></footer></body></html>`,
+  shop: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"></head><body>
+<div class="logo"><img src="/img/logo.png"></div><button><span class="icon-cart"></span></button>
+<h3>Aanbiedingen</h3><p>Bekijk onze nieuwste producten met hoge kortingen deze week in de webwinkel.</p>
+<img src="/img/product-1.jpg"><img src="/img/product-2.jpg"><img src="/img/product-3.jpg">
+<form><input type="search" name="q" placeholder="Zoeken"></form>
+<iframe src="https://www.google.com/maps/embed?pb=x"></iframe></body></html>`,
+  nieuws: '<!doctype html><html lang="nl"><head><title>Nieuws</title></head><body><div id="SITE_CONTAINER"></div><script src="https://static.parastorage.com/x.js"></script></body></html>',
+};
+
+export function demoToegankelijkheid(asset: string, value: string) {
+  const html = DEMO_A11Y_HTML[asset];
+  return html ? beoordeelToegankelijkheid(html, { website: value, pagina: `${value}/` }) : null;
+}
+
 const MAATREGEL_LABELS: Record<string, { label: string; uitleg: string }> = {
   ...MAATREGEL_TEKST,
   ...Object.fromEntries(HEADER_MAATREGELEN.map((m) => [m.key, { label: m.label, uitleg: m.uitleg }])),
@@ -387,6 +416,13 @@ export async function seedDemoData(p: Platform, actor: Actor & { userId: string 
         `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'web.profiel', $2, $3, 'vastgesteld')`,
         [ids.get(site.asset)!, JSON.stringify(profiel), ago(1)],
       );
+      const a11y = demoToegankelijkheid(site.asset, a.value);
+      if (a11y) {
+        await q.query(
+          `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'web.toegankelijkheid', $2, $3, 'vastgesteld')`,
+          [ids.get(site.asset)!, JSON.stringify(a11y), ago(1)],
+        );
+      }
       if (site.asset === 'www') {
         await q.query(
           `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'wp.inventaris', $2, $3, 'vastgesteld')`,

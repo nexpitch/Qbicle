@@ -1,5 +1,5 @@
 import type { Asset, Finding, HerinneringDagen } from '@qbicle/score';
-import { score, type ScoreResult } from '@qbicle/score';
+import { BUITEN_SCORE_CHECKS, score, type ScoreResult } from '@qbicle/score';
 import { caaCheck, dnssecCheck } from './checks/dns.ts';
 import { dkimCheck } from './checks/dkim.ts';
 import { dmarcCheck } from './checks/dmarc.ts';
@@ -8,6 +8,7 @@ import { lookalikeCheck } from './checks/nagemaakt.ts';
 import { spfCheck } from './checks/spf.ts';
 import { softwareCheck } from './checks/software.ts';
 import { certificateCheck } from './checks/tls.ts';
+import { toegankelijkheidCheck } from './checks/toegankelijkheid.ts';
 import {
   cookiesCheck,
   fetchChain,
@@ -38,6 +39,7 @@ export const CHECKS: Check[] = [
   versionDisclosureCheck,
   softwareCheck,
   securityTxtCheck,
+  toegankelijkheidCheck,
   lookalikeCheck,
 ];
 
@@ -268,7 +270,7 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     websites,
     checks: results,
     findings,
-    score: score({ findings, outcomes: results.map((r) => r.outcome) }),
+    score: score({ findings, outcomes: results.filter((r) => !BUITEN_SCORE_CHECKS.has(r.checkKey)).map((r) => r.outcome) }),
     ...(verwanteDomeinen ? { verwanteDomeinen } : {}),
     ...(webAssets.length > 0 && !bogus ? { websiteAliassen: aliassen } : {}),
   };

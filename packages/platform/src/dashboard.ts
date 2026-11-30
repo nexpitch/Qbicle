@@ -14,8 +14,9 @@ import {
   WEIGHTS,
   metNamen,
   naamLijst,
+  BUITEN_SCORE_CHECKS,
 } from '@qbicle/score';
-import type { WebProfiel, WpOverzicht } from '@qbicle/scanner';
+import type { ToegankelijkheidRapport, WebProfiel, WpOverzicht } from '@qbicle/scanner';
 import { beoordeelInventaris, mailAssetDeel, wpInventarisUit } from '@qbicle/scanner';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
@@ -476,7 +477,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   const runs = scans.length
     ? await many<{ outcome: Outcome; check_key: string }>(p.pool, 'SELECT outcome, check_key FROM check_run WHERE scan_id = ANY($1::uuid[])', [scans.map((s) => s.id)])
     : [];
-  const outcomes = runs.map((r) => r.outcome);
+  const outcomes = runs.filter((r) => !BUITEN_SCORE_CHECKS.has(r.check_key)).map((r) => r.outcome);
   const mailMx = mailMxUit(runs.filter((r) => r.check_key === 'mail.mx').map((r) => r.outcome));
   const lastScanAt = scans.reduce<Date | null>((m, s) => (!m || s.finished_at > m ? s.finished_at : m), null);
 
@@ -842,6 +843,14 @@ export function webProfielUit(attrs: { key: string; value: unknown; observed_at:
   return { ...(v as WebProfiel), gezienOp: a.observed_at };
 }
 
+/** Het opgeslagen toegankelijkheidsrapport van een website, als het er is en de vorm klopt. */
+export function toegankelijkheidUit(attrs: { key: string; value: unknown; observed_at: Date }[]): (ToegankelijkheidRapport & { gezienOp: Date }) | null {
+  const a = attrs.find((x) => x.key === 'web.toegankelijkheid');
+  const v = a?.value as Partial<ToegankelijkheidRapport> | undefined;
+  if (!a || !v || v.versie !== 1 || !Array.isArray(v.punten) || typeof v.beoordeeld !== 'boolean') return null;
+  return { ...(v as ToegankelijkheidRapport), gezienOp: a.observed_at };
+}
+
 /** Het overzicht van de WordPress-plug-in, beoordeeld met de kennis van nu. */
 /** Termijnen die de klant kan kiezen voor formulierinzendingen (maanden). */
 export const PG_KEUZE_TERMIJNEN = [6, 12, 24] as const;
@@ -878,6 +887,8 @@ export interface AssetDetail {
   webProfiel: (WebProfiel & { gezienOp: Date }) | null;
   /** Wat de Qbicle-plug-in voor WordPress doorgeeft, beoordeeld (null als de plug-in niet gekoppeld is). */
   wordpress: (WpOverzicht & { ontvangenOp: Date }) | null;
+  /** Toegankelijkheid van de voorpagina (alleen websites; telt niet mee in de score). */
+  toegankelijkheid: (ToegankelijkheidRapport & { gezienOp: Date }) | null;
   open: AssetFindingDetail[];
   closed: AssetFindingDetail[];
 }
@@ -970,10 +981,11 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       ...(mxUit(attributes.find((r) => r.key === 'mail.mx')?.value) ? { mx: mxUit(attributes.find((r) => r.key === 'mail.mx')?.value)! } : {}),
       ...(a.type === 'website' ? { platform: websitePlatform(webProfielUit(attributes)) } : {}),
     },
-    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
+    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris' && r.key !== 'web.toegankelijkheid').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
     components: components.map((c) => ({ kind: c.kind, vendor: c.vendor, product: c.product, version: c.version, eolDate: c.eol_date })),
     webProfiel: webProfielUit(attributes),
     wordpress: wordpressUit(attributes, new Date(), opts.pgTermijn),
+    toegankelijkheid: a.type === 'website' ? toegankelijkheidUit(attributes) : null,
     open,
     closed: findings.filter((f) => f.resolved_at || f.accepted_at).map(detail),
   };
