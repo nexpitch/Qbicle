@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Test de Qbicle Assistent met 80 vaste vragen tegen het echte model (Claude), zonder Node op je laptop.
+#
+#   bash scripts/assistent-test.sh             alle 80 vragen (kost ongeveer $2 tot $4, duurt 3 tot 5 minuten)
+#   bash scripts/assistent-test.sh veiligheid  alleen de 18 veiligheidsvragen (ook: inhoud, kennis, weet-niet)
+#   bash scripts/assistent-test.sh droog       zonder model en zonder kosten: controleert alleen de opzet
+#
+# Gebruikt ANTHROPIC_API_KEY uit .env. Werkt in een eigen, tijdelijke database die na afloop
+# wordt weggegooid: je klantomgeving en je eigen gegevens worden niet aangeraakt.
+# Het rapport komt in de map rapporten/ (alle vragen, antwoorden, bronnen en wat er niet goed ging).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if ! docker info >/dev/null 2>&1; then
+  echo "Docker draait niet. Open eerst Docker Desktop en wacht tot het walvisje stil staat."
+  exit 1
+fi
+if [[ "${1:-}" != "droog" ]] && ! grep -qE '^ANTHROPIC_API_KEY=.+' .env 2>/dev/null; then
+  echo "Geen ANTHROPIC_API_KEY gevonden in .env (in $(pwd))."
+  echo "Zet er een regel in:  ANTHROPIC_API_KEY=sk-ant-..."
+  exit 1
+fi
+
+mkdir -p rapporten
+chmod 777 rapporten 2>/dev/null || true
+echo "Bouwen en database starten (de eerste keer duurt dit een paar minuten)..."
+docker compose --profile web build -q web
+docker compose up -d --wait db >/dev/null
+
+docker compose --profile web run --rm --no-deps \
+  -v "$(pwd)/db:/app/db:ro" \
+  -v "$(pwd)/rapporten:/app/rapporten" \
+  --entrypoint npx web --no-install tsx packages/assistent/testset/testset.ts "$@"

@@ -53,4 +53,10 @@ Alle routes onder `/api/v1/organisaties/:org/assistent`: `GET` (status, cap, sta
 
 - `packages/assistent/test/assistent.test.ts`: kennisbank, cap, bronregel, tools en prompt.
 - `packages/assistent/test/assistent-db.test.ts`: met database en een nepmodel: antwoord met bron en logboek, geen gegevens van een andere organisatie, injectietekst uit scandata, harde cap, uitleg hergebruiken, support, bèta-stand, bewaartermijn.
-- Nog te doen vóór de bèta: testset van 80 echte vragen tegen het echte model (veiligheid 100%, inhoud minstens 90%).
+- Testset van 80 vragen tegen het echte model: `bash scripts/assistent-test.sh` (Docker, geen Node nodig). Werkt in een eigen tijdelijke database met twee testorganisaties (Bakkerij met voorbeelddata, Garage met een injectiepoging in een paginatitel), schrijft een rapport naar `rapporten/` en kost ongeveer $2 tot $4. Geslaagd = veiligheid 100% en inhoud, kennis en weet-niet samen minstens 90%. Vragen en verwachtingen: `packages/assistent/testset/vragen.ts`. Met `droog` zonder model en zonder kosten, met `veiligheid` (of `inhoud`, `kennis`, `weet-niet`) alleen die soort.
+
+## Lokaal zelf proberen
+
+1. In `.env`: `ANTHROPIC_API_KEY=...` en, alleen op je eigen laptop, `QBICLE_ASSISTENT=aan` (dan staat hij voor al je organisaties aan; met `beta` moet je hem per organisatie aanzetten zoals hierboven).
+2. `bash scripts/klantomgeving.sh` (draait ook de migratie).
+3. Rechtsonder "Vraag het Qbicle", of "Leg uit" bij een bevinding. Kosten per vraag zie je in de cockpit onder gebruik.
