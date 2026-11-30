@@ -37,6 +37,15 @@ function toon(titel: string, u: GoogleUitkomst) {
     console.log(`     Wat te doen: ${b.actie}`);
     for (const x of b.bewijs) console.log(`       · ${x}`);
   }
+  if (u.mailbescherming) {
+    console.log('\nE-mailbescherming (Gmail)');
+    const STAND = { aan: '✓ aan        ', uit: '✗ uit        ', deels: '◐ deels      ', niet_gecontroleerd: '? niet gecontroleerd' } as const;
+    for (const m of u.mailbescherming) {
+      console.log(`  ${STAND[m.stand]}  ${m.titel}`);
+      for (const x of m.bewijs) console.log(`       · ${x}`);
+      if (m.reden) console.log(`       (${m.reden})`);
+    }
+  }
   console.log('\nWat we konden lezen');
   for (const d of u.dekking) console.log(`  ${d.status === 'gecontroleerd' ? '✓' : '✗'} ${d.onderdeel}${d.reden ? `: ${d.reden}` : ''}`);
   if (u.assets.length) {

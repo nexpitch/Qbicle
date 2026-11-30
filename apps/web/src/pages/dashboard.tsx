@@ -24,6 +24,9 @@ import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, 
 import { DomeinScanBlok } from './scan.tsx';
 import { OplosBlok } from './oplossen.tsx';
 import { WebProfielSectie } from './webprofiel.tsx';
+import { MailbeschermingSectie } from './mailbescherming.tsx';
+import type { NagemaaktOverzicht } from '@qbicle/platform';
+import type { MailbeschermingRegel } from '@qbicle/koppelingen';
 
 /**
  * Het klantdashboard (Licht-stijl, designsysteem in static/qbicle.css): bovenaan de
@@ -775,7 +778,7 @@ function EmptyState(props: { base: string; demo: boolean; meldingen: Dashboard['
 
 // Alle assets -------------------------------------------------------------------------------
 
-export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefined; gekoppeld?: string[] }) {
+export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefined; gekoppeld?: string[]; mail?: { nagemaakt: NagemaaktOverzicht[]; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
   const { d, org } = props;
   const base = `/o/${org.id}`;
   const group = ASSET_GROUPS.find((g) => g.key === props.soort);
@@ -815,6 +818,7 @@ export function AssetsPage(props: Ctx & { d: Dashboard; soort: string | undefine
           ) : null}
         </section>
       ) : null}
+      {group?.key === 'mail' && props.mail ? <MailbeschermingSectie d={d} base={base} google={props.mail.google} nagemaakt={props.mail.nagemaakt} /> : null}
       <section class="card">
         {list.length ? (
           <AssetTable assets={list} base={base} />

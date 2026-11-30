@@ -50,6 +50,24 @@ const POLICIES = [
   { policyQuery: { orgUnit: 'orgUnits/root' }, setting: { type: 'settings/gmail.pop_access', value: { enablePopAccess: false } } },
   { policyQuery: { orgUnit: 'orgUnits/root' }, setting: { type: 'settings/gmail.imap_access', value: { enableImapAccess: true } } },
   { policyQuery: { orgUnit: 'orgUnits/root' }, setting: { type: 'settings/drive_and_docs.external_sharing', value: { externalSharingMode: 'ALLOWED', allowPublishingFiles: true } } },
+  // E-mailbescherming: een mix van aan, uit en deels, zoals bij veel MKB-omgevingen.
+  {
+    policyQuery: { orgUnit: 'orgUnits/root' },
+    setting: { type: 'settings/gmail.email_attachment_safety', value: { enableEncryptedAttachmentProtection: true, enableAttachmentWithScriptsProtection: true, enableAnomalousAttachmentProtection: true } },
+  },
+  {
+    policyQuery: { orgUnit: 'orgUnits/root' },
+    setting: { type: 'settings/gmail.links_and_external_images', value: { enableShortenerScanning: true, enableExternalImageScanning: false, enableAggressiveWarningsOnUntrustedLinks: false } },
+  },
+  {
+    policyQuery: { orgUnit: 'orgUnits/root' },
+    setting: {
+      type: 'settings/gmail.spoofing_and_authentication',
+      value: { detectDomainNameSpoofing: false, detectEmployeeNameSpoofing: false, detectDomainSpoofingFromUnauthenticatedSenders: false, detectUnauthenticatedEmails: false, detectGroupsSpoofing: false },
+    },
+  },
+  { policyQuery: { orgUnit: 'orgUnits/root' }, setting: { type: 'settings/gmail.enhanced_pre_delivery_message_scanning', value: { enableImprovedSuspiciousContentDetection: true } } },
+  { policyQuery: { orgUnit: 'orgUnits/root' }, setting: { type: 'settings/gmail.mail_delegation', value: { enableMailDelegation: false } } },
 ];
 
 const PROJECT = 'voorbeeld-webshop';

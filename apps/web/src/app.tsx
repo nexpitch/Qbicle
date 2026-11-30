@@ -21,6 +21,7 @@ import {
   listInvoices,
   listOrganizationChoices,
   listOrganizationsForUser,
+  nagemaakteDomeinen,
   markOrganizationUsed,
   organizationDeleteInfo,
   PlatformError,
@@ -230,7 +231,16 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       .lijst(ctx.org.id)
       .filter((k) => k.status === 'actief' || k.status === 'let_op')
       .map((k) => k.id);
-    return c.html(<AssetsPage user={ctx.user} org={ctx.org} d={d} soort={c.req.query('soort')} gekoppeld={gekoppeld} />);
+    const soort = c.req.query('soort');
+    let mail;
+    if (soort === 'mail') {
+      const gw = koppelingen.get(ctx.org.id, 'google-workspace');
+      mail = {
+        nagemaakt: await nagemaakteDomeinen(p, ctx.s.user.id, ctx.org.id),
+        google: { gekoppeld: gw.status === 'actief' || gw.status === 'let_op', regels: gw.mailbescherming },
+      };
+    }
+    return c.html(<AssetsPage user={ctx.user} org={ctx.org} d={d} soort={soort} gekoppeld={gekoppeld} mail={mail} />);
   });
 
   app.get('/o/:org/assets/:asset', async (c) => {

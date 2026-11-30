@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { beoordeelCloud } from './google/cloud.ts';
 import { testRuwCloud, testRuwWorkspace, TEST_NU } from './google/testmodus.ts';
 import { beoordeelWorkspace } from './google/workspace.ts';
+import type { MailbeschermingRegel } from './google/mailbescherming.ts';
 import { inPakket, vindKoppeling, type Koppeling, type KoppelingId, type VoorbeeldBevinding } from './catalogus.ts';
 
 /**
@@ -34,6 +35,8 @@ export interface KoppelingStand {
   /** Rechten zoals ze bij de dienst echt verleend zijn (testmodus: nagebootst). */
   verleendeRechten: string[];
   bevindingen: VoorbeeldBevinding[];
+  /** Alleen Google Workspace: staat de e-mailbescherming van Gmail aan, regel voor regel. */
+  mailbescherming?: MailbeschermingRegel[];
   logboek: LogRegel[];
   interesse: boolean;
 }
@@ -193,6 +196,7 @@ export class KoppelingenTeststand {
     s.gekoppeldOp = nu;
     s.laatsteRonde = nu;
     s.bevindingen = testBevindingen(k);
+    if (k.id === 'google-workspace') s.mailbescherming = beoordeelWorkspace(testRuwWorkspace(), TEST_NU).mailbescherming;
     this.log(s, 'Toestemming gevonden. Rechten gecontroleerd.');
     this.log(s, `Eerste ronde: instellingen gelezen, ${s.bevindingen.length} bevindingen.`);
     return structuredClone(s);
@@ -206,6 +210,7 @@ export class KoppelingenTeststand {
     s.ingetrokkenOp = this.now();
     s.verleendeRechten = [];
     s.bevindingen = [];
+    delete s.mailbescherming;
     s.melding = null;
     for (const [h, g] of this.links) if (g.organizationId === org && g.koppeling === k.id) this.links.delete(h);
     this.log(s, `Ingetrokken door ${door}. Sleutels en tokens gewist; opgehaalde instellingen worden binnen 30 dagen verwijderd.`);
