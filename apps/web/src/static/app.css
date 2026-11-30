@@ -344,6 +344,11 @@ a.kpi:hover { border-color: var(--line-strong); box-shadow: 0 1px 0 var(--line);
 .koppel-kaart:hover { border-color: var(--petrol); }
 .koppel-kaart h3 { font-size: 1rem; }
 .koppel-kaart.later { background: var(--surface-2); }
+.andere-partijen h4 { font-size: .95rem; margin: 0; }
+.partij-lijst { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.partij-rij { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--line); }
+.partij-rij .grow { flex: 1 1 280px; min-width: 0; }
+.partij-form { border-top: 1px solid var(--line); padding-top: 14px; }
 .meta { font-size: .8rem; color: var(--muted); font-weight: 600; }
 .koppel-detail { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
 @media (max-width: 860px) { .koppel-detail { grid-template-columns: 1fr; } }

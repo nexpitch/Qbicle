@@ -62,6 +62,7 @@ export function Layout(props: {
         <title>{`${props.title} · Qbicle`}</title>
         <link rel="icon" href="/static/icoon.png" />
         <link rel="stylesheet" href={`/static/app.css?v=${STATIC_VERSION}`} />
+        <link rel="stylesheet" href={`/static/qbicle.css?v=${STATIC_VERSION}`} />
         <script src={`/static/app.js?v=${STATIC_VERSION}`} defer></script>
         {props.refreshSeconds ? (
           <noscript>

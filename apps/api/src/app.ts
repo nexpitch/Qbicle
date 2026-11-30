@@ -17,6 +17,7 @@ import {
   startSubscription,
   syncPayment,
   updateBillingDetails,
+  recheckVatNumber,
   listContacts,
   changePlan,
   retryPayment,
@@ -54,6 +55,10 @@ import {
   one,
   addSysteem,
   listSystemen,
+  listCloudPartijen,
+  addCloudPartij,
+  removeCloudPartij,
+  wijsCloudPartijAf,
   removeSysteem,
   updateSysteem,
   JA_NEE,
@@ -85,9 +90,9 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
+import { addDomains, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
-import { KoppelingFout, KOPPELINGEN, teststandVoor } from '@qbicle/koppelingen';
+import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
@@ -140,6 +145,8 @@ const schemas = {
     organisatie: z.string().max(200),
     pakket: z.string().max(40),
     interval: z.enum(BILLING_INTERVALS).default('jaar'),
+    land: z.string().max(2).nullish(),
+    btwNummer: z.string().max(30).nullish(),
   }),
   subscription: z.object({ pakket: z.string().max(40), interval: z.enum(BILLING_INTERVALS) }),
   cancel: z.object({ reden: z.string().max(40).nullish(), toelichting: z.string().max(1000).nullish() }),
@@ -168,6 +175,14 @@ const schemas = {
     assignedTo: z.enum(['zelf', 'it-partner', 'webbouwer', 'hosting', '']).nullish(),
     assigneeName: z.string().max(200).nullish(),
   }),
+  cloudPartij: z.object({
+    partijId: z.string().max(40).optional(),
+    eigenNaam: z.string().max(120).optional(),
+    soort: z.string().max(20).optional(),
+    waarvoor: z.string().max(200).optional(),
+    herkend: z.string().max(5).optional(),
+  }),
+  cloudPartijAfwijzen: z.object({ partijId: z.string().max(40) }),
   testPayment: z.object({ uitkomst: z.enum(['betaald', 'mislukt', 'geannuleerd']) }),
   systeem: z.object({
     naam: z.string().max(120),
@@ -416,6 +431,11 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
       resultaten,
     }, 201);
   });
+  v1.post('/organisaties/:org/domeinen/suggesties/afwijzen', requireUser, async (c) => {
+    const input = await body(c, z.object({ domein: z.string().min(3).max(300) }));
+    await wijsSuggestieAf(p, user(c), param(c, 'org'), input.domein);
+    return c.json({ ok: true });
+  });
   v1.get('/organisaties/:org/domeinen/:dom', requireUser, async (c) =>
     c.json(await getDomain(p, user(c).userId, param(c, 'org'), param(c, 'dom'))),
   );
@@ -484,7 +504,11 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
 
   v1.post('/registratie', async (c) => {
     const input = await body(c, schemas.signup);
-    await registerSignup(p, { email: input.email, organizationName: input.organisatie, plan: input.pakket, interval: input.interval }, c.get('actor'));
+    await registerSignup(
+      p,
+      { email: input.email, organizationName: input.organisatie, plan: input.pakket, interval: input.interval, country: input.land ?? null, vatNumber: input.btwNummer ?? null },
+      c.get('actor'),
+    );
     return c.json({ bericht: 'Check je mail: daar staat een link om je account te bevestigen en in te loggen.' }, 202);
   });
 
@@ -529,6 +553,7 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     const clean = Object.fromEntries(Object.entries(input).map(([k, v]) => [k, v ?? null]));
     return c.json(await updateBillingDetails(p, user(c), param(c, 'org'), clean));
   });
+  v1.post('/organisaties/:org/btw-controle', requireUser, async (c) => c.json(await recheckVatNumber(p, user(c), param(c, 'org'))));
   v1.get('/organisaties/:org/facturen', requireUser, async (c) => c.json(await listInvoices(p, user(c).userId, param(c, 'org'))));
   v1.get('/organisaties/:org/facturen/:inv', requireUser, async (c) =>
     c.json(await getInvoice(p, user(c).userId, param(c, 'org'), param(c, 'inv'))),
@@ -641,6 +666,36 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'org:lezen');
     return c.json(viaKoppeling(() => koppelingen.interesse(org, k)));
+  });
+
+  // Cloud-, hosting- en opslagpartijen (handmatig of herkend; zonder API "niet gecontroleerd") ----
+  const actieveKoppelingen = (org: string) =>
+    new Set<string>(koppelingen.lijst(org).filter((s) => s.status === 'actief' || s.status === 'let_op').map((s) => s.id));
+  v1.get('/organisaties/:org/cloudpartijen', requireUser, async (c) =>
+    c.json(await listCloudPartijen(p, user(c).userId, param(c, 'org'), actieveKoppelingen(param(c, 'org')))));
+  v1.post('/organisaties/:org/cloudpartijen', requireUser, async (c) => {
+    const b = await body(c, schemas.cloudPartij);
+    const catalogus = b.partijId && b.partijId !== 'anders' ? b.partijId : undefined;
+    const soort = PARTIJ_SOORTEN.find((x) => x === b.soort);
+    return c.json(
+      await addCloudPartij(p, user(c), param(c, 'org'), {
+        partijId: catalogus,
+        eigenNaam: catalogus ? undefined : b.eigenNaam,
+        soort,
+        waarvoor: b.waarvoor,
+        herkend: b.herkend === 'ja',
+      }),
+      201,
+    );
+  });
+  v1.post('/organisaties/:org/cloudpartijen/afwijzen', requireUser, async (c) => {
+    const { partijId } = await body(c, schemas.cloudPartijAfwijzen);
+    await wijsCloudPartijAf(p, user(c), param(c, 'org'), partijId);
+    return c.body(null, 204);
+  });
+  v1.delete('/organisaties/:org/cloudpartijen/:id', requireUser, async (c) => {
+    await removeCloudPartij(p, user(c), param(c, 'org'), param(c, 'id'));
+    return c.body(null, 204);
   });
 
   app.route('/api/v1', v1);

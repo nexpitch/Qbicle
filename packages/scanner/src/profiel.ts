@@ -37,6 +37,8 @@ export interface WebProfiel {
   achterCdn: boolean;
   /** Waar de website draait (platform, hostingpartij, cloud), als we dat herkennen. */
   hosting?: HostingInfo | null;
+  /** Ruwe aanwijzingen (CNAME, servernaam, netwerk) voor de herkenning van cloud- en hostingpartijen. */
+  signalen?: { cnames: string[]; ptrs: string[]; ip: string | null; asn: number | null } | null;
 }
 
 /** Teksten per maatregel (ook voor voorbeelddata). */
@@ -112,6 +114,7 @@ export function buildWebProfiles(checks: CheckResult[]): WebProfiel[] {
       tls: protocol,
       achterCdn: onderdelen.some((o) => o.categorie === 'cdn'),
       hosting: (sw?.evidence.hosting as HostingInfo | null | undefined) ?? null,
+      signalen: (sw?.evidence.signalen as WebProfiel['signalen'] | undefined) ?? null,
     });
   }
   return out;
