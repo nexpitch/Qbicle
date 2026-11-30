@@ -201,12 +201,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} />);
   });
 
-  const withOrg = async (c: Context<{ Variables: Vars }>) => {
+  const withOrg = async (c: Context<{ Variables: Vars }>, opts: { telAlsGebruik?: boolean } = {}) => {
     const s = needUser(c);
     if (!s) return undefined;
     const org = await getOrganization(p, s.user.id, c.req.param('org') ?? '');
-    // Voor "Kies een organisatie": de laatst geopende staat bovenaan.
-    await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
+    // Voor "Kies een organisatie": de laatst geopende staat bovenaan. De verwijderpagina telt
+    // niet mee, anders lijkt een lege organisatie ineens de actieve.
+    if (opts.telAlsGebruik !== false) await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
     return { s, org: { id: org.id, name: org.name }, user: s.user, access: org.access };
   };
 
@@ -361,6 +362,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       magFacturen ? getBilling(p, uid, ctx.org.id) : null,
       getHerinneringen(p, uid, ctx.org.id),
     ]);
+    // Alleen een lege organisatie kan de eigenaar zelf verwijderen; anders tonen we de knop niet.
+    const magVerwijderen =
+      ctx.access.role === 'eigenaar' && ctx.access.via === 'lid' ? (await organizationDeleteInfo(p, uid, ctx.org.id)).blokkades.length === 0 : false;
     const pakket = b?.toegang !== 'geen_abonnement' ? b?.abonnement?.pakket : null;
     return c.html(
       <AccountPage
@@ -375,13 +379,14 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
           maxGebruikers: pakket ? pakket.limieten.gebruikers : null,
           pakketNaam: pakket ? pakket.naam : null,
           herinneringen,
+          magVerwijderen,
         }}
       />,
     );
   });
 
   app.get('/o/:org/verwijderen', async (c) => {
-    const ctx = await withOrg(c);
+    const ctx = await withOrg(c, { telAlsGebruik: false });
     if (!ctx) return c.redirect('/inloggen');
     const info = await organizationDeleteInfo(p, ctx.s.user.id, ctx.org.id);
     return c.html(<OrganisatieVerwijderenPage user={ctx.user} org={ctx.org} info={info} />);

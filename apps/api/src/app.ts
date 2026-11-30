@@ -379,11 +379,11 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     return c.json(await renameOrganization(p, user(c), param(c, 'org'), name));
   });
 
-  // Lege of dubbele organisatie opruimen: alleen de eigenaar, alleen zonder betaalgeschiedenis
-  // en zonder andere gebruikers, en alleen na het intypen van de naam (zie orgbeheer.ts).
+  // Lege organisatie verwijderen: alleen de eigenaar, alleen zonder gegevens, betaalgeschiedenis
+  // of andere gebruikers, en alleen met een expliciete bevestiging (zie orgbeheer.ts).
   v1.delete('/organisaties/:org', requireUser, async (c) => {
-    const input = await body(c, z.object({ bevestiging: z.string().max(300) }));
-    const r = await deleteOrganization(p, user(c), param(c, 'org'), input.bevestiging);
+    const input = await body(c, z.object({ bevestigd: z.union([z.literal('ja'), z.literal(true)]).optional(), bevestiging: z.string().max(300).optional() }));
+    const r = await deleteOrganization(p, user(c), param(c, 'org'), { bevestigd: input.bevestigd !== undefined, naam: input.bevestiging });
     return c.json({ verwijderd: r.name });
   });
 
