@@ -26,6 +26,7 @@ import { OplosBlok } from './oplossen.tsx';
 import { ChecklistVoortgang } from './acties.tsx';
 import type { Checklist } from '@qbicle/platform';
 import { WebProfielSectie } from './webprofiel.tsx';
+import { WordPressPluginSectie } from './wpplugin.tsx';
 import { MailbeschermingSectie, NagemaaktKeuze } from './mailbescherming.tsx';
 import type { NagemaaktBeoordeling, NagemaaktOverzicht } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
@@ -1077,7 +1078,8 @@ export function AssetPage(
               <p class="melding ok">Op dit asset staat niets open.</p>
             )}
           </section>
-          {a.webProfiel ? <WebProfielSectie p={a.webProfiel} /> : null}
+          {a.wordpress ? <WordPressPluginSectie w={a.wordpress} /> : null}
+          {a.webProfiel ? <WebProfielSectie p={a.webProfiel} metPlugin={!!a.wordpress} /> : null}
           {a.closed.length ? (
             <section class="card" aria-labelledby="opgelost-kop">
               <h2 id="opgelost-kop">Eerder opgelost</h2>

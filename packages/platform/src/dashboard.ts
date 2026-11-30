@@ -15,8 +15,8 @@ import {
   metNamen,
   naamLijst,
 } from '@qbicle/score';
-import type { WebProfiel } from '@qbicle/scanner';
-import { mailAssetDeel } from '@qbicle/scanner';
+import type { WebProfiel, WpOverzicht } from '@qbicle/scanner';
+import { beoordeelInventaris, mailAssetDeel, wpInventarisUit } from '@qbicle/scanner';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
@@ -769,6 +769,13 @@ export function webProfielUit(attrs: { key: string; value: unknown; observed_at:
   return { ...(v as WebProfiel), gezienOp: a.observed_at };
 }
 
+/** Het overzicht van de WordPress-plug-in, beoordeeld met de kennis van nu. */
+export function wordpressUit(attrs: { key: string; value: unknown; observed_at: Date }[], now: Date): (WpOverzicht & { ontvangenOp: Date }) | null {
+  const a = attrs.find((x) => x.key === 'wp.inventaris');
+  const inv = a ? wpInventarisUit(a.value) : null;
+  return a && inv ? { ...beoordeelInventaris(inv, now), ontvangenOp: a.observed_at } : null;
+}
+
 // Detail per asset ------------------------------------------------------------------------
 
 export interface AssetFindingDetail {
@@ -792,6 +799,8 @@ export interface AssetDetail {
   components: { kind: string; vendor: string | null; product: string; version: string | null; eolDate: Date | null }[];
   /** Software en server van een website, uit de laatste scan (zie buildWebProfiles in de scanner). */
   webProfiel: (WebProfiel & { gezienOp: Date }) | null;
+  /** Wat de Qbicle-plug-in voor WordPress doorgeeft, beoordeeld (null als de plug-in niet gekoppeld is). */
+  wordpress: (WpOverzicht & { ontvangenOp: Date }) | null;
   open: AssetFindingDetail[];
   closed: AssetFindingDetail[];
 }
@@ -883,9 +892,10 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       status: a.status,
       ...(mxUit(attributes.find((r) => r.key === 'mail.mx')?.value) ? { mx: mxUit(attributes.find((r) => r.key === 'mail.mx')?.value)! } : {}),
     },
-    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
+    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
     components: components.map((c) => ({ kind: c.kind, vendor: c.vendor, product: c.product, version: c.version, eolDate: c.eol_date })),
     webProfiel: webProfielUit(attributes),
+    wordpress: wordpressUit(attributes, new Date()),
     open,
     closed: findings.filter((f) => f.resolved_at || f.accepted_at).map(detail),
   };

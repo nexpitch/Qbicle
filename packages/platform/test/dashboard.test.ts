@@ -108,6 +108,10 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     const o = Object.fromEntries(detail.webProfiel!.onderdelen.map((x) => [x.key, x.status]));
     expect(o['wordpress']).toBeDefined();
     expect(o['plugin:elementor-pro']).toBe('onbekend');
+    // Wat de WordPress-plug-in zou doorgeven (voorbeeld): PHP 8.1 zonder updates en een lek staan bovenaan.
+    expect(detail.wordpress).toMatchObject({ voorbeeld: true, aantal: { plugins: 6, uit: 1, themas: 2 } });
+    expect(detail.wordpress!.nodig[0]).toMatchObject({ ernst: 'hoog' });
+    expect(detail.wordpress!.regels.find((r) => r.soort === 'php')).toMatchObject({ versie: '8.1.31', update: 'einde' });
     // Met de WordPress.org-gegevens in de repo: WooCommerce loopt achter, Yoast is actueel.
     if (detail.webProfiel!.wpStand) {
       expect(o['plugin:woocommerce']).toBe('achter');

@@ -153,30 +153,52 @@ function UpdatesControle(props: { p: Profiel }) {
 }
 
 /**
- * Alleen bij een website op WordPress: wat we van buitenaf niet zien, en dat de
- * Qbicle-plug-in voor WordPress (alleen-lezen) dat straks wel laat zien.
+ * Alleen bij een website op WordPress zonder gekoppelde plug-in: eerlijk wat we van buitenaf wel en
+ * niet zien ("niet gecontroleerd" is nooit "in orde"), en hoe je volledig zicht krijgt.
  */
 export function WordPressKaart(props: { p: Profiel }) {
   const { p } = props;
-  if (!p.onderdelen.some((o) => o.key === 'wordpress')) return null;
+  const wp = p.onderdelen.find((o) => o.key === 'wordpress');
+  if (!wp) return null;
   const n = p.onderdelen.filter((o) => o.categorie === 'plugin' || o.categorie === 'thema').length;
+  const php = p.onderdelen.find((o) => o.key === 'php');
+  const wel: string[] = [
+    wp.versie ? `WordPress-versie (${wp.versie}, afgeleid uit de pagina)` : '',
+    n ? `${n} ${n === 1 ? 'plug-in of thema' : "plug-ins en thema's"} die je voorpagina laadt` : '',
+    php?.versie ? `PHP-versie (${php.versie})` : '',
+  ].filter(Boolean);
+  const niet: string[] = [
+    wp.versie ? '' : 'WordPress-versie (verborgen)',
+    "plug-ins en thema's die niet op de voorpagina laden, ook uitgeschakelde",
+    php?.versie ? '' : 'PHP-versie (de server laat die niet zien)',
+    'bekende lekken in plug-ins',
+    'of automatische updates aan staan',
+  ].filter(Boolean);
   return (
-    <div class="todo stack-xs" data-wordpress-kaart>
+    <div class="todo stack-sm" data-wordpress-kaart>
       <div class="row">
         <p>
           <b>Volledig zicht op je WordPress</b>
         </p>
         <span class="badge">Binnenkort</span>
       </div>
+      <div class="stack-xs">
+        <p class="small">
+          <b>Van buitenaf gecontroleerd:</b> {wel.length ? wel.join(', ') : 'niets dat we kunnen beoordelen'}.
+        </p>
+        <p class="small">
+          <b>Niet gecontroleerd</b> (dat betekent niet dat het in orde is): {niet.join(', ')}.
+        </p>
+      </div>
       <p class="small">
-        Van buitenaf zien we alleen wat je voorpagina laadt{n ? ` (nu ${n} ${n === 1 ? "plug-in of thema" : "plug-ins en thema's"})` : ''}. Met de Qbicle-plug-in voor WordPress zien we
-        straks alle plug-ins, klaarstaande updates en je PHP-versie. Hij kijkt alleen mee en verandert niets.
+        Met de Qbicle-plug-in voor WordPress zien we dat wel. Hij kijkt alleen mee en verandert niets. Kun je zelf inloggen in WordPress,
+        dan installeer je hem in een paar minuten. Anders stuur je je webbouwer een kant-en-klaar verzoek vanuit Qbicle.
       </p>
     </div>
   );
 }
 
-export function WebProfielSectie(props: { p: Profiel }) {
+export function WebProfielSectie(props: { p: Profiel; metPlugin?: boolean }) {
   const { p } = props;
   const server = p.onderdelen.filter((o) => SERVER.has(o.categorie));
   const site = p.onderdelen.filter((o) => !SERVER.has(o.categorie));
@@ -190,7 +212,10 @@ export function WebProfielSectie(props: { p: Profiel }) {
   return (
     <section class="card stack" aria-labelledby="sw-kop">
       <div class="stack-xs">
-        <h2 id="sw-kop">Software en server</h2>
+        <div class="row">
+          <h2 id="sw-kop">Software en server</h2>
+          {props.metPlugin ? <span class="badge">Van buitenaf</span> : null}
+        </div>
         <p class="small">
           Wat iedere bezoeker van {host} kan zien, laatst bekeken {datumTijd(p.gezienOp)}.
           {p.kennisStand ? ` Gegevens over updates: endoflife.date, stand ${datum(p.kennisStand)}` : ''}
@@ -232,7 +257,7 @@ export function WebProfielSectie(props: { p: Profiel }) {
         eigenServer={p.hosting?.soort === 'cloud'}
       />
       <Groep titel="Website · meestal je webbouwer" items={site} />
-      <WordPressKaart p={p} />
+      {props.metPlugin ? null : <WordPressKaart p={p} />}
 
       {p.maatregelen.length ? (
         <div class="stack-sm">
