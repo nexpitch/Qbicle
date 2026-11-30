@@ -690,3 +690,56 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .platform-chip.onbekend { background: var(--st-unk-bg); color: var(--st-unk); font-weight: 500; }
 .table td .platform-chip { margin-left: 8px; }
 .platform-uitleg { display: flex; gap: 10px; align-items: flex-start; margin: 0; }
+
+/* Assetpagina (website, domein, server, mail): één status bovenaan, onderdelen als tabbladen.
+   Kleur alleen voor wat aandacht vraagt; in orde en "niet gecontroleerd" blijven rustig grijs. */
+.asset-status { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 24px; align-items: start; }
+.asset-status-getal { font: var(--t-getal); color: var(--fg); text-align: center; min-width: 4.5ch; margin: 0; }
+.asset-status-getal span { display: block; font: var(--t-label); color: var(--muted); margin-top: 6px; }
+.asset-status-getal.lvl-crit { color: var(--st-crit); }
+.asset-status-getal.lvl-warn { color: var(--st-warn); }
+.asset-status h2 { font-size: 1.2rem; line-height: 1.35; margin: 0; }
+.asset-status .btn { margin-top: 2px; }
+@media (max-width: 600px) { .asset-status { grid-template-columns: minmax(0, 1fr); gap: 12px; } .asset-status-getal { text-align: left; } }
+
+.asset-onderdelen { display: grid; gap: 16px; scroll-margin-top: 16px; }
+.asset-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line-strong); overflow-x: auto; }
+.asset-tab { display: grid; gap: 3px; padding: 10px 16px 12px; border-bottom: 3px solid transparent; margin-bottom: -1px; color: var(--fg); text-decoration: none; white-space: nowrap; border-radius: 8px 8px 0 0; }
+.asset-tab:hover { background: var(--surface); color: var(--fg); text-decoration: none; }
+.asset-tab:focus-visible { outline: 2px solid var(--petrol); outline-offset: -2px; }
+.asset-tab[aria-selected="true"] { border-bottom-color: var(--petrol); background: var(--surface); }
+.asset-tab-titel { font-weight: 650; }
+.asset-tab-status { display: flex; align-items: center; gap: 6px; font-size: .82rem; color: var(--muted); }
+.asset-tab-status .dot { margin: 0; }
+.asset-tab.tab-crit .asset-tab-status { color: var(--st-crit); }
+.asset-tab.tab-warn .asset-tab-status { color: var(--st-warn); }
+.asset-paneel[hidden] { display: none; }
+@media (max-width: 600px) {
+  .asset-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border: 0; overflow: visible; }
+  .asset-tab { white-space: normal; border: 1px solid var(--line); border-radius: var(--r-tegel); margin: 0; background: var(--surface); }
+  .asset-tab[aria-selected="true"] { border-color: var(--petrol); box-shadow: inset 0 0 0 1px var(--petrol); }
+}
+
+/* Bevindingen ingeklapt tot één regel; klik voor uitleg en oplossen. */
+details.finding { display: block; padding: 0; }
+details.finding > summary { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 12px; padding: 14px 40px 14px 16px; cursor: pointer; list-style: none; }
+details.finding > summary::-webkit-details-marker { display: none; }
+details.finding > summary::after { content: "▾"; position: absolute; right: 16px; top: 14px; color: var(--muted); }
+details.finding[open] > summary::after { content: "▴"; }
+details.finding > summary:hover { background: var(--surface-2); }
+.finding-titel { display: grid; gap: 2px; flex: 1 1 260px; min-width: 0; }
+.finding-body { display: grid; gap: 10px; padding: 0 16px 16px; }
+.eerder-opgelost > summary { cursor: pointer; color: var(--petrol); font-weight: 600; }
+.eerder-opgelost[open] > summary { margin-bottom: 8px; }
+/* Niet gecontroleerd: lege, gestippelde tegel (zoals .tile-niet). Nooit groen. */
+.asset-tab.tab-niet .asset-tab-status::before { content: ""; width: 7px; height: 7px; border: 1.5px dashed var(--st-unk-dot); border-radius: 1.5px; transform: rotate(45deg); flex: none; }
+/* Lijsten in een tabblad: ingeklapt tot één regel met de telling. */
+.groep { border-top: 1px solid var(--line); padding-top: 10px; }
+.groep > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; cursor: pointer; list-style: none; padding: 2px 0; }
+.groep > summary::-webkit-details-marker { display: none; }
+.groep > summary::before { content: "▸"; color: var(--muted); width: 1em; }
+.groep[open] > summary::before { content: "▾"; }
+.groep-titel { font-weight: 650; }
+.groep-tel { font-size: .85rem; color: var(--muted); }
+.groep-tel.let-op { color: var(--st-warn); }
+.groep[open] > summary { margin-bottom: 8px; }

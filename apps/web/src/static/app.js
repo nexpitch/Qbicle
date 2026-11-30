@@ -515,6 +515,78 @@
   }
 })();
 
+// Tabbladen op de assetpagina: direct wisselen zonder herladen, ?tab=... in de adresbalk
+// (zodat herladen na een actie hetzelfde tabblad toont), pijltjestoetsen, en een link naar
+// iets in een verborgen tabblad (zoals #wpk-kop of ?tab=wordpress#wpk-kop) opent eerst dat tabblad.
+(function () {
+  var box = document.querySelector('[data-tabs]');
+  if (!box) return;
+  var tabs = Array.prototype.slice.call(box.querySelectorAll('[role="tab"]'));
+  function kies(key, focus) {
+    var gevonden = false;
+    tabs.forEach(function (t) {
+      var aan = t.getAttribute('data-tab') === key;
+      if (aan) gevonden = true;
+      t.setAttribute('aria-selected', aan ? 'true' : 'false');
+      t.tabIndex = aan ? 0 : -1;
+      var p = document.getElementById(t.getAttribute('aria-controls'));
+      if (p) p.hidden = !aan;
+      if (aan && focus) t.focus();
+    });
+    if (!gevonden) return false;
+    var url = new URL(location.href);
+    url.searchParams.set('tab', key);
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+    return true;
+  }
+  function paneelVan(el) {
+    var p = el && el.closest('[data-paneel]');
+    return p ? p.getAttribute('data-paneel') : null;
+  }
+  function gaNaar(id) {
+    var el = id && document.getElementById(id);
+    if (!el) return false;
+    var key = paneelVan(el);
+    if (key) kies(key);
+    var d = el.closest('details');
+    while (d) { d.open = true; d = d.parentElement && d.parentElement.closest('details'); }
+    if (el.tagName === 'DETAILS') el.open = true;
+    el.scrollIntoView({ block: 'start' });
+    return true;
+  }
+  box.addEventListener('click', function (e) {
+    var t = e.target.closest('[role="tab"]');
+    if (!t || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    kies(t.getAttribute('data-tab'));
+  });
+  box.addEventListener('keydown', function (e) {
+    var t = e.target.closest('[role="tab"]');
+    if (!t) return;
+    var i = tabs.indexOf(t), j = -1;
+    if (e.key === 'ArrowRight') j = (i + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') j = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = tabs.length - 1;
+    if (j < 0) return;
+    e.preventDefault();
+    kies(tabs[j].getAttribute('data-tab'), true);
+  });
+  // Links op dezelfde pagina: "#id" of "?tab=x#id".
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (!a || a.closest('[role="tablist"]') || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    var href = a.getAttribute('href');
+    if (!href || (href.charAt(0) !== '#' && href.indexOf('?tab=') !== 0)) return;
+    var m = /^\?tab=([\w-]+)/.exec(href);
+    var id = href.indexOf('#') >= 0 ? decodeURIComponent(href.slice(href.indexOf('#') + 1)) : '';
+    if (m && !kies(m[1])) return;
+    e.preventDefault();
+    if (id) { history.replaceState(null, '', location.pathname + location.search + '#' + id); gaNaar(id); }
+  });
+  if (location.hash) gaNaar(decodeURIComponent(location.hash.slice(1)));
+})();
+
 // Een link naar iets in een ingeklapt blok (bijvoorbeeld "opgelost in 30 dagen" naar de
 // geschiedenis) klapt dat blok eerst open, zodat je niet op een lege plek uitkomt.
 (function () {

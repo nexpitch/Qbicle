@@ -315,7 +315,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       const opWordPress = Boolean(a.wordpress) || Boolean(a.webProfiel?.onderdelen.some((o) => o.key === 'wordpress'));
       if (opWordPress || k.status !== 'geen') wp = { k, magBeheren: can(ctx.access, 'domeinen:beheren') };
     }
-    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} nagemaakt={nagemaakt} wp={wp} />);
+    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} tab={c.req.query('tab') ?? (c.req.query('pg') ? 'persoonsgegevens' : undefined)} nagemaakt={nagemaakt} wp={wp} />);
   });
 
   app.get('/o/:org/domeinen', async (c) => {
