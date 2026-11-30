@@ -23,6 +23,8 @@ import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
 import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, tijd, Status, type NavOrg, type PageUser } from '../layout.tsx';
 import { DomeinScanBlok } from './scan.tsx';
 import { OplosBlok } from './oplossen.tsx';
+import { ChecklistVoortgang } from './acties.tsx';
+import type { Checklist } from '@qbicle/platform';
 import { WebProfielSectie } from './webprofiel.tsx';
 import { MailbeschermingSectie, NagemaaktKeuze } from './mailbescherming.tsx';
 import type { NagemaaktBeoordeling, NagemaaktOverzicht } from '@qbicle/platform';
@@ -103,7 +105,9 @@ export interface DashSection {
   eenheid: [string, string];
 }
 
-export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean }) {
+export function DashboardPage(
+  props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean; checklist?: Checklist },
+) {
   const { d, org, b } = props;
   const base = `/o/${org.id}`;
   const dek = dekkingVoor(d, props.gekoppeld ?? [], base);
@@ -145,7 +149,7 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
 
       {d.hasData ? (
         <div class="ov-rij">
-          <AandachtKort d={d} base={base} />
+          <AandachtKort d={d} base={base} checklist={props.checklist} />
           <VerloopCard trend={d.trend} />
         </div>
       ) : (
@@ -162,34 +166,6 @@ export function DashboardPage(props: Ctx & { d: Dashboard; b: BillingOverview | 
         </div>
       ) : null}
       {d.hasData && props.demo ? <DemoForm base={base} again /> : null}
-    </Layout>
-  );
-}
-
-/** Alle acties op een eigen pagina; het overzicht toont alleen de belangrijkste vijf. */
-export function ActiesPage(props: Ctx & { d: Dashboard }) {
-  const { d, org } = props;
-  const base = `/o/${org.id}`;
-  return (
-    <Layout title="Acties" user={props.user} org={org} active="acties">
-      <div class="intro">
-        <p class="small">
-          <a href={`${base}/overzicht`}>Overzicht</a> / Acties
-        </p>
-        <h1>Acties</h1>
-        <p class="lead">
-          {d.counts.actions
-            ? `${meervoud(d.counts.actions, 'actie', 'acties')} om je risico te verlagen, de belangrijkste eerst.${d.counts.actionsZelf ? ` ${d.counts.actionsZelf} kun je zelf doen, met uitleg.` : ''}`
-            : 'Hier komt alles wat je kunt doen om je risico te verlagen, de belangrijkste eerst.'}
-        </p>
-      </div>
-      {d.hasData ? (
-        <AandachtCard d={d} base={base} />
-      ) : (
-        <section class="card">
-          <p class="small">Nog niets om op te pakken: we hebben nog niets gecontroleerd. {scanPlanText(d)}.</p>
-        </section>
-      )}
     </Layout>
   );
 }
@@ -323,105 +299,6 @@ function Ring(props: { urgentie: number | null; bogen: { label: string; level: L
         Elke boog is een onderdeel hieronder
       </p>
     </div>
-  );
-}
-
-function ActionRow(props: { a: DashboardAction; i: number; base: string }) {
-  const { a } = props;
-  return (
-    <li class="action">
-      <span class={`action-nr lvl-${a.level}`} aria-hidden="true">
-        {props.i + 1}
-      </span>
-      <div class="stack-sm">
-        <h3>{a.title}</h3>
-        <p class="small">{a.why}</p>
-        <div class="row tags">
-          <span class={`badge${ZELF_TE_DOEN.has(a.key) ? ' zelf' : ''}`}>
-            {ZELF_TE_DOEN.has(a.key) ? 'Kun je zelf, met uitleg' : FOR_WHO_LABELS[a.forWho]}
-          </span>
-          {a.assets.slice(0, 3).map((x) => (
-            <a class="tag" href={`${props.base}/assets/${x.id}`}>
-              {x.label}
-            </a>
-          ))}
-          {a.assets.length > 3 ? <span class="small">en {a.assets.length - 3} meer</span> : null}
-        </div>
-        {a.assets[0] ? (
-          <p>
-            <a class="btn secondary klein" href={`${props.base}/assets/${a.assets[0].id}?uitleg=${encodeURIComponent(a.key)}#uitleg`}>
-              Zo los je het op →
-            </a>
-          </p>
-        ) : null}
-      </div>
-      <Status kind={a.level}>{LEVEL_LABEL[a.level]}</Status>
-    </li>
-  );
-}
-
-/** Bovenaan: wat nu aandacht nodig heeft (urgent en aandacht), plus meldingen. De rest klapt in. */
-function AandachtCard(props: { d: Dashboard; base: string }) {
-  const { d } = props;
-  const now = d.actions.filter((a) => a.level === 'crit' || a.level === 'warn');
-  const top = now.slice(0, 5);
-  const rest = d.actions.slice(top.length);
-  const meldingen = d.meldingen;
-  const assets = d.assets.filter((a) => a.level === 'crit').slice(0, 4);
-  return (
-    <section class="card attention" id="acties" aria-labelledby="acties-kop">
-      <div class="row between">
-        <h2 id="acties-kop">Direct aandacht</h2>
-        <span class="small">belangrijkste eerst</span>
-      </div>
-      {top.length === 0 ? (
-        <p class="melding ok">Niets dat nu direct aandacht nodig heeft. We blijven alles bewaken.</p>
-      ) : (
-        <ol class="actions">
-          {top.map((a, i) => (
-            <ActionRow a={a} i={i} base={props.base} />
-          ))}
-        </ol>
-      )}
-      {assets.length ? (
-        <p class="small">
-          Urgent:{' '}
-          {assets.map((a, i) => (
-            <>
-              {i ? ', ' : ''}
-              <a href={`${props.base}/assets/${a.id}`}>{a.label}</a>
-            </>
-          ))}
-        </p>
-      ) : null}
-      {meldingen.length ? (
-        <ul class="list">
-          {meldingen.map((m) => (
-            <li class="list-item">
-              <span class={`dot lvl-${m.level}`} aria-hidden="true"></span>
-              <div class="stack-xs">
-                <p>{m.text}</p>
-                {m.href ? (
-                  <a class="small" href={m.href}>
-                    {m.linkText ?? 'Bekijken'}
-                  </a>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {rest.length ? (
-        <details class="more" open>
-          <summary>Nog {rest.length} {rest.length === 1 ? 'actie' : 'acties'} voor later</summary>
-          <ol class="actions" start={top.length + 1}>
-            {rest.map((a, i) => (
-              <ActionRow a={a} i={i + top.length} base={props.base} />
-            ))}
-          </ol>
-        </details>
-      ) : null}
-    </section>
   );
 }
 
@@ -702,7 +579,7 @@ function Waarschuwingen(props: { meldingen: Dashboard['meldingen'] }) {
 }
 
 /** Wat nu aandacht vraagt: maximaal vijf korte regels; de details staan op de pagina Acties. */
-function AandachtKort(props: { d: Dashboard; base: string }) {
+function AandachtKort(props: { d: Dashboard; base: string; checklist?: Checklist }) {
   const { d, base } = props;
   const top = d.actions.slice(0, 5);
   return (
@@ -711,6 +588,9 @@ function AandachtKort(props: { d: Dashboard; base: string }) {
         <h2 id="aandacht-kop">Wat nu aandacht vraagt</h2>
         {d.actions.length ? <a href={`${base}/acties`}>Alle {meervoud(d.actions.length, 'actie', 'acties')}</a> : null}
       </div>
+      {props.checklist && (props.checklist.summary.total || props.checklist.summary.genegeerd) ? (
+        <ChecklistVoortgang s={props.checklist.summary} href={`${base}/acties`} />
+      ) : null}
       {top.length === 0 ? (
         <p class="melding ok">We vonden niets dat je nu moet oppakken. We blijven alles bewaken.</p>
       ) : (

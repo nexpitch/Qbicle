@@ -171,7 +171,8 @@ describe.skipIf(!hasDb)('web-app', () => {
       // Overzicht: totaalbeeld met kerncijfers, korte aandachtlijst (max. 5), verloop en vervaldatums.
       expect(html).toContain('Wat nu aandacht vraagt');
       expect(html).not.toContain('Direct aandacht');
-      expect(html).not.toContain('Zo los je het op');
+      // De korte aandachtlijst linkt naar uitleg, maar heeft zelf geen uitlegknoppen (herinneringen bij Waarschuwingen mogen dat wel).
+      expect(html.match(/<section class="card aandacht-kort".*?<\/section>/s)![0]).not.toContain('Zo los je het op');
       expect(html.match(/<ol class="kort-lijst">.*?<\/ol>/s)![0].match(/<li>/g)!.length).toBeLessThanOrEqual(5);
       expect(html).toContain('class="kerncijfers"');
       expect(html).toContain('Open acties');
@@ -180,7 +181,9 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toContain(`href="/o/${org}/acties"`);
       // Alle acties met uitleg staan op een eigen pagina.
       const acties = await (await get(`/o/${org}/acties`)).text();
-      expect(acties).toContain('Direct aandacht');
+      // De pagina Acties is de checklist: afvinken, voortgang en per actie de uitleg.
+      expect(acties).toContain('Checklist');
+      expect(acties).toContain('acties gedaan');
       expect(acties).toContain('Zo los je het op');
       expect(acties).not.toMatch(/style="/);
       expect(html).toContain('id="tegel-koppelingen"');

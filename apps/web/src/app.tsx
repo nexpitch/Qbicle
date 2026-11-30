@@ -48,6 +48,7 @@ import {
   getAssetOplossingen,
   getHerinneringen,
   getDashboard,
+  getChecklist,
   listDomains,
   resolveAccess,
 } from '@qbicle/platform';
@@ -55,7 +56,7 @@ import { Layout } from './layout.tsx';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
-import { ActiesPage, AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
+import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import type { NagemaaktBeoordeling } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TokenPage } from './pages/aanmelden.tsx';
@@ -68,6 +69,7 @@ import {
   WelkomPage,
 } from './pages/abonnement.tsx';
 import { ScanPage } from './pages/scan.tsx';
+import { ActiesPage } from './pages/acties.tsx';
 import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
@@ -222,16 +224,26 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       koppelingenSectie(standen, await huidigPakket(ctx.org.id), `/o/${ctx.org.id}`),
       systemenSectie(await listSystemen(p, ctx.s.user.id, ctx.org.id), `/o/${ctx.org.id}`),
     ];
+    const checklist = await getChecklist(p, ctx.s.user.id, ctx.org.id, d.actions);
     return c.html(
-      <DashboardPage user={ctx.user} org={ctx.org} d={d} b={b} demo={demo} extra={extra} gekoppeld={gekoppeld} alBekend={c.req.query('al-bekend') !== undefined} />,
+      <DashboardPage
+        user={ctx.user}
+        org={ctx.org}
+        d={d}
+        b={b}
+        demo={demo}
+        extra={extra}
+        gekoppeld={gekoppeld}
+        checklist={checklist}
+        alBekend={c.req.query('al-bekend') !== undefined}
+      />,
     );
   });
 
   app.get('/o/:org/acties', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    const d = await getDashboard(p, ctx.s.user.id, ctx.org.id);
-    return c.html(<ActiesPage user={ctx.user} org={ctx.org} d={d} />);
+    return c.html(<ActiesPage user={ctx.user} org={ctx.org} c={await getChecklist(p, ctx.s.user.id, ctx.org.id)} />);
   });
 
   app.get('/o/:org/assets', async (c) => {

@@ -63,6 +63,7 @@ export type AuditAction =
   | 'systeem.toegevoegd'
   | 'systeem.gewijzigd'
   | 'systeem.verwijderd'
+  | 'actie.bijgewerkt'
   | 'cloudpartij.toegevoegd'
   | 'cloudpartij.verwijderd'
   | 'cloudpartij.afgewezen'
