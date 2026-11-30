@@ -1028,6 +1028,8 @@ export function DomeinenPage(
     domains: Domain[];
     magBeheren: boolean;
     sent?: boolean;
+    /** Lokale testmodus: er gaat geen echte mail uit, de link staat in de Terminal. */
+    testMail?: boolean;
     verwijderd?: string;
     overview: DomainOverview;
     added?: { aantal: number; bestaatAl: number; ongeldig: string };
@@ -1051,7 +1053,13 @@ export function DomeinenPage(
         </p>
       </div>
       {props.verwijderd ? <p class="melding ok">{props.verwijderd} is verwijderd en wordt niet meer gescand.</p> : null}
-      {props.sent ? <p class="melding ok">De bevestigingslink is verstuurd. Open de mail en klik op de link.</p> : null}
+      {props.sent && props.testMail ? (
+        <p class="melding warn">
+          Testmodus: er is geen echte mail verstuurd. De bevestigingslink staat in het Terminal-venster waarin je Qbicle hebt gestart.
+        </p>
+      ) : props.sent ? (
+        <p class="melding ok">De bevestigingslink is verstuurd. Open de mail en klik op de link.</p>
+      ) : null}
       {props.added ? (
         <p class={`melding ${props.added.ongeldig ? 'warn' : 'ok'}`}>
           {props.added.aantal === 1 ? '1 domein toegevoegd' : `${props.added.aantal} domeinen toegevoegd`}

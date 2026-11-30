@@ -170,9 +170,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       />,
     );
   });
-  app.get('/aanmelden/check-je-mail', (c) => c.html(<CheckMailPage />));
+  app.get('/aanmelden/check-je-mail', (c) => c.html(<CheckMailPage testMail={p.mailMode === 'console'} />));
   app.get('/inloggen', (c) => c.html(<InloggenPage />));
-  app.get('/inloggen/check-je-mail', (c) => c.html(<CheckMailPage />));
+  app.get('/inloggen/check-je-mail', (c) => c.html(<CheckMailPage testMail={p.mailMode === 'console'} />));
   app.get('/uitnodiging', (c) => c.html(<UitnodigingPage user={c.get('session')?.user} />));
   app.get('/domein-bevestigen', (c) =>
     c.html(<TokenPage title="Domein bevestigen" api="/api/v1/domeinverificatie/bevestigen" next="/overzicht" />),
@@ -257,6 +257,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         magScannen={magScannen}
         scans={scans}
         sent={q.mail === 'verstuurd'}
+        testMail={p.mailMode === 'console'}
         verwijderd={q.verwijderd?.slice(0, 300)}
         overview={overview}
         added={added}
