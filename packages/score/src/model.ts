@@ -9,7 +9,7 @@
  * de versie, zodat oude rapporten niet veranderen.
  */
 
-export const MODEL_VERSION = 'light-2026.11-v0.5';
+export const MODEL_VERSION = 'light-2026.11-v0.6';
 
 /**
  * v0.2, na de eerste testset (22 domeinen, 26-11-2026):
@@ -49,6 +49,13 @@ export const COVERAGE_WARN_PCT = 80;
  * - nieuw: ontbrekende updates binnen een ondersteunde reeks (*_update_achter) en
  *   bibliotheken in de browser zonder updates (web.bibliotheek_einde, lichter);
  * - einde-ondersteuning en laatste versies komen uit een snapshot van endoflife.date.
+ */
+
+/**
+ * v0.6, WordPress-plug-ins en -thema's (30-11-2026):
+ * - nieuw: web.plugin_update_achter, één bevinding per website als zichtbare plug-ins of thema's
+ *   ouder zijn dan de nieuwste versie op WordPress.org (snapshot). Altijd "mogelijk" (versie uit ?ver=),
+ *   licht gewicht; actie software-bijwerken (webbouwer).
  */
 
 /** Bevindingen die samen één probleem zijn: een certificaat dat browsers weigeren. */
@@ -280,6 +287,7 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'web.software_einde_distro': { b: 0, action: 'software-bijwerken', voorlopig: true },
   'web.software_update_achter': { b: 5, action: 'software-bijwerken', voorlopig: true },
   'web.bibliotheek_einde': { b: 5, action: 'software-bijwerken', voorlopig: true },
+  'web.plugin_update_achter': { b: 4, action: 'software-bijwerken', voorlopig: true },
   // Zelfde gewichten voor de server, maar de actie gaat naar de hostingpartij.
   'web.server_kwetsbaar': { b: 25, action: 'server-bijwerken', voorlopig: true },
   'web.server_einde_ondersteuning': { b: 15, action: 'server-bijwerken', voorlopig: true },

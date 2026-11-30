@@ -2,6 +2,7 @@ import type { Source } from '@qbicle/score';
 import type { VulnDb } from '@qbicle/devices';
 import { sharedVulnDb } from '../kennis/index.ts';
 import { eolSnapshot } from '../kennis/eol.ts';
+import { wpSnapshot, wpSource } from '../kennis/wordpress-org.ts';
 import type { Beheerder } from '../kennis/software.ts';
 import {
   beoordeel,
@@ -9,6 +10,7 @@ import {
   eolSourcesFor,
   vulnSources,
   vulnsFor,
+  wpSlug,
   type Beoordeling,
   type DetectedSoftware,
   type UpdateStatus,
@@ -63,7 +65,37 @@ const WIE_VAN_CATEGORIE: Record<Categorie, Beheerder> = {
   'tls-bibliotheek': 'hosting',
 };
 
+/** Plug-ins en thema's van WordPress: vergeleken met de nieuwste versie op WordPress.org. */
+function wpUitleg(sw: DetectedSoftware, b: Beoordeling): { uitleg: string; it: string } | null {
+  if (sw.categorie !== 'plugin' && sw.categorie !== 'thema') return null;
+  const soort = sw.categorie === 'plugin' ? 'plug-in' : 'thema';
+  const w = b.wp;
+  const naam = w?.naam ?? sw.rawProduct;
+  const v = sw.version;
+  if (!w) {
+    if (!wpSnapshot()) return null;
+    return {
+      uitleg: `We zien ${soort} ${naam}${v ? ` ${v}` : ''}, maar die staat niet bij de populaire ${soort === 'plug-in' ? "plug-ins" : "thema's"} op WordPress.org (vaak is het een betaalde of zelfgemaakte). Of hij is bijgewerkt kunnen we van buitenaf niet zien; vraag het je webbouwer.`,
+      it: `Gezien via ${sw.bronUitleg}. Niet gevonden in de WordPress.org-snapshot; controleer de versie in het beheer van WordPress (Plug-ins of Weergave > Thema's).`,
+    };
+  }
+  const verlaten = w.verlaten && w.bijgewerkt ? ` De maker heeft hem sinds ${maandJaar(w.bijgewerkt)} niet meer bijgewerkt; vraag je webbouwer of er een onderhouden alternatief is.` : '';
+  const it = [`Gezien via ${sw.bronUitleg}${v ? ` (?ver=${v})` : ''}.`, `Nieuwste versie op WordPress.org: ${w.nieuwste}${w.bijgewerkt ? `, bijgewerkt ${w.bijgewerkt}` : ''}.`];
+  if (v) it.push('Let op: ?ver= is meestal de versie van de plug-in, maar sommige makers zetten er iets anders in. Controleer in het beheer van WordPress.');
+  let uitleg: string;
+  if (w.status === 'achter') {
+    uitleg = `${naam} ${v} (waarschijnlijk) loopt achter: de nieuwste versie is ${w.nieuwste}. Updates van ${soort === 'plug-in' ? "plug-ins" : "thema's"} dichten vaak lekken; vraag je webbouwer hem bij te werken.${verlaten}`;
+  } else if (w.status === 'actueel') {
+    uitleg = `${naam} ${v} (waarschijnlijk) is de nieuwste versie op WordPress.org.${verlaten}`;
+  } else {
+    uitleg = `We zien ${soort} ${naam}, maar niet zeker welke versie. De nieuwste is ${w.nieuwste}; vraag je webbouwer of die erop staat.${verlaten}`;
+  }
+  return { uitleg, it: it.join(' ') };
+}
+
 function uitlegVoor(sw: DetectedSoftware, b: Beoordeling, hits: VulnHit[]): { uitleg: string; it: string } {
+  const wp = wpUitleg(sw, b);
+  if (wp) return wp;
   const naam = sw.product?.name ?? sw.rawProduct;
   const v = sw.version;
   const vz = sw.versieZekerheid === 'waarschijnlijk' ? ' (waarschijnlijk)' : '';
@@ -117,9 +149,10 @@ const WIE_TEKST: Record<Beheerder, string> = { hosting: 'hostingpartij', webbouw
 export function profielOnderdeel(sw: DetectedSoftware, b: Beoordeling, hits: VulnHit[]): ProfielOnderdeel {
   const { uitleg, it } = uitlegVoor(sw, b, hits);
   const p = sw.product;
+  const wp = wpSlug(sw);
   return {
-    key: p?.key ?? `${sw.categorie}:${sw.rawProduct.toLowerCase()}`,
-    naam: p?.name ?? sw.rawProduct,
+    key: p?.key ?? (wp ? `${wp.soort}:${wp.slug}` : `${sw.categorie}:${sw.rawProduct.toLowerCase()}`),
+    naam: p?.name ?? b.wp?.naam ?? sw.rawProduct,
     categorie: sw.categorie,
     versie: sw.version || null,
     productZekerheid: sw.productZekerheid,
@@ -136,7 +169,7 @@ export function profielOnderdeel(sw: DetectedSoftware, b: Beoordeling, hits: Vul
     lekken: hits.map((h) => ({ cveId: h.cveId, ...(h.cvss ? { cvss: h.cvss } : {}), inKev: h.inKev, ...(h.condition ? { voorwaarde: h.condition } : {}) })),
     uitleg,
     itUitleg: it,
-    bronnen: [...(p && b.eol ? eolSourcesFor(p) : []), ...vulnSources(hits)],
+    bronnen: [...(p && b.eol ? eolSourcesFor(p) : []), ...(b.wp ? [wpSource(b.wp.soort, b.wp.slug)] : []), ...vulnSources(hits)],
   };
 }
 
@@ -178,12 +211,14 @@ export function makeSoftwareCheck(db: () => VulnDb = sharedVulnDb): Check {
       const software = dedupe(hops.flatMap(detectAll));
       const findings: FindingDraft[] = [];
       const onderdelen: ProfielOnderdeel[] = [];
+      const wpAchter: { sw: DetectedSoftware; b: Beoordeling }[] = [];
 
       for (const sw of software) {
         const p = sw.product;
         const hits = p ? vulnsFor(sw, db()) : [];
         const b = beoordeel(sw, ctx.now);
         onderdelen.push(profielOnderdeel(sw, b, hits));
+        if (b.wp?.status === 'achter') wpAchter.push({ sw, b });
         if (!p || !sw.version) continue;
 
         const server = p.wie === 'hosting';
@@ -270,6 +305,22 @@ export function makeSoftwareCheck(db: () => VulnDb = sharedVulnDb): Check {
         }
       }
 
+      // Plug-ins en thema's die achterlopen: één bevinding per website, zodat tien oude plug-ins
+      // geen tien meldingen geven. Altijd "mogelijk": de versie komt uit een ?ver= in de pagina.
+      if (wpAchter.length) {
+        const n = wpAchter.length;
+        const lijst = wpAchter.map(({ sw, b }) => `${b.wp!.naam} ${sw.version} (nieuwste ${b.wp!.nieuwste})`).join('; ');
+        const een = wpAchter[0]!;
+        findings.push({
+          key: 'web.plugin_update_achter',
+          certainty: 'mogelijk',
+          discriminator: 'wordpress',
+          title: n === 1 ? `${een.sw.categorie === 'thema' ? 'Thema' : 'Plug-in'} ${een.b.wp!.naam} heeft een nieuwere versie` : `${n} plug-ins of thema's hebben een nieuwere versie`,
+          detail: `Op ${host} zien we ${n === 1 ? 'een WordPress-onderdeel' : 'WordPress-onderdelen'} met een oudere versie dan op WordPress.org: ${lijst}. Updates dichten vaak lekken. De versie lezen we af uit de adressen van de bestanden (?ver=); dat is meestal, maar niet altijd, de echte versie.`,
+          sources: wpAchter.slice(0, 5).map(({ b }) => wpSource(b.wp!.soort, b.wp!.slug)),
+        });
+      }
+
       const plek = await hostingFor(ctx, host, onderdelen);
       const evidence = {
         hosting: plek.hosting,
@@ -283,6 +334,7 @@ export function makeSoftwareCheck(db: () => VulnDb = sharedVulnDb): Check {
         })),
         profiel: onderdelen,
         kennisStand: eolSnapshot()?.stand ?? null,
+        wpStand: wpSnapshot()?.stand ?? null,
       };
       if (software.length === 0 && chain.leftDomainTo) return leftDomain(chain);
       if (software.length === 0) {
