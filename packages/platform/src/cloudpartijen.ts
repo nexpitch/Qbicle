@@ -88,7 +88,7 @@ export async function partijSignalen(p: Platform, organizationId: string): Promi
   );
   return rows.map(({ value: v }) => ({
     bron: (v.website ?? 'je website').replace(/^https?:\/\//, ''),
-    hosting: v.hosting?.naam ? { naam: v.hosting.naam, zekerheid: v.hosting.zekerheid, bron: v.hosting.bron } : null,
+    hosting: v.hosting?.naam ? { naam: v.hosting.naam, zekerheid: v.hosting.zekerheid, bron: v.hosting.bron, soort: v.hosting.soort } : null,
     cnames: v.signalen?.cnames ?? [],
     ptrs: v.signalen?.ptrs ?? [],
     asn: v.signalen?.asn ?? null,

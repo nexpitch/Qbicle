@@ -103,9 +103,19 @@ export interface PartijSignalen {
   ptrs?: string[];
   /** Netwerkeigenaar (ASN) van het IP-adres. */
   asn?: number | null;
-  /** Naam die de bestaande hostingherkenning al gaf (bijv. "TransIP"), met haar zekerheid. */
-  hosting?: { naam: string; zekerheid: 'zeker' | 'waarschijnlijk'; bron: string } | null;
+  /**
+   * Naam die de bestaande hostingherkenning al gaf (bijv. "TransIP"), met haar zekerheid.
+   * soort 'platform' = websiteplatform zoals Wix, Squarespace of Shopify.
+   */
+  hosting?: { naam: string; zekerheid: 'zeker' | 'waarschijnlijk'; bron: string; soort?: string | undefined } | null;
 }
+
+/**
+ * Draait de website op een websiteplatform (Wix, Squarespace, Shopify, Webflow, Jimdo ...),
+ * dan kiest dat platform het netwerk en de beschermlaag (bijv. Cloudflare). De klant heeft
+ * daar niets over te zeggen, dus een partij die we daaraan zien is geen partij van de klant.
+ */
+export const isWebsiteplatform = (s: PartijSignalen) => s.hosting?.soort === 'platform';
 
 export type HerkenZekerheid = 'zeker' | 'waarschijnlijk' | 'mogelijk';
 
@@ -133,6 +143,8 @@ const zelfdeNaam = (p: CloudPartij, naam: string) => {
  * - Naam uit de website zelf (platformkenmerken): zeker.
  * - CNAME of servernaam (PTR) op een naam van de partij: waarschijnlijk.
  * - Alleen het netwerk (ASN): mogelijk, want een hoster kan bij een ander datacenter staan.
+ * - Website op een websiteplatform (Wix e.d.): geen partijen uit CNAME, servernaam of netwerk,
+ *   want die kiest het platform. Dat voorstellen is alleen verwarrend.
  */
 export function herkenPartijen(signalen: PartijSignalen[], lijst = cloudPartijen()): HerkendePartij[] {
   const gevonden = new Map<string, HerkendePartij>();
@@ -146,6 +158,7 @@ export function herkenPartijen(signalen: PartijSignalen[], lijst = cloudPartijen
     for (const p of lijst) {
       const viaNaam = Boolean(s.hosting && zelfdeNaam(p, s.hosting.naam));
       if (viaNaam) voegToe(p, s.hosting!.zekerheid === 'zeker' ? 'zeker' : 'waarschijnlijk', `${s.bron}: ${s.hosting!.bron}`);
+      if (isWebsiteplatform(s)) continue;
       // De hostingherkenning gebruikte dezelfde CNAME en servernaam al; die niet nog eens als bewijs noemen.
       for (const naam of viaNaam ? [] : (s.cnames ?? [])) {
         if (p.herkenning.namen.some((a) => eindigtOp(naam, a))) voegToe(p, 'waarschijnlijk', `${s.bron} verwijst naar ${naam.replace(/\.$/, '')}`);

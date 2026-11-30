@@ -72,6 +72,30 @@ describe('herkenning uit de scan', () => {
     expect(herkenPartijen([{ bron: 'x.nl', ptrs: ['transip.net.evil.example'], cnames: ['nottransip.nl'] }])).toEqual([]);
   });
 
+  it('website op Wix (of ander websiteplatform): Cloudflare uit het netwerk stellen we niet voor', () => {
+    const wix = { naam: 'Wix', soort: 'platform', zekerheid: 'zeker' as const, bron: 'kenmerken van het platform in de website zelf' };
+    expect(herkenPartijen([{ bron: 'www.nexpitch.com', asn: 13335, cnames: ['cdn3.wixdns.net'], hosting: wix }])).toEqual([]);
+    for (const naam of ['Squarespace', 'Shopify', 'Webflow', 'Jimdo']) {
+      expect(herkenPartijen([{ bron: 'shop.nl', asn: 13335, ptrs: ['x.cloudflare.net'], hosting: { ...wix, naam } }]), naam).toEqual([]);
+    }
+  });
+
+  it('WordPress bij een hoster die Cloudflare aanzette: wel voorstellen', () => {
+    const h = herkenPartijen([
+      { bron: 'www.bakkerij.nl', asn: 13335, hosting: { naam: 'Cloudflare', soort: 'cdn', zekerheid: 'zeker', bron: 'kenmerken van de beschermlaag' } },
+    ]);
+    expect(h.map((x) => x.partij.id)).toEqual(['cloudflare']);
+  });
+
+  it('platform onderdrukt alleen de eigen website; een andere website achter Cloudflare blijft', () => {
+    const h = herkenPartijen([
+      { bron: 'www.nexpitch.com', asn: 13335, hosting: { naam: 'Wix', soort: 'platform', zekerheid: 'zeker', bron: 'x' } },
+      { bron: 'portaal.nexpitch.com', asn: 13335 },
+    ]);
+    expect(h).toHaveLength(1);
+    expect(h[0]!.bewijs).toEqual(['het IP-adres van portaal.nexpitch.com valt in het netwerk van Cloudflare (AS13335)']);
+  });
+
   it('netwerken van internetproviders (KPN, Odido) herkennen we bewust niet', () => {
     for (const id of ['kpn-zakelijk', 'odido-business']) expect(vindCloudPartij(id)!.herkenning.asn).toEqual([]);
   });

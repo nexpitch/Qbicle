@@ -168,6 +168,18 @@ describe('beoordeling en bevindingen', () => {
   });
 });
 
+describe('websiteplatforms', () => {
+  it('Wix achter Cloudflare: het platform wint van de beschermlaag', () => {
+    const sw = detectStack(res({ 'x-wix-request-id': '1', server: 'cloudflare' }, '<img src="https://static.wixstatic.com/a.png">'));
+    expect(sw.map((s) => s.naam)).toContain('Wix');
+  });
+
+  it('Jimdo herkennen we aan de eigen bestanden in de pagina', () => {
+    const sw = detectStack(res({}, '<link href="https://assets.jimstatic.com/web.css">'));
+    expect(sw.find((s) => s.naam === 'Jimdo')).toMatchObject({ categorie: 'platform' });
+  });
+});
+
 describe('profiel per website', () => {
   it('software plus maatregelen uit de andere checks, zonder extra verzoeken', async () => {
     const cfg = healthyConfig(D);
@@ -204,6 +216,8 @@ describe('hostingpartij', () => {
   it('platform uit de website zelf is zeker; CNAME of servernaam is waarschijnlijk', () => {
     expect(detectHosting({ cnames: [], ptrs: [], platform: { naam: 'Shopify', categorie: 'platform' } })).toMatchObject({ naam: 'Shopify', soort: 'platform', zekerheid: 'zeker' });
     expect(detectHosting({ cnames: ['shops.myshopify.com.'], ptrs: [] })).toMatchObject({ naam: 'Shopify', zekerheid: 'waarschijnlijk' });
+    expect(detectHosting({ cnames: ['cdn3.wixdns.net.'], ptrs: [] })).toMatchObject({ naam: 'Wix', soort: 'platform' });
+    expect(detectHosting({ cnames: ['bakkerij.jimdosite.com'], ptrs: [] })).toMatchObject({ naam: 'Jimdo', soort: 'platform' });
     const t = detectHosting({ cnames: [], ptrs: ['web0042.transip.net'] })!;
     expect(t).toMatchObject({ naam: 'TransIP', soort: 'hosting', zekerheid: 'waarschijnlijk' });
     expect(t.uitleg).toMatch(/PHP-versie kies je meestal zelf/);
