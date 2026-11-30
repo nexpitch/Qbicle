@@ -622,3 +622,18 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .mb-wat summary { cursor: pointer; font-size: .88rem; font-weight: 600; color: var(--petrol, inherit); }
 .mb-wat ol, .mb-wat ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; }
 .mb-wat code { font-family: var(--f-mono); font-size: .85em; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; overflow-wrap: anywhere; }
+
+/* ── Logboek ─────────────────────────────────────────────────────── */
+.log-zoek { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.log-zoek .grow { flex: 1 1 240px; }
+.log-kop { align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.log-teller { font-size: 1rem; margin: 0; }
+.log-dag { display: grid; gap: 6px; }
+.log-dag h3 { font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 8px 0 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.log-lijst { list-style: none; margin: 0; padding: 0; display: grid; }
+.log-lijst li { display: grid; grid-template-columns: 76px 1fr; gap: 12px; padding: 8px 0; font-size: .93rem; border-bottom: 1px solid var(--line); }
+.log-lijst li:last-child { border-bottom: 0; }
+.log-tijd { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .88rem; padding-top: 1px; }
+.log-wat { display: grid; gap: 2px; }
+.log-keer { color: var(--muted); }
+.log-meer { justify-self: start; }

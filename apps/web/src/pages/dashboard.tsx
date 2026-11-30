@@ -162,7 +162,7 @@ export function DashboardPage(
         <div class="ov-rij drie">
           <ChangesCard d={d} base={base} />
           <VervalCard d={d} base={base} />
-          <ActivityCard d={d} />
+          <ActivityCard d={d} base={base} />
         </div>
       ) : null}
       {d.hasData && props.demo ? <DemoForm base={base} again /> : null}
@@ -498,11 +498,16 @@ function ChangesCard(props: { d: Dashboard; base: string }) {
   );
 }
 
-function ActivityCard(props: { d: Dashboard }) {
+function ActivityCard(props: { d: Dashboard; base: string }) {
   if (!props.d.activity.length) return null;
   return (
     <section class="card" aria-labelledby="activiteit-kop">
-      <h2 id="activiteit-kop">Activiteit</h2>
+      <div class="row between">
+        <h2 id="activiteit-kop">Activiteit</h2>
+        <a class="small" href={`${props.base}/logboek`}>
+          Hele logboek
+        </a>
+      </div>
       <ul class="timeline">
         {props.d.activity.slice(0, 6).map((a) => (
           <li>

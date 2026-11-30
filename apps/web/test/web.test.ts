@@ -186,6 +186,16 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(acties).toContain('acties gedaan');
       expect(acties).toContain('Zo los je het op');
       expect(acties).not.toMatch(/style="/);
+      // Logboek: nieuwste eerst, per dag, tijden met seconden, filter, zoeken en CSV.
+      expect(acties).toContain(`href="/o/${org}/logboek"`);
+      const logboek = await (await get(`/o/${org}/logboek`)).text();
+      expect(logboek).toContain('Nieuwste eerst');
+      expect(logboek).toMatch(/<time class="log-tijd"[^>]*>\d{2}:\d{2}:\d{2}<\/time>/);
+      expect(logboek).toContain(`href="/o/${org}/logboek?soort=scans"`);
+      expect(logboek).toContain('name="zoek"');
+      const csv = await get(`/o/${org}/logboek/export.csv`);
+      expect(csv.headers.get('content-type')).toContain('text/csv');
+      expect(await csv.text()).toContain('Tijdstip;Eerste keer;Aantal;Soort;Wie;Wat');
       expect(html).toContain('id="tegel-koppelingen"');
       // Scanring: één boog per onderdeel; niet gecontroleerd is nooit groen.
       const ring = html.match(/<div class="ring">.*?<\/svg>/s)![0];

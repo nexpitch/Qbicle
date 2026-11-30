@@ -25,6 +25,7 @@ export * from './systemen.ts';
 export * from './cloudpartijen.ts';
 export * from './dashboard.ts';
 export * from './acties.ts';
+export * from './logboek.ts';
 export * from './demo.ts';
 export * from './dnshost.ts';
 export * from './domainoverview.ts';
