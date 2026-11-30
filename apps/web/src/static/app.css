@@ -835,3 +835,10 @@ body.audit { --p-audit: #9D95E0; }
 .agent-chip.niet_actief .dot { background: transparent; border: 1.5px solid var(--st-unk-dot); }
 .finding.lvl-info { border-left-color: var(--st-ok-dot); }
 .melding.crit ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+/* Open poorten (poortscan met scanopdracht) */
+.poortlijst { list-style: none; margin: 0; padding: 0; display: grid; }
+.poortlijst li { display: grid; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.poortlijst li:last-child { border-bottom: 0; }
+.poortlijst .row { flex-wrap: wrap; gap: 8px; }
+fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
+.tekst-opdracht { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); border-radius: 8px; padding: 12px; }

@@ -29,7 +29,8 @@ De scanner leest alleen openbare informatie en doet hooguit wat een gewone bezoe
 
 - **Niveau 0, alleen derden:** DNS-records en een validerende DNS-resolver. Geen enkel verzoek naar de systemen van het domein zelf.
 - **Niveau 1, gewoon bezoek:** één TLS-verbinding op poort 443, de homepage via http en https (met redirects zoals een browser), en `/.well-known/security.txt`.
-- **Niet:** poortscans, versie-probes, inlogpogingen of kwetsbaarheidstests. Die zitten bewust niet in deze code.
+- **Niet:** poortscans, versie-probes, inlogpogingen of kwetsbaarheidstests. Die zitten bewust niet in deze scanner.
+- **Apart, standaard uit:** een poortscan van eigen IP-adressen, alleen met een getekende scanopdracht en bewijs van beheer per adres (`packages/poortscan`, vlag `QBICLE_POORTSCAN`). Ook daar geen inlogpogingen of kwetsbaarheidstests. Zie [docs/poortscan.md](docs/poortscan.md).
 
 Verdere spelregels: vaste User-Agent met uitleglink, time-outs van 5 seconden, een opt-outlijst, geen verbindingen met interne of gereserveerde IP-adressen (ook niet na een redirect of DNS-wijziging), en redirects naar andere domeinen worden niet gevolgd. Zie [docs/scanner.md](docs/scanner.md).
 

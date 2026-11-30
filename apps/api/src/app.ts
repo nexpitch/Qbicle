@@ -71,6 +71,15 @@ import {
   authorize,
   one,
   addSysteem,
+  maakScanopdracht,
+  listScanopdrachten,
+  getScanopdracht,
+  controleerBewijs,
+  bevestigScanadres,
+  bevestigEigenServer,
+  tekenScanopdracht,
+  trekScanopdrachtIn,
+  poortscanLog,
   listSystemen,
   listCloudPartijen,
   addCloudPartij,
@@ -156,6 +165,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
+import { BEWIJS_METHODES, FREQUENTIES } from '@qbicle/poortscan';
 
 /**
  * Basis-API van Qbicle (JSON, /api/v1). Bewust los van een webframework
@@ -193,6 +203,9 @@ const DEV_OIDC_COOKIE = 'qbicle_aanmelden';
 const id = z.uuid();
 const email = z.string().max(254);
 const role = z.enum(ROLES);
+
+/** Vinkje uit een formulier ('on') of een echte boolean. */
+const vink = z.preprocess((v) => v === true || v === 'on' || v === 'true', z.boolean());
 
 const schemas = {
   loginLink: z.object({ email }),
@@ -288,6 +301,25 @@ const schemas = {
   }),
   vraag: z.object({ vraag: z.string().trim().min(3).max(500) }),
   testPayment: z.object({ uitkomst: z.enum(['betaald', 'mislukt', 'geannuleerd']) }),
+  scanopdracht: z.object({
+    naam: z.string().max(120),
+    adressen: z.string().max(4000),
+    frequentie: z.enum(FREQUENTIES),
+    profiel: z.enum(['basis', 'uitgebreid']).default('basis'),
+    vanaf: z.string().max(10),
+    tot: z.string().max(10),
+    uurVan: z.coerce.number().int().min(0).max(23),
+    uurTot: z.coerce.number().int().min(0).max(23),
+  }),
+  scanbewijs: z.object({ methode: z.enum(BEWIJS_METHODES), mailNaar: z.string().max(320).optional() }),
+  eigenServer: z.object({ bevestigd: vink }),
+  scanTekenen: z.object({
+    naam: z.string().max(200),
+    functie: z.string().max(200),
+    bevoegd: vink.default(false),
+    impactGelezen: vink.default(false),
+    akkoord: vink.default(false),
+  }),
   systeem: z.object({
     naam: z.string().max(120),
     leverancier: z.string().max(120).nullish(),
@@ -1002,6 +1034,39 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/organisaties/:org/vraag', requireUser, async (c) => {
     const { vraag } = await body(c, schemas.vraag);
     return c.json(await vraagQbicle(p, user(c), param(c, 'org'), vraag));
+  });
+
+  // Poortscan met scanopdracht (achter feature-vlag QBICLE_POORTSCAN) ----------------
+  v1.get('/organisaties/:org/poortscan', requireUser, async (c) => c.json(await listScanopdrachten(p, user(c).userId, param(c, 'org'))));
+  v1.post('/organisaties/:org/poortscan', requireUser, async (c) => {
+    const input = await body(c, schemas.scanopdracht);
+    return c.json(await maakScanopdracht(p, user(c), param(c, 'org'), input), 201);
+  });
+  v1.get('/organisaties/:org/poortscan/:id', requireUser, async (c) => c.json(await getScanopdracht(p, user(c).userId, param(c, 'org'), param(c, 'id'))));
+  v1.post('/organisaties/:org/poortscan/:id/adressen/:doel/bewijs', requireUser, async (c) => {
+    const input = await body(c, schemas.scanbewijs);
+    const r = await controleerBewijs(p, user(c), param(c, 'org'), param(c, 'id'), param(c, 'doel'), input);
+    if (r.ok === false) throw new PlatformError('ongeldige_invoer', r.melding);
+    return c.json(r);
+  });
+  v1.post('/organisaties/:org/poortscan/:id/adressen/:doel/eigen-server', requireUser, async (c) => {
+    const { bevestigd } = await body(c, schemas.eigenServer);
+    await bevestigEigenServer(p, user(c), param(c, 'org'), param(c, 'id'), param(c, 'doel'), bevestigd);
+    return c.body(null, 204);
+  });
+  v1.post('/organisaties/:org/poortscan/:id/tekenen', requireUser, async (c) => {
+    const input = await body(c, schemas.scanTekenen);
+    return c.json(await tekenScanopdracht(p, user(c), param(c, 'org'), param(c, 'id'), input));
+  });
+  v1.post('/organisaties/:org/poortscan/:id/intrekken', requireUser, async (c) => {
+    await trekScanopdrachtIn(p, user(c), param(c, 'org'), param(c, 'id'));
+    return c.body(null, 204);
+  });
+  v1.get('/organisaties/:org/poortscan-runs/:run/log', requireUser, async (c) => c.json(await poortscanLog(p, user(c).userId, param(c, 'org'), param(c, 'run'))));
+  // Zonder inloggen: het RIPE-contact van het IP-bereik bevestigt.
+  v1.post('/poortscan/adres-bevestigen', async (c) => {
+    const { token } = await body(c, schemas.token);
+    return c.json(await bevestigScanadres(p, token, c.get('actor')));
   });
 
   // Koppelingen (testmodus) ---------------------------------------------------------

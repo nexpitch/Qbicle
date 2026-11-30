@@ -3,3 +3,4 @@ export * from './worker.ts';
 export * from './planner.ts';
 export * from './deals.ts';
 export * from './dreigingsnieuws.ts';
+export * from './poortscan.ts';

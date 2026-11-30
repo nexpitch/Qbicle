@@ -92,6 +92,8 @@ export type AuditAction =
   | 'scanopdracht.ingetrokken'
   | 'vraag.gesteld'
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
+  // Poortscan met scanopdracht (achter feature-vlag).
+  | `poortscan.${string}`
   | `cockpit.${string}`
   | `ops.${string}`
   | `deal.${string}`;
