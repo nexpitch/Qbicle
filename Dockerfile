@@ -26,6 +26,7 @@ COPY tsconfig.json ./
 COPY config ./config
 COPY packages ./packages
 COPY apps ./apps
+COPY wordpress-plugin ./wordpress-plugin
 RUN rm -rf packages/*/test apps/*/test
 
 # Niet als root draaien.

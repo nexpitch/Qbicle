@@ -39,6 +39,17 @@ describe.skipIf(!hasDb)('web-app', () => {
     expect((await web.request('/static/../package.json')).status).toBe(404);
   });
 
+  it('de WordPress-plug-in is als zip te downloaden, met de map qbicle/ erin', async () => {
+    const res = await web.request('/downloads/qbicle-wordpress.zip');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/zip');
+    const buf = Buffer.from(await res.arrayBuffer());
+    expect(buf.readUInt32LE(0)).toBe(0x04034b50);
+    const tekst = buf.toString('latin1');
+    for (const f of ['qbicle/qbicle.php', 'qbicle/readme.txt', 'qbicle/uninstall.php']) expect(tekst).toContain(f);
+    expect(tekst).toContain('Plugin Name:       Qbicle');
+  });
+
   it('zonder inloggen naar de inlogpagina; onbekende pagina 404', async () => {
     expect((await web.request('/overzicht')).headers.get('location')).toBe('/inloggen');
     expect((await web.request('/bestaat-niet')).status).toBe(404);
@@ -142,6 +153,70 @@ describe.skipIf(!hasDb)('web-app', () => {
     });
     expect(bad.status).toBe(400);
     expect(await bad.text()).toContain('begint met BE');
+  });
+
+  it('WordPress-plug-in koppelen: code maken, wacht op installatie, gekoppeld, echte gegevens, ontkoppelen', async () => {
+    process.env.QBICLE_DEMODATA = 'aan';
+    try {
+      expect((await json('/api/v1/registratie', { email: 'wpk@test.nl', organisatie: 'WPK BV', pakket: 'business', interval: 'jaar' })).status).toBe(202);
+      const login = await json('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('wpk@test.nl')!.text, 'qbl_')! });
+      const org = ((await login.json()) as any).registratie.organizationId as string;
+      const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+      const get = async (path: string) => (await web.request(path, { headers: { cookie } })).text();
+      expect((await json(`/api/v1/organisaties/${org}/demodata`, {}, cookie)).status).toBe(201);
+      const { rows } = await p.pool.query<{ id: string }>(
+        `SELECT id FROM asset WHERE organization_id = $1 AND type = 'website' AND value LIKE '%www.voorbeeldbedrijf.example%'`,
+        [org],
+      );
+      const pagina = `/o/${org}/assets/${rows[0]!.id}`;
+
+      let html = await get(pagina);
+      expect(html).toContain('Qbicle-plug-in voor WordPress');
+      expect(html).toContain('data-wp-koppel="geen"');
+      expect(html).toContain('href="/downloads/qbicle-wordpress.zip"');
+      expect(html).toContain('Stuur naar je webbouwer');
+      expect(html).toContain('data-href-sjabloon="mailto:?subject=Verzoek%3A%20Qbicle-plug-in%20installeren%20op%20www.voorbeeldbedrijf.example');
+      expect(html).not.toMatch(/style="/);
+
+      const code = (await (await json(`/api/v1/organisaties/${org}/assets/${rows[0]!.id}/wordpress/koppelcode`, {}, cookie)).json()) as any;
+      expect(code.code).toMatch(/^QB-[2-9A-Z]{5}-[2-9A-Z]{5}$/);
+      html = await get(pagina);
+      expect(html).toContain('data-wp-koppel="wacht"');
+      expect(html).toContain('Wacht op installatie');
+
+      // De plug-in koppelt zonder cookie of Origin, en stuurt daarna het overzicht.
+      const plug = (path: string, body: unknown, sleutel?: string) =>
+        web.request(path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...(sleutel ? { authorization: `Bearer ${sleutel}` } : {}) },
+          body: JSON.stringify(body),
+        });
+      const k = await plug('/api/v1/wp/koppelen', { code: code.code, site: 'https://www.voorbeeldbedrijf.example/', pluginVersie: '0.1.0' });
+      expect(k.status).toBe(201);
+      const { sleutel } = (await k.json()) as any;
+      const inv = { wordpress: '6.8.3', php: '8.3.14', plugins: [{ slug: 'akismet', naam: 'Akismet Anti-spam', versie: '5.4', actief: true, update: '5.5' }], themas: [] };
+      expect((await plug('/api/v1/wp/overzicht', inv, sleutel)).status).toBe(200);
+
+      html = await get(pagina);
+      expect(html).toContain('data-wp-koppel="gekoppeld"');
+      expect(html).toContain('plug-in 0.1.0');
+      expect(html).toContain('Akismet Anti-spam');
+      expect(html).not.toContain('Dit is voorbeelddata');
+
+      const del = await web.request(`/api/v1/organisaties/${org}/assets/${rows[0]!.id}/wordpress`, {
+        method: 'DELETE',
+        headers: { origin: ORIGIN, 'content-type': 'application/json', cookie },
+      });
+      expect(del.status).toBeLessThan(300);
+      html = await get(pagina);
+      expect(html).toContain('data-wp-koppel="ingetrokken"');
+      expect(html).not.toContain('Akismet Anti-spam');
+      expect((await plug('/api/v1/wp/overzicht', inv, sleutel)).status).toBe(401);
+      // Voorbeelddata weer weg: het voorbeelddomein mag maar bij één organisatie bevestigd zijn.
+      await web.request(`/api/v1/organisaties/${org}/demodata`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie } });
+    } finally {
+      delete process.env.QBICLE_DEMODATA;
+    }
   });
 
   it('dashboard: lege staat, voorbeelddata, assets, detail per asset en domeinen', async () => {

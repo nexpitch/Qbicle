@@ -96,7 +96,7 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData } from '@qbicle/platform';
+import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
 import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
@@ -222,6 +222,18 @@ function clientIp(c: Context, trustProxy: boolean): string | null {
   return incoming?.socket?.remoteAddress ?? null;
 }
 
+/** JSON van de WordPress-plug-in, hooguit 256 kB (een site met 500 plug-ins past daar ruim in). */
+async function wpJson(c: Context): Promise<Record<string, unknown>> {
+  const text = await c.req.text();
+  if (text.length > 256_000) throw new PlatformError('ongeldige_invoer', 'Het overzicht is te groot.');
+  try {
+    const v = JSON.parse(text || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    throw new PlatformError('ongeldige_invoer', 'De aanvraag is geen geldige JSON.');
+  }
+}
+
 async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
   let raw: unknown = {};
   const text = await c.req.text();
@@ -247,6 +259,9 @@ function param(c: Context, name: string): string {
   return v;
 }
 
+/** Paden die de WordPress-plug-in aanroept: zonder Origin-header en zonder cookie. */
+const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht']);
+
 export function createApi(p: Platform & { assistent?: Assistent | null }, opts: ApiOptions): Hono<Env> {
   const app = new Hono<Env>();
   const cookieName = opts.secureCookies ? SESSION_COOKIE : DEV_SESSION_COOKIE;
@@ -259,8 +274,9 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   });
 
   // CSRF: wijzigende aanvragen alleen als JSON en vanaf onze eigen app.
+  // Uitzondering: de WordPress-plug-in (server naar server, geen cookie; bewijs is de code of de sleutel).
   app.use('*', async (c, next) => {
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !WP_PLUGIN_PADEN.has(c.req.path)) {
       const origin = c.req.header('origin');
       if (origin !== allowedOrigin) {
         return c.json({ fout: 'geen_toegang', bericht: 'Aanvraag van een onbekende herkomst geweigerd.' }, 403);
@@ -541,6 +557,26 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.get('/organisaties/:org/assets/:asset', requireUser, async (c) =>
     c.json(await getAssetDetail(p, user(c).userId, param(c, 'org'), param(c, 'asset'))),
   );
+  // WordPress-plug-in ---------------------------------------------------------------
+  v1.get('/organisaties/:org/assets/:asset/wordpress', requireUser, async (c) =>
+    c.json(await wpKoppeling(p, user(c).userId, param(c, 'org'), param(c, 'asset'))),
+  );
+  v1.post('/organisaties/:org/assets/:asset/wordpress/koppelcode', requireUser, async (c) =>
+    c.json(await maakWpKoppelcode(p, user(c), param(c, 'org'), param(c, 'asset')), 201),
+  );
+  v1.delete('/organisaties/:org/assets/:asset/wordpress', requireUser, async (c) => {
+    await trekWpKoppelingIn(p, user(c), param(c, 'org'), param(c, 'asset'));
+    return c.json({ ok: true });
+  });
+  v1.post('/wp/koppelen', async (c) => {
+    const raw = await wpJson(c);
+    return c.json(await koppelWpPlugin(p, { code: raw.code, site: raw.site, pluginVersie: raw.pluginVersie }, c.get('actor').ip ?? null), 201);
+  });
+  v1.post('/wp/overzicht', async (c) => {
+    const sleutel = c.req.header('authorization')?.replace(/^Bearer\s+/i, '');
+    return c.json(await ontvangWpOverzicht(p, sleutel, await wpJson(c)));
+  });
+
   v1.post('/organisaties/:org/demodata', requireUser, async (c) => {
     if (!demoDataAllowed()) return c.json({ fout: 'niet_gevonden', bericht: 'Deze pagina bestaat niet.' }, 404);
     return c.json(await seedDemoData(p, user(c), param(c, 'org')), 201);

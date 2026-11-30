@@ -1,4 +1,4 @@
-import { HEADER_MAATREGELEN, MAATREGEL_TEKST, detectHosting, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
+import { type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, detectHosting, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
 import type { Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { withTransaction } from './db.ts';
@@ -175,6 +175,45 @@ const VULNS = [{ cve: 'CVE-2024-21762', cvss: 9.8, kev: true }];
 /** Nieuwste versie van Yoast SEO uit de WordPress.org-gegevens, zodat die in de voorbeelddata "Actueel" is. */
 const YOAST_NIEUWSTE = wpSnapshot()?.plugins['wordpress-seo']?.versie ?? '26.4';
 
+/**
+ * Wat de Qbicle-plug-in voor WordPress zou doorgeven voor de voorbeeldwebsite (de plug-in is nog in ontwikkeling).
+ * "Voorbeeld Galerij" en het lek daarin zijn verzonnen, zodat het scherm laat zien hoe een bekend lek eruitziet.
+ */
+export function demoWpInventaris(site: string): WpInventaris {
+  return {
+    versie: 1,
+    site,
+    voorbeeld: true,
+    wordpress: '6.8.2',
+    php: '8.1.31',
+    database: { soort: 'MariaDB', versie: '10.6.20' },
+    server: { webserver: 'nginx', webserverVersie: '1.18.0', os: 'ubuntu', osVersie: '22.04', openssl: '3.0.2' },
+    autoUpdatesKern: false,
+    plugins: [
+      { slug: 'woocommerce', naam: 'WooCommerce', versie: '9.8.5', actief: true },
+      { slug: 'contact-form-7', naam: 'Contact Form 7', versie: '6.0.6', actief: true },
+      { slug: 'elementor', naam: 'Elementor', versie: '3.28.0', actief: true },
+      { slug: 'elementor-pro', naam: 'Elementor Pro', versie: '3.30.0', actief: true, update: '3.33.0' },
+      { slug: 'wordpress-seo', naam: 'Yoast SEO', versie: YOAST_NIEUWSTE, actief: true, autoUpdate: true },
+      { slug: 'voorbeeld-galerij', naam: 'Voorbeeld Galerij', versie: '1.2.0', actief: false },
+    ],
+    themas: [
+      { slug: 'astra', naam: 'Astra', versie: '4.11.1', actief: true },
+      { slug: 'twentytwentyfour', naam: 'Twenty Twenty-Four', versie: '1.3', actief: false },
+    ],
+    lekken: [
+      {
+        soort: 'plugin',
+        slug: 'voorbeeld-galerij',
+        id: 'VOORBEELD-2026-001',
+        titel: 'Iedereen kan zonder in te loggen bestanden uploaden',
+        opgelostIn: '1.2.4',
+        bron: { name: 'Voorbeeld: lekbron volgt (Wordfence, WPScan of Patchstack)', url: 'https://www.wordfence.com/threat-intel/' },
+      },
+    ],
+  };
+}
+
 /** Wat de voorbeeldwebsites laten zien, zodat het profiel "Software en server" met de echte herkenning wordt gevuld. */
 const DEMO_SITES: { asset: string; ptr: string; headers: Record<string, string>; setCookies?: string[]; body: string; tls: string; ok: Record<string, boolean | null> }[] = [
   {
@@ -306,6 +345,12 @@ export async function seedDemoData(p: Platform, actor: Actor & { userId: string 
         `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'web.profiel', $2, $3, 'vastgesteld')`,
         [ids.get(site.asset)!, JSON.stringify(profiel), ago(1)],
       );
+      if (site.asset === 'www') {
+        await q.query(
+          `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'wp.inventaris', $2, $3, 'vastgesteld')`,
+          [ids.get(site.asset)!, JSON.stringify(demoWpInventaris(a.value)), ago(0)],
+        );
+      }
       const f = pluginBevinding(site.asset, a.value, profiel);
       if (f) extra.push(f);
     }
