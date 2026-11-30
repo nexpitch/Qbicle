@@ -483,7 +483,7 @@ function AnderePartijen(props: { orgId: string; o: CloudPartijenOverzicht }) {
   );
 }
 
-function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean }) {
+function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; beta?: boolean }) {
   const { orgId, k, s } = props;
   const base = `/api/v1/organisaties/${orgId}/koppelingen/${k.id}`;
   if (!props.magWijzigen) return <p class="small">Alleen een eigenaar of beheerder van je account kan koppelingen starten of intrekken.</p>;
@@ -511,9 +511,37 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
       </div>
     );
   }
+  if ((s.status === 'niet_gekoppeld' || s.status === 'ingetrokken') && props.beta && k.beta && s.betaToestemming?.versie !== k.beta.versie) {
+    return (
+      <form class="stack beta-toestemming" data-api={`${base}/beta-toestemming`}>
+        <FormError />
+        <h3>Toestemming voor de bèta</h3>
+        <ul class="check">
+          {k.beta.punten.map((x) => (
+            <li>{x}</li>
+          ))}
+        </ul>
+        <input type="hidden" name="versie" value={k.beta.versie} />
+        <label class="checkbox">
+          <input type="checkbox" name="akkoord" value="ja" required /> Ik heb dit gelezen en geef namens onze organisatie toestemming voor deze alleen-lezen koppeling.
+        </label>
+        <div class="row">
+          <button class="btn" type="submit">
+            Toestemming geven
+          </button>
+        </div>
+        <p class="small">We leggen vast wie toestemming gaf, wanneer en voor welke versie van deze tekst.</p>
+      </form>
+    );
+  }
   if (s.status === 'niet_gekoppeld' || s.status === 'ingetrokken') {
     return (
       <form data-api={`${base}/starten`}>
+        {props.beta && s.betaToestemming ? (
+          <p class="small">
+            Toestemming voor de bèta gegeven door {s.betaToestemming.door} op {tijd(s.betaToestemming.op)}.
+          </p>
+        ) : null}
         <FormError />
         <button class="btn" type="submit">
           {s.status === 'ingetrokken' ? 'Opnieuw koppelen' : 'Koppeling starten'}
@@ -569,8 +597,9 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
   return intrekken;
 }
 
-export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; domeinen?: string[] | undefined }) {
+export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; domeinen?: string[] | undefined; beta?: boolean }) {
   const { org, k, s } = props;
+  const beta = Boolean(props.beta && k.beta);
   const nodig = new Set(k.rechten.map((r) => r.naam));
   const extra = s.verleendeRechten.filter((r) => !nodig.has(r));
   const actief = s.status === 'actief' || s.status === 'let_op';
@@ -581,10 +610,18 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
         <div class="row">
           <h1>{k.naam}</h1>
           <KoppelingStatusBadge k={k} s={s} plan={props.plan} />
+          {beta ? <span class="beta-label">Bèta</span> : null}
         </div>
         <p class="lead">{k.kort}</p>
       </div>
-      <Testmodus />
+      {beta ? (
+        <p class="melding beta" role="note">
+          <b>Bèta.</b> Jullie organisatie doet mee aan de gesloten bèta van {k.naam}. Je geeft eerst toestemming; die leggen we vast en je kunt hem
+          altijd intrekken. De echte uitlezing bij Google wordt nu afgebouwd: tot die klaar is, zie je hier nog voorbeelden.
+        </p>
+      ) : (
+        <Testmodus />
+      )}
       {k.verdieping?.domeinIntro && props.domeinen ? <DomeinIntro orgId={org.id} intro={k.verdieping.domeinIntro} domeinen={props.domeinen} /> : null}
 
       <div class="koppel-detail">
@@ -625,7 +662,7 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
               <dt>Hoe lang duurt het</dt>
               <dd>{k.duur}</dd>
             </dl>
-            <Acties orgId={org.id} k={k} s={s} plan={props.plan} magWijzigen={props.magWijzigen} />
+            <Acties orgId={org.id} k={k} s={s} plan={props.plan} magWijzigen={props.magWijzigen} beta={beta} />
           </section>
 
           {actief ? (

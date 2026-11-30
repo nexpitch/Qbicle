@@ -108,6 +108,11 @@ export interface Koppeling {
   intrekkenBijDienst: string;
   voorbeeldBevindingen: VoorbeeldBevinding[];
   verdieping?: Verdieping;
+  /**
+   * Gesloten bèta (vlag aan voor deze organisatie, zie vlag.ts): eerst een toestemmingsstap.
+   * De klant vinkt aan dat hij dit gelezen heeft; we leggen versie, wie en wanneer vast in het audit-log.
+   */
+  beta?: { versie: string; punten: string[] };
 }
 
 /** De vier Workspace-scopes als één regel om te plakken (zelfde als WORKSPACE_SCOPES; de test bewaakt dat). */
@@ -326,6 +331,15 @@ export const KOPPELINGEN: Koppeling[] = [
       gecontroleerd:
         'Gecontroleerd op 30 november 2026 tegen de hulppagina’s van Google, in het Nederlands en Engels: de menunamen, het venster "Nieuw toevoegen", de vier rechten en de wachttijd tot 24 uur. Nog niet doorlopen in een echte Google Workspace, dus jullie schermen kunnen er iets anders uitzien.',
     },
+    beta: {
+      versie: 'google-workspace-beta-2026-11-30',
+      punten: [
+        'Qbicle leest alleen instellingen van jullie Google Workspace: accounts en tweestapsverificatie, beheerders, instellingen van Gmail en Drive, apps met toegang en domeinen.',
+        'Qbicle leest nooit de inhoud van mails, documenten, chats of agenda’s, en geen wachtwoorden. Er zijn alleen vier leesrechten (readonly); wijzigen kan niet.',
+        'Jullie kunnen de toegang altijd intrekken, in Qbicle en in de Google Admin-console. Opgehaalde instellingen wissen we binnen 30 dagen.',
+        'Dit is een bèta, vóór de externe beveiligingstest van januari. Uitkomsten kunnen nog onvolledig zijn. Afspraken over de verwerking staan in de bèta-afspraak met Qbicle (Nexpitch BV).',
+      ],
+    },
     voorbeeldBevindingen: [
       { urgentie: 'crit', titel: '2 beheerders zonder tweestapsverificatie', actie: 'Zet tweestapsverificatie verplicht aan voor beheerders.' },
       { urgentie: 'warn', titel: 'Medewerkers mogen mail automatisch doorsturen naar buiten', actie: 'Zet automatisch doorsturen uit in de Gmail-instellingen.' },
@@ -419,6 +433,15 @@ export const KOPPELINGEN: Koppeling[] = [
       'Vul in Qbicle de project-id in (of laat leeg voor alle projecten met dat label) en klik op "Controleren".',
     ],
     intrekkenBijDienst: 'Google Cloud-console → IAM en beheer → IAM → het Qbicle-serviceaccount → Toegang verwijderen.',
+    beta: {
+      versie: 'google-cloud-beta-2026-11-30',
+      punten: [
+        'Qbicle leest alleen instellingen van jullie Google Cloud-projecten: opslag, firewallregels, servers en IP-adressen, Cloud Run en databases.',
+        'Qbicle leest nooit bestanden in opslag of gegevens in databases. Er is alleen de leesrol Security Reviewer; wijzigen kan niet.',
+        'Jullie kunnen de toegang altijd intrekken, in Qbicle en in IAM van Google Cloud. Opgehaalde instellingen wissen we binnen 30 dagen.',
+        'Dit is een bèta, vóór de externe beveiligingstest van januari. Uitkomsten kunnen nog onvolledig zijn. Afspraken over de verwerking staan in de bèta-afspraak met Qbicle (Nexpitch BV).',
+      ],
+    },
     voorbeeldBevindingen: [
       { urgentie: 'crit', titel: 'Bucket is leesbaar voor iedereen (allUsers)', actie: 'Verwijder allUsers uit de rechten van de bucket.' },
       { urgentie: 'crit', titel: 'Extern bureaublad (poort 3389) open voor heel internet', actie: 'Sta alleen het IP-adres van kantoor of een VPN toe.' },

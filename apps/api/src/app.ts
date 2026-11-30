@@ -1,4 +1,5 @@
 import {
+  audit,
   getChecklist,
   updateTask,
   USER_TASK_STATUSES,
@@ -98,7 +99,7 @@ import {
 } from '@qbicle/platform';
 import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
-import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
+import { echteKoppelingAan, KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor, type KoppelingId } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
@@ -208,6 +209,7 @@ const schemas = {
     notities: z.string().max(1000).nullish(),
   }),
   testKoppeling: z.object({ uitkomst: z.enum(['gelukt', 'te_veel_rechten', 'mislukt']).default('gelukt') }),
+  betaToestemming: z.object({ versie: z.string().min(1).max(100), akkoord: z.union([z.literal(true), z.literal('on'), z.literal('ja')]) }),
 };
 
 function clientIp(c: Context, trustProxy: boolean): string | null {
@@ -685,7 +687,24 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
     const plan = await huidigPakket(org);
-    return c.json(viaKoppeling(() => koppelingen.starten(org, k, plan, user(c).email)));
+    const beta = echteKoppelingAan(k as KoppelingId, org);
+    return c.json(viaKoppeling(() => koppelingen.starten(org, k, plan, user(c).email, { beta })));
+  });
+  // Gesloten bèta: toestemming van de klant, vastgelegd in het audit-log (versie van de tekst, wie, wanneer, IP).
+  v1.post('/organisaties/:org/koppelingen/:koppeling/beta-toestemming', requireUser, async (c) => {
+    const org = param(c, 'org');
+    const k = koppelingId(c);
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    if (!echteKoppelingAan(k as KoppelingId, org)) throw new PlatformError('conflict', 'Deze koppeling staat voor jullie organisatie niet open in de bèta.');
+    const { versie } = await body(c, schemas.betaToestemming);
+    const stand = viaKoppeling(() => koppelingen.betaToestemming(org, k, versie, user(c).email));
+    await audit(p.pool, c.get('actor'), {
+      organizationId: org,
+      action: 'koppeling.beta_toestemming',
+      subject: k,
+      detail: { versie, email: user(c).email },
+    });
+    return c.json(stand);
   });
   v1.post('/organisaties/:org/koppelingen/:koppeling/deellink', requireUser, async (c) => {
     const org = param(c, 'org');
@@ -705,7 +724,17 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
     const org = param(c, 'org');
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
-    return c.json(viaKoppeling(() => koppelingen.intrekken(org, k, user(c).email)));
+    const hadToestemming = koppelingen.get(org, k).betaToestemming !== null;
+    const stand = viaKoppeling(() => koppelingen.intrekken(org, k, user(c).email));
+    if (hadToestemming) {
+      await audit(p.pool, c.get('actor'), {
+        organizationId: org,
+        action: 'koppeling.beta_ingetrokken',
+        subject: k,
+        detail: { email: user(c).email },
+      });
+    }
+    return c.json(stand);
   });
   v1.post('/organisaties/:org/koppelingen/:koppeling/interesse', requireUser, async (c) => {
     const org = param(c, 'org');

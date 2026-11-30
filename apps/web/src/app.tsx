@@ -1,6 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import { createApi, SESSION_COOKIE, type ApiOptions } from '@qbicle/api/src/app.ts';
-import { KoppelingFout, teststandVoor, vindKoppeling } from '@qbicle/koppelingen';
+import { KoppelingFout, teststandVoor, vindKoppeling, echteKoppelingAan } from '@qbicle/koppelingen';
 import {
   authenticate,
   authorize,
@@ -525,6 +525,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         plan={await huidigPakket(ctx.org.id)}
         magWijzigen={magWijzigen}
         domeinen={domeinen}
+        beta={echteKoppelingAan(k.id, ctx.org.id)}
       />,
     );
   });
