@@ -788,3 +788,15 @@ body.audit { --p-audit: #9D95E0; }
 .nda-tekst p { margin: 0; }
 .akkoord { display: flex; gap: 10px; align-items: flex-start; font-weight: 600; }
 .akkoord input { margin-top: 3px; }
+/* Koppeling persoonlijk: "Koppel de Google Workspace van jouwbedrijf.nl" */
+.domein-intro { margin-bottom: 16px; border-left: 4px solid var(--petrol); }
+.domein-intro h2 { margin-top: 0; overflow-wrap: anywhere; }
+.domein-intro p { margin: 6px 0 0; }
+
+/* Bèta (gesloten bèta per organisatie) */
+.beta-label { display: inline-block; font-size: .78rem; font-weight: 600; letter-spacing: .02em; padding: 2px 8px; border-radius: 999px; background: #EAE6FB; color: #4B3BA8; border: 1px solid #D6CFF5; }
+.melding.beta { border: 1.5px solid #D6CFF5; background: #F6F4FE; color: var(--fg); }
+.beta-toestemming { border: 1px solid var(--line); border-radius: 8px; padding: 14px; background: var(--surface); }
+.beta-toestemming h3 { margin: 0; font-size: 1rem; }
+.checkbox { display: flex; gap: 8px; align-items: flex-start; font-size: .94rem; line-height: 1.4; }
+.checkbox input { margin-top: 3px; flex: none; }

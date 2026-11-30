@@ -78,6 +78,8 @@ export type AuditAction =
   | 'cloudpartij.afgewezen'
   // Qbicle Assistent (packages/assistent): vraag, uitleg, naar support, instellingen.
   | `assistent.${string}`
+  | 'koppeling.beta_toestemming'
+  | 'koppeling.beta_ingetrokken'
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
   | `cockpit.${string}`
   | `ops.${string}`

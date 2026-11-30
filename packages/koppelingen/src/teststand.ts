@@ -39,6 +39,8 @@ export interface KoppelingStand {
   mailbescherming?: MailbeschermingRegel[];
   logboek: LogRegel[];
   interesse: boolean;
+  /** Bèta: toestemming van de klant (versie van de tekst, wie, wanneer). */
+  betaToestemming: { versie: string; door: string; op: Date } | null;
 }
 
 export class KoppelingFout extends Error {
@@ -84,6 +86,7 @@ function leeg(id: KoppelingId): KoppelingStand {
     bevindingen: [],
     logboek: [],
     interesse: false,
+    betaToestemming: null,
   };
 }
 
@@ -138,13 +141,16 @@ export class KoppelingenTeststand {
   }
 
   /** Klant kiest de koppeling: daarna is het wachten op IT. */
-  starten(org: string, id: string, plan: string | null, door: string): KoppelingStand {
+  starten(org: string, id: string, plan: string | null, door: string, opties: { beta?: boolean } = {}): KoppelingStand {
     const k = this.koppeling(id);
+    if (opties.beta && k.beta && this.stand(org, k.id).betaToestemming?.versie !== k.beta.versie) {
+      throw new KoppelingFout('verkeerde_stap', 'Geef eerst toestemming voor de bèta.');
+    }
     if (k.beschikbaarheid !== 'testmodus') throw new KoppelingFout('niet_beschikbaar', `${k.naam} komt binnenkort. Je kunt laten weten dat je hem wilt gebruiken.`);
     if (!inPakket(k, plan)) throw new KoppelingFout('niet_in_pakket', `${k.naam} zit in Qbicle Business.`);
     const s = this.stand(org, k.id);
     if (s.status === 'actief' || s.status === 'let_op') throw new KoppelingFout('verkeerde_stap', 'Deze koppeling is al actief.');
-    Object.assign(s, { ...leeg(k.id), interesse: s.interesse, logboek: s.logboek });
+    Object.assign(s, { ...leeg(k.id), interesse: s.interesse, logboek: s.logboek, betaToestemming: s.betaToestemming });
     s.status = 'wacht_op_it';
     s.gestartOp = this.now();
     this.log(s, `Koppeling gestart door ${door}. Wacht op toestemming van IT.`);
@@ -208,12 +214,24 @@ export class KoppelingenTeststand {
     if (s.status === 'niet_gekoppeld' || s.status === 'ingetrokken') throw new KoppelingFout('verkeerde_stap', 'Deze koppeling is niet actief.');
     s.status = 'ingetrokken';
     s.ingetrokkenOp = this.now();
+    s.betaToestemming = null;
     s.verleendeRechten = [];
     s.bevindingen = [];
     delete s.mailbescherming;
     s.melding = null;
     for (const [h, g] of this.links) if (g.organizationId === org && g.koppeling === k.id) this.links.delete(h);
     this.log(s, `Ingetrokken door ${door}. Sleutels en tokens gewist; opgehaalde instellingen worden binnen 30 dagen verwijderd.`);
+    return structuredClone(s);
+  }
+
+  /** Bèta: klant geeft toestemming voor precies deze versie van de tekst. Vastleggen in het audit-log doet de API. */
+  betaToestemming(org: string, id: string, versie: string, door: string): KoppelingStand {
+    const k = this.koppeling(id);
+    if (!k.beta) throw new KoppelingFout('niet_beschikbaar', `${k.naam} heeft geen bèta.`);
+    if (versie !== k.beta.versie) throw new KoppelingFout('verkeerde_stap', 'De tekst is intussen gewijzigd. Ververs de pagina en lees hem opnieuw.');
+    const s = this.stand(org, k.id);
+    s.betaToestemming = { versie, door, op: this.now() };
+    this.log(s, `Toestemming voor de bèta gegeven door ${door} (${versie}).`);
     return structuredClone(s);
   }
 

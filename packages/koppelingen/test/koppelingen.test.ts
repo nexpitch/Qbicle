@@ -81,3 +81,39 @@ describe('teststand', () => {
     expect(t.get(org, 'azure').interesse).toBe(false);
   });
 });
+
+describe('bèta-toestemming', () => {
+  it('zonder toestemming geen start; toestemming per versie; intrekken wist hem', () => {
+    const t = new KoppelingenTeststand(() => new Date('2026-11-30T10:00:00Z'));
+    const versie = t.get('org-b', 'google-workspace') && 'google-workspace-beta-2026-11-30';
+    expect(() => t.starten('org-b', 'google-workspace', 'mkb', 'a@b.nl', { beta: true })).toThrow(/toestemming/);
+    expect(() => t.betaToestemming('org-b', 'google-workspace', 'oude-versie', 'a@b.nl')).toThrow(/gewijzigd/);
+    expect(() => t.betaToestemming('org-b', 'microsoft365', versie, 'a@b.nl')).toThrow(/geen bèta/);
+    const s = t.betaToestemming('org-b', 'google-workspace', versie, 'a@b.nl');
+    expect(s.betaToestemming).toMatchObject({ versie, door: 'a@b.nl' });
+    const gestart = t.starten('org-b', 'google-workspace', 'mkb', 'a@b.nl', { beta: true });
+    expect(gestart.status).toBe('wacht_op_it');
+    expect(gestart.betaToestemming?.versie).toBe(versie);
+    expect(t.intrekken('org-b', 'google-workspace', 'a@b.nl').betaToestemming).toBeNull();
+    expect(() => t.starten('org-b', 'google-workspace', 'mkb', 'a@b.nl', { beta: true })).toThrow(/toestemming/);
+    // zonder vlag (geen bèta) gewoon de testmodus, zonder toestemmingsstap
+    expect(t.starten('org-c', 'google-workspace', 'mkb', 'a@b.nl').status).toBe('wacht_op_it');
+  });
+});
+
+describe('vlag echte koppelingen', () => {
+  it('standaard uit, alleen aan voor genoemde koppeling en organisatie', async () => {
+    const { echteKoppelingAan } = await import('../src/index.ts');
+    expect(echteKoppelingAan('google-workspace', 'org-1', {})).toBe(false);
+    const env = { QBICLE_ECHTE_KOPPELINGEN: 'google-workspace', QBICLE_ECHTE_KOPPELINGEN_ORGS: 'org-qbicle' };
+    expect(echteKoppelingAan('google-workspace', 'org-qbicle', env)).toBe(true);
+    expect(echteKoppelingAan('google-workspace', 'org-klant', env)).toBe(false);
+    expect(echteKoppelingAan('google-cloud', 'org-qbicle', env)).toBe(false);
+  });
+  it('"*" (iedereen) nooit in productie', async () => {
+    const { echteKoppelingAan } = await import('../src/index.ts');
+    const env = { QBICLE_ECHTE_KOPPELINGEN: 'google-workspace', QBICLE_ECHTE_KOPPELINGEN_ORGS: '*' };
+    expect(echteKoppelingAan('google-workspace', 'x', { ...env, NODE_ENV: 'development' })).toBe(true);
+    expect(echteKoppelingAan('google-workspace', 'x', { ...env, NODE_ENV: 'production' })).toBe(false);
+  });
+});
