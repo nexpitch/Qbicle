@@ -8,7 +8,7 @@ import { lookalikeCheck } from './checks/nagemaakt.ts';
 import { subdomeinOvernameCheck, subdomeinWebsiteCheck, webInlogCheck } from './checks/subdomein.ts';
 import { spfCheck } from './checks/spf.ts';
 import { softwareCheck } from './checks/software.ts';
-import { certificateCheck } from './checks/tls.ts';
+import { certificateCheck, tlsVersionsCheck } from './checks/tls.ts';
 import {
   cookiesCheck,
   fetchChain,
@@ -34,6 +34,7 @@ export const CHECKS: Check[] = [
   dnssecCheck,
   caaCheck,
   certificateCheck,
+  tlsVersionsCheck,
   httpsRedirectCheck,
   headersCheck,
   cookiesCheck,
