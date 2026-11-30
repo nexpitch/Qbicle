@@ -12,7 +12,10 @@ import type { CheckResult } from './types.ts';
  * - Alleen met bewijs dat het van de klant is:
  *   1. de naam staat op hetzelfde, geldige certificaat als de website van de klant
  *      (de uitgever heeft gecontroleerd dat één partij beide namen beheert);
- *   2. de website van de klant verwijst door naar dat domein.
+ *   2. de website van de klant verwijst door naar dat domein;
+ *   3. dezelfde naam met een andere extensie (bakkerij.be naast bakkerij.nl)
+ *      waarvan de website bezoekers doorstuurt naar de website van de klant.
+ *      Alleen de naam is geen bewijs: die kan van een ander bedrijf zijn.
  *   Gedeelde certificaten van hosters en CDN's (veel verschillende domeinen) tellen niet.
  * - Nooit externe diensten (Google, Wix, Cloudflare, CDN's, trackers, sociale media).
  * - Alleen als er iets aan hangt: een website die antwoordt, of anders een mailserver.
@@ -35,6 +38,22 @@ export interface VerwantDomein {
 export const MAX_DOMEINEN_OP_CERTIFICAAT = 4;
 /** Hooguit zoveel kandidaten per scan nalopen (elk kost een DNS-vraag en één bezoek aan de homepage). */
 export const MAX_KANDIDATEN = 5;
+
+/**
+ * Extensies die we bij "zelfde naam, andere extensie" nalopen. Kort gehouden:
+ * elke extensie kost een DNS-vraag, en alleen bij een adres één bezoek aan de homepage.
+ */
+export const ANDERE_EXTENSIES = ['nl', 'com', 'be', 'eu', 'de', 'net', 'org', 'co.uk'];
+
+/** Zelfde naam met een andere extensie: bakkerij.nl -> bakkerij.com, bakkerij.be, ... */
+export function zelfdeNaamAndereExtensie(domain: string): string[] {
+  const eigen = organizationalDomain(domain);
+  const i = eigen.indexOf('.');
+  if (i < 1) return [];
+  const naam = eigen.slice(0, i);
+  if (naam.length < 3 || /^xn--/.test(naam)) return [];
+  return ANDERE_EXTENSIES.map((ext) => `${naam}.${ext}`).filter((d) => d !== eigen && !isExterneDienst(d));
+}
 
 /**
  * Hoofddomeinen van diensten die bij veel klanten opduiken, maar nooit van de
@@ -149,6 +168,14 @@ export async function vindVerwanteDomeinen(net: Net, domain: string, checks: Che
     const bewijs = [...k.bewijs];
     if (r.verwijstTerug) bewijs.push({ soort: 'verwijst-terug', via: r.verwijstTerug });
     out.push({ domein: k.domein, bewijs, dienst: r.dienst });
+  }
+  // Zelfde naam, andere extensie: alleen als die website naar de klant doorstuurt.
+  const al = new Set([eigen, ...kandidaten.map((k) => k.domein)]);
+  for (const d of zelfdeNaamAndereExtensie(domain)) {
+    if (al.has(d)) continue;
+    const r = await dienstOp(net, d, eigen).catch(() => null);
+    if (r?.dienst !== 'website' || !r.verwijstTerug) continue;
+    out.push({ domein: d, bewijs: [{ soort: 'verwijst-terug', via: r.verwijstTerug }], dienst: 'website' });
   }
   return out.sort((a, b) => a.domein.localeCompare(b.domein));
 }

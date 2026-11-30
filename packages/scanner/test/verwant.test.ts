@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { scanDomain } from '../src/scan.ts';
-import { hoofddomein, isExterneDienst, kandidatenUitChecks } from '../src/verwant.ts';
+import { hoofddomein, isExterneDienst, kandidatenUitChecks, zelfdeNaamAndereExtensie } from '../src/verwant.ts';
 import { fakeNet, goodTls, healthyConfig, type FakeNetConfig } from './fake-net.ts';
 import { NOW } from './helpers.ts';
 
@@ -124,5 +124,37 @@ describe('verwante domeinen in een scan', () => {
     const r = await scanDomain(D, { net, now: NOW, maxLevel: 0 });
     expect(r.verwanteDomeinen).toBeUndefined();
     expect(net.requests).toEqual([]);
+  });
+});
+
+describe('zelfde naam, andere extensie', () => {
+  it('maakt de varianten, zonder het eigen domein', () => {
+    const v = zelfdeNaamAndereExtensie('www.bakkerij.nl');
+    expect(v).toContain('bakkerij.be');
+    expect(v).toContain('bakkerij.co.uk');
+    expect(v).not.toContain('bakkerij.nl');
+    expect(zelfdeNaamAndereExtensie('ab.nl')).toEqual([]);
+  });
+
+  it('website stuurt door naar de klant: wel een suggestie', async () => {
+    const cfg = healthyConfig(D);
+    metWebsite(cfg, 'bakkerij.be', { status: 301, headers: { location: `https://www.${D}/` } });
+    const r = await scanDomain(D, { net: fakeNet(cfg), now: NOW });
+    expect(r.verwanteDomeinen).toEqual([{ domein: 'bakkerij.be', dienst: 'website', bewijs: [{ soort: 'verwijst-terug', via: 'bakkerij.be' }] }]);
+  });
+
+  it('alleen dezelfde naam, eigen website (ander bedrijf): geen suggestie', async () => {
+    const cfg = healthyConfig(D);
+    metWebsite(cfg, 'bakkerij.com');
+    cfg.mx = { ...cfg.mx, 'bakkerij.com': [{ exchange: 'mx.bakkerij.com', priority: 10 }] };
+    const r = await scanDomain(D, { net: fakeNet(cfg), now: NOW });
+    expect(r.verwanteDomeinen).toEqual([]);
+  });
+
+  it('stuurt door naar een derde partij: geen suggestie', async () => {
+    const cfg = healthyConfig(D);
+    metWebsite(cfg, 'bakkerij.de', { status: 302, headers: { location: 'https://parkeerdienst.example/' } });
+    const r = await scanDomain(D, { net: fakeNet(cfg), now: NOW });
+    expect(r.verwanteDomeinen).toEqual([]);
   });
 });
