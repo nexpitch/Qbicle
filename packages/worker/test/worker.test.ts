@@ -112,6 +112,41 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     ]);
   });
 
+  it('"niet van ons" maar stuurt door naar de klant: bevinding nagemaakt; weer weg als het stopt', async () => {
+    cfg.addresses = { ...cfg.addresses, 'drukkerij-eva.be': ['203.0.114.31'] };
+    cfg.http = { ...cfg.http, 'https://drukkerij-eva.be/': { status: 301, headers: { location: `https://${D}/` } } };
+    await p.pool.query(`INSERT INTO domein_suggestie_afgewezen (organization_id, domein) VALUES ($1, 'drukkerij-eva.be')`, [org]);
+    await queue();
+    await drainQueue(ctx());
+    const f = await one<{ title: string; certainty: string }>(p.pool, `SELECT title, certainty FROM finding WHERE finding_key = 'lookalike.doorsturen' AND resolved_at IS NULL`);
+    expect(f).toEqual({ title: 'drukkerij-eva.be is niet van jullie, maar stuurt bezoekers door naar jullie website', certainty: 'mogelijk' });
+    // Stuurt het niet meer door: opgelost.
+    delete cfg.http['https://drukkerij-eva.be/'];
+    await queue();
+    await drainQueue(ctx());
+    expect(await one(p.pool, `SELECT 1 FROM finding WHERE finding_key = 'lookalike.doorsturen' AND resolved_at IS NULL`)).toBeFalsy();
+  });
+
+  it('subdomeinen: asset onder het domein met bron, inlogpagina onthouden, verdwenen als het logboek ze niet meer kent', async () => {
+    cfg.addresses = { ...cfg.addresses, [`portaal.${D}`]: ['203.0.114.32'] };
+    cfg.http = { ...cfg.http, [`https://portaal.${D}/`]: { status: 200, body: '<title>phpMyAdmin</title>' } };
+    const ct = async () => ({ namen: [`portaal.${D}`] });
+    await queue();
+    await drainQueue(ctx({ ct }));
+    const sub = await one<{ id: string; domain_id: string; status: string }>(p.pool, `SELECT id, domain_id, status FROM asset WHERE type = 'subdomein' AND value = $1`, [`portaal.${D}`]);
+    expect(sub).toMatchObject({ domain_id: domain, status: 'actief' });
+    const info = await one<{ value: { bronnen: string[] } }>(p.pool, `SELECT value FROM asset_attribute WHERE asset_id = $1 AND key = 'subdomein.info'`, [sub!.id]);
+    expect(info!.value.bronnen).toEqual(['certificaat', 'vaste-naam']);
+    const inlog = await one<{ value: { soort: string; product: string } }>(p.pool, `SELECT value FROM asset_attribute WHERE asset_id = $1 AND key = 'inlog'`, [sub!.id]);
+    expect(inlog!.value).toMatchObject({ soort: 'beheer', product: 'phpMyAdmin' });
+    expect((await open()).map((x) => x.finding_key)).toContain('inlog.beheer_open');
+    // Weg uit DNS en logboek: verdwenen, bevindingen blijven tot de controle het zeker weet.
+    cfg.addresses = { ...cfg.addresses, [`portaal.${D}`]: [] };
+    await queue();
+    await drainQueue(ctx({ ct: async () => ({ namen: [] }) }));
+    expect(await one(p.pool, `SELECT status FROM asset WHERE id = $1`, [sub!.id])).toEqual({ status: 'verdwenen' });
+  });
+
   it('kale naam die naar www doorstuurt: oude dubbele bevindingen lossen op, doorstuur-website wordt onthouden', async () => {
     const www = `www.${D}`;
     cfg.addresses = { ...cfg.addresses, [www]: ['203.0.114.11'] };

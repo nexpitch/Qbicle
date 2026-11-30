@@ -15,8 +15,8 @@ import {
   metNamen,
   naamLijst,
 } from '@qbicle/score';
-import type { WebProfiel } from '@qbicle/scanner';
-import { mailAssetDeel } from '@qbicle/scanner';
+import type { InlogSoort, WebProfiel } from '@qbicle/scanner';
+import { inlogOmschrijving, mailAssetDeel } from '@qbicle/scanner';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
@@ -107,6 +107,10 @@ export interface DashboardAsset {
   ookAls?: string[];
   /** E-mail: de MX-records van deze maildienst (één asset per dienst, niet per record). */
   mx?: { host: string; priority: number | null }[];
+  /** Inlogpagina op deze website of dit subdomein: "Beheerscherm (phpMyAdmin)". */
+  inlog?: { omschrijving: string; soort: string };
+  /** Subdomein: waar we het vonden ("certificaatlogboek" of "vaste lijst"). */
+  gevondenVia?: string;
 }
 
 /** Alle mailservers (MX-hosts) uit de e-mailassets; oude assets (één per server) tellen met hun naam. */
@@ -471,7 +475,9 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     const c = contribution.get(f.fingerprint);
     const kev = f.certainty === 'vastgesteld' && (l.vulns.get(f.id) ?? []).some((v) => v.in_kev);
     const raw = c ? c.b * c.m * c.z * c.k : 0;
-    assetLevels.set(f.asset_id, [...(assetLevels.get(f.asset_id) ?? []), levelFromWeight(raw, kev)]);
+    // Alleen ter informatie (gewicht 0 in het model, bijv. een VPN-inlog): niet "onbekend", maar in orde.
+    const terInfo = WEIGHTS[f.finding_key]?.b === 0 && !kev;
+    assetLevels.set(f.asset_id, [...(assetLevels.get(f.asset_id) ?? []), terInfo ? 'ok' : levelFromWeight(raw, kev)]);
   }
   const openPerAsset = new Map<string, number>();
   for (const f of openFindings) openPerAsset.set(f.asset_id, (openPerAsset.get(f.asset_id) ?? 0) + 1);
@@ -507,11 +513,32 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   );
   const mxVan = new Map(mxRows.map((r) => [r.asset_id, mxUit(r.value)]));
 
+  // Inlogpagina's en waar we subdomeinen vonden (de scanner legt dat vast).
+  const extraRows = await many<{ asset_id: string; key: string; value: Record<string, unknown> | null }>(
+    p.pool,
+    `SELECT aa.asset_id, aa.key, aa.value FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id
+      WHERE a.organization_id = $1 AND aa.key IN ('inlog', 'subdomein.info') AND a.status = 'actief'`,
+    [organizationId],
+  );
+  const inlogVan = new Map<string, { omschrijving: string; soort: string }>();
+  const viaVan = new Map<string, string>();
+  for (const r of extraRows) {
+    const v = r.value ?? {};
+    if (r.key === 'inlog' && typeof v.soort === 'string') {
+      inlogVan.set(r.asset_id, { soort: v.soort, omschrijving: inlogOmschrijving({ soort: v.soort as InlogSoort, product: typeof v.product === 'string' ? v.product : null }) });
+    }
+    if (r.key === 'subdomein.info' && Array.isArray(v.bronnen)) {
+      viaVan.set(r.asset_id, (v.bronnen as string[]).includes('certificaat') ? 'certificaatlogboek' : 'vaste lijst');
+    }
+  }
+
   const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, ok: 3 };
   const assets: DashboardAsset[] = zichtbaar
     .map((a) => ({
       ...(ookAls.has(a.id) ? { ookAls: ookAls.get(a.id)!.sort() } : {}),
       ...(mxVan.get(a.id) ? { mx: mxVan.get(a.id)! } : {}),
+      ...(inlogVan.get(a.id) ? { inlog: inlogVan.get(a.id)! } : {}),
+      ...(viaVan.get(a.id) ? { gevondenVia: viaVan.get(a.id)! } : {}),
       id: a.id,
       type: a.type,
       typeLabel: TYPE_LABELS[a.type] ?? a.type,

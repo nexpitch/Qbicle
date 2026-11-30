@@ -89,6 +89,10 @@ export function bewijsTekst(b: VerwantBewijs, domein: string): string {
       return `${b.via} verwijst bezoekers door naar ${domein}.`;
     case 'verwijst-terug':
       return `${b.via} verwijst door naar jullie website.`;
+    case 'zelfde-meetcode':
+      return `De website op ${domein} gebruikt dezelfde Google-meetcode als jullie website (${b.via}).`;
+    case 'dmarc-rapporten':
+      return `Jullie mailrapporten (DMARC) gaan naar ${domein}, en ${domein} heeft dat zelf toegestaan.`;
   }
 }
 

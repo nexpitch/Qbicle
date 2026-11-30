@@ -1,4 +1,5 @@
 import { herinneringDagen, type ForWho, type HerinneringDagen } from '@qbicle/score';
+import { hoofddomein } from '@qbicle/scanner';
 
 /**
  * "Zo los je het op": per bevinding een stap-voor-stapuitleg die een leek zelf
@@ -712,7 +713,7 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
         stappen: [
           `Vraag eerst even rond of iemand ${ctx.naam} nog gebruikt (een oude website, actiepagina of testomgeving).`,
           ...stappen,
-          `Zoek de regel voor ${korteNaam(ctx.naam, zone)} (meestal type CNAME) en verwijder hem. Wordt de dienst nog gebruikt? Zet hem dan weer aan bij de leverancier in plaats van de regel weg te halen.`,
+          `Zoek de regel voor ${korteNaam(ctx.naam, ctx.zone ?? hoofddomein(ctx.naam))} (meestal type CNAME) en verwijder hem. Wordt de dienst nog gebruikt? Zet hem dan weer aan bij de leverancier in plaats van de regel weg te halen.`,
         ],
         waarschuwingen: actionKey === 'subdomein-overname' ? ['Doe dit vandaag: zolang de regel er staat, kan een ander die plek claimen.'] : [],
       });

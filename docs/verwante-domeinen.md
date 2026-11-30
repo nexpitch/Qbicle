@@ -15,6 +15,12 @@ Code: `packages/scanner/src/verwant.ts` (vinden), `packages/platform/src/domaino
    bewijs: die kan van een ander bedrijf zijn. We lopen een korte lijst extensies na
    (`ANDERE_EXTENSIES`): één DNS-vraag per extensie, en alleen bij een adres één bezoek aan de homepage.
 
+4. **Zelfde meetcode** (30-11): zelfde naam met andere extensie, met een eigen website die dezelfde
+   Google Analytics-, Tag Manager- of AdSense-code gebruikt als de website van de klant.
+5. **DMARC-rapporten** (30-11): de rapporten van de klant gaan naar een adres op dat domein, en dat domein
+   staat dat zelf toe (`klant.nl._report._dmarc.ander.nl`). Rapportagediensten (wildcard of in de lijst
+   externe diensten) tellen niet.
+
 Geen bewijs (bewust): gedeelde MX/SPF-includes en naamservers (bijna altijd een provider), losse links op
 de website (partners, leveranciers), WHOIS-gegevens (meestal afgeschermd).
 
@@ -22,6 +28,9 @@ de website (partners, leveranciers), WHOIS-gegevens (meestal afgeschermd).
 
 - "Van ons" = domein toevoegen en zelf bevestigen met domeinbewijs. Pas dan telt het mee.
 - "Niet van ons" = nooit meer voorstellen (`domein_suggestie_afgewezen`), zichtbaar in het register.
+- "Niet van ons" terwijl het domein alleen doorstuurt naar de klant: bevinding `lookalike.doorsturen`
+  ("is niet van jullie, maar stuurt bezoekers door naar jullie website"), zekerheid mogelijk. Stopt het
+  doorsturen, dan lost de bevinding vanzelf op.
 - Let op: een nagemaakt domein kan ook naar de echte website doorsturen (oplichters doen dat om
   betrouwbaar over te komen). Daarom is een suggestie nooit automatisch "van ons".
 
