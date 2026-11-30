@@ -47,6 +47,27 @@ export interface VoorbeeldBevinding {
   actie: string;
 }
 
+/**
+ * Optionele verdieping onder het korte stappenplan ("Meer uitleg per stap"), voor wie
+ * geen IT-achtergrond heeft. De korte stappen blijven de standaard.
+ */
+export interface Verdieping {
+  /** Om te kopiëren in de klantomgeving en op de IT-pagina. waarde null = nog niet beschikbaar (met uitleg). */
+  kopieer: { label: string; waarde: string | null; uitleg: string }[];
+  /** Begrippen in gewone taal. */
+  begrippen: { term: string; uitleg: string }[];
+  /** Per korte stap, in dezelfde volgorde: wat je op het scherm ziet, en waar je op let. */
+  perStap: { jeZiet: string; letOp?: string }[];
+  /** Veelgemaakte fouten en wat je dan doet. */
+  fouten: { probleem: string; oplossing: string }[];
+  /** Intrekken, stap voor stap. */
+  intrekken: string[];
+  /** Kant-en-klare mail aan de IT-beheerder ({link} = deellink met het stappenplan). */
+  mail: { onderwerp: string; tekst: string };
+  /** Wat we wel en niet tegen Google zelf hebben gecontroleerd (eerlijk, ook voor ons). */
+  gecontroleerd: string;
+}
+
 export interface Koppeling {
   id: KoppelingId;
   naam: string;
@@ -69,7 +90,16 @@ export interface Koppeling {
   /** Hoe IT het aan de kant van de dienst zelf intrekt (los van Qbicle). */
   intrekkenBijDienst: string;
   voorbeeldBevindingen: VoorbeeldBevinding[];
+  verdieping?: Verdieping;
 }
+
+/** De vier Workspace-scopes als één regel om te plakken (zelfde als WORKSPACE_SCOPES; de test bewaakt dat). */
+export const GOOGLE_WORKSPACE_SCOPES_REGEL = [
+  'https://www.googleapis.com/auth/admin.directory.user.readonly',
+  'https://www.googleapis.com/auth/admin.directory.domain.readonly',
+  'https://www.googleapis.com/auth/admin.reports.audit.readonly',
+  'https://www.googleapis.com/auth/cloud-identity.policies.readonly',
+].join(',');
 
 export const KOPPELINGEN: Koppeling[] = [
   {
@@ -124,7 +154,7 @@ export const KOPPELINGEN: Koppeling[] = [
     kort: 'Tweestapsverificatie, beheerders, Gmail-instellingen, delen in Drive en apps met toegang.',
     beschikbaarheid: 'testmodus',
     pakket: 'mkb',
-    wie: 'Superbeheerder van Google Workspace',
+    wie: 'Superbeheerder van Google Workspace (het account dat alles mag)',
     duur: 'ongeveer 5 minuten',
     methode: 'Toestemming via Google',
     zien: [
@@ -143,12 +173,89 @@ export const KOPPELINGEN: Koppeling[] = [
       { naam: 'cloud-identity.policies.readonly', uitleg: 'Instellingen van Gmail en Drive lezen, zoals doorsturen en delen.' },
     ],
     stappen: [
-      'Kies in Qbicle Google Workspace. Je ziet de Client-ID van Qbicle en vier rechten die allemaal eindigen op "readonly".',
-      'Log in op admin.google.com als superbeheerder en ga naar Beveiliging → Toegangs- en gegevensbeheer → API-beheer.',
-      'Klik op "Domeinbrede delegatie beheren" → "Nieuwe toevoegen". Plak de Client-ID en de vier rechten (kommagescheiden) en klik op Autoriseren.',
-      'Vul in Qbicle het e-mailadres van een beheerder in. Qbicle leest namens dat account, alleen-lezen. Klik op "Controleren". Het hoofddomein van je Google Workspace moet in Qbicle geverifieerd zijn.',
+      'Kopieer hierboven het nummer van Qbicle (de Client-ID) en de regel met de vier leesrechten.',
+      'Ga naar admin.google.com en log in als superbeheerder: het account dat alles mag in jullie Google Workspace.',
+      'Open het menu (☰) en ga naar Beveiliging → Toegangs- en gegevensbeheer → API-besturingselementen. Klik bij Domeinbrede delegatie op "Beheer domeinbrede delegatie".',
+      'Klik op "Nieuw toevoegen". Plak het nummer bij Client-ID en de regel met rechten bij OAuth-scopes, en klik op "Autoriseren".',
+      'Ga terug naar Qbicle, vul het e-mailadres van die superbeheerder in en klik op "Controleren".',
     ],
-    intrekkenBijDienst: 'Google Admin-console → Beveiliging → API-beheer → Domeinbrede delegatie beheren → Qbicle → Verwijderen.',
+    intrekkenBijDienst: 'Google Admin-console → Beveiliging → Toegangs- en gegevensbeheer → API-besturingselementen → Beheer domeinbrede delegatie → Qbicle → Verwijderen.',
+    verdieping: {
+      kopieer: [
+        {
+          label: 'Nummer van Qbicle (Client-ID)',
+          waarde: null,
+          uitleg: 'In testmodus nog niet beschikbaar. Zodra Qbicle live is, staat hier het nummer van Qbicle bij Google: een lange reeks cijfers.',
+        },
+        {
+          label: 'Vier leesrechten (OAuth-scopes)',
+          waarde: GOOGLE_WORKSPACE_SCOPES_REGEL,
+          uitleg: 'Plak deze regel in zijn geheel, met de komma’s ertussen. Alle vier eindigen op "readonly": alleen bekijken.',
+        },
+      ],
+      begrippen: [
+        { term: 'Superbeheerder', uitleg: 'Het account met alle rechten in jullie Google Workspace, vaak van de eigenaar of de IT-partner. Alleen een superbeheerder mag een app als Qbicle toegang geven, en alleen namens een superbeheerder laat Google de beveiligingsinstellingen zien.' },
+        { term: 'Client-ID', uitleg: 'Het vaste nummer waarmee Qbicle zich bij Google meldt, zoals een klantnummer. Zo weet Google welke app de toegang krijgt. Het is geen wachtwoord en niet geheim.' },
+        { term: 'OAuth-scopes', uitleg: 'Googles woord voor de rechten: de lijst van wat Qbicle mag. Alle vier eindigen op "readonly", dus alleen bekijken en nooit wijzigen.' },
+        { term: 'Domeinbrede delegatie', uitleg: 'Googles naam voor: een app mag namens een beheerder meekijken in de instellingen van het hele bedrijf. Met alleen leesrechten kan Qbicle kijken, niet aankomen.' },
+        { term: 'Wat Qbicle nooit leest', uitleg: 'De inhoud van mails, documenten, chats en agenda’s, en wachtwoorden. Daarvoor vragen we geen rechten. Krijgt Qbicle per ongeluk toch meer, dan waarschuwt Qbicle zelf.' },
+      ],
+      perStap: [
+        {
+          jeZiet: 'Twee vakken met een knop Kopieer. Het nummer is een lange reeks cijfers. De rechten zijn één lange regel die begint met https://www.googleapis.com/auth/.',
+          letOp: 'Kopieer de regel met rechten in zijn geheel, zonder spaties of enters ertussen.',
+        },
+        {
+          jeZiet: 'Het inlogscherm van Google en daarna de Google Admin-console: een startpagina met onderdelen als Gebruikers, Apps en Beveiliging.',
+          letOp: 'Zie je geen Beveiliging, of krijg je een melding dat je geen toegang hebt? Dan ben je geen superbeheerder. Vraag de eigenaar van het account.',
+        },
+        {
+          jeZiet: 'De pagina API-besturingselementen, met onder andere een blok Domeinbrede delegatie. Na de klik zie je een lijst met apps die al toegang hebben (die kan leeg zijn).',
+          letOp: 'Is je Admin-console in het Engels? Dan heet het Security → Access and data control → API controls → Manage Domain Wide Delegation.',
+        },
+        {
+          jeZiet: 'Een venster met twee invulvelden, Client-ID en OAuth-scopes, en een knop Autoriseren. Daarna staat Qbicle in de lijst.',
+          letOp: 'Klik daarna bij Qbicle op "Details bekijken" en controleer dat alle vier de rechten er staan. Mist er een? Klik op Bewerken, voeg hem toe en klik opnieuw op Autoriseren.',
+        },
+        {
+          jeZiet: 'In Qbicle een veld voor het e-mailadres en de knop Controleren. Na een paar minuten zie je de eerste uitkomst, of een melding wat er nog mist.',
+          letOp: 'Het hoofddomein van jullie Google Workspace (bijvoorbeeld jullie-bedrijf.nl) moet in Qbicle onder Domeinen geverifieerd zijn. Anders weigert Qbicle, zodat niemand de omgeving van een ander bedrijf kan koppelen.',
+        },
+      ],
+      fouten: [
+        { probleem: 'Ik zie Beveiliging of API-besturingselementen niet.', oplossing: 'Je bent ingelogd met een account zonder superbeheerdersrechten. Log in met de superbeheerder, of vraag die persoon de stappen te doen (stuur de mail hieronder).' },
+        { probleem: 'Qbicle zegt: "Google geeft geen toestemming voor deze rechten".', oplossing: 'Meestal is de regel met rechten niet goed geplakt (een spatie, een enter of een ontbrekend stuk), of het nummer klopt niet. Open in de Admin-console bij Qbicle "Details bekijken", vergelijk met wat Qbicle toont en pas het aan via Bewerken.' },
+        { probleem: 'Alles is goed ingevuld, maar het werkt nog niet.', oplossing: 'Volgens Google werkt het meestal binnen een paar minuten, maar het kan tot 24 uur duren. Klik later nog eens op Controleren.' },
+        { probleem: 'Qbicle zegt dat het beheerdersaccount niet klopt.', oplossing: 'Vul het adres in van een superbeheerder, niet van een gewone beheerder of een groepsadres. Controleer ook dat het account niet is opgeschort.' },
+        { probleem: 'Qbicle weigert: het domein is niet geverifieerd.', oplossing: 'Verifieer eerst het hoofddomein van jullie Google Workspace in Qbicle onder Domeinen. Klik daarna opnieuw op Controleren.' },
+        { probleem: 'Qbicle meldt "meer rechten dan nodig".', oplossing: 'Bij Qbicle staan meer dan de vier leesrechten. Haal de extra rechten weg via Bewerken. Qbicle gebruikt ze niet.' },
+      ],
+      intrekken: [
+        'In Qbicle: klik op "Koppeling intrekken". Qbicle stopt meteen met lezen.',
+        'In de Admin-console: Beveiliging → Toegangs- en gegevensbeheer → API-besturingselementen → Beheer domeinbrede delegatie.',
+        'Klik op Qbicle en daarna op Verwijderen. Volgens Google houdt de toegang dan direct op.',
+        'Staat goedkeuring door meerdere beheerders aan? Dan moet een tweede superbeheerder het verwijderen goedkeuren.',
+      ],
+      mail: {
+        onderwerp: 'Verzoek: Qbicle alleen-lezen toegang geven tot onze Google Workspace (5 minuten)',
+        tekst: [
+          'Hoi,',
+          '',
+          'We gebruiken Qbicle om te zien hoe veilig onze systemen zijn die aan internet hangen. Voor Google Workspace heeft Qbicle alleen-lezen toegang nodig tot een paar beveiligingsinstellingen: tweestapsverificatie, beheerders, instellingen van Gmail en Drive, en apps met toegang.',
+          '',
+          'Qbicle leest nooit de inhoud van mails, documenten of agenda’s en kan niets wijzigen. Alle vier de rechten eindigen op "readonly".',
+          '',
+          'Wil je dit voor ons doen? Je hebt er een superbeheerdersaccount voor nodig en het kost ongeveer 5 minuten. Het stappenplan staat in deze link, met het nummer en de rechten om te kopiëren. De link werkt 7 dagen:',
+          '[link]',
+          '',
+          'Laat je ook weten welk superbeheerdersadres ik in Qbicle moet invullen?',
+          '',
+          'Bedankt!',
+        ].join('\n'),
+      },
+      gecontroleerd:
+        'Gecontroleerd op 30 november 2026 tegen de hulppagina’s van Google, in het Nederlands en Engels: de menunamen, het venster "Nieuw toevoegen", de vier rechten en de wachttijd tot 24 uur. Nog niet doorlopen in een echte Google Workspace, dus jullie schermen kunnen er iets anders uitzien.',
+    },
     voorbeeldBevindingen: [
       { urgentie: 'crit', titel: '2 beheerders zonder tweestapsverificatie', actie: 'Zet tweestapsverificatie verplicht aan voor beheerders.' },
       { urgentie: 'warn', titel: 'Medewerkers mogen mail automatisch doorsturen naar buiten', actie: 'Zet automatisch doorsturen uit in de Gmail-instellingen.' },

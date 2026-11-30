@@ -9,6 +9,7 @@ import {
   type Koppeling,
   type KoppelingStand,
   type KoppelingStatus,
+  type Verdieping,
   type VoorbeeldBevinding,
 } from '@qbicle/koppelingen';
 import type { CloudPartijenOverzicht, GeregistreerdePartij } from '@qbicle/platform';
@@ -36,6 +37,90 @@ function Urgentie(props: { u: VoorbeeldBevinding['urgentie'] }) {
   if (props.u === 'crit') return <Status kind="crit">Nu oppakken</Status>;
   if (props.u === 'warn') return <Status kind="warn">Binnenkort</Status>;
   return <Status kind="ok">In orde</Status>;
+}
+
+/** Waarden die IT moet kopiëren (Client-ID, rechten). Staat boven het stappenplan. */
+function KopieerBlok(props: { v: Verdieping }) {
+  return (
+    <div class="kopieer-blok">
+      {props.v.kopieer.map((x) => (
+        <div class="kopieer-regel">
+          <div class="row">
+            <b>{x.label}</b>
+            {x.waarde ? (
+              <button type="button" class="btn secondary klein" data-kopieer={x.waarde}>
+                Kopieer
+              </button>
+            ) : null}
+          </div>
+          {x.waarde ? <code class="kopieer-waarde">{x.waarde}</code> : null}
+          <span class="small">{x.uitleg}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Uitklapper "Meer uitleg per stap": standaard dicht, de korte stappen blijven leidend. */
+function VerdiepingUitklap(props: { k: Koppeling; v: Verdieping; metMail: boolean }) {
+  const { k, v } = props;
+  return (
+    <details class="uitklap verdieping">
+      <summary>Meer uitleg per stap</summary>
+      <h3>Eerst een paar woorden uitgelegd</h3>
+      <dl class="begrippen">
+        {v.begrippen.map((b) => (
+          <>
+            <dt>{b.term}</dt>
+            <dd>{b.uitleg}</dd>
+          </>
+        ))}
+      </dl>
+      <h3>Wat je per stap ziet</h3>
+      <ol class="steps verdieping-stappen">
+        {k.stappen.map((st, i) => (
+          <li>
+            <span>
+              <b>{st}</b>
+              <span class="small">{v.perStap[i]?.jeZiet}</span>
+              {v.perStap[i]?.letOp ? <span class="small let-op">Let op: {v.perStap[i]!.letOp}</span> : null}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <h3>Lukt het niet?</h3>
+      <ul class="fouten">
+        {v.fouten.map((f) => (
+          <li>
+            <b>{f.probleem}</b>
+            <span class="small">{f.oplossing}</span>
+          </li>
+        ))}
+      </ul>
+      <h3>Weer intrekken</h3>
+      <ol class="uitleg">
+        {v.intrekken.map((x) => (
+          <li>{x}</li>
+        ))}
+      </ol>
+      {props.metMail ? (
+        <>
+          <h3>Mail voor je IT-beheerder</h3>
+          <p class="small">Doe je het niet zelf? Kopieer deze mail, maak hierboven een link voor IT en plak die op de plek van [link].</p>
+          <div class="mail-voorbeeld">
+            <p>
+              <b>Onderwerp:</b> {v.mail.onderwerp}
+            </p>
+            <pre>{v.mail.tekst}</pre>
+          </div>
+          <button type="button" class="btn secondary klein" data-kopieer={`Onderwerp: ${v.mail.onderwerp}\n\n${v.mail.tekst}`}>
+            Kopieer mail
+          </button>
+        </>
+      ) : null}
+      <p class="small gecontroleerd">{v.gecontroleerd}</p>
+    </details>
+  );
 }
 
 function Testmodus() {
@@ -468,6 +553,7 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
 
           <section class="card">
             <h2>Stappenplan voor je IT-beheerder</h2>
+            {k.verdieping ? <KopieerBlok v={k.verdieping} /> : null}
             <ol class="steps">
               {k.stappen.map((st) => (
                 <li>
@@ -475,6 +561,7 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
                 </li>
               ))}
             </ol>
+            {k.verdieping ? <VerdiepingUitklap k={k} v={k.verdieping} metMail /> : null}
             <p class="small">Intrekken bij de dienst zelf: {k.intrekkenBijDienst}</p>
           </section>
         </div>
@@ -556,6 +643,7 @@ export function ItStappenplanPage(props: { k: Koppeling; verlooptOp: Date }) {
             <p class="small">
               Nodig: {k.wie}. Duurt {k.duur}.
             </p>
+            {k.verdieping ? <KopieerBlok v={k.verdieping} /> : null}
             <ol class="steps">
               {k.stappen.map((st) => (
                 <li>
@@ -563,6 +651,7 @@ export function ItStappenplanPage(props: { k: Koppeling; verlooptOp: Date }) {
                 </li>
               ))}
             </ol>
+            {k.verdieping ? <VerdiepingUitklap k={k} v={k.verdieping} metMail={false} /> : null}
             <p class="small">Weer intrekken: {k.intrekkenBijDienst}</p>
           </section>
         </div>

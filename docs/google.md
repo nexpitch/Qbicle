@@ -96,7 +96,8 @@ blijft op je laptop, in de map `geheim` (staat in `.gitignore`). Plak het nooit 
 4. Ga naar **IAM en beheer → Serviceaccounts → Serviceaccount maken**. Naam: `qbicle-lezen`. Klik op
    **Maken en doorgaan**, sla de rollen over en klik op **Klaar**.
 5. Klik op het nieuwe serviceaccount. Noteer op het tabblad **Details** de **Unieke ID** (een lang getal) en het
-   **e-mailadres** (eindigt op `iam.gserviceaccount.com`).
+   **e-mailadres** (eindigt op `iam.gserviceaccount.com`). Google noemt hetzelfde getal ook **Client-ID**
+   (onder **Geavanceerde instellingen → Domeinbrede delegatie**).
 6. Tabblad **Sleutels → Sleutel toevoegen → Nieuwe sleutel maken → JSON → Maken**. Er wordt een bestand gedownload.
 7. Maak in de map `qbicle` op je laptop een map `geheim` en zet het bestand daar neer als `google-sleutel.json`:
 
@@ -113,16 +114,20 @@ blijft op je laptop, in de map `geheim` (staat in `.gitignore`). Plak het nooit 
 
 ### B. Google Workspace testen
 
-1. Ga naar <https://admin.google.com> → **Beveiliging → Toegangs- en gegevensbeheer → API-beheer**.
-2. Klik op **Domeinbrede delegatie beheren → Nieuwe toevoegen**.
-3. Client-ID: de **Unieke ID** uit stap A5. OAuth-bereiken: plak deze regel in zijn geheel:
+1. Ga naar <https://admin.google.com> en log in als **superbeheerder** (een gewone beheerder kan dit niet, en de
+   Policy API werkt alleen namens een superbeheerder).
+2. Menu (☰) → **Beveiliging → Toegangs- en gegevensbeheer → API-besturingselementen**. Klik bij Domeinbrede
+   delegatie op **Beheer domeinbrede delegatie → Nieuw toevoegen**. (Engels: Security → Access and data control →
+   API controls → Manage Domain Wide Delegation → Add new.)
+3. Client-ID: de **Unieke ID** uit stap A5. OAuth-scopes: plak deze regel in zijn geheel:
 
    ```
    https://www.googleapis.com/auth/admin.directory.user.readonly,https://www.googleapis.com/auth/admin.directory.domain.readonly,https://www.googleapis.com/auth/admin.reports.audit.readonly,https://www.googleapis.com/auth/cloud-identity.policies.readonly
    ```
 
-4. Klik op **Autoriseren**. Het werkt meestal binnen een paar minuten (soms tot een uur).
-5. In Terminal, met je eigen beheerdersadres:
+4. Klik op **Autoriseren**, daarna bij de nieuwe regel op **Details bekijken** en controleer dat alle vier de
+   scopes er staan. Volgens Google werkt het meestal binnen een paar minuten, maar het kan tot 24 uur duren.
+5. In Terminal, met het adres van een superbeheerder:
 
    ```bash
    cd ~/Claude/qbicle
@@ -146,13 +151,31 @@ blijft op je laptop, in de map `geheim` (staat in `.gitignore`). Plak het nooit 
 
 ### Na het testen opruimen
 
-- Admin-console → API-beheer → Domeinbrede delegatie → de regel met de Unieke ID → **Verwijderen**.
+- Admin-console → Beveiliging → Toegangs- en gegevensbeheer → API-besturingselementen → Beheer domeinbrede
+  delegatie → de regel met de Unieke ID → **Verwijderen**.
 - Cloud-console → Serviceaccounts → `qbicle-lezen` → Sleutels → sleutel verwijderen (of het hele project verwijderen).
 - Verwijder `geheim/google-sleutel.json` van je laptop.
 
+## Wat is gecontroleerd tegen Google (30-11-2026)
+
+Tegen de hulppagina's en API-documentatie van Google (Nederlands en Engels), niet in een echte Workspace:
+
+- Menupad en knoppen: Beveiliging → Toegangs- en gegevensbeheer → API-besturingselementen → Beheer domeinbrede
+  delegatie → Nieuw toevoegen → Autoriseren; Details bekijken, Bewerken, Verwijderen. Superbeheerder vereist.
+- Wachttijd: "meestal sneller, tot 24 uur". Verwijderen stopt de toegang direct (bij goedkeuring door meerdere
+  beheerders moet een tweede superbeheerder goedkeuren).
+- De vier scopes bestaan en zijn alleen-lezen. De Policy API werkt alleen namens een superbeheerder.
+- Directory-velden (`isEnrolledIn2Sv`, `isAdmin`, ...) en het `token`-logboek (`authorize`, `client_id`, `app_name`,
+  `scope`) kloppen.
+- Niet gecontroleerd: de schermen zelf (geen screenshots van Google), het exacte JSON-formaat van de Policy API.
+
 ## Nog te doen
 
-1. Instellingen uit de Policy API controleren tegen een echte omgeving (namen als `settings/gmail.auto_forwarding`).
+1. Instellingen uit de Policy API controleren tegen een echte omgeving. Gecontroleerd tegen de documentatie
+   (30-11-2026): de namen (`settings/gmail.auto_forwarding`, `gmail.pop_access`, `gmail.imap_access`,
+   `drive_and_docs.external_sharing`) bestaan. De documentatie geeft de velden in snake_case
+   (`enable_auto_forwarding`), de code accepteert snake_case en camelCase. Let op: de API geeft alleen instellingen
+   die expliciet zijn gezet; staat iets op de standaard van Google, dan krijgen we niets terug.
 2. Koppeling in de klantomgeving echt laten controleren (na opslag en kluis, bouwplan stap 2): beheerdersadres of
    project-id invullen, ronde draaien, uitkomst opslaan, assets naar "Alles in beeld" en domeinen naar de domeinscan.
 3. Qbicle-serviceaccount op de BV en Marketplace-app voor Workspace (geen handmatige delegatie meer).

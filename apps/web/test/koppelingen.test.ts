@@ -63,6 +63,22 @@ describe.skipIf(!hasDb)('koppelingen (testmodus)', () => {
     expect((await page(new URL(link.link).pathname, '')).status).toBe(404);
   });
 
+  it('Google Workspace: korte stappen, rechten om te kopiëren en "Meer uitleg per stap" met mail', async () => {
+    const detail = await (await page(`/o/${org}/koppelingen/google-workspace`)).text();
+    expect(detail).toContain('API-besturingselementen');
+    expect(detail).toContain('Meer uitleg per stap');
+    expect(detail).toContain('admin.directory.user.readonly,https://');
+    expect(detail).toContain('Kopieer mail');
+    expect(detail).not.toMatch(/<details[^>]*open/);
+    const base = `/api/v1/organisaties/${org}/koppelingen/google-workspace`;
+    expect((await json(`${base}/starten`, {})).status).toBe(200);
+    const link = (await (await json(`${base}/deellink`, {})).json()) as any;
+    const itHtml = await (await page(new URL(link.link).pathname, '')).text();
+    expect(itHtml).toContain('Meer uitleg per stap');
+    expect(itHtml).toContain('Beheer domeinbrede delegatie');
+    expect(itHtml).not.toContain('Kopieer mail');
+  });
+
   it('MKB kan geen Business-koppeling starten; onbekende koppeling 404', async () => {
     const r = await json(`/api/v1/organisaties/${org}/koppelingen/aws/starten`, {});
     expect(r.status).toBe(403);
