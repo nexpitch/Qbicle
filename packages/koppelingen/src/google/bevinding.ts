@@ -1,5 +1,6 @@
 import type { VoorbeeldBevinding } from '../catalogus.ts';
 import type { Dekking } from './client.ts';
+import type { MailbeschermingRegel } from './mailbescherming.ts';
 
 /** Bevinding uit een echte (of test-)ronde. Zelfde vorm als in de teststand, plus code en bewijs. */
 export interface GoogleBevinding extends VoorbeeldBevinding {
@@ -24,6 +25,8 @@ export interface GoogleUitkomst {
   assets: GoogleAsset[];
   /** Rechten die verder gaan dan nodig (let_op in de koppeling). */
   teVeelRechten: string[];
+  /** Alleen Workspace: staat de e-mailbescherming van Gmail aan, regel voor regel. */
+  mailbescherming?: MailbeschermingRegel[];
 }
 
 export const max10 = (xs: string[]) => (xs.length > 10 ? [...xs.slice(0, 10), `… en nog ${xs.length - 10}`] : xs);

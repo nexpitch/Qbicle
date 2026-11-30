@@ -4,6 +4,7 @@ import { caaCheck, dnssecCheck } from './checks/dns.ts';
 import { dkimCheck } from './checks/dkim.ts';
 import { dmarcCheck } from './checks/dmarc.ts';
 import { mxCheck } from './checks/mx.ts';
+import { lookalikeCheck } from './checks/nagemaakt.ts';
 import { spfCheck } from './checks/spf.ts';
 import { softwareCheck } from './checks/software.ts';
 import { certificateCheck } from './checks/tls.ts';
@@ -36,6 +37,7 @@ export const CHECKS: Check[] = [
   versionDisclosureCheck,
   softwareCheck,
   securityTxtCheck,
+  lookalikeCheck,
 ];
 
 export interface ScanOptions {

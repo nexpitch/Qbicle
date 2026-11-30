@@ -619,6 +619,20 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
           'Laat je IT-partner tweestapsverificatie verplicht maken voor alle beheerders.',
         ],
       });
+    case 'nagemaakt-domein':
+      return af(ctx, {
+        ingreep: 'aanvragen',
+        wie: 'zelf',
+        wieTekst: 'Je kunt de eerste stappen zelf doen. Voor misbruik melden of het domein claimen helpt je IT-partner of een jurist.',
+        duur: 'Ongeveer 15 minuten',
+        stappen: [
+          'Is dit domein van jullie zelf (of van een zusterbedrijf)? Markeer de bevinding dan als geaccepteerd.',
+          'Zo niet: waarschuw collega’s die facturen betalen en je vaste klanten. Zeg dat jullie nooit van dit domein mailen en nooit per mail een ander rekeningnummer doorgeven.',
+          'Zet in je maildienst de waarschuwing voor nagemaakte afzenders aan (Gmail: Spoofing en verificatie; Microsoft 365: Anti-phishing in Defender).',
+          'Wordt het domein echt misbruikt? Meld het bij de registrar van het domein (staat in de WHOIS) en bij de Fraudehelpdesk.',
+        ],
+        waarschuwingen: ['Neem zelf geen contact op met de eigenaar van het domein en koop het niet zomaar: overleg eerst met je IT-partner of een jurist.'],
+      });
     case 'apparaat-in-beheer':
     case 'apparaat-vervangen':
       return af(ctx, {

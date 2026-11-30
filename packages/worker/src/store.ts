@@ -204,6 +204,18 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
     );
   }
 
+  // Nagemaakte domeinen en de MX-uitkomst bij het domein, voor het overzicht
+  // E-mailbescherming. Alleen als de check deze keer echt lukte.
+  const nagemaakt = report.checks.find((c) => c.checkKey === 'mail.nagemaakt');
+  if (domeinAssetId && nagemaakt && (nagemaakt.outcome === 'ok' || nagemaakt.outcome === 'finding')) {
+    await client.query(
+      `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+       VALUES ($1, 'domein.nagemaakt', $2, $3, 'mogelijk')
+       ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+      [domeinAssetId, JSON.stringify({ gecontroleerd: nagemaakt.evidence.gecontroleerd, nagemaakt: nagemaakt.evidence.nagemaakt }), now],
+    );
+  }
+
   // 4. Score en afronden -----------------------------------------------------------
   const eerdere = await one<{ n: number }>(
     client,

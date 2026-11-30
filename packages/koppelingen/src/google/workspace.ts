@@ -1,4 +1,5 @@
 import { GoogleClient, redenVan, type Dekking } from './client.ts';
+import { beoordeelMailbescherming, GMAIL_BESCHERMING } from './mailbescherming.ts';
 import { max10, sorteer, type GoogleAsset, type GoogleBevinding, type GoogleUitkomst } from './bevinding.ts';
 
 /**
@@ -282,5 +283,27 @@ export function beoordeelWorkspace(r: WorkspaceRuw, nu: Date = new Date()): Goog
       });
   }
 
-  return { bevindingen: sorteer(b), dekking, assets, teVeelRechten: r.teVeelRechten };
+  // E-mailbescherming van Gmail: staat wat Google al heeft ook aan? (advies 29-11)
+  const mailbescherming = beoordeelMailbescherming(r.instellingen, r.gebruikers, r.fouten.instellingen);
+  const gmailCodes = new Set(GMAIL_BESCHERMING.map((d) => d.code));
+  for (const m of mailbescherming) {
+    // Doorsturen en tweestapsverificatie staan hierboven al als bevinding.
+    if (!gmailCodes.has(m.code) || (m.stand !== 'uit' && m.stand !== 'deels')) continue;
+    b.push({
+      code: m.code,
+      onderdeel: 'mailbescherming',
+      urgentie: 'warn',
+      titel: `${m.titel}: ${m.stand === 'uit' ? 'staat uit' : 'staat maar deels aan'}`,
+      actie: m.actie,
+      bewijs: m.bewijs,
+    });
+  }
+  const gelezen = mailbescherming.filter((m) => gmailCodes.has(m.code) && m.stand !== 'niet_gecontroleerd').length;
+  dekking.push(
+    gelezen === GMAIL_BESCHERMING.length
+      ? { onderdeel: 'mailbescherming', status: 'gecontroleerd' }
+      : { onderdeel: 'mailbescherming', status: 'niet_gecontroleerd', reden: gelezen ? `${GMAIL_BESCHERMING.length - gelezen} van de ${GMAIL_BESCHERMING.length} Gmail-instellingen niet teruggekregen.` : (r.fouten.instellingen ?? 'Gmail-instellingen niet teruggekregen.') },
+  );
+
+  return { bevindingen: sorteer(b), dekking, assets, teVeelRechten: r.teVeelRechten, mailbescherming };
 }

@@ -546,3 +546,16 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .badge.zelf { background: var(--petrol); color: #fff; }
 .binnenkort { border-left: 3px solid var(--petrol); padding: 6px 10px; background: var(--surface-2); border-radius: 0 4px 4px 0; }
 #uitleg { scroll-margin-top: 16px; }
+
+/* E-mailbescherming (30-11) */
+.mailbescherming .mb-blok { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; display: grid; gap: 10px; }
+.mailbescherming h3 { font-size: 1rem; margin: 0; }
+.mb-regels { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mb-regel { border: 1px solid var(--line); border-left: 4px solid var(--line-strong); border-radius: 8px; padding: 10px 12px; display: grid; gap: 4px; }
+.mb-regel.mb-aan { border-left-color: var(--st-ok-dot); }
+.mb-regel.mb-uit, .mb-regel.mb-deels { border-left-color: var(--st-warn-dot); }
+.mb-regel.mb-niet_gecontroleerd { border-left-style: dashed; }
+.mb-regel p { margin: 0; }
+.mb-bewijs { margin: 0; padding-left: 18px; font-size: .84rem; color: var(--muted); }
+.mailbescherming .mono { font-family: var(--f-mono, ui-monospace, monospace); font-size: .88em; overflow-wrap: anywhere; }
+.mailbescherming .mb-knop { justify-self: start; }
