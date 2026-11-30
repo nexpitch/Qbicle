@@ -102,6 +102,7 @@ export function Layout(props: {
         <footer class="foot">
           Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw · <a href="/privacy">Privacybeleid</a> · <a href="/voorwaarden">Algemene voorwaarden</a>
         </footer>
+        {user && org && !props.minimal ? <AssistentPaneel orgId={org.id} plek={plekVoor(props.active)} /> : null}
       </body>
     </html>
   );
@@ -149,6 +150,52 @@ export function Controle(props: { stand: ControleStand; titel: string; tekst?: s
           </p>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** Welke startvragen de assistent toont, afhankelijk van de pagina. */
+export function plekVoor(active: string | undefined): 'overzicht' | 'bevinding' | 'koppelingen' | 'abonnement' {
+  if (active === 'assets') return 'bevinding';
+  if (active === 'koppelingen') return 'koppelingen';
+  if (active === 'account') return 'abonnement';
+  return 'overzicht';
+}
+
+/**
+ * Qbicle Assistent: knop rechtsonder en een rustig paneel. Alles staat verborgen tot app.js
+ * heeft gezien dat de assistent beschikbaar is en aanstaat voor deze organisatie.
+ * Antwoorden zet app.js er altijd als tekst in (textContent), nooit als HTML.
+ */
+export function AssistentPaneel(props: { orgId: string; plek: string }) {
+  return (
+    <div class="as" data-assistent={props.orgId} data-plek={props.plek}>
+      <button class="as-knop btn" type="button" data-as-open hidden aria-expanded="false" aria-controls="as-paneel">
+        Vraag het Qbicle
+      </button>
+      <section class="as-paneel" id="as-paneel" role="dialog" aria-label="Qbicle Assistent" hidden>
+        <header class="as-kop">
+          <div>
+            <p class="as-titel">Qbicle Assistent</p>
+            <p class="small" data-as-cap></p>
+          </div>
+          <button class="linkbtn" type="button" data-as-sluit aria-label="Assistent sluiten">
+            Sluiten
+          </button>
+        </header>
+        <div class="as-gesprek" data-as-gesprek aria-live="polite">
+          <p class="as-zin">Stel je vraag in gewone taal. Ik antwoord alleen uit jouw gegevens in Qbicle, met bron.</p>
+          <div class="as-start" data-as-start></div>
+        </div>
+        <form class="as-invoer" data-as-form>
+          <label class="sr-only" for="as-vraag">Je vraag</label>
+          <textarea id="as-vraag" name="vraag" rows={2} maxlength={1000} placeholder="Stel je vraag in gewone taal" required></textarea>
+          <button class="btn" type="submit">Vraag</button>
+        </form>
+        <footer class="as-voet small">
+          AI-assistent. Controleer belangrijke stappen. <button class="linkbtn" type="button" data-as-wis>Gesprekken wissen</button>
+        </footer>
+      </section>
     </div>
   );
 }

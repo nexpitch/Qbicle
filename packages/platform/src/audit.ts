@@ -70,6 +70,8 @@ export type AuditAction =
   | 'cloudpartij.toegevoegd'
   | 'cloudpartij.verwijderd'
   | 'cloudpartij.afgewezen'
+  // Qbicle Assistent (packages/assistent): vraag, uitleg, naar support, instellingen.
+  | `assistent.${string}`
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
   | `cockpit.${string}`
   | `ops.${string}`;

@@ -524,3 +524,189 @@
   window.addEventListener('hashchange', openDoel);
   openDoel();
 })();
+
+// Qbicle Assistent: knop rechtsonder, paneel met startvragen, en "Leg uit" bij bevindingen.
+// Alles wat de assistent terugstuurt komt er als tekst in (textContent), nooit als HTML.
+(function () {
+  'use strict';
+  var root = document.querySelector('[data-assistent]');
+  if (!root) return;
+  var org = root.getAttribute('data-assistent');
+  var plek = root.getAttribute('data-plek') || 'overzicht';
+  var base = '/api/v1/organisaties/' + encodeURIComponent(org) + '/assistent';
+  var knop = root.querySelector('[data-as-open]');
+  var paneel = root.querySelector('.as-paneel');
+  var gesprek = root.querySelector('[data-as-gesprek]');
+  var startBox = root.querySelector('[data-as-start]');
+  var form = root.querySelector('[data-as-form]');
+  var capRegel = root.querySelector('[data-as-cap]');
+  var geschiedenis = [];
+  var bezig = false;
+  var assetMatch = /\/assets\/([0-9a-f-]{36})/.exec(location.pathname);
+  var assetId = assetMatch ? assetMatch[1] : null;
+
+  async function api(method, pad, body) {
+    var res = await fetch(base + pad, {
+      method: method,
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    var json = {};
+    try { json = await res.json(); } catch (e) { json = {}; }
+    return { ok: res.ok, status: res.status, json: json };
+  }
+
+  function el(tag, cls, tekst) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (tekst !== undefined) e.textContent = tekst;
+    return e;
+  }
+
+  function toonCap(cap) {
+    if (!cap || !capRegel) return;
+    if (cap.status === 'op') capRegel.textContent = 'De AI-vragen van deze maand zijn op. Support helpt je verder.';
+    else if (cap.status === 'bijna') capRegel.textContent = 'Je hebt ' + cap.procent + '% van de AI-vragen van deze maand gebruikt.';
+    else capRegel.textContent = '';
+  }
+
+  function bronnenLijst(bronnen) {
+    if (!bronnen || !bronnen.length) return null;
+    var box = el('div', 'as-bronnen');
+    box.appendChild(el('span', 'small', 'Bron:'));
+    bronnen.forEach(function (b) {
+      // Alleen links binnen de eigen klantomgeving.
+      var a = b.href && /^\/o\/[0-9a-f-]{36}\//.test(b.href) ? el('a', 'as-bron', b.label) : el('span', 'as-bron', b.label);
+      if (a.tagName === 'A') a.href = b.href;
+      box.appendChild(a);
+    });
+    return box;
+  }
+
+  function voegToe(rol, tekst) {
+    var b = el('div', 'as-beurt as-' + rol);
+    tekst.split(/\n+/).forEach(function (regel) { if (regel.trim()) b.appendChild(el('p', null, regel)); });
+    gesprek.appendChild(b);
+    gesprek.scrollTop = gesprek.scrollHeight;
+    return b;
+  }
+
+  function antwoordBlok(r) {
+    var b = voegToe('assistent', r.antwoord);
+    var bronnen = bronnenLijst(r.bronnen);
+    if (bronnen) b.appendChild(bronnen);
+    var acties = el('div', 'as-acties');
+    if (r.weetNiet) {
+      var sup = el('button', 'btn secondary', 'Vraag het support');
+      sup.type = 'button';
+      sup.addEventListener('click', async function () {
+        sup.disabled = true;
+        var res = await api('POST', '/gesprekken/' + r.gesprekId + '/support', {});
+        sup.replaceWith(el('p', 'small', res.ok ? 'Doorgestuurd naar support. Je krijgt antwoord per mail.' : (res.json.bericht || 'Doorsturen is niet gelukt.')));
+      });
+      acties.appendChild(sup);
+    }
+    [['1', 'Goed antwoord'], ['-1', 'Geen goed antwoord']].forEach(function (d) {
+      var k = el('button', 'linkbtn as-duim', d[0] === '1' ? 'Klopt' : 'Klopt niet');
+      k.type = 'button';
+      k.setAttribute('aria-label', d[1]);
+      k.addEventListener('click', async function () {
+        await api('POST', '/gesprekken/' + r.gesprekId + '/feedback', { duim: Number(d[0]) });
+        acties.querySelectorAll('.as-duim').forEach(function (x) { x.remove(); });
+        acties.appendChild(el('span', 'small', 'Bedankt.'));
+      });
+      acties.appendChild(k);
+    });
+    b.appendChild(acties);
+    if (r.vervolgvragen && r.vervolgvragen.length) {
+      var v = el('div', 'as-start');
+      r.vervolgvragen.forEach(function (q) { v.appendChild(startKnop(q)); });
+      b.appendChild(v);
+    }
+  }
+
+  function startKnop(q) {
+    var k = el('button', 'as-chip', q);
+    k.type = 'button';
+    k.addEventListener('click', function () { vraag(q); });
+    return k;
+  }
+
+  async function vraag(tekst) {
+    if (bezig || !tekst.trim()) return;
+    bezig = true;
+    startBox.hidden = true;
+    voegToe('klant', tekst);
+    var wacht = voegToe('assistent as-wacht', 'Even kijken in je gegevens…');
+    var res = await api('POST', '/vraag', { vraag: tekst, geschiedenis: geschiedenis.slice(-12), plek: plek, assetId: assetId });
+    wacht.remove();
+    if (res.ok) {
+      antwoordBlok(res.json);
+      toonCap(res.json.cap);
+      geschiedenis.push({ rol: 'klant', tekst: tekst }, { rol: 'assistent', tekst: res.json.antwoord });
+    } else {
+      voegToe('assistent', res.json.bericht || 'Er ging iets mis. Probeer het later opnieuw.');
+    }
+    bezig = false;
+  }
+
+  function open(aan) {
+    paneel.hidden = !aan;
+    knop.setAttribute('aria-expanded', aan ? 'true' : 'false');
+    if (aan) root.querySelector('textarea').focus();
+  }
+
+  async function start() {
+    var s = await api('GET', '');
+    if (!s.ok || !s.json.beschikbaar || !s.json.aan) return;
+    knop.hidden = false;
+    toonCap(s.json.cap);
+    (s.json.startvragen[plek] || s.json.startvragen.overzicht).slice(0, 4).forEach(function (q) { startBox.appendChild(startKnop(q)); });
+    knop.addEventListener('click', function () { open(paneel.hidden); });
+    root.querySelector('[data-as-sluit]').addEventListener('click', function () { open(false); knop.focus(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !paneel.hidden) { open(false); knop.focus(); } });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var t = form.querySelector('textarea');
+      var q = t.value;
+      t.value = '';
+      vraag(q);
+    });
+    form.querySelector('textarea').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
+    });
+    root.querySelector('[data-as-wis]').addEventListener('click', async function () {
+      var res = await api('DELETE', '/gesprekken', {});
+      gesprek.querySelectorAll('.as-beurt').forEach(function (x) { x.remove(); });
+      geschiedenis = [];
+      startBox.hidden = false;
+      voegToe('assistent', res.ok ? 'Je gesprekken zijn gewist.' : 'Wissen is niet gelukt.');
+    });
+
+    // "Leg uit" bij elke bevinding.
+    document.querySelectorAll('[data-leg-uit]').forEach(function (box) {
+      box.hidden = false;
+      var b = box.querySelector('button');
+      var uit = box.querySelector('.as-uitleg');
+      b.addEventListener('click', async function () {
+        b.disabled = true;
+        uit.hidden = false;
+        uit.textContent = 'Even kijken…';
+        var res = await api('POST', '/uitleg', { findingId: box.getAttribute('data-leg-uit') });
+        uit.textContent = '';
+        if (!res.ok) { uit.appendChild(el('p', null, res.json.bericht || 'Uitleg is nu niet beschikbaar.')); b.disabled = false; return; }
+        uit.appendChild(el('p', null, res.json.antwoord));
+        var br = bronnenLijst(res.json.bronnen);
+        if (br) uit.appendChild(br);
+        var meer = el('button', 'linkbtn', 'Stel een vraag hierover');
+        meer.type = 'button';
+        meer.addEventListener('click', function () { open(true); });
+        uit.appendChild(meer);
+        b.hidden = true;
+        toonCap(res.json.cap);
+      });
+    });
+  }
+  start();
+})();

@@ -1,11 +1,12 @@
 import { aanmeldConfigFromEnv, BrevoMailer, createPool, describeMailer, DEFAULT_CONFIG, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
-import { LoggingMailer } from '@qbicle/ops';
+import { LoggingMailer, loadUsageConfig } from '@qbicle/ops';
+import { anthropicClient, assistentConfigFromEnv, laadKennisbank, type Assistent } from '@qbicle/assistent';
 
 /**
  * Bouwt het platform uit de omgeving (of .env). Gedeeld door de losse API
  * (npm run api) en de web-app (npm run web), zodat beide hetzelfde doen.
  */
-export function platformFromEnv(env = process.env): Platform {
+export function platformFromEnv(env = process.env): Platform & { assistent: Assistent | null } {
   const databaseUrl = env.DATABASE_URL;
   if (!databaseUrl) {
     console.error('Zet DATABASE_URL, zie .env.example');
@@ -25,8 +26,19 @@ export function platformFromEnv(env = process.env): Platform {
     catalog: loadCatalog(),
     payments: paymentProviderFromEnv(appOrigin, env, pool),
     vies: viesFromEnv(env),
+    assistent: assistentFromEnv(env),
     aanmelden: aanmeldConfigFromEnv(env),
   };
+}
+
+/**
+ * De Qbicle Assistent staat alleen klaar met een Anthropic-sleutel én QBICLE_ASSISTENT=aan of beta.
+ * Zonder die twee is er geen assistent en toont de klantomgeving geen knoppen.
+ */
+function assistentFromEnv(env: NodeJS.ProcessEnv): Assistent | null {
+  const key = env.ANTHROPIC_API_KEY?.trim();
+  if (!key || !['aan', 'beta'].includes(env.QBICLE_ASSISTENT ?? '')) return null;
+  return { client: anthropicClient(key), config: assistentConfigFromEnv(env), usage: loadUsageConfig(), kennisbank: laadKennisbank() };
 }
 
 /** Leveranciersgegevens op de factuur. Alleen wat Erik instelt; niets verzonnen. */

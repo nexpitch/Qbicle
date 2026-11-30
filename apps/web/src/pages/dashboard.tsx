@@ -966,6 +966,12 @@ function FindingCard(props: {
       </div>
       <h3>{f.title}</h3>
       <p>{f.detail}</p>
+      <div class="as-leguit" data-leg-uit={f.id} hidden>
+        <button class="btn secondary" type="button">
+          Leg uit
+        </button>
+        <div class="as-uitleg" role="status" aria-live="polite" hidden></div>
+      </div>
       {f.certainty === 'mogelijk' || f.certainty === 'onbekend' ? <p class="small">{CERTAINTY_UITLEG[f.certainty]}</p> : null}
       {props.nagemaakt ? (
         <NagemaaktKeuze x={props.nagemaakt.x} oordeel={props.nagemaakt.oordeel} orgId={props.orgId} next={`/o/${props.orgId}/assets/${props.assetId}`} />
