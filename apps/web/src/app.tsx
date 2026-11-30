@@ -29,6 +29,8 @@ import {
   syncPayment,
   type Platform,
   type Session,
+  getLogboek,
+  logboekCsv,
 } from '@qbicle/platform';
 import { Hono, type Context } from 'hono';
 import { getCookie } from 'hono/cookie';
@@ -73,6 +75,7 @@ import {
 } from './pages/abonnement.tsx';
 import { ScanPage } from './pages/scan.tsx';
 import { ActiesPage } from './pages/acties.tsx';
+import { LogboekPage } from './pages/logboek.tsx';
 import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
@@ -259,6 +262,24 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     return c.html(<ActiesPage user={ctx.user} org={ctx.org} c={await getChecklist(p, ctx.s.user.id, ctx.org.id)} />);
+  });
+
+  app.get('/o/:org/logboek', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const aantal = Number(c.req.query('aantal') ?? '') || undefined;
+    const l = await getLogboek(p, ctx.s.user.id, ctx.org.id, { soort: c.req.query('soort'), zoek: c.req.query('zoek'), aantal });
+    return c.html(<LogboekPage user={ctx.user} org={ctx.org} l={l} />);
+  });
+
+  app.get('/o/:org/logboek/export.csv', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const l = await getLogboek(p, ctx.s.user.id, ctx.org.id, { soort: c.req.query('soort'), zoek: c.req.query('zoek'), alles: true });
+    return c.body(logboekCsv(l), 200, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="qbicle-logboek${l.soort ? '-' + l.soort : ''}.csv"`,
+    });
   });
 
   app.get('/o/:org/assets', async (c) => {

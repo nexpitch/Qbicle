@@ -248,7 +248,7 @@ async function loadTasks(q: Queryable, organizationId: string): Promise<{ tasks:
       q,
       `SELECT l.action_key, l.at, u.email::text AS who, l.kind, l.from_status, l.to_status, l.text
          FROM action_task_log l LEFT JOIN app_user u ON u.id = l.actor_user_id
-        WHERE l.organization_id = $1 ORDER BY l.at DESC, l.id LIMIT 500`,
+        WHERE l.organization_id = $1 ORDER BY l.at DESC, l.seq DESC LIMIT 500`,
       [organizationId],
     ),
     many<{ finding_key: string; asset_id: string; type: string; value: string }>(

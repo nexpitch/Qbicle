@@ -1,7 +1,8 @@
 /** @jsxImportSource hono/jsx */
-import { ACCEPT_REVIEW_MONTHS, FOR_WHO_LABELS, TASK_STATUS_LABELS, type Checklist, type ChecklistItem, type ChecklistSummary, type TaskLogEntry } from '@qbicle/platform';
+import { ACCEPT_REVIEW_MONTHS, FOR_WHO_LABELS, TASK_STATUS_LABELS, taskLogTekst, voegSamen, type Checklist, type ChecklistItem, type ChecklistSummary } from '@qbicle/platform';
 import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 import { tijdstip } from './scan.tsx';
+import { LogRegel, perDag, dagKop } from './logboek.tsx';
 
 /**
  * Checklist: per actie vastleggen of hij is opgepakt en afgevinkt, door wie en
@@ -52,19 +53,6 @@ export function ChecklistVoortgang(props: { s: ChecklistSummary; href?: string }
   );
 }
 
-function logText(l: TaskLogEntry): string {
-  switch (l.kind) {
-    case 'status':
-      return `${l.fromStatus ? TASK_STATUS_LABELS[l.fromStatus] : 'Nog niet opgepakt'} → ${l.toStatus ? TASK_STATUS_LABELS[l.toStatus] : ''}${l.text ? `. Reden: ${l.text}` : ''}`;
-    case 'notitie':
-      return `Notitie: ${l.text ?? ''}`;
-    case 'toewijzing':
-      return `Toegewezen aan ${l.text ?? 'niemand'}`;
-    default:
-      return l.text ?? '';
-  }
-}
-
 /** Wie deed wat wanneer, in één zin onder de titel. */
 function Stand(props: { i: ChecklistItem }) {
   const { i } = props;
@@ -106,6 +94,47 @@ function Stand(props: { i: ChecklistItem }) {
     return <p class="small">Opgepakt{i.updatedBy ? ` door ${i.updatedBy}` : ''}{i.updatedAt ? ` op ${tijdstip(i.updatedAt)}` : ''}.</p>;
   }
   return null;
+}
+
+/** Zoveel regels per actie direct zichtbaar; de rest achter "Toon alle". */
+const LOG_KORT = 5;
+
+/**
+ * Logboek van één actie: nieuwste eerst, tijden met seconden, per dag een kopje.
+ * Gelijke scanregels direct na elkaar worden één regel "x keer". Standaard de
+ * laatste 5; de rest klapt uit, en het hele logboek staat op de pagina Logboek.
+ */
+function ItemLogboek(props: { i: ChecklistItem; orgId: string }) {
+  const regels = voegSamen(props.i.log.map((l) => ({ at: new Date(l.at), wie: l.who, tekst: taskLogTekst(l) })));
+  const lijst = (rs: typeof regels) =>
+    perDag(rs).map((d) => (
+      <div class="log-dag">
+        <h3>{dagKop(d.dag)}</h3>
+        <ol class="log-lijst">
+          {d.regels.map((r) => (
+            <LogRegel r={r} />
+          ))}
+        </ol>
+      </div>
+    ));
+  return (
+    <details class="more item-logboek">
+      <summary>Logboek ({props.i.log.length})</summary>
+      <div class="stack-xs">
+        <p class="small muted">Nieuwste eerst · tijden in Nederlandse tijd</p>
+        {lijst(regels.slice(0, LOG_KORT))}
+        {regels.length > LOG_KORT ? (
+          <details class="more">
+            <summary>Toon alle {regels.length} regels</summary>
+            {lijst(regels.slice(LOG_KORT))}
+          </details>
+        ) : null}
+        <a class="small" href={`/o/${props.orgId}/logboek?soort=acties`}>
+          Naar het hele logboek
+        </a>
+      </div>
+    </details>
+  );
 }
 
 function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
@@ -231,21 +260,7 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
         </details>
       ) : null}
 
-      {i.log.length ? (
-        <details class="more">
-          <summary>Logboek ({i.log.length})</summary>
-          <ol class="logboek">
-            {i.log.map((l) => (
-              <li>
-                <span class="small muted">
-                  {tijdstip(l.at)} · {l.who ?? 'Qbicle-scan'}
-                </span>
-                <span>{logText(l)}</span>
-              </li>
-            ))}
-          </ol>
-        </details>
-      ) : null}
+      {i.log.length ? <ItemLogboek i={i} orgId={props.orgId} /> : null}
     </li>
   );
 }
@@ -263,7 +278,8 @@ export function ActiesPage(props: Ctx & { c: Checklist }) {
         </p>
         <h1>Checklist</h1>
         <p class="lead">
-          Vink af wat is opgepakt. De volgende scan controleert of het echt is opgelost. Alles wat je hier doet, komt met naam en tijd in het logboek.
+          Vink af wat is opgepakt. De volgende scan controleert of het echt is opgelost. Alles wat je hier doet, komt met naam en tijd in het{' '}
+          <a href={`/o/${org.id}/logboek`}>logboek</a>.
         </p>
       </div>
       <section class="card stack">
