@@ -205,3 +205,40 @@ describe.skipIf(!hasDb)('één domeinnaam, één bevestigde eigenaar', () => {
     await expect(p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'dns-txt' WHERE id = $1", [dB.id])).rejects.toThrow(/domain_bevestigd_uniek/);
   });
 });
+
+describe.skipIf(!hasDb)('domein staat al in een andere organisatie van jou', () => {
+  let p: TestPlatform;
+  beforeAll(async () => {
+    p = await createTestPlatform();
+  });
+  afterAll(async () => p?.close());
+
+  it('lijst toevoegen zegt per domein waar het staat, en verplaatsen neemt scans en bevindingen mee', async () => {
+    const { addDomains, moveDomain } = await import('../src/index.ts');
+    const u = await loginAs(p, 'erik@verplaats.nl');
+    const oud = (await createOrganization(p, u, { name: 'Oud', kind: 'klant' })).id;
+    const nieuw = (await createOrganization(p, u, { name: 'Nieuw', kind: 'klant' })).id;
+    const d = await addDomain(p, u, oud, { name: 'privacyminds.nl' });
+    const asset = (await p.pool.query("INSERT INTO asset (organization_id, domain_id, type, value, source, visibility) VALUES ($1, $2, 'domein', 'privacyminds.nl', 'scanner', 'primair') RETURNING id", [oud, d.id])).rows[0].id;
+    await p.pool.query("INSERT INTO finding (asset_id, check_key, finding_key, fingerprint, scan_fingerprint, certainty, title, detail, first_seen, last_seen) VALUES ($1, 'dmarc', 'dmarc.missing', 'f1', 'f1', 'vastgesteld', 't', 'd', now(), now())", [asset]);
+    await p.pool.query("INSERT INTO scan (domain_id, trigger, status) VALUES ($1, 'handmatig', 'klaar')", [d.id]);
+
+    const r = await addDomains(p, u, nieuw, 'privacyminds.nl, nieuw-domein.nl');
+    expect(r).toEqual([
+      expect.objectContaining({ invoer: 'privacyminds.nl', status: 'in_eigen_organisatie', domein: 'privacyminds.nl', bericht: expect.stringMatching(/je organisatie "Oud"/) }),
+      expect.objectContaining({ invoer: 'nieuw-domein.nl', status: 'toegevoegd' }),
+    ]);
+
+    // Iemand die alleen in de nieuwe organisatie beheerder is, kan niet uit de oude halen.
+    const vreemde = await loginAs(p, 'vreemde@verplaats.nl');
+    await expect(moveDomain(p, vreemde, nieuw, d.id)).rejects.toMatchObject({ code: 'niet_gevonden' });
+
+    await moveDomain(p, u, nieuw, d.id);
+    const na = await p.pool.query('SELECT organization_id FROM domain WHERE id = $1', [d.id]);
+    expect(na.rows[0].organization_id).toBe(nieuw);
+    const a = await p.pool.query('SELECT organization_id, domain_id FROM asset WHERE id = $1', [asset]);
+    expect(a.rows[0]).toEqual({ organization_id: nieuw, domain_id: d.id });
+    expect((await p.pool.query('SELECT count(*)::int AS n FROM scan WHERE domain_id = $1', [d.id])).rows[0].n).toBe(1);
+    expect((await p.pool.query("SELECT count(*)::int AS n FROM audit_log WHERE action = 'domein.verplaatst'")).rows[0].n).toBe(2);
+  });
+});

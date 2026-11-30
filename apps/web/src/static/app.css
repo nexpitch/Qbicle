@@ -582,3 +582,9 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .asset-uitleg { display: block; font-size: .8rem; color: var(--muted); margin-top: 2px; }
 .asset-soort { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .asset-soort .tile-icon { width: 16px; height: 16px; color: var(--muted); flex: none; }
+
+/* Domeinen: niet toegevoegd omdat ze al ergens anders staan. */
+.elders-lijst { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.elders-lijst > li { border-top: 1px solid var(--line); padding-top: 12px; }
+.elders-lijst > li:first-child { border-top: 0; padding-top: 0; }
+.elders-lijst p { margin: 0; }

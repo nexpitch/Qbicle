@@ -63,4 +63,27 @@ describe.skipIf(!hasDb)('organisatiekeuze in de web-app', () => {
     const na = await (await web.request('/overzicht?verwijderd=DUBBEL%20BV', { headers: { cookie } })).text();
     expect(na).toContain('is verwijderd');
   });
+
+  it('domein in je andere organisatie: duidelijke melding en verplaatsen via de pagina', async () => {
+    const { cookie } = await aanmeldenEnInloggen('Verplaats BV');
+    const ik = (await (await web.request('/api/v1/ik', { headers: { cookie } })).json()) as any;
+    const uid = ik.gebruiker.id as string;
+    const hier = ik.organisaties.find((o: any) => o.name === 'Verplaats BV').id as string;
+    const daar = (await p.pool.query("INSERT INTO organization (name, kind, created_by) VALUES ('Oude test', 'klant', $1) RETURNING id", [uid])).rows[0].id;
+    await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')", [daar, uid]);
+    const dom = (await p.pool.query("INSERT INTO domain (organization_id, name, verification_token) VALUES ($1, 'privacyminds.nl', 'x') RETURNING id", [daar])).rows[0].id;
+
+    const lijst = (await (await req(`/api/v1/organisaties/${hier}/domeinen/lijst`, 'POST', { domeinen: 'privacyminds.nl' }, cookie)).json()) as any;
+    expect(lijst).toMatchObject({ aantal: 0, bestaatAl: 0, eldersTekst: 'privacyminds.nl' });
+    const pagina = await (await web.request(`/o/${hier}/domeinen?toegevoegd=0&bestaat=0&elders=privacyminds.nl&bevestigd=`, { headers: { cookie } })).text();
+    expect(pagina).toContain('staat in je organisatie');
+    expect(pagina).toContain('Oude test');
+    expect(pagina).toContain('Verplaats naar Verplaats BV');
+    expect(pagina).not.toContain('stond er al');
+
+    expect((await req(`/api/v1/organisaties/${hier}/domeinen/verplaatsen`, 'POST', { domeinId: dom }, cookie)).status).toBe(400);
+    const ok = await req(`/api/v1/organisaties/${hier}/domeinen/verplaatsen`, 'POST', { domeinId: dom, bevestigd: 'ja' }, cookie);
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    expect((await p.pool.query('SELECT organization_id FROM domain WHERE id = $1', [dom])).rows[0].organization_id).toBe(hier);
+  });
 });

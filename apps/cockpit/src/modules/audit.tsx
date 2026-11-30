@@ -43,6 +43,7 @@ const LABELS: Record<string, string> = {
   'domein.verificatie_mislukt': 'Domeinverificatie mislukt',
   'domein.verificatiemail_verstuurd': 'Verificatiemail voor domein verstuurd',
   'domein.verificatie_vervallen': 'Domeinverificatie vervallen',
+  'domein.verplaatst': 'Domein verplaatst naar andere organisatie',
   'domein.verwijderd': 'Domein verwijderd',
   'registratie.aangevraagd': 'Registratie aangevraagd',
   'audit_opdracht.aangemaakt': 'Qbicle Audit-opdracht aangemaakt',

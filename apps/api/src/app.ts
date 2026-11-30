@@ -35,6 +35,7 @@ import {
   createClientForPartner,
   createOrganization,
   deleteOrganization,
+  moveDomain,
   getDomain,
   getOrganization,
   grantPartnerAccess,
@@ -438,8 +439,16 @@ export function createApi(p: Platform, opts: ApiOptions): Hono<Env> {
       aantal: resultaten.filter((r) => r.status === 'toegevoegd').length,
       bestaatAl: resultaten.filter((r) => r.status === 'bestaat_al').length,
       ongeldigTekst: ongeldig.join(', '),
+      // Nooit stil overslaan: per domein waarom het niet is toegevoegd.
+      eldersTekst: resultaten.filter((r) => r.status === 'in_eigen_organisatie').map((r) => r.domein).join(','),
+      bevestigdTekst: resultaten.filter((r) => r.status === 'elders_bevestigd').map((r) => r.domein).join(','),
       resultaten,
     }, 201);
+  });
+  v1.post('/organisaties/:org/domeinen/verplaatsen', requireUser, async (c) => {
+    const input = await body(c, z.object({ domeinId: z.string().max(64), bevestigd: z.string().max(10).optional() }));
+    if (!input.bevestigd) throw new PlatformError('ongeldige_invoer', 'Vink aan dat je het domein wilt verplaatsen.');
+    return c.json(await moveDomain(p, user(c), param(c, 'org'), input.domeinId));
   });
   v1.post('/organisaties/:org/domeinen/suggesties/afwijzen', requireUser, async (c) => {
     const input = await body(c, z.object({ domein: z.string().min(3).max(300) }));

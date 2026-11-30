@@ -23,6 +23,7 @@ import {
   listOrganizationsForUser,
   nagemaakteDomeinen,
   markOrganizationUsed,
+  vindDomeinBijGebruiker,
   organizationDeleteInfo,
   PlatformError,
   syncPayment,
@@ -267,6 +268,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const overview = await domainOverview(p, ctx.s.user.id, ctx.org.id, domains);
     const q = c.req.query();
     const added = q.toegevoegd !== undefined ? { aantal: Number(q.toegevoegd) || 0, bestaatAl: Number(q.bestaat) || 0, ongeldig: (q.ongeldig ?? '').slice(0, 300) } : undefined;
+    // Domeinen die niet zijn toegevoegd omdat ze al ergens anders staan: per domein waar, en wat je kunt doen.
+    const namen = (v: string | undefined) => [...new Set((v ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z0-9.-]{3,253}$/.test(x)))].slice(0, 20);
+    const elders = await Promise.all(
+      namen(q.elders).map(async (domein) => ({ domein, waar: await vindDomeinBijGebruiker(p.pool, domein, ctx.org.id, ctx.s.user.id) })),
+    );
     return c.html(
       <DomeinenPage
         user={ctx.user}
@@ -280,6 +286,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         verwijderd={q.verwijderd?.slice(0, 300)}
         overview={overview}
         added={added}
+        elders={elders}
+        bevestigdElders={namen(q.bevestigd)}
+        verplaatst={q.verplaatst?.slice(0, 300)}
       />,
     );
   });

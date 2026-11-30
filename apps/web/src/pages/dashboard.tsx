@@ -1080,6 +1080,9 @@ export function DomeinenPage(
     verwijderd?: string;
     overview: DomainOverview;
     added?: { aantal: number; bestaatAl: number; ongeldig: string };
+    elders?: { domein: string; waar: { organizationId: string; organizationName: string; domainId: string; magVerplaatsen: boolean } | undefined }[];
+    bevestigdElders?: string[];
+    verplaatst?: string | undefined;
     scans?: { workerActief: boolean; domains: Map<string, DomainScanInfo> };
     magScannen?: boolean;
   },
@@ -1107,12 +1110,59 @@ export function DomeinenPage(
       ) : props.sent ? (
         <p class="melding ok">De bevestigingslink is verstuurd. Open de mail en klik op de link.</p>
       ) : null}
+      {props.verplaatst ? <p class="melding ok">{props.verplaatst} is naar deze organisatie verplaatst, met de scans en bevindingen.</p> : null}
       {props.added ? (
-        <p class={`melding ${props.added.ongeldig ? 'warn' : 'ok'}`}>
+        <p class={`melding ${props.added.ongeldig || props.elders?.length || props.bevestigdElders?.length ? 'warn' : 'ok'}`}>
           {props.added.aantal === 1 ? '1 domein toegevoegd' : `${props.added.aantal} domeinen toegevoegd`}
           {props.added.bestaatAl ? `, ${props.added.bestaatAl} stond${props.added.bestaatAl === 1 ? '' : 'en'} er al` : ''}
-          {props.added.ongeldig ? `. Niet herkend als domein: ${props.added.ongeldig}` : ''}.
+          {props.added.ongeldig ? `. Niet herkend als domein: ${props.added.ongeldig}` : ''}
+          {props.elders?.length || props.bevestigdElders?.length ? '. Niet toegevoegd, zie hieronder waarom' : ''}.
         </p>
+      ) : null}
+      {props.elders?.length || props.bevestigdElders?.length ? (
+        <section class="card stack-sm" aria-labelledby="elders-kop">
+          <h2 id="elders-kop">Staat al ergens anders</h2>
+          <p class="small">Een domein kan maar in één organisatie staan, zodat het nooit dubbel wordt gescand of geteld.</p>
+          <ul class="elders-lijst">
+            {(props.elders ?? []).map((e) =>
+              e.waar ? (
+                <li class="stack-sm">
+                  <p>
+                    <b>{e.domein}</b> staat in je organisatie{' '}
+                    <a href={`/o/${e.waar.organizationId}/domeinen`}>{e.waar.organizationName}</a>.
+                  </p>
+                  {e.waar.magVerplaatsen && props.magBeheren ? (
+                    <form class="stack-sm" data-api={`/api/v1/organisaties/${org.id}/domeinen/verplaatsen`} data-next={`/o/${org.id}/domeinen?verplaatst=${encodeURIComponent(e.domein)}`}>
+                      <FormError />
+                      <input type="hidden" name="domeinId" value={e.waar.domainId} />
+                      <label class="vink">
+                        <input type="checkbox" name="bevestigd" value="ja" required />
+                        <span>
+                          Ja, haal {e.domein} weg bij {e.waar.organizationName} en zet het hier. De bevestiging, scans en bevindingen gaan mee.
+                        </span>
+                      </label>
+                      <div>
+                        <button class="btn secondary small-btn" type="submit">
+                          Verplaats naar {org.name}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <p class="small">Vraag de eigenaar of beheerder van {e.waar.organizationName} om het te verplaatsen.</p>
+                  )}
+                </li>
+              ) : null,
+            )}
+            {(props.bevestigdElders ?? []).map((d) => (
+              <li>
+                <p>
+                  <b>{d}</b> is al bevestigd door een ander bedrijf in Qbicle. Is het van jullie? Neem contact op met support, dan zoeken we het samen uit. Wie
+                  dat is, laten we om privacyredenen niet zien.
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
       <div class="row between">
         <p class="small">
@@ -1237,7 +1287,7 @@ export function DomeinenPage(
                   {sug.redenen.join(' ')} {sug.dienst}
                 </span>
                 <div class="row">
-                  <form data-api={`${api}/lijst`} data-next={`/o/${org.id}/domeinen?toegevoegd={aantal}&bestaat={bestaatAl}`}>
+                  <form data-api={`${api}/lijst`} data-next={`/o/${org.id}/domeinen?toegevoegd={aantal}&bestaat={bestaatAl}&elders={eldersTekst}&bevestigd={bevestigdTekst}`}>
                     <input type="hidden" name="domeinen" value={sug.domein} />
                     <button class="btn secondary" type="submit">
                       + Toevoegen
@@ -1258,7 +1308,7 @@ export function DomeinenPage(
       {props.magBeheren ? (
         <section class="card narrow">
           <h2>{props.domains.length ? 'Meer domeinen toevoegen' : 'Domein toevoegen'}</h2>
-          <form class="stack" data-api={`${api}/lijst`} data-next={`/o/${org.id}/domeinen?toegevoegd={aantal}&bestaat={bestaatAl}&ongeldig={ongeldigTekst}`}>
+          <form class="stack" data-api={`${api}/lijst`} data-next={`/o/${org.id}/domeinen?toegevoegd={aantal}&bestaat={bestaatAl}&ongeldig={ongeldigTekst}&elders={eldersTekst}&bevestigd={bevestigdTekst}`}>
             <FormError />
             <label>
               Domeinnamen

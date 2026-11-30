@@ -36,6 +36,7 @@ export type AuditAction =
   | 'domein.verificatie_vervallen'
   | 'domein.verwijderd'
   | 'domein.gewijzigd'
+  | 'domein.verplaatst'
   | 'domein.suggestie_afgewezen'
   | 'scan.aangevraagd'
   | 'scan.hercontrole'
