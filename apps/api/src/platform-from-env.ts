@@ -22,7 +22,7 @@ export function platformFromEnv(env = process.env): Platform & { assistent: Assi
     mailMode: mailer instanceof BrevoMailer ? 'brevo' : 'console',
     mailDescription: describeMailer(mailer),
     dns: systemTxtResolver(env.QBICLE_DNS_SERVERS?.split(',').filter(Boolean)),
-    config: { ...DEFAULT_CONFIG, appOrigin, supplier: supplierFromEnv(env) },
+    config: { ...DEFAULT_CONFIG, appOrigin, auditOrigin: env.QBICLE_AUDIT_ORIGIN || undefined, supplier: supplierFromEnv(env) },
     catalog: loadCatalog(),
     payments: paymentProviderFromEnv(appOrigin, env, pool),
     vies: viesFromEnv(env),

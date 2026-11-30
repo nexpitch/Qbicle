@@ -39,7 +39,13 @@ export function normalizeEmail(input: string): string {
   return email;
 }
 
-export async function requestLoginLink(p: Platform, rawEmail: string, actor: Actor): Promise<void> {
+export async function requestLoginLink(
+  p: Platform,
+  rawEmail: string,
+  actor: Actor,
+  /** Qbicle Audit (apart product): link naar de eigen ingang, eigen onderwerp. */
+  opts: { audit?: { origin: string } } = {},
+): Promise<void> {
   const email = normalizeEmail(rawEmail);
   if (actor.ip) await hit(p.pool, LIMITS.inloglinkPerIp, actor.ip);
   await hit(p.pool, LIMITS.inloglinkPerEmail, email);
@@ -55,10 +61,10 @@ export async function requestLoginLink(p: Platform, rawEmail: string, actor: Act
   );
   await audit(p.pool, actor, { organizationId: null, action: 'auth.inloglink_aangevraagd', subject: email });
 
-  const link = `${p.config.appOrigin}/inloggen/bevestigen#token=${token}`;
+  const link = opts.audit ? `${opts.audit.origin}/audit/inloggen/bevestigen#token=${token}` : `${p.config.appOrigin}/inloggen/bevestigen#token=${token}`;
   await p.mailer.send({
     to: email,
-    subject: 'Inloggen bij Qbicle',
+    subject: opts.audit ? 'Inloggen bij Qbicle Audit' : 'Inloggen bij Qbicle',
     text:
       `Klik op de link hieronder om in te loggen bij Qbicle. De link werkt ${p.config.loginTokenMinutes} minuten en één keer.\n\n` +
       `${link}\n\n` +

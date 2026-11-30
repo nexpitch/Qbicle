@@ -13,6 +13,9 @@
     return null;
   }
 
+  // Qbicle Audit is een apart product met een eigen inlogpagina.
+  function inlogPad() { return location.pathname.indexOf('/audit') === 0 ? '/audit/inloggen' : '/inloggen'; }
+
   function pick(obj, path) {
     return path.split('.').reduce(function (o, k) { return o == null ? undefined : o[k]; }, obj);
   }
@@ -135,7 +138,7 @@
       var r = await send(form.dataset.api, form.dataset.method || 'POST', formToJson(form, e.submitter));
       if (box && Date.now() - begin < MIN_BEZIG_MS) await wacht(MIN_BEZIG_MS - (Date.now() - begin));
       if (!r.ok) {
-        if (r.status === 401) { blijft = true; location.href = '/inloggen'; return; }
+        if (r.status === 401) { blijft = true; location.href = inlogPad(); return; }
         var tekst = r.json.bericht || 'Er ging iets mis. Probeer het opnieuw.';
         if (box) toonControle(box, { stand: 'fout', titel: 'De controle lukte niet.', tekst: tekst });
         else showError(form, tekst);
@@ -238,13 +241,21 @@
         // Uitnodiging openen zonder in te loggen: token even bewaren, inloggen, daarna verder.
         if (r.status === 401 && tokenBox.dataset.bewaarToken) {
           store('set', tokenBox.dataset.bewaarToken, token);
-          location.href = '/inloggen';
+          location.href = inlogPad();
           return;
         }
         if (!r.ok) { status.textContent = r.json.bericht || 'Deze link werkt niet meer. Vraag een nieuwe aan.'; return; }
         var reg = r.json.registratie;
         var pending = store('get', 'uitnodiging');
-        if (pending && !tokenBox.dataset.bewaarToken) {
+        var auditPending = store('get', 'audit-uitnodiging');
+        if (r.json.dealId) {
+          location.href = '/audit/d/' + encodeURIComponent(r.json.dealId);
+        } else if (auditPending && !tokenBox.dataset.bewaarToken) {
+          store('remove', 'audit-uitnodiging');
+          location.href = '/audit/uitnodiging#token=' + encodeURIComponent(auditPending);
+        } else if (reg && reg.product === 'audit') {
+          location.href = '/audit/nieuw';
+        } else if (pending && !tokenBox.dataset.bewaarToken) {
           store('remove', 'uitnodiging');
           location.href = '/uitnodiging#token=' + encodeURIComponent(pending);
         } else if (reg && reg.organizationId) {

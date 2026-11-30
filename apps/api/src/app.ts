@@ -94,6 +94,16 @@ import {
   type Actor,
   type Platform,
   type Session,
+  registerAuditSignup,
+  createAuditAccount,
+  createDeal,
+  acceptDealNda,
+  inviteToDeal,
+  acceptDealInvite,
+  removeFromDeal,
+  deleteDeal,
+  getDealVoortgang,
+  DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, seedDemoData } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
@@ -158,6 +168,19 @@ const schemas = {
   subscription: z.object({ pakket: z.string().max(40), interval: z.enum(BILLING_INTERVALS) }),
   cancel: z.object({ reden: z.string().max(40).nullish(), toelichting: z.string().max(1000).nullish() }),
   invoiceRequest: z.object({ toelichting: z.string().max(600) }),
+  auditSignup: z.object({ email, organisatie: z.string().max(200), pakket: z.string().max(40), land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
+  auditAccount: z.object({ organisatie: z.string().max(200), land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
+  deal: z.object({
+    account: id,
+    pakket: z.string().max(40),
+    codenaam: z.string().max(80),
+    doelbedrijf: z.string().max(200),
+    domeinen: z.array(z.string().max(300)).max(100),
+    nda: z.union([z.boolean(), z.literal('on')]).optional().transform((v) => v === true || v === 'on'),
+    bewaardagen: z.coerce.number().int().optional(),
+  }),
+  dealInvite: z.object({ email, rol: z.enum(DEAL_ROLLEN) }),
+  dealDelete: z.object({ bevestiging: z.string().max(80) }),
   billingDetails: z.object({
     naam: z.string().max(200).nullish(),
     email: z.string().max(254).nullish(),
@@ -244,7 +267,8 @@ function param(c: Context, name: string): string {
 export function createApi(p: Platform & { assistent?: Assistent | null }, opts: ApiOptions): Hono<Env> {
   const app = new Hono<Env>();
   const cookieName = opts.secureCookies ? SESSION_COOKIE : DEV_SESSION_COOKIE;
-  const allowedOrigin = new URL(p.config.appOrigin).origin;
+  // Qbicle Audit kan op een eigen subdomein draaien (audit.qbicle.nl): die herkomst is ook van ons.
+  const allowedOrigins = new Set([new URL(p.config.appOrigin).origin, ...(p.config.auditOrigin ? [new URL(p.config.auditOrigin).origin] : [])]);
 
   app.use('*', secureHeaders({ crossOriginResourcePolicy: 'same-origin' }));
   app.use('*', async (c, next) => {
@@ -256,7 +280,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   app.use('*', async (c, next) => {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
       const origin = c.req.header('origin');
-      if (origin !== allowedOrigin) {
+      if (!origin || !allowedOrigins.has(origin)) {
         return c.json({ fout: 'geen_toegang', bericht: 'Aanvraag van een onbekende herkomst geweigerd.' }, 403);
       }
       const ct = c.req.header('content-type') ?? '';
@@ -551,6 +575,63 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       c.get('actor'),
     );
     return c.json({ bericht: 'Check je mail: daar staat een link om je account te bevestigen en in te loggen.' }, 202);
+  });
+
+  // Qbicle Audit (apart M&A-product) ---------------------------------------------------
+  v1.post('/audit/registratie', async (c) => {
+    const input = await body(c, schemas.auditSignup);
+    await registerAuditSignup(p, { email: input.email, organizationName: input.organisatie, package: input.pakket, country: input.land ?? null, vatNumber: input.btwNummer ?? null }, c.get('actor'));
+    return c.json({ bericht: 'Check je mail: daar staat een link om in te loggen bij Qbicle Audit.' }, 202);
+  });
+  v1.post('/audit/inloglink', async (c) => {
+    const { email } = await body(c, schemas.loginLink);
+    await requestLoginLink(p, email, c.get('actor'), { audit: { origin: p.config.auditOrigin || p.config.appOrigin } });
+    return c.json({ bericht: 'Als dit adres bij ons bekend is of nieuw is, staat er binnen een minuut een inloglink in je mail.' }, 202);
+  });
+  v1.post('/audit/accounts', requireUser, async (c) => {
+    const input = await body(c, schemas.auditAccount);
+    return c.json(await createAuditAccount(p, user(c), { name: input.organisatie, country: input.land ?? null, vatNumber: input.btwNummer ?? null }), 201);
+  });
+  v1.post('/audit/deals', requireUser, async (c) => {
+    const input = await body(c, schemas.deal);
+    const r = await createDeal(p, user(c), {
+      organizationId: input.account,
+      package: input.pakket,
+      codenaam: input.codenaam,
+      doelNaam: input.doelbedrijf,
+      domeinen: input.domeinen,
+      ndaAkkoord: input.nda,
+      ...(input.bewaardagen ? { bewaarDagen: input.bewaardagen } : {}),
+    });
+    return c.json({ deal: r.dealId, betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
+  });
+  v1.post('/audit/deals/:deal/nda', requireUser, async (c) => {
+    await acceptDealNda(p, user(c), param(c, 'deal'));
+    return c.body(null, 204);
+  });
+  v1.get('/audit/deals/:deal/voortgang', requireUser, async (c) => c.json(await getDealVoortgang(p, user(c).userId, param(c, 'deal'))));
+  v1.post('/audit/deals/:deal/deelnemers', requireUser, async (c) => {
+    const input = await body(c, schemas.dealInvite);
+    await inviteToDeal(p, user(c), param(c, 'deal'), { email: input.email, rol: input.rol });
+    return c.json({ bericht: 'Uitnodiging verstuurd.' }, 201);
+  });
+  v1.delete('/audit/deals/:deal/deelnemers/:user', requireUser, async (c) => {
+    await removeFromDeal(p, user(c), param(c, 'deal'), { userId: param(c, 'user') });
+    return c.body(null, 204);
+  });
+  v1.delete('/audit/deals/:deal/uitnodigingen/:inv', requireUser, async (c) => {
+    await removeFromDeal(p, user(c), param(c, 'deal'), { inviteId: param(c, 'inv') });
+    return c.body(null, 204);
+  });
+  v1.post('/audit/deals/:deal/verwijderen', requireUser, async (c) => {
+    const { bevestiging } = await body(c, schemas.dealDelete);
+    if (bevestiging.trim().toLowerCase() !== 'verwijder') throw new PlatformError('ongeldige_invoer', 'Typ "verwijder" om te bevestigen.');
+    await deleteDeal(p, user(c), param(c, 'deal'));
+    return c.body(null, 204);
+  });
+  v1.post('/audit/uitnodiging', requireUser, async (c) => {
+    const { token } = await body(c, schemas.token);
+    return c.json(await acceptDealInvite(p, user(c), token));
   });
 
   v1.get('/organisaties/:org/abonnement', requireUser, async (c) => c.json(await getBilling(p, user(c).userId, param(c, 'org'))));

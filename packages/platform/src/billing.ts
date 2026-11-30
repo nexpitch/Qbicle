@@ -317,6 +317,8 @@ export async function completeSignup(
   await p.pool.query(`UPDATE signup SET completed_at = now() WHERE email = $1 AND completed_at IS NULL`, [actor.email]);
   const plan = findPlan(p.catalog, s.plan);
   const product = plan ? plan.product : 'audit';
+  // Qbicle Audit (apart product): een organisatie van soort 'audit', zonder abonnement.
+  const soort = plan ? 'klant' : 'audit';
 
   // Heeft deze gebruiker al een organisatie met dezelfde naam (hoofdletters en spaties
   // maken niet uit)? Dan geen tweede aanmaken, maar die gebruiken.
@@ -326,12 +328,12 @@ export async function completeSignup(
             EXISTS (SELECT 1 FROM subscription x WHERE x.organization_id = o.id AND x.status IN ('proef', 'actief', 'achterstallig', 'opgezegd')) AS has_sub,
             EXISTS (SELECT 1 FROM subscription x WHERE x.organization_id = o.id) AS ever_sub
        FROM membership m JOIN organization o ON o.id = m.organization_id
-      WHERE m.user_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND o.kind = 'klant'
+      WHERE m.user_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND o.kind = $3
         AND lower(btrim(o.name)) = lower(btrim($2))
       ORDER BY (SELECT max(at) FROM org_laatst_gebruikt g WHERE g.organization_id = o.id AND g.user_id = $1) DESC NULLS LAST,
                (SELECT count(*) FROM domain d WHERE d.organization_id = o.id) DESC, o.created_at DESC
       LIMIT 1`,
-    [actor.userId, s.org_name],
+    [actor.userId, s.org_name, soort],
   );
   if (bestaand) {
     await p.pool.query('UPDATE signup SET organization_id = $2 WHERE id = $1', [s.id, bestaand.id]);
@@ -344,7 +346,7 @@ export async function completeSignup(
     return { organizationId: bestaand.id, plan: s.plan, product, bestaand: true };
   }
 
-  const org = await createOrganization(p, actor, { name: s.org_name, kind: 'klant' });
+  const org = await createOrganization(p, actor, { name: s.org_name, kind: soort });
   await p.pool.query('UPDATE signup SET organization_id = $2 WHERE id = $1', [s.id, org.id]);
   if (s.country) {
     await p.pool.query('UPDATE organization SET billing_country = $2, vat_number = $3 WHERE id = $1', [org.id, s.country, s.vat_number]);
@@ -633,6 +635,8 @@ export async function createAuditOrder(
   actor: UserActor,
   organizationId: string,
   input: { package: string; targetName: string; domains: string[] },
+  /** Binnen dezelfde transactie, na het aanmaken van de opdracht (Qbicle Audit: de deal aanmaken). */
+  naOpdracht?: (q: Queryable, orderId: string, domains: string[]) => Promise<void>,
 ): Promise<{ orderId: string; payment: Payment; checkoutUrl: string }> {
   await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
   const pkg = findAuditPackage(p.catalog, input.package);
@@ -657,6 +661,7 @@ export async function createAuditOrder(
        VALUES ($1, $2, $3, $4, $5, 'wacht_op_betaling', $6) RETURNING id`,
       [organizationId, pkg.id, pkg.prijsCenten, target, domains, actor.userId],
     );
+    if (naOpdracht) await naOpdracht(q, order!.id, domains);
     const excl = pkg.prijsCenten;
     const vt = await vatTreatment(p, q, organizationId);
     const vat = vatAmount(vt, excl);
@@ -761,6 +766,16 @@ export async function syncPayment(p: Platform, paymentId: string, actor: Actor =
       }
       if (r.audit_order_id) {
         await q.query(`UPDATE audit_order SET status = 'betaald' WHERE id = $1 AND status = 'wacht_op_betaling'`, [r.audit_order_id]);
+        // Qbicle Audit: na betaling start de buitenkant-scan van de deal.
+        const deal = await one<{ id: string; target_domains: string[] }>(
+          q,
+          `UPDATE deal SET status = 'scan_bezig' WHERE audit_order_id = $1 AND status = 'wacht_op_betaling' RETURNING id, target_domains`,
+          [r.audit_order_id],
+        );
+        if (deal) {
+          await q.query(`INSERT INTO deal_scan (deal_id, domain) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`, [deal.id, deal.target_domains]);
+          await q.query(`UPDATE audit_order SET status = 'in_behandeling' WHERE id = $1`, [r.audit_order_id]);
+        }
       }
       await issueInvoice(p, q, r, actor);
       await recordMandate(p, q, r, actor);
