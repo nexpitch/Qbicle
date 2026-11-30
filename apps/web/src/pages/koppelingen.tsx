@@ -14,6 +14,7 @@ import {
   type VoorbeeldBevinding,
 } from '@qbicle/koppelingen';
 import type { CloudPartijenOverzicht, GeregistreerdePartij } from '@qbicle/platform';
+import type { Child } from 'hono/jsx';
 import { Controle, datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 type Ctx = { user: PageUser; org: NavOrg };
@@ -210,7 +211,7 @@ function Testmodus() {
   );
 }
 
-export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null; partijen?: CloudPartijenOverzicht | undefined }) {
+export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null; partijen?: CloudPartijenOverzicht | undefined; meldingen?: Child }) {
   const { org, plan } = props;
   const byId = new Map(props.standen.map((s) => [s.id, s]));
   const actief = props.standen.filter((s) => s.status === 'actief' || s.status === 'let_op').length;
@@ -224,6 +225,8 @@ export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
           MFA aan staat, of opslag openbaar is. Altijd alleen-lezen, nooit de inhoud van mails of bestanden, en je trekt het met één klik weer in.
         </p>
       </div>
+      {props.meldingen ?? null}
+
       <Testmodus />
 
       <section class="niveaus" aria-label="Wat Qbicle ziet">

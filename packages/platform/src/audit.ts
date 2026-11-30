@@ -72,6 +72,17 @@ export type AuditAction =
   | 'cloudpartij.afgewezen'
   // Qbicle Assistent (packages/assistent): vraag, uitleg, naar support, instellingen.
   | `assistent.${string}`
+  | 'bewaking.beoordeeld'
+  | 'meldkanaal.toegevoegd'
+  | 'meldkanaal.verwijderd'
+  | 'meldkanaal.gewijzigd'
+  | 'meldkanaal.getest'
+  | 'meldkanaal.bevestigd'
+  | 'meldkanaal.afgemeld'
+  | 'integratie.interesse'
+  | 'scanopdracht.getekend'
+  | 'scanopdracht.ingetrokken'
+  | 'vraag.gesteld'
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
   | `cockpit.${string}`
   | `ops.${string}`;

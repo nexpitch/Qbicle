@@ -54,6 +54,7 @@ import {
   login,
   logout,
   logoutEverywhere,
+  audit,
   authorize,
   one,
   addSysteem,
@@ -96,10 +97,10 @@ import {
   type Platform,
   type Session,
 } from '@qbicle/platform';
-import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
+import { addDomains, addMeldkanaal, vraagQbicle, beoordeelSignaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { recordUsage } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
-import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
+import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor, vindIntegratie } from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
@@ -191,6 +192,19 @@ const schemas = {
     herkend: z.string().max(5).optional(),
   }),
   cloudPartijAfwijzen: z.object({ partijId: z.string().max(40) }),
+  signaalOordeel: z.object({ oordeel: z.enum(['verwacht', 'niet_herkend']) }),
+  meldkanaal: z.object({
+    soort: z.enum(['teams', 'slack', 'webhook', 'email']),
+    naam: z.string().trim().max(80).optional(),
+    adres: z.string().trim().min(6).max(2000),
+    drempel: z.enum(['crit', 'warn']).optional(),
+  }),
+  ontvangerToken: z.object({ token: z.string().trim().min(20).max(64) }),
+  meldkanaalWijzig: z.object({
+    gepauzeerd: z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]).optional(),
+    drempel: z.enum(['crit', 'warn']).optional(),
+  }),
+  vraag: z.object({ vraag: z.string().trim().min(3).max(500) }),
   testPayment: z.object({ uitkomst: z.enum(['betaald', 'mislukt', 'geannuleerd']) }),
   systeem: z.object({
     naam: z.string().max(120),
@@ -689,6 +703,57 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.delete('/organisaties/:org/systemen/:sys', requireUser, async (c) => {
     await removeSysteem(p, user(c), param(c, 'org'), param(c, 'sys'));
     return c.body(null, 204);
+  });
+
+  // Bewaking: een signaal beoordelen ("Dit klopt" of "Dit herken ik niet") -------------
+  v1.post('/organisaties/:org/bewaking/:signaal', requireUser, async (c) => {
+    const { oordeel } = await body(c, schemas.signaalOordeel);
+    return c.json(await beoordeelSignaal(p, user(c), param(c, 'org'), param(c, 'signaal'), oordeel));
+  });
+
+  // Meldingen in Teams of Slack -------------------------------------------------------
+  v1.post('/organisaties/:org/meldkanalen', requireUser, async (c) => {
+    const input = await body(c, schemas.meldkanaal);
+    return c.json(await addMeldkanaal(p, user(c), param(c, 'org'), input), 201);
+  });
+  v1.delete('/organisaties/:org/meldkanalen/:kanaal', requireUser, async (c) => {
+    await removeMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal'));
+    return c.body(null, 204);
+  });
+  v1.patch('/organisaties/:org/meldkanalen/:kanaal', requireUser, async (c) => {
+    const input = await body(c, schemas.meldkanaalWijzig);
+    return c.json(await wijzigMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal'), input));
+  });
+  v1.post('/organisaties/:org/meldkanalen/:kanaal/test', requireUser, async (c) => {
+    return c.json(await testMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal')));
+  });
+  // Interesse in een integratie die nog komt (Jira, Linear, ...): telt mee bij het kiezen wat eerst komt.
+  v1.post('/organisaties/:org/integraties/:integratie/interesse', requireUser, async (c) => {
+    const org = param(c, 'org');
+    const i = vindIntegratie(param(c, 'integratie'));
+    if (!i || i.fase === 'nu') throw new PlatformError('niet_gevonden', 'Deze integratie bestaat niet.');
+    await authorize(p.pool, user(c).userId, org, 'org:lezen');
+    await audit(p.pool, user(c), { organizationId: org, action: 'integratie.interesse', subject: i.id });
+    return c.json({ ok: true, bericht: 'Genoteerd, dank je. Dit telt mee bij wat we eerst bouwen.' });
+  });
+  // Ontvanger van een e-mailkanaal: bevestigen of afmelden. Openbaar; de code uit de mail is de toegang.
+  v1.post('/meldingen/bevestigen', async (c) => {
+    const { token } = await body(c, schemas.ontvangerToken);
+    const r = await bevestigEmailKanaal(p, token);
+    if (!r) throw new PlatformError('niet_gevonden', 'Deze link is verlopen of al gebruikt.');
+    return c.json(r);
+  });
+  v1.post('/meldingen/afmelden', async (c) => {
+    const { token } = await body(c, schemas.ontvangerToken);
+    const r = await afmeldenEmailKanaal(p, token);
+    if (!r) throw new PlatformError('niet_gevonden', 'Je bent al afgemeld, of de link is niet geldig.');
+    return c.json(r);
+  });
+
+  // Vraag Qbicle: uitleg in gewone taal, alleen-lezen ---------------------------------
+  v1.post('/organisaties/:org/vraag', requireUser, async (c) => {
+    const { vraag } = await body(c, schemas.vraag);
+    return c.json(await vraagQbicle(p, user(c), param(c, 'org'), vraag));
   });
 
   // Koppelingen (testmodus) ---------------------------------------------------------

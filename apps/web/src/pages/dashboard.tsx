@@ -109,7 +109,7 @@ export interface DashSection {
 }
 
 export function DashboardPage(
-  props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean; checklist?: Checklist },
+  props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean; checklist?: Checklist; bewaking?: Child },
 ) {
   const { d, org, b } = props;
   const base = `/o/${org.id}`;
@@ -153,6 +153,8 @@ export function DashboardPage(
       ) : (
         <EmptyState base={base} demo={props.demo} />
       )}
+
+      {props.bewaking ?? null}
 
       <AllesCard d={d} base={base} extra={props.extra ?? []} dek={dek} />
 

@@ -15,3 +15,6 @@ export * from './verwant.ts';
 export { mxCheck, mailProviderFor, mailGroepen, mailGroepNaam, mailAssetValue, mailAssetDeel, type MailProvider, type MailGroep, type MxRecord } from './checks/mx.ts';
 export { lookalikeCheck, varianten, nagemaaktUitleg, makkelijkNamaakbaar, spfStandVan, dmarcStandVan, type NagemaaktDomein, type SpfStand, type DmarcStand } from './checks/nagemaakt.ts';
 export * from './rdap.ts';
+export * from './nieuws.ts';
+export * from './ct.ts';
+export { PRODUCTS, productByKey, type ProductDef } from './kennis/software.ts';

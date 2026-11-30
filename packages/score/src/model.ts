@@ -9,7 +9,7 @@
  * de versie, zodat oude rapporten niet veranderen.
  */
 
-export const MODEL_VERSION = 'light-2026.11-v0.6';
+export const MODEL_VERSION = 'light-2026.11-v0.7';
 
 /**
  * v0.2, na de eerste testset (22 domeinen, 26-11-2026):
@@ -57,6 +57,14 @@ export const COVERAGE_WARN_PCT = 80;
  *   ouder zijn dan de nieuwste versie op WordPress.org (snapshot). Altijd "mogelijk" (versie uit ?ver=),
  *   licht gewicht; actie software-bijwerken (webbouwer).
  */
+
+/**
+ * v0.7, dreigingsnieuws (29-11-2026):
+ * - de KEV-lijst (actief misbruikt) en EPSS (kans op misbruik) worden dagelijks ververst,
+ *   zodat een bestaand lek direct zwaarder weegt zodra criminelen het gaan gebruiken;
+ * - nieuwe trap in de misbruikfactor: EPSS vanaf EPSS_HOOG telt 1,75 (tussen 1,5 en KEV 2,0).
+ */
+export const EPSS_HOOG = 0.5;
 
 /** Bevindingen die samen één probleem zijn: een certificaat dat browsers weigeren. */
 export const CERT_BROKEN_KEYS = new Set([

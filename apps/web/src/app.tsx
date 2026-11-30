@@ -3,6 +3,8 @@ import { createApi, SESSION_COOKIE, type ApiOptions } from '@qbicle/api/src/app.
 import { KoppelingFout, teststandVoor, vindKoppeling } from '@qbicle/koppelingen';
 import {
   authenticate,
+  getBewaking,
+  listMeldkanalen,
   authorize,
   one,
   getSysteem,
@@ -59,6 +61,7 @@ import { wpKoppeling, type WpKoppeling } from '@qbicle/platform';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
+import { BewakingKaart, BewakingPage } from './pages/bewaking.tsx';
 import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DekkingPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import type { NagemaaktBeoordeling } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
@@ -76,6 +79,7 @@ import { ActiesPage } from './pages/acties.tsx';
 import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
+import { MeldingenKaart, MeldingenPage, OntvangerPage } from './pages/meldingen.tsx';
 
 /**
  * De web-app voor klanten (Licht-stijl). Server-side gerenderde pagina's;
@@ -240,6 +244,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       systemenSectie(await listSystemen(p, ctx.s.user.id, ctx.org.id), `/o/${ctx.org.id}`),
     ];
     const checklist = await getChecklist(p, ctx.s.user.id, ctx.org.id, d.actions);
+    const bewaking = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
     return c.html(
       <DashboardPage
         user={ctx.user}
@@ -251,8 +256,18 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         gekoppeld={gekoppeld}
         checklist={checklist}
         alBekend={c.req.query('al-bekend') !== undefined}
+        bewaking={<BewakingKaart b={bewaking} base={`/o/${ctx.org.id}`} />}
       />,
     );
+  });
+
+  app.get('/o/:org/bewaking', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const gekoppeld = koppelingen.lijst(ctx.org.id).filter((k) => k.status === 'actief' || k.status === 'let_op').map((k) => k.id);
+    const b = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
+    const kanalen = await listMeldkanalen(p, ctx.s.user.id, ctx.org.id);
+    return c.html(<BewakingPage user={ctx.user} org={ctx.org} b={b} kanalen={kanalen} vraagAan={Boolean(p.vraag)} />);
   });
 
   app.get('/o/:org/acties', async (c) => {
@@ -538,8 +553,30 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const standen = koppelingen.lijst(ctx.org.id);
     const actief = new Set<string>(standen.filter((s) => s.status === 'actief' || s.status === 'let_op').map((s) => s.id));
     const partijen = await listCloudPartijen(p, ctx.s.user.id, ctx.org.id, actief);
-    return c.html(<KoppelingenPage user={ctx.user} org={ctx.org} standen={standen} plan={await huidigPakket(ctx.org.id)} partijen={partijen} />);
+    const info = await listMeldkanalen(p, ctx.s.user.id, ctx.org.id);
+    return c.html(
+      <KoppelingenPage user={ctx.user} org={ctx.org} standen={standen} plan={await huidigPakket(ctx.org.id)} partijen={partijen}
+        meldingen={<MeldingenKaart orgId={ctx.org.id} info={info} />} />,
+    );
   });
+
+  // Meldingen en tickets: één plek voor alle integraties die iets naar de klant sturen.
+  // Staat vóór /koppelingen/:koppeling, anders telt "meldingen" als koppeling.
+  app.get('/o/:org/koppelingen/meldingen', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    return c.html(<MeldingenPage user={ctx.user} org={ctx.org} info={await listMeldkanalen(p, ctx.s.user.id, ctx.org.id)} />);
+  });
+
+  // Ontvanger van een e-mailkanaal: eerst een pagina met een knop, zodat linkscanners in mailprogramma's
+  // niet per ongeluk bevestigen of afmelden.
+  for (const soort of ['bevestigen', 'afmelden'] as const) {
+    app.get(`/meldingen/${soort}/:token`, (c) => {
+      c.header('X-Robots-Tag', 'noindex');
+      c.header('Referrer-Policy', 'no-referrer');
+      return c.html(<OntvangerPage soort={soort} token={c.req.param('token')} klaar={c.req.query('klaar') ?? null} />);
+    });
+  }
 
   app.get('/o/:org/koppelingen/:koppeling', async (c) => {
     const ctx = await withOrg(c);

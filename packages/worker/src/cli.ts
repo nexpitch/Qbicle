@@ -1,8 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { BrevoMailer, checkPendingDomains, createPool, DEFAULT_CONFIG, mailerFromEnv, reverifyDomains, systemTxtResolver, type Mailer } from '@qbicle/platform';
+import { BrevoMailer, checkPendingDomains, createPool, DEFAULT_CONFIG, kluisFromEnv, mailerFromEnv, reverifyDomains, systemTxtResolver, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
-import { createNodeNet, loadOptOut } from '@qbicle/scanner';
+import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
+import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
 import { DEFAULT_PLANNER, planScans } from './planner.ts';
 import { drainQueue, heartbeat, newWorkerId, type WorkerContext } from './worker.ts';
 
@@ -20,6 +21,8 @@ import { drainQueue, heartbeat, newWorkerId, type WorkerContext } from './worker
  *
  * Bij elke planronde controleert de worker ook de DNS-regel van nog niet bevestigde domeinen
  * (eerste 14 dagen elke 10 minuten), en eens per dag of bevestigde domeinen hun regel nog hebben.
+ * QBICLE_NIEUWS_UIT=1 (geen dagelijkse ronde dreigingsnieuws), QBICLE_NVD_API_KEY (sneller NVD ophalen),
+ * QBICLE_CT_UIT=1 (geen openbare certificaatlogboeken in de bewaking).
  */
 const { values } = parseArgs({ options: { eenmalig: { type: 'boolean', default: false } } });
 
@@ -49,6 +52,8 @@ const ctx: WorkerContext = {
   optOut: loadOptOut(process.env.QBICLE_OPTOUT_FILE || undefined),
   mailer,
   appOrigin: process.env.QBICLE_APP_ORIGIN || 'http://localhost:3000',
+  kluis: kluisFromEnv(),
+  ct: process.env.QBICLE_CT_UIT === '1' ? undefined : (d) => ctVoorDomein(d),
   log: (m) => console.log(`[worker] ${new Date().toISOString()} ${m}`),
 };
 const domainDeps = { pool, dns: systemTxtResolver(process.env.QBICLE_DNS_SERVERS?.split(',').filter(Boolean)), config: DEFAULT_CONFIG };
@@ -72,6 +77,11 @@ async function checkDomains(): Promise<void> {
   if (pending.verified) ctx.log!(`DNS-controle: ${pending.verified} domein(en) automatisch bevestigd.`);
   const re = await reverifyDomains(domainDeps);
   if (re.lapsed) ctx.log!(`DNS-controle: ${re.lapsed} bevestiging(en) vervallen.`);
+}
+
+async function nieuws(): Promise<void> {
+  if (process.env.QBICLE_NIEUWS_UIT === '1' || !(await nieuwsNodig(pool))) return;
+  await runDreigingsnieuws(ctx);
 }
 
 async function work(): Promise<void> {
@@ -101,6 +111,7 @@ try {
       lastPlan = Date.now();
       await safely('Plannen', plan);
       await safely('DNS-controle', checkDomains);
+      await safely('Dreigingsnieuws', nieuws);
     }
     await safely('Wachtrij', work);
     if (values.eenmalig) break;

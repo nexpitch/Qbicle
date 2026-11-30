@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan } from '@qbicle/platform';
+import { bewaakScan, many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan, type BewaakResultaat, type Feiten } from '@qbicle/platform';
 import { buildWebProfiles, mailAssetGroepen, type NagemaaktDomein, type ScanReport } from '@qbicle/scanner';
 import { herinneringVoor, type Finding } from '@qbicle/score';
 
@@ -47,6 +47,8 @@ export interface StoreResult {
   herinneringen: { findingId: string; assetId: string; key: string; title: string; detail: string }[];
   /** Nagemaakte domeinen ("niet van ons") waar iets aan veranderde: die melden we. */
   nagemaaktVeranderd: { domein: string; verandering: string }[];
+  /** Bewaking: waarnemingen en signalen (afwijkingen van normaal). */
+  bewaking: BewaakResultaat;
 }
 
 export class StaleScanError extends Error {
@@ -62,7 +64,12 @@ export function episodeFingerprint(assetId: string, scanFingerprint: string, fir
   return createHash('sha256').update(`${assetId}|${scanFingerprint}|${firstSeen.toISOString()}`).digest('hex').slice(0, 40);
 }
 
-export async function storeScanReport(client: pg.PoolClient, job: ScanJob, report: ScanReport): Promise<StoreResult> {
+export async function storeScanReport(
+  client: pg.PoolClient,
+  job: ScanJob,
+  report: ScanReport,
+  extra: { domeinFeiten?: Feiten } = {},
+): Promise<StoreResult> {
   const now = new Date(report.finishedAt);
 
   const mine = await one<{ id: string }>(
@@ -261,7 +268,10 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
       ? await pasNagemaaktOordelenToe(client, job.organizationId, nagemaakt.evidence.nagemaakt as NagemaaktDomein[], now)
       : [];
 
-  // 4. Score en afronden -----------------------------------------------------------
+  // 4. Bewaking: wat is er anders dan normaal? ----------------------------------------
+  const bewaking = await bewaakScan(client, { id: job.id, organizationId: job.organizationId }, report, assetIds, extra);
+
+  // 5. Score en afronden -----------------------------------------------------------
   const eerdere = await one<{ n: number }>(
     client,
     "SELECT count(*)::int AS n FROM scan WHERE domain_id = $1 AND status = 'klaar' AND id <> $2",
@@ -286,7 +296,7 @@ export async function storeScanReport(client: pg.PoolClient, job: ScanJob, repor
   await verifyChecklistAfterScan(client, job.organizationId, job.id);
 
   return { assets: assetIds.size, checks: report.checks.length, nieuw, bijgewerkt, opgelost: toResolve.length, urgency: s.urgency,
-    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount, herinneringen, nagemaaktVeranderd };
+    eerste: !partial && (eerdere?.n ?? 0) === 0, acties: s.actionCount, herinneringen, nagemaaktVeranderd, bewaking };
 }
 
 async function storeVulns(client: pg.PoolClient, findingId: string, f: Finding): Promise<void> {
