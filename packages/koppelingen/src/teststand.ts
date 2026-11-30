@@ -7,6 +7,8 @@ import { inPakket, vindKoppeling, type Koppeling, type KoppelingId, type Voorbee
 import { beoordeelAws, testRuwAws } from './cloud/aws.ts';
 import { beoordeelAzure, testRuwAzure } from './cloud/azure.ts';
 import { beoordeelCloudflare, testRuwCloudflare } from './cloud/cloudflare.ts';
+import { beoordeelHetzner, testRuwHetzner } from './cloud/hetzner.ts';
+import { beoordeelDigitalOcean, testRuwDigitalOcean } from './cloud/digitalocean.ts';
 import type { CloudAsset, CloudUitkomst } from './cloud/types.ts';
 import type { Dekking } from './google/client.ts';
 
@@ -60,7 +62,7 @@ export interface CloudGegevens {
   rolArn?: string;
   /** Azure: tenant (komt terug van Microsoft na toestemming). */
   tenant?: string;
-  /** Cloudflare: laatste 4 tekens van het token, ter herkenning. */
+  /** Cloudflare, Hetzner, DigitalOcean: laatste 4 tekens van het token, ter herkenning. */
   tokenEinde?: string;
 }
 
@@ -91,6 +93,8 @@ const TE_VEEL_TEST: Partial<Record<KoppelingId, string>> = {
   aws: 'ReadOnlyAccess',
   azure: 'Contributor (Bijdrager)',
   cloudflare: 'Zone → DNS → Bewerken',
+  digitalocean: 'droplet:update',
+  hetzner: 'Read & Write',
 };
 
 const DEEL_DAGEN = 7;
@@ -122,6 +126,8 @@ function testCloud(k: Koppeling, s: KoppelingStand): CloudUitkomst | null {
   if (k.id === 'aws') return beoordeelAws(testRuwAws(s.cloud?.soort === 'organisatie'));
   if (k.id === 'azure') return beoordeelAzure(testRuwAzure());
   if (k.id === 'cloudflare') return beoordeelCloudflare(testRuwCloudflare());
+  if (k.id === 'hetzner') return beoordeelHetzner(testRuwHetzner());
+  if (k.id === 'digitalocean') return beoordeelDigitalOcean(testRuwDigitalOcean());
   if (k.id === 'google-cloud') {
     const u = beoordeelCloud(testRuwCloud());
     return { ...u, assets: u.assets.map((a) => ({ ...a, soort: a.soort === 'url' ? 'api' : a.soort === 'domein' ? 'dns-zone' : a.soort, scannen: a.openbaar && a.soort !== 'bucket' })) };

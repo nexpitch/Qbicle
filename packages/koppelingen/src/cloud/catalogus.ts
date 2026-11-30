@@ -1,6 +1,8 @@
 import type { Koppeling, StapScherm } from '../catalogus.ts';
 import { AWS_ROL } from './aws.ts';
 import { CLOUDFLARE_RECHTEN } from './cloudflare.ts';
+import { DIGITALOCEAN_RECHTEN, DIGITALOCEAN_SCOPES } from './digitalocean.ts';
+import { HETZNER_RECHTEN } from './hetzner.ts';
 
 /**
  * Catalogusregels voor AWS, Azure en Cloudflare (cloudkoppelingen, 30-11-2026).
@@ -325,4 +327,180 @@ export const CLOUDFLARE_KOPPELING: Koppeling = {
     ],
   },
   voorbeeldBevindingen: [{ urgentie: 'warn', titel: 'SSL staat op "Flexibel"', actie: 'Kies "Volledig (strikt)".' }],
+};
+
+// ---------------------------------------------------------------------------------------
+// Hetzner Cloud en DigitalOcean (uitbreiding 30-11-2026): zelfde patroon als Cloudflare.
+// Een token met alleen leesrechten, één keer gebruikt bij "Controleren" en (nog) niet bewaard.
+// ---------------------------------------------------------------------------------------
+
+export const HETZNER_KOPPELING: Koppeling = {
+  id: 'hetzner',
+  naam: 'Hetzner Cloud',
+  categorie: 'cloud',
+  kort: 'Servers, IP-adressen en load balancers bij Hetzner, en welke poorten de firewall openzet.',
+  beschikbaarheid: 'testmodus',
+  pakket: 'mkb',
+  wie: 'Iemand die in het Hetzner-project mag beheren',
+  duur: 'ongeveer 3 minuten',
+  methode: 'Token met alleen leesrechten',
+  zien: [
+    'Servers met hun IP-adressen (die gaan mee in de scan van buiten)',
+    'Vaste en zwevende IP-adressen, ook als ze nergens meer aan hangen',
+    'Load balancers en op welke poorten ze luisteren',
+    'Firewallregels die beheer- of databasepoorten openzetten naar heel internet, en servers zonder firewall',
+  ],
+  nietZien: ['Wat er op de servers staat: bestanden, databases of logboeken', 'SSH-sleutels, back-ups en snapshots', 'Wijzigen kunnen we niets: het token mag alleen lezen'],
+  rechten: HETZNER_RECHTEN,
+  stappen: [
+    'Log in op console.hetzner.com en open het project met jullie servers.',
+    'Ga links naar Security (Beveiliging) en open het tabblad API Tokens.',
+    'Klik op "Generate API Token", noem het Qbicle en kies bij Permissions "Read" (Lezen). Niet "Read & Write".',
+    'Klik op "Generate API Token" en kopieer het token: Hetzner laat het maar één keer zien.',
+    'Plak het token hier en klik op "Controleren". Meer projecten? Herhaal het per project.',
+  ],
+  intrekkenBijDienst: 'Hetzner Console → project → Security → API Tokens → Qbicle → Delete. Het token werkt dan direct niet meer.',
+  verdieping: {
+    kopieer: [],
+    schermen: [
+      { icoon: 'inloggen', app: 'console.hetzner.com', pad: ['Projecten'], elementen: [{ tekst: 'jullie project', soort: 'knop', klik: true }] },
+      { icoon: 'menu', app: 'Hetzner Console', pad: ['Security', 'API Tokens'], elementen: [{ tekst: 'API Tokens', soort: 'knop', klik: true }] },
+      { icoon: 'sleutel', app: 'Hetzner Console', pad: ['API Tokens', 'Generate API Token'], elementen: [{ tekst: 'Naam: Qbicle', soort: 'veld' }, { tekst: '◉ Read   ○ Read & Write', soort: 'veld', klik: true }] },
+      { icoon: 'kopieer', app: 'Hetzner Console', pad: ['API Tokens'], elementen: [{ tekst: 'Generate API Token', soort: 'knop', klik: true }, { tekst: 'Kopiëren', soort: 'knop', klik: true }] },
+      { icoon: 'plakken', app: 'Qbicle', elementen: [{ tekst: 'Token plakken', soort: 'veld', klik: true }, { tekst: 'Controleren', soort: 'knop', klik: true }] },
+    ],
+    begrippen: [
+      { term: 'Project', uitleg: 'Een map in Hetzner Cloud waarin servers staan. Een token geldt voor één project.' },
+      { term: 'Read (Lezen)', uitleg: 'Het token mag kijken, niet aankomen. Hetzner laat ons niet zien welke keuze je maakte, dus kies hem goed.' },
+      { term: 'Hoe Qbicle het token gebruikt', uitleg: 'Eén keer bij "Controleren", daarna gooien we het weg. Bewaren gebeurt pas versleuteld, met een sleutel buiten de database. Het komt nooit in een logboek.' },
+    ],
+    perStap: [
+      { jeZiet: 'Een lijst projecten.', letOp: 'Dedicated servers (Robot) en Hetzner DNS vallen hier niet onder. Die leg je vast bij "Andere partijen".' },
+      { jeZiet: 'Links een menu met onder meer Servers, Firewalls en Security.' },
+      { jeZiet: 'Een venster met een naamveld en twee keuzes bij Permissions.', letOp: 'Kies "Read". Met "Read & Write" kan het token alles wijzigen en verwijderen.' },
+      { jeZiet: 'Het token zelf: een reeks van 64 tekens.', letOp: 'Kopieer hem meteen. Kwijt? Maak een nieuw token en verwijder het oude.' },
+      { jeZiet: 'In Qbicle de uitkomst: hoeveel servers en adressen we zien.' },
+    ],
+    fouten: [
+      { probleem: 'Qbicle zegt dat Hetzner het token niet accepteert.', oplossing: 'Het token is niet helemaal gekopieerd of al verwijderd. Maak een nieuw token.' },
+      { probleem: 'Ik zie niet al mijn servers.', oplossing: 'Een token geldt voor één project. Maak per project een token en koppel ze een voor een.' },
+      { probleem: 'Ik heb per ongeluk "Read & Write" gekozen.', oplossing: 'Verwijder dat token in Hetzner en maak een nieuw met "Read".' },
+    ],
+    intrekken: ['In Qbicle: klik op "Koppeling intrekken".', 'In Hetzner: project → Security → API Tokens → Qbicle → Delete.'],
+    mail: {
+      onderwerp: 'Verzoek: Qbicle alleen-lezen toegang geven tot ons Hetzner-project (3 minuten)',
+      tekst: [
+        'Hoi,',
+        '',
+        'We gebruiken Qbicle om te zien welke systemen van ons aan internet hangen en hoe veilig ze zijn. Voor Hetzner Cloud heeft Qbicle een API-token nodig met het recht "Read" (Lezen).',
+        '',
+        'Het token mag niets wijzigen en Qbicle leest geen inhoud van servers. Het stappenplan staat in deze link (7 dagen geldig):',
+        '[link]',
+        '',
+        'Bedankt!',
+      ].join('\n'),
+    },
+    gecontroleerd:
+      'Gecontroleerd op 30 november 2026 tegen wat bekend is van de Hetzner Cloud API (tokens per project, Read of Read & Write). Nog niet doorlopen in een echt Hetzner-account; menunamen in de console kunnen afwijken.',
+  },
+  beta: {
+    versie: 'hetzner-beta-2026-11-30',
+    punten: [
+      'Qbicle leest alleen servers, IP-adressen, load balancers en firewallregels in dit Hetzner-project.',
+      'Het token mag alleen lezen. Qbicle gebruikt het één keer en bewaart het niet. Hetzner laat niet zien of een token ook mag schrijven: kies daarom zelf "Read".',
+      'Jullie kunnen de toegang altijd intrekken, in Qbicle en door het token in Hetzner te verwijderen. Opgehaalde instellingen wissen we binnen 30 dagen.',
+      BETA_SLOT,
+    ],
+  },
+  voorbeeldBevindingen: [{ urgentie: 'crit', titel: 'PostgreSQL (poort 5432) open voor heel internet', actie: 'Beperk de bron in de Hetzner-firewall tot kantoor of VPN.' }],
+};
+
+export const DIGITALOCEAN_KOPPELING: Koppeling = {
+  id: 'digitalocean',
+  naam: 'DigitalOcean',
+  categorie: 'cloud',
+  kort: 'Droplets, IP-adressen, load balancers en DNS bij DigitalOcean, en welke poorten de firewall openzet.',
+  beschikbaarheid: 'testmodus',
+  pakket: 'mkb',
+  wie: 'Iemand die in het DigitalOcean-team tokens mag maken',
+  duur: 'ongeveer 3 minuten',
+  methode: 'Token met alleen leesrechten',
+  zien: [
+    'Droplets (servers) met hun IP-adressen (die gaan mee in de scan van buiten)',
+    'Vaste IP-adressen en load balancers',
+    'Firewallregels die beheer- of databasepoorten openzetten naar heel internet, en droplets zonder firewall',
+    'Domeinen en DNS-records bij DigitalOcean',
+  ],
+  nietZien: [
+    'Databases: het recht database:read vragen we bewust niet, want dat geeft ook het wachtwoord',
+    'Apps, Spaces (opslag), volumes en back-ups',
+    'Wijzigen kunnen we niets: het token mag alleen lezen',
+  ],
+  rechten: DIGITALOCEAN_RECHTEN,
+  stappen: [
+    'Log in op cloud.digitalocean.com en kies links onderaan API.',
+    'Klik bij Personal access tokens op "Generate New Token". Noem het Qbicle.',
+    'Kies bij Scopes "Custom Scopes" en vink alleen "read" aan bij droplet, reserved_ip, load_balancer, firewall en domain.',
+    'Klik op "Generate Token" en kopieer het token (het begint met dop_v1_). DigitalOcean laat het maar één keer zien.',
+    'Plak het token hier en klik op "Controleren".',
+  ],
+  intrekkenBijDienst: 'DigitalOcean → API → Tokens → Qbicle → Delete. Het token werkt dan direct niet meer.',
+  verdieping: {
+    kopieer: [{ label: 'Leesrechten', waarde: DIGITALOCEAN_SCOPES.join(', '), uitleg: 'Vink bij deze vijf alleen "read" aan.' }],
+    schermen: [
+      { icoon: 'inloggen', app: 'cloud.digitalocean.com', pad: ['API'], elementen: [{ tekst: 'API', soort: 'knop', klik: true }] },
+      { icoon: 'toevoegen', app: 'DigitalOcean', pad: ['API', 'Tokens'], elementen: [{ tekst: 'Generate New Token', soort: 'knop', klik: true }, { tekst: 'Naam: Qbicle', soort: 'veld' }] },
+      {
+        icoon: 'sleutel',
+        app: 'DigitalOcean',
+        pad: ['Generate New Token', 'Custom Scopes'],
+        elementen: [{ tekst: 'droplet · read', soort: 'veld', klik: true }, { tekst: 'firewall · read', soort: 'veld', klik: true }, { tekst: 'domain · read  (+ reserved_ip, load_balancer)', soort: 'veld', klik: true }],
+      },
+      { icoon: 'kopieer', app: 'DigitalOcean', pad: ['API', 'Tokens'], elementen: [{ tekst: 'Generate Token', soort: 'knop', klik: true }, { tekst: 'dop_v1_…  Kopiëren', soort: 'blok', klik: true }] },
+      { icoon: 'plakken', app: 'Qbicle', elementen: [{ tekst: 'Token plakken', soort: 'veld', klik: true }, { tekst: 'Controleren', soort: 'knop', klik: true }] },
+    ],
+    begrippen: [
+      { term: 'Custom Scopes', uitleg: 'Je kiest zelf per onderdeel wat het token mag. Wij vragen alleen "read" bij vijf onderdelen.' },
+      { term: 'Droplet', uitleg: 'DigitalOceans woord voor een server.' },
+      { term: 'Hoe Qbicle het token gebruikt', uitleg: 'Eén keer bij "Controleren", daarna gooien we het weg. Bewaren gebeurt pas versleuteld, met een sleutel buiten de database. Het komt nooit in een logboek.' },
+    ],
+    perStap: [
+      { jeZiet: 'Het dashboard van DigitalOcean. API staat links in het menu, vaak onderaan.', letOp: 'Werk je met meerdere teams? Kies rechtsboven eerst het goede team.' },
+      { jeZiet: 'Een formulier met naam, vervaldatum en Scopes.', letOp: 'Een vervaldatum mag. Kies je 90 dagen, dan vraagt Qbicle op tijd om een nieuw token.' },
+      { jeZiet: 'Een lange lijst onderdelen met vinkjes voor create, read, update en delete.', letOp: 'Alleen "read". DigitalOcean vinkt soms zelf een paar leesrechten erbij aan die nodig zijn; dat is goed. Vink database niet aan.' },
+      { jeZiet: 'Het token zelf, beginnend met dop_v1_.', letOp: 'Kopieer hem meteen. Kwijt? Maak een nieuw token en verwijder het oude.' },
+      { jeZiet: 'In Qbicle de uitkomst: hoeveel droplets, adressen en domeinen we zien.' },
+    ],
+    fouten: [
+      { probleem: 'Qbicle zegt dat DigitalOcean het token niet accepteert.', oplossing: 'Het token is niet helemaal gekopieerd, verlopen of verwijderd. Maak een nieuw token.' },
+      { probleem: 'Bij een onderdeel staat "niet gecontroleerd: het token mist het recht …".', oplossing: 'Maak een nieuw token en vink bij dat onderdeel ook "read" aan.' },
+      { probleem: 'Ik heb "Full Access" gekozen.', oplossing: 'Verwijder dat token en maak een nieuw met Custom Scopes, alleen read.' },
+    ],
+    intrekken: ['In Qbicle: klik op "Koppeling intrekken".', 'In DigitalOcean: API → Tokens → Qbicle → Delete.'],
+    mail: {
+      onderwerp: 'Verzoek: Qbicle alleen-lezen toegang geven tot ons DigitalOcean-team (3 minuten)',
+      tekst: [
+        'Hoi,',
+        '',
+        'We gebruiken Qbicle om te zien welke systemen van ons aan internet hangen en hoe veilig ze zijn. Voor DigitalOcean heeft Qbicle een token nodig met Custom Scopes, alleen "read" bij droplet, reserved_ip, load_balancer, firewall en domain.',
+        '',
+        'Het token mag niets wijzigen, en databases en opslag vallen erbuiten. Het stappenplan staat in deze link (7 dagen geldig):',
+        '[link]',
+        '',
+        'Bedankt!',
+      ].join('\n'),
+    },
+    gecontroleerd:
+      'Gecontroleerd op 30 november 2026 tegen wat bekend is van de DigitalOcean API (custom scopes voor tokens). Nog niet doorlopen in een echt DigitalOcean-account; menunamen kunnen afwijken.',
+  },
+  beta: {
+    versie: 'digitalocean-beta-2026-11-30',
+    punten: [
+      'Qbicle leest alleen droplets, IP-adressen, load balancers, firewallregels en DNS bij DigitalOcean.',
+      'Het token mag alleen lezen; databases, apps en opslag vallen erbuiten. Qbicle gebruikt het één keer en bewaart het niet.',
+      'Jullie kunnen de toegang altijd intrekken, in Qbicle en door het token in DigitalOcean te verwijderen. Opgehaalde instellingen wissen we binnen 30 dagen.',
+      BETA_SLOT,
+    ],
+  },
+  voorbeeldBevindingen: [{ urgentie: 'crit', titel: 'Extern bureaublad (poort 3389) open voor heel internet', actie: 'Beperk de bron in de DigitalOcean-firewall tot kantoor of VPN.' }],
 };

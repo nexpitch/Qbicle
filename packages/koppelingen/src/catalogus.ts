@@ -9,7 +9,7 @@
  * lezen staan daarom niet in deze lijst; de test bewaakt dat.
  */
 
-import { AWS_KOPPELING, AZURE_KOPPELING, CLOUDFLARE_KOPPELING } from './cloud/catalogus.ts';
+import { AWS_KOPPELING, AZURE_KOPPELING, CLOUDFLARE_KOPPELING, DIGITALOCEAN_KOPPELING, HETZNER_KOPPELING } from './cloud/catalogus.ts';
 
 export type KoppelingId =
   | 'microsoft365'
@@ -18,6 +18,8 @@ export type KoppelingId =
   | 'azure'
   | 'google-cloud'
   | 'cloudflare'
+  | 'hetzner'
+  | 'digitalocean'
   | 'intune'
   | 'unifi'
   | 'meraki'
@@ -393,6 +395,8 @@ export const KOPPELINGEN: Koppeling[] = [
     ],
   },
   CLOUDFLARE_KOPPELING,
+  HETZNER_KOPPELING,
+  DIGITALOCEAN_KOPPELING,
   {
     id: 'intune',
     naam: 'Microsoft Intune',
@@ -513,6 +517,9 @@ export const VERBODEN_RECHTEN = [
   /Storage Blob Data/i,
   /^drive(\.|$)/i,
   /^gmail/i,
+  /database:read/i,
+  /Read & Write/i,
+  /:(create|update|delete)$/i,
 ];
 
 export function vindKoppeling(id: string): Koppeling | undefined {

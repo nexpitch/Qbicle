@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { AWS_ROL, vindKoppeling, type CloudAsset, type CloudAssetSoort, type Koppeling, type KoppelingId, type KoppelingStand } from '@qbicle/koppelingen';
+import { AWS_ROL, vindKoppeling, vindTokenCloud, type CloudAsset, type CloudAssetSoort, type Koppeling, type KoppelingId, type KoppelingStand } from '@qbicle/koppelingen';
 import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 import { KoppelingStatusBadge } from './koppelingen.tsx';
 
@@ -11,13 +11,26 @@ export const CLOUD_KEUZE: { id: KoppelingId; zin: string; hoe: string }[] = [
   { id: 'cloudflare', zin: 'Al je domeinen en DNS-records, en de SSL-instellingen.', hoe: 'Een token dat alleen mag lezen' },
   { id: 'azure', zin: "Servers, websites, API's en opslag in Microsoft Azure.", hoe: 'Toestemming bij Microsoft, geen geheimen' },
   { id: 'google-cloud', zin: 'Projecten in Google Cloud: opslag, servers en databases.', hoe: 'Leesrol voor Qbicle, geen sleutelbestand' },
+  { id: 'hetzner', zin: 'Servers, IP-adressen en firewalls in Hetzner Cloud.', hoe: 'Een token dat alleen mag lezen' },
+  { id: 'digitalocean', zin: 'Droplets, IP-adressen, firewalls en DNS in DigitalOcean.', hoe: 'Een token dat alleen mag lezen' },
 ];
+
+/** Partijen zonder koppeling: wat we bij jullie zagen of wat jullie vastlegden. Eén getal voor de rij "Andere aanbieder". */
+export interface AndereAanbieders {
+  /** Herkend in de scan (DNS, servernaam, netwerk), nog niet bevestigd. */
+  herkend: number;
+  /** Vastgelegd, maar niet te controleren via een koppeling. */
+  nietGecontroleerd: number;
+}
 
 const LOGO: Record<string, string> = {
   aws: 'M4 15c4 3 12 3 16 0 M17 14l3 1-1 3 M7 9V6l2 3 2-3v3 M14 9l1-3 1 3 1-3 1 3',
   cloudflare: 'M7 17h11a3 3 0 0 0 0-6 5 5 0 0 0-9.6-1.5A4 4 0 0 0 7 17z',
   azure: 'M10 4h4l-6 16H4z M14 9l6 11h-9',
   'google-cloud': 'M8 17h9a4 4 0 0 0 0-8 6 6 0 0 0-11 2 3 3 0 0 0 2 6z',
+  hetzner: 'M6 4v16 M18 4v16 M6 12h12',
+  digitalocean: 'M12 20a8 8 0 1 0-8-8h4a4 4 0 1 1 4 4z M8 16v4 M4 16h4',
+  anders: 'M12 5v14 M5 12h14',
 };
 
 export function CloudLogo(props: { id: string }) {
@@ -29,7 +42,7 @@ export function CloudLogo(props: { id: string }) {
 }
 
 /** Wizard stap 1: welke cloud? Eén zin, één keuze. */
-export function CloudKiezenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null }) {
+export function CloudKiezenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null; anders?: AndereAanbieders }) {
   const { org } = props;
   const byId = new Map(props.standen.map((s) => [s.id, s]));
   return (
@@ -67,6 +80,9 @@ export function CloudKiezenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
             </li>
           );
         })}
+        <li>
+          <AndereAanbiederRij orgId={org.id} a={props.anders} />
+        </li>
       </ul>
       <details class="uitklap">
         <summary>Waarom koppelen, en wat lezen we?</summary>
@@ -78,6 +94,34 @@ export function CloudKiezenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
         </ul>
       </details>
     </Layout>
+  );
+}
+
+/**
+ * Rij "Andere aanbieder": TransIP, Vercel, een lokale hoster. Geen koppeling, wel zichtbaar.
+ * Eén getal (wat we zagen of wat is vastgelegd zonder controle), één zin, één knop.
+ */
+function AndereAanbiederRij(props: { orgId: string; a: AndereAanbieders | undefined }) {
+  const herkend = props.a?.herkend ?? 0;
+  const niet = props.a?.nietGecontroleerd ?? 0;
+  const zin = herkend
+    ? `We zagen ${herkend} ${herkend === 1 ? 'aanbieder' : 'aanbieders'} bij jullie die nog niet in de lijst ${herkend === 1 ? 'staat' : 'staan'}.`
+    : niet
+      ? `${niet} ${niet === 1 ? 'aanbieder staat' : 'aanbieders staan'} in de lijst zonder koppeling: niet gecontroleerd.`
+      : 'TransIP, Vercel, een lokale hoster? Leg hem vast, dan ontbreekt hij niet in je overzicht.';
+  return (
+    <a class="cloud-rij" href={`/o/${props.orgId}/koppelingen#andere-partijen`}>
+      <CloudLogo id="anders" />
+      <span class="stack-xs grow">
+        <b>Andere aanbieder</b>
+        <span class="small">{zin}</span>
+        <span class="meta">Zelf invullen of bevestigen wat we herkenden · 1 minuut</span>
+      </span>
+      {herkend ? <Status kind="warn">{herkend} herkend</Status> : niet ? <Status kind="unk">{niet} niet gecontroleerd</Status> : null}
+      <span class="pijl" aria-hidden="true">
+        →
+      </span>
+    </a>
   );
 }
 
@@ -198,6 +242,36 @@ export function CloudflareKoppelen(props: { orgId: string; s: KoppelingStand }) 
           </button>
         </div>
         <p class="small">We bewaren het token versleuteld en tonen alleen de laatste vier tekens. Het komt nooit in een logboek.</p>
+      </form>
+    </div>
+  );
+}
+
+/** Hetzner, DigitalOcean: token plakken en controleren. Zelfde vorm als Cloudflare. */
+export function TokenKoppelen(props: { orgId: string; id: string; s: KoppelingStand }) {
+  const tc = vindTokenCloud(props.id);
+  if (!tc) return null;
+  const api = `/api/v1/organisaties/${props.orgId}/koppelingen/${tc.id}/token-controleren`;
+  return (
+    <div class="stack koppel-blok">
+      <div class="row">
+        <a class="btn secondary" href={tc.openLink} target="_blank" rel="noopener noreferrer">
+          {tc.openTekst}
+        </a>
+      </div>
+      <form class="stack" data-api={api}>
+        <FormError />
+        <label>
+          Token
+          <input type="password" name="token" class="mono" required maxlength={200} autocomplete="off" spellcheck={false} placeholder={tc.placeholder} />
+        </label>
+        {props.s.cloud?.tokenEinde ? <p class="small">Vorige poging: token eindigend op …{props.s.cloud.tokenEinde}.</p> : null}
+        <div class="row">
+          <button class="btn" type="submit" data-bezig="Bezig met controleren…">
+            Controleren
+          </button>
+        </div>
+        <p class="small">We gebruiken het token één keer en bewaren het niet. Het komt nooit in een logboek.</p>
       </form>
     </div>
   );

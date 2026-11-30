@@ -4,4 +4,8 @@ export * from './aws.ts';
 export * from './aws-sts.ts';
 export * from './azure.ts';
 export * from './cloudflare.ts';
+export { TokenCloudFout, poortBereik } from './token-api.ts';
+export * from './hetzner.ts';
+export * from './digitalocean.ts';
 export { AWS_ORGANISATIE_STAPPEN } from './catalogus.ts';
+export * from './token-clouds.ts';
