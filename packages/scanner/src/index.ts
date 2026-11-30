@@ -13,6 +13,7 @@ export * from './wp-inventaris.ts';
 export * from './wp-signalen.ts';
 export { WP_BEKENDE_PLUGINS, bekendePlugin, type WpBekendePlugin, type WpPluginCategorie } from './kennis/wordpress-plugins.ts';
 export * from './wp-persoonsgegevens.ts';
+export { ownerFor, assignOwners, hostingPerAsset } from './eigenaar.ts';
 export * from './verwant.ts';
 export * from './ct.ts';
 export * from './subdomeinen.ts';

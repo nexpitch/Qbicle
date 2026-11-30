@@ -18,6 +18,7 @@ import {
   versionDisclosureCheck,
 } from './checks/web.ts';
 import { normalizeDomain, organizationalDomain } from './domain.ts';
+import { assignOwners, hostingPerAsset } from './eigenaar.ts';
 import { vindVerwanteDomeinen, type VerwantDomein } from './verwant.ts';
 import { vindSubdomeinen, type SubdomeinWaarneming } from './subdomeinen.ts';
 import { fingerprint } from './fingerprint.ts';
@@ -273,7 +274,7 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
       jobs.push(Promise.resolve(noWebsiteResult(check, domainAsset, websites)));
     }
   }
-  const results = await Promise.all(
+  const done = await Promise.all(
     jobs.map((j) =>
       j.then((r) => {
         try {
@@ -285,6 +286,9 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
       }),
     ),
   );
+  // Eigenaar per bevinding uit het hostingtype (platform, hosting, eigen server).
+  const hosting = hostingPerAsset(done);
+  const results = done.map((r) => ({ ...r, findings: assignOwners(r.findings, hosting) }));
   const findings = results.flatMap((r) => r.findings);
   const mailAssets = mailserverAssets(domain, results);
   const verwanteDomeinen = maxLevel >= 1 && webAssets.length > 0 && !bogus

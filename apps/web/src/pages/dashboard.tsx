@@ -45,15 +45,15 @@ import type { MailbeschermingRegel } from '@qbicle/koppelingen';
 
 type Ctx = { user: PageUser; org: NavOrg };
 
-const LEVEL_LABEL: Record<Level, string> = { crit: 'Urgent', warn: 'Aandacht', unk: 'Onbekend', ok: 'In orde' };
+const LEVEL_LABEL: Record<Level, string> = { crit: 'Urgent', warn: 'Aandacht', unk: 'Onbekend', info: 'Ter info', ok: 'In orde' };
 const CERTAINTY_LABEL: Record<string, string> = {
-  vastgesteld: 'Vastgesteld',
+  vastgesteld: 'Gemeten',
   opgegeven: 'Door jou opgegeven',
   mogelijk: 'Mogelijk',
   onbekend: 'Niet vast te stellen',
 };
 const CERTAINTY_UITLEG: Record<string, string> = {
-  vastgesteld: 'We hebben dit zelf gezien.',
+  vastgesteld: 'We hebben dit zelf gemeten. Dat zegt hoe zeker de meting is, niet hoe groot het risico is.',
   opgegeven: 'Dit heb je zelf aan ons doorgegeven.',
   mogelijk: 'We zien sterke aanwijzingen, maar konden het niet helemaal vaststellen.',
   onbekend: 'We konden dit niet controleren. Dat betekent niet dat het in orde is.',
@@ -649,7 +649,7 @@ export function dekkingSub(dek: DekkingOverzicht): string {
 
 /** Waarschuwingen: kort, één regel per melding, met één link. Urgent eerst. */
 function Waarschuwingen(props: { meldingen: Dashboard['meldingen'] }) {
-  const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, ok: 3 };
+  const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, info: 3, ok: 4 };
   const lijst = [...props.meldingen].sort((x, y) => order[x.level] - order[y.level]);
   return (
     <section class="waarschuwingen" aria-label="Waarschuwingen">
@@ -1159,7 +1159,14 @@ function FindingCard(props: {
         {props.nagemaakt ? (
           <NagemaaktKeuze x={props.nagemaakt.x} oordeel={props.nagemaakt.oordeel} orgId={props.orgId} next={`/o/${props.orgId}/assets/${props.assetId}`} />
         ) : null}
-        {f.action && o?.gids ? (
+        {f.action?.forWho === 'platform' ? (
+          <div class="todo">
+            <p class="kpi-label">{FOR_WHO_LABELS.platform}</p>
+            <p class="small">
+              {f.platform ?? 'Je platform'} bepaalt deze instelling; je kunt hem zelf niet veranderen. Daarom telt hij niet mee in je score.
+            </p>
+          </div>
+        ) : f.action && o?.gids ? (
           <OplosBlok f={{ id: f.id, action: f.action }} o={o} orgId={props.orgId} assetId={props.assetId} open={props.stappenOpen} domainId={props.domainId} />
         ) : f.action ? (
           <div class="todo">

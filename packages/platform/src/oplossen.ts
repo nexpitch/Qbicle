@@ -512,9 +512,9 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
         });
       } else if (findingKey === 'web.xcto_missing') {
         headers.push({ naam: 'X-Content-Type-Options', waarde: 'nosniff', uitleg: 'Browsers raden dan niet zelf wat een bestand is.' });
-      } else if (findingKey === 'web.referrer_missing') {
+      } else if (findingKey === 'web.referrer_missing' || findingKey === 'web.referrer_unsafe') {
         headers.push({ naam: 'Referrer-Policy', waarde: 'strict-origin-when-cross-origin', uitleg: 'Andere websites zien dan niet de volledige adressen van je pagina’s.' });
-      } else if (findingKey === 'web.framing_unprotected') {
+      } else if (findingKey === 'web.framing_unprotected' || findingKey === 'web.framing_login') {
         headers.push({ naam: 'Content-Security-Policy', waarde: "frame-ancestors 'self'", uitleg: 'Andere websites kunnen je pagina’s dan niet onzichtbaar insluiten.' });
       }
       const csp = findingKey === 'web.csp_missing';
@@ -603,6 +603,19 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
           'Heb je zelf een VPS of eigen server? Installeer dan de updates van het besturingssysteem, of vraag je IT-partner.',
         ],
         waarschuwingen: ['Een nieuwere PHP-versie kan een oude website breken. Laat je webbouwer de website daarna even testen.'],
+      });
+    case 'tls-oud-uitzetten':
+      return af(ctx, {
+        ingreep: 'aanvragen',
+        wie: 'hosting',
+        wieTekst: 'Dit doet je hostingpartij of de beheerder van de server. Je hoeft het alleen aan te vragen.',
+        duur: 'Ongeveer 5 minuten om aan te vragen',
+        stappen: [
+          `Stuur je hostingpartij een bericht dat de server van ${ctx.naam} nog TLS 1.0 of 1.1 accepteert (zie de bevinding hierboven).`,
+          'Vraag of ze alleen TLS 1.2 en 1.3 aanzetten. Alle gangbare browsers ondersteunen die al jaren.',
+          'Heb je zelf een VPS of eigen server? Laat je IT-partner dit in de webserver instellen (Apache: SSLProtocol, Nginx: ssl_protocols).',
+        ],
+        waarschuwingen: platformNotitie(ctx),
       });
     case 'cert-vernieuwen':
       return af(ctx, {

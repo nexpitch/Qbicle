@@ -429,7 +429,7 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
     else if (to === 'genegeerd' && reviewAt) await log('status', `Verlengd. ${uitstelTekst()}`, from, to);
     if (note !== (cur?.note ?? null) && note) await log('notitie', note);
     if (assignedTo !== (cur?.assigned_to ?? null) || assigneeName !== (cur?.assignee_name ?? null)) {
-      const wie = assignedTo ? ({ zelf: 'Zelf', 'it-partner': 'IT-partner', webbouwer: 'Webbouwer', hosting: 'Hostingpartij' } as const)[assignedTo] : 'niemand';
+      const wie = assignedTo ? ({ zelf: 'Zelf', 'it-partner': 'IT-partner', webbouwer: 'Webbouwer', hosting: 'Hostingpartij', platform: 'Platform' } as const)[assignedTo] : 'niemand';
       await log('toewijzing', assigneeName ? `${wie}: ${assigneeName}` : wie);
     }
     await audit(q, actor, {

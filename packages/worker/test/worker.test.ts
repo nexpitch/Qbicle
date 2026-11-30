@@ -97,6 +97,16 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(await one(p.pool, `SELECT asset_id FROM finding WHERE fingerprint = 'fp-mail-oud'`)).toEqual({ asset_id: nieuw });
   });
 
+  it('slaat per bevinding de eigenaar en het platform op (Wix)', async () => {
+    cfg.http![`https://${D}/`] = { status: 200, headers: { 'strict-transport-security': 'max-age=31536000', 'x-wix-request-id': '1' } };
+    await queue();
+    await drainQueue(ctx());
+    const rows = await many<{ finding_key: string; owner: string | null; platform: string | null }>(
+      p.pool, 'SELECT finding_key, owner, platform FROM finding ORDER BY finding_key');
+    expect(rows.find((r) => r.finding_key === 'web.csp_missing')).toMatchObject({ owner: 'platform', platform: 'Wix' });
+    expect(rows.find((r) => r.finding_key === 'dmarc.missing')).toMatchObject({ owner: 'zelf', platform: null });
+  });
+
   it('bewaart verwante domeinen met bewijs bij het domein ("Hoort dit ook bij jullie?")', async () => {
     (cfg.tls![D] as TlsInfo).cert!.altNames = [D, `www.${D}`, 'drukkerij-eva.com'];
     cfg.addresses = { ...cfg.addresses, 'drukkerij-eva.com': ['203.0.114.30'] };
