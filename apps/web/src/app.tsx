@@ -59,10 +59,33 @@ import {
   listDomains,
   resolveAccess,
 } from '@qbicle/platform';
-import { Layout } from './layout.tsx';
+import { Layout, euro } from './layout.tsx';
 import { WP_PLUGIN_DOWNLOAD } from './pages/wpplugin.tsx';
 import { zipMap } from './zip.ts';
 import { wpKoppeling, type WpKoppeling } from '@qbicle/platform';
+import {
+  getDeal,
+  getDealBetaling,
+  getDealRapport,
+  getDealVoortgang,
+  dealVoorBetaling,
+  listAuditAccounts,
+  listDealMembers,
+  listDeals,
+} from '@qbicle/platform';
+import {
+  AuditBetalingPage,
+  AuditCheckMailPage,
+  AuditDealPage,
+  AuditDealsPage,
+  AuditDeelnemersPage,
+  AuditInloggenPage,
+  AuditNdaPage,
+  AuditNieuwPage,
+  AuditStartPage,
+  AuditTokenPage,
+} from './pages/audit.tsx';
+import { dealPdf } from './dealpdf.ts';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
@@ -74,7 +97,6 @@ import { PrivacyPage, VoorwaardenPage } from './pages/juridisch.tsx';
 import { AbonnementPage, OpzeggenPage, WijzigenPage } from './pages/abonnement-beheer.tsx';
 import { AfrekenenPage } from './pages/afrekenen.tsx';
 import {
-  AuditBestellenPage,
   BetalingPage,
   FactuurPage,
   TestBetaalPage,
@@ -179,6 +201,31 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!c.res.headers.has('cache-control')) c.header('Cache-Control', 'no-store');
   });
 
+  // Qbicle Audit op een eigen subdomein (QBICLE_AUDIT_ORIGIN, bijv. https://audit.qbicle.nl):
+  // daar alleen de Audit-ingang; op het gewone adres verwijst /audit door naar het subdomein.
+  // Zo zien gewone klanten Audit nergens, en heeft Audit eigen inlogsessies.
+  const auditHost = p.config.auditOrigin ? new URL(p.config.auditOrigin).host : null;
+  if (auditHost) {
+    app.use('*', async (c, next) => {
+      const host = c.req.header('host');
+      const pad = new URL(c.req.url).pathname;
+      const gedeeld = pad.startsWith('/static/') || pad.startsWith('/betalen/test/') || pad.startsWith('/betaling/');
+      if (host === auditHost) {
+        if (!gedeeld && !pad.startsWith('/audit')) return c.redirect('/audit');
+      } else if (pad === '/audit' || pad.startsWith('/audit/')) {
+        return c.redirect(`${p.config.auditOrigin}${pad}`);
+      } else {
+        // De betaalprovider stuurt terug naar het gewone adres; een betaling van een Audit-deal
+        // hoort op het subdomein (daar staat de sessie van de dealmaker).
+        const m = pad.match(/^\/(?:betaling|betalen\/test)\/([0-9a-f-]{36})$/);
+        if (m && (await one(p.pool, 'SELECT 1 FROM payment WHERE id = $1 AND audit_order_id IS NOT NULL', [m[1]]))) {
+          return c.redirect(`${p.config.auditOrigin}${pad}`);
+        }
+      }
+      await next();
+    });
+  }
+
   app.onError((err, c) => {
     if (err instanceof PlatformError && (err.code === 'niet_gevonden' || err.code === 'geen_toegang')) {
       return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
@@ -204,7 +251,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
 
   app.get('/aanmelden', async (c) => {
     const q = c.req.query();
-    const product = q.product === 'corporate' || q.product === 'audit' ? q.product : 'mkb';
+    const product = q.product === 'corporate' ? 'corporate' : 'mkb';
     return c.html(
       <AanmeldenPage
         orgs={c.get('session') ? await listOrganizationChoices(p, c.get('session')!.user.id) : undefined}
@@ -249,6 +296,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const s = needUser(c);
     if (!s) return undefined;
     const org = await getOrganization(p, s.user.id, c.req.param('org') ?? '');
+    // Een Audit-account (koperbedrijf) hoort niet in de gewone klantomgeving.
+    if (org.kind === 'audit') throw new PlatformError('niet_gevonden', 'Deze organisatie bestaat niet.');
     // Voor "Kies een organisatie": de laatst geopende staat bovenaan. De verwijderpagina telt
     // niet mee, anders lijkt een lege organisatie ineens de actieve.
     if (opts.telAlsGebruik !== false) await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
@@ -576,24 +625,6 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<FactuurPage user={ctx.user} org={ctx.org} inv={inv} />);
   });
 
-  app.get('/o/:org/audit/bestellen', async (c) => {
-    const ctx = await withOrg(c);
-    if (!ctx) return c.redirect('/inloggen');
-    const b = await getBilling(p, ctx.s.user.id, ctx.org.id).catch(() => null);
-    const details = b ? await getBillingDetails(p, ctx.s.user.id, ctx.org.id).catch(() => null) : null;
-    return c.html(
-      <AuditBestellenPage
-        user={ctx.user}
-        org={ctx.org}
-        packages={p.catalog.auditPackages}
-        catalog={p.catalog}
-        magBestellen={Boolean(b?.magBeheren)}
-        land={details?.land ?? 'NL'}
-        btwNummer={details?.btwNummer ?? null}
-      />,
-    );
-  });
-
   // Register bedrijfskritische systemen ----------------------------------------------
   app.get('/o/:org/systemen', async (c) => {
     const ctx = await withOrg(c);
@@ -760,9 +791,70 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!s) return c.redirect('/inloggen');
     let pay = await getPayment(p, s.user.id, c.req.param('pay'));
     if (pay.status === 'open') pay = { ...(await syncPayment(p, pay.id, { userId: s.user.id })), organizationId: pay.organizationId };
+    if (pay.auditOrderId) {
+      // Qbicle Audit: eigen betaalpagina, zonder de menu's van de gewone klantomgeving.
+      const dealId = await dealVoorBetaling(p, s.user.id, pay.id);
+      return c.html(<AuditBetalingPage user={s.user} status={pay.status} dealId={dealId} bedrag={euro(pay.amountInclCents)} />);
+    }
     const org = await getOrganization(p, s.user.id, pay.organizationId);
     const invoice = pay.status === 'betaald' ? (await listInvoices(p, s.user.id, org.id)).find((i) => i.paymentId === pay.id) : undefined;
     return c.html(<BetalingPage user={s.user} org={{ id: org.id, name: org.name }} pay={pay} invoice={invoice} />);
+  });
+
+  // Qbicle Audit: eigen ingang ------------------------------------------------------------
+  app.get('/audit', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.html(<AuditStartPage packages={p.catalog.auditPackages} btwPercentage={p.catalog.btwPercentage} />);
+    const [deals, accounts] = await Promise.all([listDeals(p, s.user.id), listAuditAccounts(p, s.user.id)]);
+    if (deals.length === 0 && accounts.length === 0) return c.html(<AuditStartPage packages={p.catalog.auditPackages} btwPercentage={p.catalog.btwPercentage} />);
+    return c.html(<AuditDealsPage user={s.user} deals={deals} heeftAccount={accounts.length > 0} />);
+  });
+  app.get('/audit/inloggen', (c) => c.html(<AuditInloggenPage />));
+  app.get('/audit/check-je-mail', (c) => c.html(<AuditCheckMailPage testMail={p.mailMode === 'console'} />));
+  app.get('/audit/inloggen/bevestigen', (c) => c.html(<AuditTokenPage title="Inloggen" api="/api/v1/auth/inloggen" next="/audit" />));
+  app.get('/audit/uitnodiging', (c) => c.html(<AuditTokenPage title="Uitnodiging openen" api="/api/v1/audit/uitnodiging" next="/audit" bewaarToken="audit-uitnodiging" />));
+  app.get('/audit/nieuw', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    return c.html(<AuditNieuwPage user={s.user} accounts={await listAuditAccounts(p, s.user.id)} packages={p.catalog.auditPackages} />);
+  });
+  app.get('/audit/d/:deal', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!toegang.ndaGeaccepteerd) return c.html(<AuditNdaPage user={s.user} deal={deal} />);
+    const [voortgang, betaling] = await Promise.all([getDealVoortgang(p, s.user.id, deal.id), getDealBetaling(p, s.user.id, deal.id)]);
+    const rapport = deal.status === 'opgeleverd' ? await getDealRapport(p, s.user.id, deal.id) : null;
+    return c.html(
+      <AuditDealPage user={s.user} deal={deal} toegang={toegang} voortgang={voortgang} rapport={rapport} betaalpagina={betaling?.status === 'open' ? betaling.checkoutUrl : null} factuur={betaling?.invoiceId ? `/audit/d/${deal.id}/factuur.pdf` : null} />,
+    );
+  });
+  app.get('/audit/d/:deal/rapport.pdf', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
+    const pdf = dealPdf(deal, await getDealRapport(p, s.user.id, deal.id));
+    const naam = deal.codenaam.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'deal';
+    return c.body(pdf as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="Qbicle-Audit-${naam}.pdf"` });
+  });
+  app.get('/audit/d/:deal/factuur.pdf', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal } = await getDeal(p, s.user.id, c.req.param('deal'));
+    const b = await getDealBetaling(p, s.user.id, deal.id);
+    if (!b?.invoiceId) return c.html(<NietGevonden user={s.user} />, 404);
+    const inv = await getInvoice(p, s.user.id, deal.organizationId, b.invoiceId);
+    const pay = await getPayment(p, s.user.id, inv.paymentId);
+    const pdf = invoicePdf(inv, { status: pay.status === 'betaald' ? 'Betaald' : 'Open', test: pay.provider === 'nep' });
+    return c.body(pdf as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${inv.number}.pdf"` });
+  });
+  app.get('/audit/d/:deal/deelnemers', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
+    return c.html(<AuditDeelnemersPage user={s.user} deal={deal} toegang={toegang} deelnemers={await listDealMembers(p, s.user.id, deal.id)} />);
   });
 
   return app;

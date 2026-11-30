@@ -9,6 +9,8 @@ import type { AanmeldConfig } from './oidc.ts';
 export interface PlatformConfig {
   /** Basisadres van de web-app, bijv. https://app.qbicle.nl (voor links in e-mails). */
   appOrigin: string;
+  /** Eigen ingang van Qbicle Audit, bijv. https://audit.qbicle.nl. Leeg: zelfde adres als de app (lokaal /audit). */
+  auditOrigin?: string;
   loginTokenMinutes: number;
   sessionIdleDays: number;
   sessionMaxDays: number;

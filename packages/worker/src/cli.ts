@@ -5,6 +5,7 @@ import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { DEFAULT_PLANNER, planScans } from './planner.ts';
 import { drainQueue, heartbeat, newWorkerId, type WorkerContext } from './worker.ts';
+import { drainDealQueue } from './deals.ts';
 
 /**
  * Scan-worker met planner.
@@ -79,6 +80,10 @@ async function checkDomains(): Promise<void> {
 async function work(): Promise<void> {
   const stats = await drainQueue(ctx);
   if (stats.klaar || stats.mislukt) ctx.log!(`Wachtrij af: ${stats.klaar} gelukt, ${stats.mislukt} mislukt.`);
+  // Qbicle Audit: scans van doelondernemingen en het opruimen na de bewaartermijn.
+  const audit = await drainDealQueue(ctx);
+  if (audit.klaar || audit.mislukt) ctx.log!(`Audit-wachtrij af: ${audit.klaar} gelukt, ${audit.mislukt} mislukt.`);
+  if (audit.verwijderd) ctx.log!(`Audit: ${audit.verwijderd} deal(s) verwijderd na de bewaartermijn.`);
 }
 
 async function safely(what: string, fn: () => Promise<void>): Promise<void> {

@@ -50,7 +50,8 @@ export async function requestLoginLink(
   p: Platform,
   rawEmail: string,
   actor: Actor,
-  opts: { identity?: PendingIdentity | undefined } = {},
+  /** identity: Microsoft/Google-account dat na de link gekoppeld wordt. audit: Qbicle Audit (apart product), eigen ingang en onderwerp. */
+  opts: { identity?: PendingIdentity | undefined; audit?: { origin: string } } = {},
 ): Promise<void> {
   const email = normalizeEmail(rawEmail);
   if (actor.ip) await hit(p.pool, LIMITS.inloglinkPerIp, actor.ip);
@@ -67,10 +68,10 @@ export async function requestLoginLink(
   );
   await audit(p.pool, actor, { organizationId: null, action: 'auth.inloglink_aangevraagd', subject: email });
 
-  const link = `${p.config.appOrigin}/inloggen/bevestigen#token=${token}`;
+  const link = opts.audit ? `${opts.audit.origin}/audit/inloggen/bevestigen#token=${token}` : `${p.config.appOrigin}/inloggen/bevestigen#token=${token}`;
   await p.mailer.send({
     to: email,
-    subject: 'Inloggen bij Qbicle',
+    subject: opts.audit ? 'Inloggen bij Qbicle Audit' : 'Inloggen bij Qbicle',
     text:
       `Klik op de link hieronder om in te loggen bij Qbicle. De link werkt ${p.config.loginTokenMinutes} minuten en één keer.\n\n` +
       `${link}\n\n` +

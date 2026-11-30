@@ -80,7 +80,8 @@ export type AuditAction =
   | `assistent.${string}`
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
   | `cockpit.${string}`
-  | `ops.${string}`;
+  | `ops.${string}`
+  | `deal.${string}`;
 
 export interface AuditEntry {
   organizationId: string | null;

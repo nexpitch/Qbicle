@@ -17,7 +17,6 @@
   --aqua: #48BFB8;
   --p-mkb: #A9D6A0;       /* productaccenten */
   --p-corp: #6FA3D9;
-  --p-audit: #9D95E0;
   /* statuskleuren: nooit als merkkleur */
   --st-crit-bg: #FBE6E8; --st-crit: #A33442; --st-crit-dot: #CB4654;
   --st-warn-bg: #FBEFDC; --st-warn: #8A5612; --st-warn-dot: #B8741A;
@@ -92,7 +91,7 @@ textarea { min-height: 96px; resize: vertical; }
 .tabs input, .seg input { position: absolute; opacity: 0; pointer-events: none; }
 .tabs label:has(input:checked) { background: var(--bg); color: var(--fg); box-shadow: inset 0 -3px 0 var(--tab-accent, var(--petrol)); }
 .tabs label:has(input:focus-visible), .seg label:has(input:focus-visible) { outline: 2px solid var(--aqua); }
-.tab-mkb { --tab-accent: var(--p-mkb); } .tab-corp { --tab-accent: var(--p-corp); } .tab-audit { --tab-accent: var(--p-audit); }
+.tab-mkb { --tab-accent: var(--p-mkb); } .tab-corp { --tab-accent: var(--p-corp); }
 
 .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px; background: var(--surface); }
 .seg label { display: block; cursor: pointer; padding: 6px 14px; border-radius: 999px; font-size: .88rem; font-weight: 600; color: var(--muted); }
@@ -103,9 +102,6 @@ textarea { min-height: 96px; resize: vertical; }
 form .product-panel { display: none; }
 form:has(#prod-mkb:checked) .product-panel.mkb,
 form:has(#prod-corporate:checked) .product-panel.corporate,
-form:has(#prod-audit:checked) .product-panel.audit { display: grid; }
-form:has(#prod-audit:checked) .alleen-abonnement { display: none; }
-form:not(:has(#prod-audit:checked)) .alleen-audit { display: none; }
 form:has(#iv-maand:checked) .bij-jaar { display: none; }
 form:not(:has(#iv-maand:checked)) .bij-maand { display: none; }
 
@@ -118,7 +114,6 @@ form:not(:has(#iv-maand:checked)) .bij-maand { display: none; }
 .plan.disabled { cursor: default; opacity: .75; }
 .plan .accent { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--p-mkb); }
 .plan.corporate .accent { background: var(--p-corp); }
-.plan.audit .accent { background: var(--p-audit); }
 .plan h3 { padding-right: 32px; }
 .price { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .price b { font: 800 2rem/1 var(--f-display); letter-spacing: -.02em; }
@@ -774,3 +769,22 @@ details.finding > summary:hover { background: var(--surface-2); }
 .groep-tel { font-size: .85rem; color: var(--muted); }
 .groep-tel.let-op { color: var(--st-warn); }
 .groep[open] > summary { margin-bottom: 8px; }
+/* Qbicle Audit: apart M&A-product met een eigen ingang (één getal, één zin, één knop). */
+body.audit { --p-audit: #9D95E0; }
+.audit .logo { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+.audit-merk { font-weight: 700; font-size: .95rem; letter-spacing: .02em; color: #fff; padding: 2px 8px; border: 1px solid rgba(255, 255, 255, .4); border-radius: 999px; }
+.plan.audit .accent { background: var(--p-audit); }
+.plan.audit.disabled { cursor: default; opacity: .85; }
+.audit-hero { display: grid; gap: 10px; justify-items: start; }
+.audit-hero .lead { margin: 0; max-width: 46rem; }
+.audit-getal { margin: 0; font: var(--t-getal); font-variant-numeric: tabular-nums; }
+.audit-getal .muted { font-size: .45em; font-weight: 600; }
+.audit-bedrag { margin: 0; font-size: 1.6rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.redflag { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-left: 4px solid var(--st-warn-dot); border-radius: 10px; background: var(--surface); }
+.redflag.lvl-crit { border-left-color: var(--st-crit-dot); }
+.redflag h3 { margin: 0; font-size: 1.02rem; }
+.redflag p { margin: 0; }
+.nda-tekst { padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); }
+.nda-tekst p { margin: 0; }
+.akkoord { display: flex; gap: 10px; align-items: flex-start; font-weight: 600; }
+.akkoord input { margin-top: 3px; }

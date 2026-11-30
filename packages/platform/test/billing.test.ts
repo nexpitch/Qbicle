@@ -91,6 +91,12 @@ describe.skipIf(!hasDb)('abonnementen, betalen en facturen', () => {
     ).rejects.toMatchObject({ code: 'ongeldige_invoer' });
   });
 
+  it('Qbicle Audit is niet te kiezen bij de gewone aanmelding', async () => {
+    await expect(
+      registerSignup(p, { email: 'koper@fonds.nl', organizationName: 'Fonds', plan: 'audit-quick', interval: 'jaar', akkoord: true }, { userId: null }),
+    ).rejects.toMatchObject({ code: 'ongeldige_invoer' });
+  });
+
   it('betalen tijdens de proef: periode begint na de proef, daarna factuur', async () => {
     const sub = await startSubscription(p, eigenaar, org, { plan: 'business', interval: 'jaar' });
     expect(sub.status).toBe('proef');

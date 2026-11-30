@@ -1,8 +1,10 @@
 /** @jsxImportSource hono/jsx */
-import type { AuditPackage, Catalog, Plan } from '@qbicle/platform';
+import type { Catalog, Plan } from '@qbicle/platform';
 import { euroKort, FormError, Layout, type PageUser } from '../layout.tsx';
 
-type ProductKey = 'mkb' | 'corporate' | 'audit';
+// Qbicle Audit is een apart product met een eigen ingang (Erik, 30-11-2026):
+// gewone klanten zien het hier niet en kunnen het niet kiezen.
+type ProductKey = 'mkb' | 'corporate';
 
 function PlanCard(props: { plan: Plan; checked: boolean }) {
   const { plan } = props;
@@ -35,28 +37,6 @@ function PlanCard(props: { plan: Plan; checked: boolean }) {
   );
 }
 
-function AuditCard(props: { pkg: AuditPackage; checked: boolean }) {
-  const { pkg } = props;
-  return (
-    <label class={`plan audit${pkg.bestelbaar ? '' : ' disabled'}`}>
-      {pkg.bestelbaar ? <input type="radio" name="pakket" value={pkg.id} checked={props.checked} required /> : null}
-      <span class="accent" aria-hidden="true"></span>
-      {pkg.bestelbaar ? null : <span class="badge">Binnenkort online te bestellen</span>}
-      <h3>{pkg.naam}</h3>
-      <p class="small">{pkg.kort} · {pkg.voorWie}</p>
-      <div class="price">
-        <b>{pkg.vanafPrijs ? `vanaf ${euroKort(pkg.prijsCenten)}` : euroKort(pkg.prijsCenten)}</b>
-        <span>per overname, eenmalig</span>
-      </div>
-      <ul>
-        {pkg.functies.map((f) => (
-          <li>{f}</li>
-        ))}
-      </ul>
-    </label>
-  );
-}
-
 /** Pakket kiezen en registreren. Werkt zonder JavaScript voor het kiezen (CSS :has). */
 export function AanmeldenPage(props: {
   catalog: Catalog;
@@ -76,9 +56,7 @@ export function AanmeldenPage(props: {
   const corp = catalog.plans.filter((p) => p.product === 'corporate');
   const defaultPlan =
     props.plan ??
-    (props.product === 'audit'
-      ? catalog.auditPackages.find((a) => a.bestelbaar)?.id
-      : (props.product === 'corporate' ? corp : mkb)[0]?.id);
+(props.product === 'corporate' ? corp : mkb)[0]?.id;
   const korting = (() => {
     const p = mkb[0];
     if (!p) return 0;
@@ -136,12 +114,8 @@ export function AanmeldenPage(props: {
               <input type="radio" name="product" id="prod-corporate" value="corporate" checked={props.product === 'corporate'} />
               Corporate
             </label>
-            <label class="tab-audit">
-              <input type="radio" name="product" id="prod-audit" value="audit" checked={props.product === 'audit'} />
-              Qbicle Audit
-            </label>
           </div>
-          <div class="seg alleen-abonnement" role="radiogroup" aria-label="Betalen per">
+          <div class="seg" role="radiogroup" aria-label="Betalen per">
             <label>
               <input type="radio" name="interval" id="iv-jaar" value="jaar" checked={props.interval === 'jaar'} />
               Per jaar{korting > 0 ? <span class="korting">−{korting}%</span> : null}
@@ -171,17 +145,10 @@ export function AanmeldenPage(props: {
             <p class="small">Voor meer dan 10 domeinen of meerdere werkmaatschappijen maken we graag een voorstel op maat.</p>
           </div>
         </div>
-        <div class="product-panel audit plans">
-          {catalog.auditPackages.map((a) => (
-            <AuditCard pkg={a} checked={a.id === defaultPlan} />
-          ))}
-        </div>
 
         <div class="card narrow aanmeld-kaart">
-          <h2 class="alleen-abonnement">Start {catalog.proefDagen} dagen gratis</h2>
-          <h2 class="alleen-audit">Account aanmaken</h2>
-          <p class="small alleen-abonnement">Zonder betaalgegevens. Na de proef kies je zelf of je doorgaat.</p>
-          <p class="small alleen-audit">Na het aanmaken vul je de gegevens van de overname in en betaal je de opdracht.</p>
+          <h2>Start {catalog.proefDagen} dagen gratis</h2>
+          <p class="small">Zonder betaalgegevens. Na de proef kies je zelf of je doorgaat.</p>
           <AanmeldMelding code={props.melding} />
           <FormError />
           <label>

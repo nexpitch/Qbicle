@@ -136,7 +136,7 @@ export async function listOrganizationsForUser(p: Platform, userId: string): Pro
     p.pool,
     `SELECT o.id, o.name, o.kind, o.plan, o.created_at, 'lid' AS via, m.role, NULL AS access, NULL::uuid AS partner_org_id
        FROM membership m JOIN organization o ON o.id = m.organization_id
-      WHERE m.user_id = $1
+      WHERE m.user_id = $1 AND o.kind <> 'audit'
      UNION ALL
      SELECT o.id, o.name, o.kind, o.plan, o.created_at, 'partner', m.role, pa.access, pa.partner_org_id
        FROM membership m

@@ -164,7 +164,7 @@ export function vatCents(c: Catalog, exclCents: number): number {
   return Math.round((exclCents * c.btwPercentage) / 100);
 }
 
-/** Voor de prijspagina: alles wat een bezoeker mag zien. */
+/** Voor de prijspagina: alles wat een bezoeker mag zien. Qbicle Audit staat hier bewust niet in: dat is een apart product met een eigen ingang. */
 export function publicCatalog(c: Catalog) {
   return {
     btwPercentage: c.btwPercentage,
@@ -172,6 +172,5 @@ export function publicCatalog(c: Catalog) {
     opzegtermijnMaanden: c.opzegtermijnMaanden,
     extraDomeinPerMaand: c.extraDomeinCenten / 100,
     abonnementen: c.plans,
-    auditPakketten: c.auditPackages,
   };
 }
