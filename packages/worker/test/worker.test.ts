@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { MemoryMailer, many, one } from '@qbicle/platform';
+import { BEWAKING_CHECKS, MemoryMailer, many, one } from '@qbicle/platform';
 import { healthSummary, loadUsageConfig } from '@qbicle/ops';
 import { scanDomain, type TlsInfo } from '@qbicle/scanner';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../platform/test/support/db.ts';
 import { fakeNet, healthyConfig, type FakeNetConfig } from '../../scanner/test/fake-net.ts';
-import { claimNextScan, drainQueue, planScans, runScanJob, type WorkerContext } from '../src/index.ts';
+import { claimNextScan, DEFAULT_PLANNER, drainQueue, planScans, runScanJob, type WorkerContext } from '../src/index.ts';
 
 const D = 'drukkerij-eva.nl';
 
@@ -97,6 +97,16 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(await one(p.pool, `SELECT asset_id FROM finding WHERE fingerprint = 'fp-mail-oud'`)).toEqual({ asset_id: nieuw });
   });
 
+  it('slaat per bevinding de eigenaar en het platform op (Wix)', async () => {
+    cfg.http![`https://${D}/`] = { status: 200, headers: { 'strict-transport-security': 'max-age=31536000', 'x-wix-request-id': '1' } };
+    await queue();
+    await drainQueue(ctx());
+    const rows = await many<{ finding_key: string; owner: string | null; platform: string | null }>(
+      p.pool, 'SELECT finding_key, owner, platform FROM finding ORDER BY finding_key');
+    expect(rows.find((r) => r.finding_key === 'web.csp_missing')).toMatchObject({ owner: 'platform', platform: 'Wix' });
+    expect(rows.find((r) => r.finding_key === 'dmarc.missing')).toMatchObject({ owner: 'zelf', platform: null });
+  });
+
   it('bewaart verwante domeinen met bewijs bij het domein ("Hoort dit ook bij jullie?")', async () => {
     (cfg.tls![D] as TlsInfo).cert!.altNames = [D, `www.${D}`, 'drukkerij-eva.com'];
     cfg.addresses = { ...cfg.addresses, 'drukkerij-eva.com': ['203.0.114.30'] };
@@ -110,6 +120,41 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(attr!.value).toEqual([
       { domein: 'drukkerij-eva.com', dienst: 'website', bewijs: [{ soort: 'certificaat', via: D }, { soort: 'verwijst-terug', via: 'drukkerij-eva.com' }] },
     ]);
+  });
+
+  it('"niet van ons" maar stuurt door naar de klant: bevinding nagemaakt; weer weg als het stopt', async () => {
+    cfg.addresses = { ...cfg.addresses, 'drukkerij-eva.be': ['203.0.114.31'] };
+    cfg.http = { ...cfg.http, 'https://drukkerij-eva.be/': { status: 301, headers: { location: `https://${D}/` } } };
+    await p.pool.query(`INSERT INTO domein_suggestie_afgewezen (organization_id, domein) VALUES ($1, 'drukkerij-eva.be')`, [org]);
+    await queue();
+    await drainQueue(ctx());
+    const f = await one<{ title: string; certainty: string }>(p.pool, `SELECT title, certainty FROM finding WHERE finding_key = 'lookalike.doorsturen' AND resolved_at IS NULL`);
+    expect(f).toEqual({ title: 'drukkerij-eva.be is niet van jullie, maar stuurt bezoekers door naar jullie website', certainty: 'mogelijk' });
+    // Stuurt het niet meer door: opgelost.
+    delete cfg.http['https://drukkerij-eva.be/'];
+    await queue();
+    await drainQueue(ctx());
+    expect(await one(p.pool, `SELECT 1 FROM finding WHERE finding_key = 'lookalike.doorsturen' AND resolved_at IS NULL`)).toBeFalsy();
+  });
+
+  it('subdomeinen: asset onder het domein met bron, inlogpagina onthouden, verdwenen als het logboek ze niet meer kent', async () => {
+    cfg.addresses = { ...cfg.addresses, [`portaal.${D}`]: ['203.0.114.32'] };
+    cfg.http = { ...cfg.http, [`https://portaal.${D}/`]: { status: 200, body: '<title>phpMyAdmin</title>' } };
+    const ct = async () => ({ namen: [`portaal.${D}`], uitgevers: [], recent: [] });
+    await queue();
+    await drainQueue(ctx({ ct }));
+    const sub = await one<{ id: string; domain_id: string; status: string }>(p.pool, `SELECT id, domain_id, status FROM asset WHERE type = 'subdomein' AND value = $1`, [`portaal.${D}`]);
+    expect(sub).toMatchObject({ domain_id: domain, status: 'actief' });
+    const info = await one<{ value: { bronnen: string[] } }>(p.pool, `SELECT value FROM asset_attribute WHERE asset_id = $1 AND key = 'subdomein.info'`, [sub!.id]);
+    expect(info!.value.bronnen).toEqual(['certificaat', 'vaste-naam']);
+    const inlog = await one<{ value: { soort: string; product: string } }>(p.pool, `SELECT value FROM asset_attribute WHERE asset_id = $1 AND key = 'inlog'`, [sub!.id]);
+    expect(inlog!.value).toMatchObject({ soort: 'beheer', product: 'phpMyAdmin' });
+    expect((await open()).map((x) => x.finding_key)).toContain('inlog.beheer_open');
+    // Weg uit DNS en logboek: verdwenen, bevindingen blijven tot de controle het zeker weet.
+    cfg.addresses = { ...cfg.addresses, [`portaal.${D}`]: [] };
+    await queue();
+    await drainQueue(ctx({ ct: async () => ({ namen: [], uitgevers: [], recent: [] }) }));
+    expect(await one(p.pool, `SELECT status FROM asset WHERE id = $1`, [sub!.id])).toEqual({ status: 'verdwenen' });
   });
 
   it('kale naam die naar www doorstuurt: oude dubbele bevindingen lossen op, doorstuur-website wordt onthouden', async () => {
@@ -241,9 +286,39 @@ describe.skipIf(!hasDb)('scan-worker', () => {
        VALUES ($1, 'mkb', 'jaar', 4900, 'actief')`,
       [org],
     );
-    expect(await planScans(p.pool, undefined, new Date(Date.now() + 86400_000))).toEqual([]); // nog vers
-    expect(await planScans(p.pool, undefined, in8d)).toEqual([expect.objectContaining({ reason: 'periodiek' })]);
-    expect(await planScans(p.pool, undefined, in8d)).toEqual([]); // staat al in de wachtrij
+    const wekelijks = { ...DEFAULT_PLANNER, dagelijks: false };
+    expect(await planScans(p.pool, wekelijks, new Date(Date.now() + 86400_000))).toEqual([]); // nog vers
+    expect(await planScans(p.pool, wekelijks, in8d)).toEqual([expect.objectContaining({ reason: 'periodiek' })]);
+    expect(await planScans(p.pool, wekelijks, in8d)).toEqual([]); // staat al in de wachtrij
+  });
+
+  it('plant elke dag een korte bewakingsronde met alleen de bewakingschecks', async () => {
+    await queue();
+    await drainQueue(ctx());
+    const morgen = new Date(Date.now() + 22 * 3600_000);
+    expect(await planScans(p.pool, undefined, morgen)).toEqual([]); // geen abonnement: geen bewaking
+    await p.pool.query(
+      `INSERT INTO subscription (organization_id, plan, billing_interval, monthly_price_cents, status)
+       VALUES ($1, 'mkb', 'jaar', 4900, 'actief')`,
+      [org],
+    );
+    expect(await planScans(p.pool, undefined, new Date(Date.now() + 3600_000))).toEqual([]); // net een volledige scan gehad
+    expect(await planScans(p.pool, undefined, morgen)).toEqual([expect.objectContaining({ reason: 'dagelijks' })]);
+    const r = (await one<{ check_keys: string[]; trigger: string }>(p.pool, `SELECT check_keys, trigger FROM scan WHERE status = 'wachtrij'`))!;
+    expect(r.trigger).toBe('bewaking');
+    expect(r.check_keys).toEqual([...BEWAKING_CHECKS]);
+    expect(await planScans(p.pool, undefined, morgen)).toEqual([]); // staat al in de wachtrij
+    // De ronde draait als gedeeltelijke scan: geen eerste-scanmail, geen nieuwe score.
+    await drainQueue(ctx());
+    expect((await one<{ status: string }>(p.pool, `SELECT status FROM scan WHERE check_keys IS NOT NULL`))!.status).toBe('klaar');
+    expect(await planScans(p.pool, { ...DEFAULT_PLANNER, dagelijks: false }, new Date(Date.now() + 2 * 86400_000))).toEqual([]);
+  });
+
+  it('wat de klant zelf start, gaat voor de geplande rondes', async () => {
+    await p.pool.query(`INSERT INTO scan (domain_id, trigger, max_level, check_keys, created_at) VALUES ($1, 'bewaking', 1, $2, now() - interval '1 hour')`, [domain, [...BEWAKING_CHECKS]]);
+    await p.pool.query(`INSERT INTO scan (domain_id, trigger, max_level) VALUES ($1, 'handmatig', 1)`, [domain]);
+    const job = await claimNextScan(p.pool, 'w1');
+    expect(job!.checkKeys).toBeNull();
   });
 
   it('mailt eigenaren na de eerste geslaagde scan, niet na de volgende', async () => {
@@ -264,9 +339,8 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     const u = (await one<{ id: string }>(p.pool, `INSERT INTO app_user (email) VALUES ('eva@drukkerij-eva.nl') ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id`))!.id;
     await p.pool.query(`INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')`, [org, u]);
     await p.pool.query(`INSERT INTO org_contact (organization_id, kind, name, email) VALUES ($1, 'security', 'IT', 'it@drukkerij-eva.nl')`, [org]);
-    // De klant wil 30 dagen van tevoren; het bestand verloopt over 20 dagen.
-    await p.pool.query(`UPDATE organization SET herinnering_dagen = '{"securitytxt": 30}' WHERE id = $1`, [org]);
-    const exp = new Date(Date.now() + 20 * 86400_000).toISOString();
+    // Het bestand verloopt over 10 dagen: binnen de vaste twee weken.
+    const exp = new Date(Date.now() + 10 * 86400_000).toISOString();
     cfg.http![`https://${D}/.well-known/security.txt`] = { status: 200, headers: { 'content-type': 'text/plain' }, body: `Contact: mailto:it@${D}\nExpires: ${exp}\n` };
     const mailer = new MemoryMailer();
     await queue();

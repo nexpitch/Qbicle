@@ -3,10 +3,13 @@ import type { OrgKeuze, OrgVerwijderInfo } from '@qbicle/platform';
 import { controleTijd, datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
- * Kies een organisatie. Per organisatie wat haar onderscheidt: domeinen, pakket,
- * laatste scan en wanneer ze is aangemaakt. De laatst geopende staat bovenaan.
- * Twee organisaties met dezelfde naam krijgen een duidelijke hint en een
- * opruimknop (alleen waar dat veilig kan; de check zelf zit in het platform).
+ * Kies een organisatie. Per organisatie wat haar onderscheidt: een duidelijk
+ * label (actief, in gebruik of leeg), domeinen, pakket, laatste scan en wanneer
+ * ze is aangemaakt. De laatst geopende staat bovenaan.
+ *
+ * Verwijderen kan alleen bij een LEGE organisatie (Erik 30-11: de vorige versie
+ * was te complex). Een organisatie met domeinen of scans krijgt geen
+ * verwijderknop; de controle zelf zit ook in het platform.
  */
 
 const kortDatum = (d: Date) => d.toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', timeZone: 'Europe/Amsterdam' });
@@ -25,6 +28,15 @@ function abonnementTekst(o: OrgKeuze): { kind: 'ok' | 'warn' | 'unk'; tekst: str
   return { kind: 'ok', tekst: naam };
 }
 
+type Label = { kind: 'ok' | 'unk'; tekst: string };
+
+/** Eén label per kaart, zodat twee organisaties met dezelfde naam meteen te onderscheiden zijn. */
+export function orgLabel(o: OrgKeuze, bovenaan: boolean): Label {
+  if (o.leeg) return { kind: 'unk', tekst: 'Leeg, geen domeinen of scans' };
+  if (bovenaan && o.laatstGebruikt) return { kind: 'ok', tekst: 'Actief, laatst gebruikt' };
+  return { kind: 'ok', tekst: 'In gebruik' };
+}
+
 export function KiesOrganisatiePage(props: { user: PageUser; orgs: OrgKeuze[]; verwijderd?: string | undefined }) {
   const dubbel = props.orgs.some((o) => o.zelfdeNaam);
   return (
@@ -35,13 +47,13 @@ export function KiesOrganisatiePage(props: { user: PageUser; orgs: OrgKeuze[]; v
       </div>
       {props.verwijderd ? (
         <p class="melding ok orgkeuze-melding" role="status">
-          <b class="break">{props.verwijderd}</b> is verwijderd. In het logboek staat wie dat deed en wanneer.
+          De lege organisatie <b class="break">{props.verwijderd}</b> is verwijderd. Je andere organisaties en hun gegevens zijn niet veranderd.
         </p>
       ) : null}
       {dubbel ? (
-        <p class="melding warn orgkeuze-melding" role="note">
-          Je hebt meerdere organisaties met dezelfde naam, waarschijnlijk door een dubbele aanmelding. Kijk naar de domeinen en de laatste scan om te zien welke
-          je gebruikt. Een lege of oude kun je opruimen met <b>Opruimen</b>.
+        <p class="melding orgkeuze-melding" role="note">
+          Je hebt meerdere organisaties met dezelfde naam. Werk verder in de organisatie met domeinen en scans. Een <b>lege</b> kun je verwijderen; een
+          organisatie met gegevens blijft altijd staan.
         </p>
       ) : null}
       {props.orgs.length === 0 ? (
@@ -54,16 +66,20 @@ export function KiesOrganisatiePage(props: { user: PageUser; orgs: OrgKeuze[]; v
         <ul class="orgkeuze" aria-label="Je organisaties">
           {props.orgs.map((o, i) => {
             const ab = abonnementTekst(o);
+            const label = orgLabel(o, i === 0);
             const meer = o.aantalDomeinen - o.domeinen.length;
+            const magWeg = o.leeg && o.role === 'eigenaar' && o.via === 'lid';
             return (
-              <li class={`card orgkaart${o.zelfdeNaam ? ' dubbel' : ''}`}>
+              <li class={`card orgkaart${o.leeg ? ' orgkaart-leeg' : ''}`} data-org={o.id}>
                 <div class="orgkaart-kop">
                   <h2 class="break">
                     <a href={`/o/${o.id}/overzicht`} class="orgkaart-link">
                       {o.name}
                     </a>
                   </h2>
-                  {i === 0 && o.laatstGebruikt ? <span class="badge">Laatst gebruikt</span> : null}
+                  <span class="orgkaart-label">
+                    <Status kind={label.kind}>{label.tekst}</Status>
+                  </span>
                 </div>
                 <p class="orgkaart-domeinen">
                   {o.aantalDomeinen === 0 ? (
@@ -96,13 +112,11 @@ export function KiesOrganisatiePage(props: { user: PageUser; orgs: OrgKeuze[]; v
                   </div>
                 </dl>
                 <div class="row between orgkaart-voet">
-                  <span class="small muted">
-                    {o.via === 'partner' ? 'Via je IT-partner' : ROL[o.role] ?? o.role}
-                  </span>
+                  <span class="small muted">{o.via === 'partner' ? 'Via je IT-partner' : ROL[o.role] ?? o.role}</span>
                   <span class="row">
-                    {o.zelfdeNaam && o.role === 'eigenaar' && o.via === 'lid' ? (
+                    {magWeg ? (
                       <a class="btn secondary small-btn" href={`/o/${o.id}/verwijderen`}>
-                        Opruimen
+                        Lege organisatie verwijderen
                       </a>
                     ) : null}
                     <a class="btn small-btn" href={`/o/${o.id}/overzicht`}>
@@ -121,86 +135,84 @@ export function KiesOrganisatiePage(props: { user: PageUser; orgs: OrgKeuze[]; v
 
 export function OrganisatieVerwijderenPage(props: { user: PageUser; org: NavOrg; info: OrgVerwijderInfo }) {
   const { info, org } = props;
-  const g = info.gevolgen;
   const kan = info.blokkades.length === 0;
   return (
-    <Layout title={`${org.name} verwijderen`} user={props.user} org={org} active="account">
+    <Layout title={kan ? 'Lege organisatie verwijderen' : 'Organisatie verwijderen'} user={props.user} org={org} active="account">
       <div class="intro">
         <p class="small">
           <a href="/overzicht">Organisaties</a> / {org.name}
         </p>
-        <h1 class="break">{org.name} verwijderen</h1>
-        <p class="small">
-          Aangemaakt op {datum(info.createdAt)} · {g.domeinen.length === 0 ? 'geen domeinen' : `${g.domeinen.length} ${g.domeinen.length === 1 ? 'domein' : 'domeinen'}`} ·{' '}
-          {g.scans === 0 ? 'nog geen scans' : `${g.scans} ${g.scans === 1 ? 'scan' : 'scans'}`}
-        </p>
+        <h1>{kan ? 'Lege organisatie verwijderen' : 'Deze organisatie kun je niet verwijderen'}</h1>
       </div>
 
-      {info.zelfdeNaam.length ? (
-        <section class="card stack-sm">
-          <h2>Je hebt nog {info.zelfdeNaam.length === 1 ? 'een organisatie' : `${info.zelfdeNaam.length} organisaties`} met deze naam</h2>
-          <p class="small">Controleer of je de goede verwijdert. Open de andere om te zien wat daar staat.</p>
-          <ul class="stack-xs">
-            {info.zelfdeNaam.map((z) => (
-              <li>
-                <a href={`/o/${z.id}/overzicht`}>{z.name}</a>
-                <span class="small muted"> · {z.aantalDomeinen === 0 ? 'geen domeinen' : `${z.aantalDomeinen} ${z.aantalDomeinen === 1 ? 'domein' : 'domeinen'}`}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <section class="card stack-sm" aria-labelledby="welke-kop">
+        <h2 id="welke-kop" class="break">
+          {info.name}
+        </h2>
+        <dl class="orgkaart-feiten">
+          <div>
+            <dt>Aangemaakt</dt>
+            <dd>{datum(info.createdAt)}</dd>
+          </div>
+          <div>
+            <dt>Laatst geopend</dt>
+            <dd>{info.laatstGebruikt ? controleTijd(info.laatstGebruikt).replace(/^op /, '') : 'Onbekend'}</dd>
+          </div>
+          <div>
+            <dt>Domeinen</dt>
+            <dd>{info.gevolgen.domeinen.length === 0 ? 'Geen' : info.gevolgen.domeinen.join(', ')}</dd>
+          </div>
+          <div>
+            <dt>Scans</dt>
+            <dd>{info.gevolgen.scans === 0 ? 'Geen' : info.gevolgen.scans}</dd>
+          </div>
+        </dl>
+      </section>
 
       {kan ? (
-        <section class="card stack-sm danger-zone" aria-labelledby="weg-kop">
-          <h2 id="weg-kop">Organisatie verwijderen</h2>
-          <p class="melding crit" role="note">
-            <b>Let op, dit kun je niet ongedaan maken.</b> Wat er gebeurt als je {org.name} verwijdert:
+        <section class="card stack-sm" aria-labelledby="weg-kop">
+          <h2 id="weg-kop">Weet je het zeker?</h2>
+          <p>
+            Deze organisatie is leeg. Er gaan geen domeinen, scans of betaalgegevens verloren.
+            {info.gevolgen.proef ? ' De proefperiode van deze organisatie stopt; er komt geen factuur.' : ''} Je andere organisaties veranderen niet.
           </p>
-          <ul class="gevolgen">
-            <li>
-              {g.domeinen.length
-                ? `De domeinen (${g.domeinen.join(', ')}) worden hier niet meer gescand. Staan ze ook in je andere organisatie, dan verandert daar niets.`
-                : 'Er hangen geen domeinen aan deze organisatie.'}
-            </li>
-            <li>
-              {g.assets || g.scans
-                ? `${[g.scans ? `${g.scans} ${g.scans === 1 ? 'scan' : 'scans'}` : '', g.assets ? `${g.assets} ${g.assets === 1 ? 'asset' : 'assets'}` : ''].filter(Boolean).join(' en ')} met de bevindingen ${g.assets + g.scans === 1 ? 'wordt' : 'worden'} gewist.`
-                : 'Er is nog geen scangeschiedenis.'}
-            </li>
-            {g.systemen ? <li>{`${g.systemen} ${g.systemen === 1 ? 'systeem' : 'systemen'} uit het register worden gewist.`}</li> : null}
-            <li>{g.proef ? 'De proefperiode stopt. Er is nooit betaald, dus er komt geen factuur.' : 'Er is geen abonnement en er is nooit betaald.'}</li>
-            <li>In het logboek staat wie de organisatie heeft verwijderd en wanneer.</li>
-          </ul>
           <form class="stack" data-api={`/api/v1/organisaties/${org.id}`} data-method="DELETE" data-next={`/overzicht?verwijderd=${encodeURIComponent(org.name)}`}>
             <FormError />
-            <label>
+            <label class="vink">
+              <input type="checkbox" name="bevestigd" value="ja" required />
               <span>
-                Typ <b class="break">{org.name}</b> om te bevestigen
+                Ja, verwijder de lege organisatie <b class="break">{org.name}</b> van {datum(info.createdAt)}.
               </span>
-              <input type="text" name="bevestiging" required autocomplete="off" spellcheck={false} placeholder={org.name} />
             </label>
-            <div>
+            <div class="row">
               <button class="btn danger" type="submit">
-                {org.name} definitief verwijderen
+                Lege organisatie verwijderen
               </button>
+              <a class="btn secondary" href="/overzicht">
+                Annuleren
+              </a>
             </div>
           </form>
         </section>
       ) : (
         <section class="card stack-sm" aria-labelledby="niet-kop">
-          <h2 id="niet-kop">Deze organisatie kun je niet zelf verwijderen</h2>
+          <h2 id="niet-kop">Waarom niet</h2>
           <ul class="gevolgen">
             {info.blokkades.map((b) => (
               <li>{b}</li>
             ))}
           </ul>
-          <p class="small">Zo raken we nooit betaalgegevens of het werk van anderen kwijt.</p>
+          <p class="small">Zo raak je nooit per ongeluk domeinen, scans, betaalgegevens of het werk van anderen kwijt.</p>
+          <div class="row">
+            <a class="btn" href={`/o/${org.id}/overzicht`}>
+              Open {org.name}
+            </a>
+            <a class="btn secondary" href="/overzicht">
+              Terug naar je organisaties
+            </a>
+          </div>
         </section>
       )}
-      <p>
-        <a href="/overzicht">Terug naar je organisaties</a>
-      </p>
     </Layout>
   );
 }

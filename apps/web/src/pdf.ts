@@ -12,7 +12,7 @@ const H = 841.89;
 const M = 56;
 
 /** Tekst naar een pdf-string in WinAnsi (cp1252). Onbekende tekens worden '?'. */
-function pdfText(s: string): string {
+export function pdfText(s: string): string {
   let out = '';
   for (const ch of s) {
     const c = ch.codePointAt(0)!;

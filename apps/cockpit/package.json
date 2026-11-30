@@ -14,6 +14,7 @@
     "@qbicle/api": "*",
     "@qbicle/devices": "*",
     "@qbicle/ops": "*",
+    "@qbicle/pentest": "*",
     "@qbicle/platform": "*",
     "hono": "^4.13.22",
     "qrcode": "^1.5.4",

@@ -1,5 +1,5 @@
-import { BrevoMailer, createPool, describeMailer, DEFAULT_CONFIG, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
-import { LoggingMailer, loadUsageConfig } from '@qbicle/ops';
+import { aanmeldConfigFromEnv, BrevoMailer, createPool, describeMailer, DEFAULT_CONFIG, kluisFromEnv, loadCatalog, webhookAanUitEnv, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
+import { LoggingMailer, loadUsageConfig, meteredAiCall } from '@qbicle/ops';
 import { anthropicClient, assistentConfigFromEnv, laadKennisbank, type Assistent } from '@qbicle/assistent';
 
 /**
@@ -14,6 +14,7 @@ export function platformFromEnv(env = process.env): Platform & { assistent: Assi
   }
   const appOrigin = env.QBICLE_APP_ORIGIN ?? DEFAULT_CONFIG.appOrigin;
   const pool = createPool(databaseUrl);
+  let gebruik: ReturnType<typeof loadUsageConfig> | undefined;
   const mailer = mailerFromEnv();
   return {
     pool,
@@ -22,11 +23,14 @@ export function platformFromEnv(env = process.env): Platform & { assistent: Assi
     mailMode: mailer instanceof BrevoMailer ? 'brevo' : 'console',
     mailDescription: describeMailer(mailer),
     dns: systemTxtResolver(env.QBICLE_DNS_SERVERS?.split(',').filter(Boolean)),
-    config: { ...DEFAULT_CONFIG, appOrigin, supplier: supplierFromEnv(env) },
+    config: { ...DEFAULT_CONFIG, appOrigin, auditOrigin: env.QBICLE_AUDIT_ORIGIN || undefined, supplier: supplierFromEnv(env) },
     catalog: loadCatalog(),
     payments: paymentProviderFromEnv(appOrigin, env, pool),
     vies: viesFromEnv(env),
     assistent: assistentFromEnv(env),
+    aanmelden: aanmeldConfigFromEnv(env),
+    kluis: kluisFromEnv(env),
+    webhookAan: webhookAanUitEnv(env),
   };
 }
 
@@ -55,8 +59,34 @@ function supplierFromEnv(env: NodeJS.ProcessEnv) {
 }
 
 export function apiOptionsFromEnv(env = process.env) {
+  assertProductionSafe(env);
   return {
     secureCookies: env.QBICLE_SECURE_COOKIES !== 'uit',
     trustProxy: env.QBICLE_TRUST_PROXY === 'aan',
   };
+}
+
+/**
+ * Veiligheidsgrenzen voor productie (NODE_ENV=production). Liever niet starten dan
+ * stil onveilig draaien: een vergeten testinstelling mag nooit live gaan.
+ */
+export function productionProblems(env: NodeJS.ProcessEnv = process.env): string[] {
+  if (env.NODE_ENV !== 'production') return [];
+  const problems: string[] = [];
+  if (env.QBICLE_SECURE_COOKIES === 'uit') problems.push('QBICLE_SECURE_COOKIES=uit (cookies zonder https)');
+  if (env.QBICLE_DEMODATA === 'aan') problems.push('QBICLE_DEMODATA=aan (voorbeelddata)');
+  if (env.QBICLE_MAIL_CONSOLE === 'aan') problems.push('QBICLE_MAIL_CONSOLE=aan (inloglinks in de log)');
+  for (const k of ['QBICLE_APP_ORIGIN', 'QBICLE_COCKPIT_ORIGIN'] as const) {
+    const v = env[k];
+    if (v && !v.startsWith('https://')) problems.push(`${k} moet met https:// beginnen`);
+  }
+  return problems;
+}
+
+export function assertProductionSafe(env: NodeJS.ProcessEnv = process.env): void {
+  const problems = productionProblems(env);
+  if (problems.length) {
+    console.error(`Qbicle start niet: onveilige instelling in productie:\n- ${problems.join('\n- ')}`);
+    process.exit(1);
+  }
 }

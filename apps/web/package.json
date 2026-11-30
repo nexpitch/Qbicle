@@ -12,8 +12,11 @@
     "@fontsource-variable/manrope": "^5.3.0",
     "@hono/node-server": "^2.1.11",
     "@qbicle/api": "*",
+    "@qbicle/help": "*",
     "@qbicle/koppelingen": "*",
+    "@qbicle/ops": "*",
     "@qbicle/platform": "*",
+    "@qbicle/poortscan": "*",
     "@qbicle/score": "*",
     "hono": "^4.13.22"
   }

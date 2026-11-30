@@ -1,0 +1,562 @@
+{
+  "bijgewerkt": "2026-11-29T17:45:00.000Z",
+  "venster_uren": 48,
+  "betekenis": "Aantal kwetsbaarheden (CVE's) dat wereldwijd per uur nieuw is gepubliceerd. Dat zegt niets over jouw systemen: het is geen telling van lekken bij jou of bij Qbicle-klanten. Kritiek en hoog zijn een ondergrens, want veel kwetsbaarheden krijgen pas later een score.",
+  "bron_totaal": "NCSC-NL",
+  "uren": [
+    {
+      "start": "2026-11-27T18:00:00.000Z",
+      "totaal": 39,
+      "kritiek": 3,
+      "hoog": 22,
+      "overig": 14,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-27T19:00:00.000Z",
+      "totaal": 19,
+      "kritiek": 0,
+      "hoog": 15,
+      "overig": 4,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-27T20:00:00.000Z",
+      "totaal": 7,
+      "kritiek": 0,
+      "hoog": 4,
+      "overig": 3,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-27T21:00:00.000Z",
+      "totaal": 1,
+      "kritiek": 0,
+      "hoog": 1,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-27T22:00:00.000Z",
+      "totaal": 3,
+      "kritiek": 2,
+      "hoog": 0,
+      "overig": 1,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-27T23:00:00.000Z",
+      "totaal": 1,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 1,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T00:00:00.000Z",
+      "totaal": 1,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 1,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T01:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T02:00:00.000Z",
+      "totaal": 20,
+      "kritiek": 1,
+      "hoog": 11,
+      "overig": 8,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T03:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T04:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T05:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T06:00:00.000Z",
+      "totaal": 6,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 6,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T07:00:00.000Z",
+      "totaal": 23,
+      "kritiek": 3,
+      "hoog": 3,
+      "overig": 17,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T08:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T09:00:00.000Z",
+      "totaal": 1,
+      "kritiek": 1,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T10:00:00.000Z",
+      "totaal": 1,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 1,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T11:00:00.000Z",
+      "totaal": 12,
+      "kritiek": 4,
+      "hoog": 2,
+      "overig": 6,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T12:00:00.000Z",
+      "totaal": 3,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 3,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T13:00:00.000Z",
+      "totaal": 3,
+      "kritiek": 0,
+      "hoog": 1,
+      "overig": 2,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T14:00:00.000Z",
+      "totaal": 4,
+      "kritiek": 0,
+      "hoog": 1,
+      "overig": 3,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T15:00:00.000Z",
+      "totaal": 18,
+      "kritiek": 8,
+      "hoog": 3,
+      "overig": 7,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T16:00:00.000Z",
+      "totaal": 3,
+      "kritiek": 0,
+      "hoog": 3,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T17:00:00.000Z",
+      "totaal": 7,
+      "kritiek": 0,
+      "hoog": 3,
+      "overig": 4,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T18:00:00.000Z",
+      "totaal": 2,
+      "kritiek": 0,
+      "hoog": 1,
+      "overig": 1,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T19:00:00.000Z",
+      "totaal": 2,
+      "kritiek": 0,
+      "hoog": 2,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T20:00:00.000Z",
+      "totaal": 5,
+      "kritiek": 1,
+      "hoog": 2,
+      "overig": 2,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T21:00:00.000Z",
+      "totaal": 3,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 3,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T22:00:00.000Z",
+      "totaal": 4,
+      "kritiek": 0,
+      "hoog": 1,
+      "overig": 2,
+      "zonder_score": 1,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-28T23:00:00.000Z",
+      "totaal": 4,
+      "kritiek": 2,
+      "hoog": 1,
+      "overig": 1,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T00:00:00.000Z",
+      "totaal": 4,
+      "kritiek": 0,
+      "hoog": 3,
+      "overig": 1,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T01:00:00.000Z",
+      "totaal": 4,
+      "kritiek": 1,
+      "hoog": 2,
+      "overig": 1,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T02:00:00.000Z",
+      "totaal": 4,
+      "kritiek": 0,
+      "hoog": 2,
+      "overig": 2,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T03:00:00.000Z",
+      "totaal": 4,
+      "kritiek": 0,
+      "hoog": 1,
+      "overig": 3,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T04:00:00.000Z",
+      "totaal": 5,
+      "kritiek": 0,
+      "hoog": 4,
+      "overig": 1,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T05:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T06:00:00.000Z",
+      "totaal": 2,
+      "kritiek": 0,
+      "hoog": 2,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T07:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T08:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T09:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T10:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T11:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T12:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T13:00:00.000Z",
+      "totaal": 16,
+      "kritiek": 1,
+      "hoog": 3,
+      "overig": 12,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T14:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T15:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T16:00:00.000Z",
+      "totaal": 4,
+      "kritiek": 1,
+      "hoog": 2,
+      "overig": 1,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": false
+    },
+    {
+      "start": "2026-11-29T17:00:00.000Z",
+      "totaal": 0,
+      "kritiek": 0,
+      "hoog": 0,
+      "overig": 0,
+      "zonder_score": 0,
+      "nl_advies": 0,
+      "lopend": true
+    }
+  ],
+  "som_24u": {
+    "totaal": 63,
+    "kritiek": 6,
+    "hoog": 26,
+    "nl_advies": 0
+  },
+  "actief_misbruikt": {
+    "laatste_7_dagen": 18,
+    "per_dag": [
+      {
+        "datum": "2026-11-23",
+        "aantal": 2
+      },
+      {
+        "datum": "2026-11-24",
+        "aantal": 3
+      },
+      {
+        "datum": "2026-11-25",
+        "aantal": 10
+      },
+      {
+        "datum": "2026-11-26",
+        "aantal": 0
+      },
+      {
+        "datum": "2026-11-27",
+        "aantal": 3
+      },
+      {
+        "datum": "2026-11-28",
+        "aantal": 0
+      },
+      {
+        "datum": "2026-11-29",
+        "aantal": 0
+      }
+    ]
+  },
+  "bronnen": [
+    {
+      "naam": "NCSC-NL",
+      "url": "https://vulnerabilities.ncsc.nl/",
+      "rol": "Aantal nieuw gepubliceerde kwetsbaarheden per uur",
+      "licentie": "CC0 (ncsc.nl/copyright)",
+      "bijgewerkt": "2026-11-29T17:45:00.000Z",
+      "beschikbaar": true
+    },
+    {
+      "naam": "NVD",
+      "url": "https://nvd.nist.gov/",
+      "rol": "Ernst (CVSS-score): kritiek en hoog",
+      "licentie": "NVD API Terms of Use, vermelding verplicht",
+      "bijgewerkt": "2026-11-29T17:45:00.000Z",
+      "beschikbaar": true
+    },
+    {
+      "naam": "CISA KEV",
+      "url": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
+      "rol": "Actief misbruikte kwetsbaarheden, per dag",
+      "licentie": "CC0",
+      "bijgewerkt": "2026-11-29T17:45:00.000Z",
+      "beschikbaar": true
+    },
+    {
+      "naam": "NCSC-NL beveiligingsadviezen",
+      "url": "https://advisories.ncsc.nl/",
+      "rol": "Nieuwe Nederlandse beveiligingsadviezen",
+      "licentie": "CC0 (ncsc.nl/copyright)",
+      "bijgewerkt": "2026-11-29T17:45:00.000Z",
+      "beschikbaar": true
+    }
+  ],
+  "vermelding": "This product uses the NVD API but is not endorsed or certified by the NVD."
+}

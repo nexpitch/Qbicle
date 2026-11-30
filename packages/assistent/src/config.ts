@@ -37,7 +37,7 @@ export const DEFAULT_ASSISTENT_CONFIG: AssistentConfig = {
   model: 'claude-sonnet-5-5',
   capDollarPerMaand: 2,
   waarschuwingProcent: 80,
-  maxRondes: 4,
+  maxRondes: 5,
   maxTokensUit: 2000,
   maxVraagTekens: 1000,
   maxGeschiedenis: 6,

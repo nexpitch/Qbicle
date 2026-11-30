@@ -3,7 +3,7 @@ import { audit, type Actor } from './audit.ts';
 import { planLimits } from './billing.ts';
 import type { Platform } from './context.ts';
 import { many } from './db.ts';
-import { addDomain, type Domain } from './domains.ts';
+import { addDomain, DomeinEldersError, type Domain } from './domains.ts';
 import { PlatformError } from './errors.ts';
 import { authorize } from './organizations.ts';
 
@@ -18,7 +18,7 @@ type UserActor = Actor & { userId: string };
 
 export interface BulkDomainResult {
   invoer: string;
-  status: 'toegevoegd' | 'bestaat_al' | 'ongeldig';
+  status: 'toegevoegd' | 'bestaat_al' | 'in_eigen_organisatie' | 'elders_bevestigd' | 'ongeldig';
   domein?: string;
   bericht?: string;
 }
@@ -40,7 +40,9 @@ export async function addDomains(p: Platform, actor: UserActor, organizationId: 
       out.push({ invoer, status: 'toegevoegd', domein: d.name });
     } catch (err) {
       if (!(err instanceof PlatformError)) throw err;
-      if (err.code === 'conflict') out.push({ invoer, status: 'bestaat_al', bericht: err.message });
+      if (err instanceof DomeinEldersError) {
+        out.push({ invoer, status: err.soort === 'eigen' ? 'in_eigen_organisatie' : 'elders_bevestigd', domein: err.domein, bericht: err.message });
+      } else if (err.code === 'conflict') out.push({ invoer, status: 'bestaat_al', bericht: err.message });
       else if (err.code === 'ongeldige_invoer') out.push({ invoer, status: 'ongeldig', bericht: err.message });
       else throw err;
     }
@@ -89,6 +91,10 @@ export function bewijsTekst(b: VerwantBewijs, domein: string): string {
       return `${b.via} verwijst bezoekers door naar ${domein}.`;
     case 'verwijst-terug':
       return `${b.via} verwijst door naar jullie website.`;
+    case 'zelfde-meetcode':
+      return `De website op ${domein} gebruikt dezelfde Google-meetcode als jullie website (${b.via}).`;
+    case 'dmarc-rapporten':
+      return `Jullie mailrapporten (DMARC) gaan naar ${domein}, en ${domein} heeft dat zelf toegestaan.`;
   }
 }
 

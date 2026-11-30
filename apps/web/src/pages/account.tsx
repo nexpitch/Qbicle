@@ -7,12 +7,11 @@ import {
   type BillingDetailsView,
   type VatStatus,
   type Contact,
-  type HerinneringInstelling,
   type Invitation,
   type Member,
   type Role,
 } from '@qbicle/platform';
-import { datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { datum, FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { AccountNav } from './abonnement-beheer.tsx';
 import { LANDEN } from '../landen.ts';
 
@@ -33,8 +32,8 @@ export interface AccountData {
   /** Gebruikers volgens het pakket, of null zonder abonnement. */
   maxGebruikers: number | null;
   pakketNaam: string | null;
-  /** Hoeveel dagen van tevoren Qbicle herinnert aan vervaldatums. */
-  herinneringen?: HerinneringInstelling[];
+  /** Lege organisatie waarvan deze gebruiker de eigenaar is: alleen dan de verwijderknop. */
+  magVerwijderen?: boolean;
 }
 
 /** Wat ontbreekt er nog voor een correcte factuur? */
@@ -449,40 +448,6 @@ function Gebruikers(props: Ctx & { a: AccountData }) {
   );
 }
 
-/** Herinneringen: Qbicle houdt vervaldatums bij, zodat je geen agenda nodig hebt. */
-function Herinneringen(props: { orgId: string; items: HerinneringInstelling[]; magWijzigen: boolean }) {
-  return (
-    <section class="card stack-sm" id="herinneringen" aria-labelledby="herinneringen-kop">
-      <h2 id="herinneringen-kop">Herinneringen</h2>
-      <p class="small">
-        Qbicle houdt bij wanneer iets verloopt. Zoveel dagen van tevoren krijg je een melding op je overzicht, een actie met de stappen en een mail
-        naar je contact bij een urgent lek, je algemene contact en de beheerders. Een agenda is niet nodig.
-      </p>
-      <form class="stack" data-api={`/api/v1/organisaties/${props.orgId}/herinneringen`} data-method="PUT">
-        <FormError />
-        <div class="grid twee">
-          {props.items.map((h) => (
-            <label>
-              {h.label}
-              <span class="row">
-                <input type="number" name={h.soort} min={1} max={90} value={String(h.dagen)} disabled={!props.magWijzigen} required class="dagen-input" />
-                <span class="small">dagen van tevoren (standaard {h.standaard})</span>
-              </span>
-            </label>
-          ))}
-        </div>
-        {props.magWijzigen ? (
-          <div>
-            <button class="btn secondary" type="submit">
-              Opslaan
-            </button>
-          </div>
-        ) : null}
-      </form>
-    </section>
-  );
-}
-
 export function AccountPage(props: Ctx & { a: AccountData }) {
   const { a } = props;
   const magNaam = a.access.role !== 'lezer';
@@ -497,22 +462,18 @@ export function AccountPage(props: Ctx & { a: AccountData }) {
       <nav class="subnav anker" aria-label="Op deze pagina">
         <a href="#bedrijf">Bedrijfsgegevens</a>
         <a href="#contactpersonen">Contactpersonen</a>
-        <a href="#herinneringen">Herinneringen</a>
         <a href="#gebruikers">Gebruikers en rollen</a>
       </nav>
       <Bedrijfsgegevens {...props} magNaam={magNaam} magFactuur={magFactuur} />
       <Contactpersonen {...props} magWijzigen={magNaam} />
-      {a.herinneringen ? <Herinneringen orgId={props.org.id} items={a.herinneringen} magWijzigen={magNaam} /> : null}
       <Gebruikers {...props} />
-      {a.access.role === 'eigenaar' && a.access.via === 'lid' ? (
+      {a.magVerwijderen ? (
         <section class="card stack-sm" aria-labelledby="opruimen-kop">
-          <h2 id="opruimen-kop">Organisatie verwijderen</h2>
-          <p class="small">
-            Per ongeluk dubbel aangemeld, of een testorganisatie? Een organisatie zonder betalingen en zonder andere gebruikers kun je zelf verwijderen.
-          </p>
+          <h2 id="opruimen-kop">Lege organisatie</h2>
+          <p class="small">Deze organisatie heeft geen domeinen en geen scans. Per ongeluk aangemaakt? Dan kun je haar verwijderen.</p>
           <div>
-            <a class="btn danger small-btn" href={`/o/${props.org.id}/verwijderen`}>
-              Bekijk wat er verdwijnt
+            <a class="btn secondary small-btn" href={`/o/${props.org.id}/verwijderen`}>
+              Lege organisatie verwijderen
             </a>
           </div>
         </section>

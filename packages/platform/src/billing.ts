@@ -1,9 +1,12 @@
 import { audit, type Actor } from './audit.ts';
-import { normalizeEmail, requestLoginLink } from './auth.ts';
+import { normalizeEmail, requestLoginLink, type PendingIdentity } from './auth.ts';
+import { AKKOORD_NODIG, isAkkoord, PRIVACY_VERSIE, VOORWAARDEN_VERSIE, type AanmeldMethode } from './voorwaarden.ts';
 import {
   BILLING_INTERVALS,
   findAuditPackage,
   findPlan,
+  invoiceAllowed,
+  invoicePlanName,
   periodAmountCents,
   type BillingInterval,
   type Limits,
@@ -274,23 +277,56 @@ export async function planLimits(p: Platform, organizationId: string): Promise<L
  */
 export async function registerSignup(
   p: Platform,
-  input: { email: string; organizationName: string; plan: string; interval?: string; country?: string | null; vatNumber?: string | null },
+  input: {
+    email: string;
+    organizationName: string;
+    plan: string;
+    interval?: string;
+    country?: string | null;
+    vatNumber?: string | null;
+    /** Vinkje "akkoord met privacybeleid en algemene voorwaarden". Zonder vinkje geen registratie. */
+    akkoord: unknown;
+    methode?: AanmeldMethode;
+    /** Aangevraagd via Microsoft/Google met een nog niet bevestigd adres: koppelen na de inloglink. */
+    identity?: PendingIdentity;
+  },
   actor: Actor,
 ): Promise<void> {
+  if (!isAkkoord(input.akkoord)) throw new PlatformError('ongeldige_invoer', AKKOORD_NODIG);
   const email = normalizeEmail(input.email);
   const orgName = cleanName(input.organizationName);
   const { land, btw } = cleanCountryAndVat(input.country, input.vatNumber);
-  const isAudit = Boolean(findAuditPackage(p.catalog, input.plan));
-  if (!isAudit) planOrFail(p, input.plan);
-  const interval = isAudit ? 'maand' : parseInterval(input.interval ?? 'jaar');
+  const interval = checkSignupChoice(p, input.plan, input.interval);
   // Eerst de inloglink (met de limieten per adres en IP), daarna pas opslaan.
-  await requestLoginLink(p, email, actor);
+  await requestLoginLink(p, email, actor, { identity: input.identity });
+  await insertSignup(p, { email, orgName, plan: input.plan, interval, land, btw, methode: input.methode ?? 'email' }, actor);
+}
+
+/** Bewaart een registratie met het akkoord (versie + tijdstip). Het vinkje is dan al gecontroleerd. */
+export async function insertSignup(
+  p: Platform,
+  s: { email: string; orgName: string; plan: string; interval: BillingInterval; land?: string | null; btw?: string | null; methode: AanmeldMethode },
+  actor: Actor,
+): Promise<void> {
   await p.pool.query(
-    `INSERT INTO signup (email, org_name, plan, billing_interval, expires_at, country, vat_number)
-     VALUES ($1, $2, $3, $4, now() + make_interval(hours => $5), $6, $7)`,
-    [email, orgName, input.plan, interval, p.config.signupHours, land, btw],
+    `INSERT INTO signup (email, org_name, plan, billing_interval, expires_at, country, vat_number,
+                         terms_version, privacy_version, terms_accepted_at, signup_method, ip)
+     VALUES ($1, $2, $3, $4, now() + make_interval(hours => $5), $6, $7, $8, $9, now(), $10, $11)`,
+    [s.email, s.orgName, s.plan, s.interval, p.config.signupHours, s.land ?? null, s.btw ?? null, VOORWAARDEN_VERSIE, PRIVACY_VERSIE, s.methode, actor.ip ?? null],
   );
-  await audit(p.pool, actor, { organizationId: null, action: 'registratie.aangevraagd', subject: email, detail: { pakket: input.plan, interval } });
+  await audit(p.pool, actor, {
+    organizationId: null,
+    action: 'registratie.aangevraagd',
+    subject: s.email,
+    detail: { pakket: s.plan, interval: s.interval, methode: s.methode, voorwaarden: VOORWAARDEN_VERSIE, privacy: PRIVACY_VERSIE },
+  });
+}
+
+/** Controleert pakket en termijn van een registratie (ook voor Microsoft/Google, vóór het doorsturen). */
+export function checkSignupChoice(p: Platform, plan: string, interval?: string): BillingInterval {
+  // Qbicle Audit is een apart product (Erik, 30-11-2026): niet te kiezen bij de gewone aanmelding.
+  planOrFail(p, plan);
+  return parseInterval(interval ?? 'jaar');
 }
 
 /**
@@ -302,21 +338,50 @@ export async function completeSignup(
   p: Platform,
   actor: UserActor & { email: string },
 ): Promise<{ organizationId: string; plan: string; product: 'mkb' | 'corporate' | 'audit'; bestaand?: true } | undefined> {
-  const s = await one<{ id: string; org_name: string; plan: string; billing_interval: BillingInterval; country: string | null; vat_number: string | null }>(
+  const s = await one<{
+    id: string;
+    org_name: string;
+    plan: string;
+    billing_interval: BillingInterval;
+    country: string | null;
+    vat_number: string | null;
+    terms_version: string | null;
+    privacy_version: string | null;
+    terms_accepted_at: Date | null;
+    signup_method: AanmeldMethode;
+    ip: string | null;
+  }>(
     p.pool,
     `UPDATE signup SET completed_at = now()
       WHERE id = (SELECT id FROM signup WHERE email = $1 AND completed_at IS NULL AND expires_at > now()
                    ORDER BY created_at DESC LIMIT 1)
-      RETURNING id, org_name, plan, billing_interval, country, vat_number`,
+      RETURNING id, org_name, plan, billing_interval, country, vat_number,
+                terms_version, privacy_version, terms_accepted_at, signup_method, host(ip) AS ip`,
     [actor.email],
   );
   if (!s) return undefined;
+  // Het akkoord van het registratieformulier hoort nu bij de gebruiker (met tijdstip en versie).
+  if (s.terms_version && s.privacy_version && s.terms_accepted_at) {
+    await p.pool.query(
+      `INSERT INTO terms_acceptance (user_id, terms_version, privacy_version, accepted_at, method, signup_id, ip)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [actor.userId, s.terms_version, s.privacy_version, s.terms_accepted_at, s.signup_method, s.id, s.ip],
+    );
+    await audit(p.pool, actor, {
+      organizationId: null,
+      action: 'voorwaarden.geaccepteerd',
+      subject: actor.userId,
+      detail: { voorwaarden: s.terms_version, privacy: s.privacy_version, methode: s.signup_method, tijdstip: s.terms_accepted_at.toISOString() },
+    });
+  }
   // Wie zich meerdere keren aanmeldt, krijgt meerdere inloglinks. Alleen de nieuwste
   // registratie telt; oudere die nog openstaan sluiten we, anders wordt elke volgende
   // inlog een extra organisatie (Erik, 30-11-2026: "ik zie nexpitch nu 3 keer").
   await p.pool.query(`UPDATE signup SET completed_at = now() WHERE email = $1 AND completed_at IS NULL`, [actor.email]);
   const plan = findPlan(p.catalog, s.plan);
   const product = plan ? plan.product : 'audit';
+  // Qbicle Audit (apart product): een organisatie van soort 'audit', zonder abonnement.
+  const soort = plan ? 'klant' : 'audit';
 
   // Heeft deze gebruiker al een organisatie met dezelfde naam (hoofdletters en spaties
   // maken niet uit)? Dan geen tweede aanmaken, maar die gebruiken.
@@ -326,12 +391,12 @@ export async function completeSignup(
             EXISTS (SELECT 1 FROM subscription x WHERE x.organization_id = o.id AND x.status IN ('proef', 'actief', 'achterstallig', 'opgezegd')) AS has_sub,
             EXISTS (SELECT 1 FROM subscription x WHERE x.organization_id = o.id) AS ever_sub
        FROM membership m JOIN organization o ON o.id = m.organization_id
-      WHERE m.user_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND o.kind = 'klant'
+      WHERE m.user_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND o.kind = $3
         AND lower(btrim(o.name)) = lower(btrim($2))
       ORDER BY (SELECT max(at) FROM org_laatst_gebruikt g WHERE g.organization_id = o.id AND g.user_id = $1) DESC NULLS LAST,
                (SELECT count(*) FROM domain d WHERE d.organization_id = o.id) DESC, o.created_at DESC
       LIMIT 1`,
-    [actor.userId, s.org_name],
+    [actor.userId, s.org_name, soort],
   );
   if (bestaand) {
     await p.pool.query('UPDATE signup SET organization_id = $2 WHERE id = $1', [s.id, bestaand.id]);
@@ -344,7 +409,7 @@ export async function completeSignup(
     return { organizationId: bestaand.id, plan: s.plan, product, bestaand: true };
   }
 
-  const org = await createOrganization(p, actor, { name: s.org_name, kind: 'klant' });
+  const org = await createOrganization(p, actor, { name: s.org_name, kind: soort });
   await p.pool.query('UPDATE signup SET organization_id = $2 WHERE id = $1', [s.id, org.id]);
   if (s.country) {
     await p.pool.query('UPDATE organization SET billing_country = $2, vat_number = $3 WHERE id = $1', [org.id, s.country, s.vat_number]);
@@ -388,6 +453,7 @@ export async function startSubscription(
       );
       await q.query('UPDATE organization SET plan = $2 WHERE id = $1', [organizationId, plan.id]);
       await audit(q, actor, { organizationId, action: 'abonnement.gewijzigd', subject: cur.id, detail: { van: cur.plan, naar: plan.id, interval } });
+      await enforceInvoiceRule(p, q, organizationId, { plan: cur.plan, interval: cur.interval }, { plan: plan.id, interval }, actor);
       return toSub(r!);
     }
     const hadBefore = await one(q, 'SELECT 1 FROM subscription WHERE organization_id = $1 LIMIT 1', [organizationId]);
@@ -527,7 +593,7 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
     btw: { verlegd: vt.reverseCharge, percentage: vt.rate, uitleg: vs.uitleg },
     gepland: sub?.pendingPlan && sub.pendingInterval ? { pakket: pendingPlan, interval: sub.pendingInterval, per: sub.currentPeriodEnd } : null,
     volgendeBetaling: volgende,
-    betaalwijze: await paymentMethodInfo(p.pool, organizationId),
+    betaalwijze: await paymentMethodInfo(p, p.pool, organizationId),
     gebruik: await usageCounts(p.pool, organizationId),
     abonnement: sub ? { ...sub, pakket: findPlan(p.catalog, sub.plan) ?? null } : null,
     toegang: state,
@@ -633,6 +699,8 @@ export async function createAuditOrder(
   actor: UserActor,
   organizationId: string,
   input: { package: string; targetName: string; domains: string[] },
+  /** Binnen dezelfde transactie, na het aanmaken van de opdracht (Qbicle Audit: de deal aanmaken). */
+  naOpdracht?: (q: Queryable, orderId: string, domains: string[]) => Promise<void>,
 ): Promise<{ orderId: string; payment: Payment; checkoutUrl: string }> {
   await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
   const pkg = findAuditPackage(p.catalog, input.package);
@@ -657,6 +725,7 @@ export async function createAuditOrder(
        VALUES ($1, $2, $3, $4, $5, 'wacht_op_betaling', $6) RETURNING id`,
       [organizationId, pkg.id, pkg.prijsCenten, target, domains, actor.userId],
     );
+    if (naOpdracht) await naOpdracht(q, order!.id, domains);
     const excl = pkg.prijsCenten;
     const vt = await vatTreatment(p, q, organizationId);
     const vat = vatAmount(vt, excl);
@@ -708,6 +777,7 @@ export async function syncPayment(p: Platform, paymentId: string, actor: Actor =
         const t = r.plan_change;
         const plan = findPlan(p.catalog, t.plan);
         if (plan) {
+          const was = await one<{ plan: string; billing_interval: BillingInterval }>(q, 'SELECT plan, billing_interval FROM subscription WHERE id = $1', [r.subscription_id]);
           await q.query(
             `UPDATE subscription SET plan = $2, billing_interval = $3, monthly_price_cents = $4,
                     pending_plan = $5, pending_interval = $6,
@@ -718,6 +788,7 @@ export async function syncPayment(p: Platform, paymentId: string, actor: Actor =
           );
           await q.query('UPDATE organization SET plan = $2 WHERE id = $1', [r.organization_id, plan.id]);
           await audit(q, actor, { organizationId: r.organization_id, action: 'abonnement.gewijzigd', subject: r.subscription_id, detail: { naar: plan.id, upgradeBetaald: true } });
+          if (was) await enforceInvoiceRule(p, q, r.organization_id, { plan: was.plan, interval: was.billing_interval }, { plan: plan.id, interval: t.interval }, actor);
         }
       } else if (r.subscription_id) {
         // Geplande downgrade of termijnwissel gaat pas in nu de nieuwe periode betaald is.
@@ -761,6 +832,16 @@ export async function syncPayment(p: Platform, paymentId: string, actor: Actor =
       }
       if (r.audit_order_id) {
         await q.query(`UPDATE audit_order SET status = 'betaald' WHERE id = $1 AND status = 'wacht_op_betaling'`, [r.audit_order_id]);
+        // Qbicle Audit: na betaling start de buitenkant-scan van de deal.
+        const deal = await one<{ id: string; target_domains: string[] }>(
+          q,
+          `UPDATE deal SET status = 'scan_bezig' WHERE audit_order_id = $1 AND status = 'wacht_op_betaling' RETURNING id, target_domains`,
+          [r.audit_order_id],
+        );
+        if (deal) {
+          await q.query(`INSERT INTO deal_scan (deal_id, domain) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`, [deal.id, deal.target_domains]);
+          await q.query(`UPDATE audit_order SET status = 'in_behandeling' WHERE id = $1`, [r.audit_order_id]);
+        }
       }
       await issueInvoice(p, q, r, actor);
       await recordMandate(p, q, r, actor);
@@ -1029,6 +1110,33 @@ export async function updateBillingDetails(
   return getBillingDetails(p, actor.userId, organizationId);
 }
 
+/**
+ * Alleen land van vestiging en btw-nummer, bij het afrekenen (niet meer bij registreren).
+ * Overige factuurgegevens blijven staan. Geeft terug of het btw-tarief daardoor verandert,
+ * zodat de klant het nieuwe bedrag eerst ziet voordat hij betaalt. Facturen die al bestaan
+ * veranderen nooit: die hebben hun eigen btw vastgelegd.
+ */
+export async function setVatDetails(
+  p: Platform,
+  actor: UserActor,
+  organizationId: string,
+  input: { land?: string | null; btwNummer?: string | null },
+): Promise<{ gewijzigd: boolean; tariefGewijzigd: boolean; btw: VatStatus }> {
+  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  const { land, btw } = cleanCountryAndVat(input.land, input.btwNummer);
+  const before = await billingDetailsRow(p.pool, organizationId);
+  const rateBefore = (await vatTreatment(p, p.pool, organizationId)).rate;
+  const gewijzigd = land !== before.land || btw !== before.btwNummer;
+  if (gewijzigd) {
+    await p.pool.query('UPDATE organization SET billing_country = $2, vat_number = $3 WHERE id = $1', [organizationId, land, btw]);
+    await audit(p.pool, actor, { organizationId, action: 'factuurgegevens.gewijzigd', subject: organizationId, detail: { land, btwNummer: Boolean(btw), bij: 'afrekenen' } });
+    // Btw-nummer uit een ander EU-land: meteen bij VIES controleren. Lukt dat niet, dan gewoon btw tot het wel lukt.
+    if (btw) await checkVatNumber(p, organizationId, 'klant', actor);
+  }
+  const rateAfter = (await vatTreatment(p, p.pool, organizationId)).rate;
+  return { gewijzigd, tariefGewijzigd: rateAfter !== rateBefore, btw: await vatStatus(p, p.pool, organizationId) };
+}
+
 // Pakket wijzigen -----------------------------------------------------------------------
 //
 // Afspraak (Erik, 27-11-2026):
@@ -1158,7 +1266,9 @@ export async function previewPlanChange(
   const plan = planOrFail(p, input.plan);
   const interval = parseInterval(input.interval);
   const sub = await currentSubscription(p.pool, organizationId);
-  return computeChange(p, sub, plan, interval, await usageCounts(p.pool, organizationId), await vatTreatment(p, p.pool, organizationId));
+  const preview = computeChange(p, sub, plan, interval, await usageCounts(p.pool, organizationId), await vatTreatment(p, p.pool, organizationId));
+  await addInvoiceWarning(p, p.pool, organizationId, sub, preview);
+  return preview;
 }
 
 /**
@@ -1188,6 +1298,7 @@ export async function changePlan(
     const sub = (await currentSubscription(q, organizationId, true))!;
     const vt = await vatTreatment(p, q, organizationId);
     const preview = computeChange(p, sub, plan, interval, await usageCounts(q, organizationId), vt);
+    await addInvoiceWarning(p, q, organizationId, sub, preview);
     const reactivate = `cancel_at_period_end = false, ends_at = NULL, canceled_at = NULL, cancel_reason = NULL, cancel_feedback = NULL,
                         status = CASE WHEN status = 'opgezegd' THEN 'actief' ELSE status END`;
 
@@ -1212,6 +1323,7 @@ export async function changePlan(
       );
       await q.query('UPDATE organization SET plan = $2 WHERE id = $1', [organizationId, plan.id]);
       await audit(q, actor, { organizationId, action: 'abonnement.gewijzigd', subject: sub.id, detail: { van: sub.plan, naar: plan.id, interval, soort: preview.soort } });
+      await enforceInvoiceRule(p, q, organizationId, { plan: sub.plan, interval: sub.interval }, { plan: plan.id, interval: keepInterval }, actor);
       return { preview, subscription: toSub(r!) };
     }
 
@@ -1247,6 +1359,8 @@ export async function changePlan(
       subject: sub.id,
       detail: { van: sub.plan, naar: plan.id, interval, soort: preview.soort, ingang: preview.ingangsdatum?.toISOString() ?? null },
     });
+    // De volgende betaling hoort al bij het nieuwe pakket: staat dat geen factuur toe, dan nu terug naar incasso.
+    await enforceInvoiceRule(p, q, organizationId, { plan: sub.plan, interval: sub.interval }, { plan: plan.id, interval }, actor);
     return { preview, subscription: toSub(r!) };
   });
 }
@@ -1290,6 +1404,7 @@ export async function applyScheduledChange(p: Platform, q: Queryable, subscripti
   );
   await q.query('UPDATE organization SET plan = $2 WHERE id = $1', [sub.organizationId, plan.id]);
   await audit(q, { userId: null }, { organizationId: sub.organizationId, action: 'abonnement.gewijzigd', subject: sub.id, detail: { van: sub.plan, naar: plan.id, interval: sub.pendingInterval, gepland: true } });
+  await enforceInvoiceRule(p, q, sub.organizationId, { plan: sub.plan, interval: sub.interval }, { plan: plan.id, interval: sub.pendingInterval }, { userId: null });
   return toSub(r!);
 }
 
@@ -1325,12 +1440,35 @@ export interface PaymentMethodInfo {
   mandaat: Mandate | null;
   /** Wanneer de klant voor het laatst om betalen op factuur vroeg (binnen 30 dagen). */
   factuurAangevraagdOp: Date | null;
+  /** Mag de klant om factuur vragen? Alleen bij het Corporate-pakket met jaarcontract. */
+  factuurMogelijk: boolean;
+  /** Naam van het pakket waarbij factuur kan, voor de uitleg. */
+  factuurPakket: string;
+  /** Betaalt op factuur buiten de standaardregel: afgesproken maatwerk. */
+  uitzondering: boolean;
+  /** Wanneer factuur automatisch is teruggezet naar incasso na een pakket- of termijnwissel (binnen 60 dagen). */
+  teruggezetNaarIncassoOp: Date | null;
 }
 
-async function paymentMethodInfo(q: Queryable, organizationId: string): Promise<PaymentMethodInfo> {
+/** Pakket en termijn die bepalen of factuur kan: de geplande wijziging als die er is, anders de huidige. */
+function invoiceBasis(p: Platform, sub: Subscription | undefined): { plan: Plan | undefined; interval: BillingInterval | null } {
+  if (!sub) return { plan: undefined, interval: null };
+  if (sub.pendingPlan && sub.pendingInterval) return { plan: findPlan(p.catalog, sub.pendingPlan), interval: sub.pendingInterval };
+  return { plan: findPlan(p.catalog, sub.plan), interval: sub.interval };
+}
+
+async function paymentMethodInfo(p: Platform, q: Queryable, organizationId: string): Promise<PaymentMethodInfo> {
   const o = await one<{ payment_method: 'incasso' | 'factuur'; payment_terms_days: number }>(
     q,
     'SELECT payment_method, payment_terms_days FROM organization WHERE id = $1',
+    [organizationId],
+  );
+  const sub = await currentSubscription(q, organizationId);
+  const basis = invoiceBasis(p, sub);
+  const mogelijk = invoiceAllowed(basis.plan, basis.interval);
+  const back = await one<{ at: Date }>(
+    q,
+    `SELECT max(at) AS at FROM audit_log WHERE organization_id = $1 AND action = 'betaalwijze.terug_naar_incasso' AND at > now() - interval '60 days'`,
     [organizationId],
   );
   const m = await one<{ id: string; method: 'sepa' | 'creditcard'; account_holder: string | null; account_last4: string | null; created_at: Date }>(
@@ -1348,7 +1486,52 @@ async function paymentMethodInfo(q: Queryable, organizationId: string): Promise<
     betaaltermijnDagen: o?.payment_terms_days ?? 14,
     mandaat: m ? { id: m.id, method: m.method, accountHolder: m.account_holder, accountLast4: m.account_last4, createdAt: m.created_at } : null,
     factuurAangevraagdOp: req?.at ?? null,
+    factuurMogelijk: mogelijk,
+    factuurPakket: invoicePlanName(p.catalog),
+    uitzondering: o?.payment_method === 'factuur' && !invoiceAllowed(sub ? findPlan(p.catalog, sub.plan) : undefined, sub?.interval),
+    teruggezetNaarIncassoOp: o?.payment_method === 'incasso' ? back?.at ?? null : null,
   };
+}
+
+/**
+ * Na een pakket- of termijnwissel: betaalde de klant op factuur omdat het pakket
+ * dat toestond (Corporate, jaar), en staat de nieuwe combinatie dat niet toe, dan
+ * gaat de betaalwijze terug naar automatische incasso. De klant ziet dat bij
+ * Betaalwijze, en vooraf als waarschuwing bij het wijzigen. Een uitzondering die
+ * een medewerker al buiten de regel had ingesteld (maatwerk) blijft staan.
+ */
+async function enforceInvoiceRule(
+  p: Platform,
+  q: Queryable,
+  organizationId: string,
+  before: { plan: string; interval: BillingInterval },
+  after: { plan: string; interval: BillingInterval },
+  actor: Actor,
+): Promise<boolean> {
+  if (!invoiceAllowed(findPlan(p.catalog, before.plan), before.interval)) return false;
+  const nextPlan = findPlan(p.catalog, after.plan);
+  if (invoiceAllowed(nextPlan, after.interval)) return false;
+  const r = await q.query(`UPDATE organization SET payment_method = 'incasso' WHERE id = $1 AND payment_method = 'factuur'`, [organizationId]);
+  if (!r.rowCount) return false;
+  const wat = `${nextPlan?.naam ?? after.plan}, per ${after.interval}`;
+  await q.query(
+    `INSERT INTO org_note (organization_id, body, source) VALUES ($1, $2, 'systeem')`,
+    [organizationId, `Betaalwijze automatisch teruggezet van factuur naar incasso: het abonnement is nu ${wat}. Factuur kan standaard alleen bij ${invoicePlanName(p.catalog)} met jaarcontract. Is dit maatwerk, zet dan factuur handmatig terug.`],
+  );
+  await audit(q, actor, { organizationId, action: 'betaalwijze.terug_naar_incasso', subject: organizationId, detail: { pakket: after.plan, interval: after.interval } });
+  return true;
+}
+
+/** Waarschuwing vooraf als een wissel betalen op factuur beëindigt. */
+async function addInvoiceWarning(p: Platform, q: Queryable, organizationId: string, sub: Subscription | undefined, preview: PlanChangePreview): Promise<void> {
+  if (!sub) return;
+  const o = await one<{ payment_method: string }>(q, 'SELECT payment_method FROM organization WHERE id = $1', [organizationId]);
+  if (o?.payment_method !== 'factuur') return;
+  if (!invoiceAllowed(findPlan(p.catalog, sub.plan), sub.interval)) return;
+  if (invoiceAllowed(preview.naar.plan, preview.naar.interval)) return;
+  preview.waarschuwingen.push(
+    `Je betaalt nu op factuur. Dat kan alleen bij ${invoicePlanName(p.catalog)} met een jaarcontract. Na deze wijziging betaal je met automatische incasso: je eerstvolgende betaling doe je één keer zelf (iDEAL, kaart of SEPA) en daarmee geef je toestemming voor de volgende. Gaat het om maatwerk? Neem dan eerst contact met ons op.`,
+  );
 }
 
 async function recordMandate(p: Platform, q: Queryable, pay: PayRow, actor: Actor): Promise<void> {
@@ -1381,16 +1564,22 @@ export async function revokeMandate(p: Platform, actor: UserActor, organizationI
 }
 
 /**
- * Betalen op factuur kan alleen op afspraak (Qbicle stelt het in via de cockpit).
- * De klant vraagt het hier aan; het verzoek komt als notitie bij de klant in de cockpit.
+ * Betalen op factuur kan alleen op afspraak (Qbicle stelt het in via de cockpit),
+ * en standaard alleen bij het Corporate-pakket met jaarcontract. De klant vraagt het hier aan; het verzoek komt als notitie bij de klant in de cockpit.
  */
 export async function requestInvoicePayment(p: Platform, actor: UserActor, organizationId: string, reason: string): Promise<void> {
   await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
   const text = reason.replace(/\s+/g, ' ').trim();
   if (text.length < 5) throw new PlatformError('ongeldige_invoer', 'Vertel kort waarom je op factuur wilt betalen, bijvoorbeeld: inkoopordernummer verplicht.');
   if (text.length > 600) throw new PlatformError('ongeldige_invoer', 'Houd de toelichting korter dan 600 tekens.');
-  const info = await paymentMethodInfo(p.pool, organizationId);
+  const info = await paymentMethodInfo(p, p.pool, organizationId);
   if (info.methode === 'factuur') throw new PlatformError('conflict', 'Je betaalt al op factuur.');
+  if (!info.factuurMogelijk) {
+    throw new PlatformError(
+      'conflict',
+      `Betalen op factuur kan alleen bij ${info.factuurPakket} met een jaarcontract. Bij andere pakketten en bij maandelijks betalen gaat het via automatische incasso. Heb je maatwerk nodig? Neem contact met ons op.`,
+    );
+  }
   if (info.factuurAangevraagdOp) throw new PlatformError('conflict', 'Je aanvraag is binnen. We nemen binnen twee werkdagen contact op.');
   await p.pool.query(
     `INSERT INTO org_note (organization_id, author_id, body, source) VALUES ($1, $2, $3, 'systeem')`,
