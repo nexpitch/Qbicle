@@ -257,9 +257,10 @@ async function archiveAssets(q: pg.PoolClient, domainId: string): Promise<number
 export async function removeDomain(p: Platform, actor: UserActor, organizationId: string, domainId: string, input: { bevestiging: string }): Promise<{ gearchiveerd: number }> {
   await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
   const row = await loadDomain(p, organizationId, domainId);
-  const typed = String(input.bevestiging ?? '').trim().toLowerCase().replace(/\.$/, '');
+  // Hoofdletters, spaties en een punt aan het eind maken niet uit (zelfde regel als in de browser).
+  const typed = String(input.bevestiging ?? '').replace(/\s+/g, '').toLowerCase().replace(/\.$/, '');
   if (typed !== row.name) {
-    throw new PlatformError('ongeldige_invoer', `Typ ${row.name} om te bevestigen dat je dit domein wilt verwijderen.`);
+    throw new PlatformError('ongeldige_invoer', `Dit klopt nog niet. Typ de volledige naam: ${row.name}`);
   }
   return withTransaction(p.pool, async (q) => {
     const gearchiveerd = await archiveAssets(q, row.id);

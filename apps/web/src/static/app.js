@@ -109,10 +109,49 @@
   var MIN_BEZIG_MS = 900;
   var wacht = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
+  // Naam intypen om te bevestigen (data-typ-bevestig): hoofdletters, spaties en een punt
+  // aan het eind maken niet uit. Klopt het niet, dan staat direct onder het veld wat er mis is.
+  function typNorm(v) { return String(v || '').replace(/\s+/g, '').toLowerCase().replace(/\.$/, ''); }
+  function typHint(input) {
+    var id = input.getAttribute('aria-describedby');
+    var hint = id ? document.getElementById(id) : null;
+    if (hint && !hint.dataset.standaard) hint.dataset.standaard = hint.textContent;
+    return hint;
+  }
+  function typStand(input, stand, tekst) {
+    var hint = typHint(input);
+    input.setAttribute('aria-invalid', stand === 'fout' ? 'true' : 'false');
+    if (!hint) return;
+    hint.classList.toggle('fout', stand === 'fout');
+    hint.classList.toggle('ok', stand === 'ok');
+    hint.textContent = tekst || hint.dataset.standaard || '';
+  }
+  function typFout(input) {
+    var doel = typNorm(input.dataset.typBevestig);
+    var v = typNorm(input.value);
+    if (!v) return 'Typ eerst ' + input.dataset.typBevestig + ' in dit veld.';
+    if (doel.indexOf('.') > 0 && v === doel.slice(0, doel.indexOf('.'))) return 'Bijna: de extensie ontbreekt. Typ de volledige naam: ' + input.dataset.typBevestig;
+    return 'Dit klopt nog niet. Typ de volledige naam: ' + input.dataset.typBevestig;
+  }
+  document.addEventListener('input', function (e) {
+    var input = e.target;
+    if (!(input instanceof HTMLInputElement) || !input.dataset.typBevestig) return;
+    var err = input.form && input.form.querySelector('.form-fout');
+    if (err) err.hidden = true;
+    if (typNorm(input.value) === typNorm(input.dataset.typBevestig)) typStand(input, 'ok', 'Klopt. Je kunt nu definitief verwijderen.');
+    else typStand(input, 'neutraal');
+  });
+
   document.addEventListener('submit', async function (e) {
     var form = e.target;
     if (!(form instanceof HTMLFormElement) || !form.dataset.api) return;
     e.preventDefault();
+    var typVeld = form.querySelector('input[data-typ-bevestig]');
+    if (typVeld && typNorm(typVeld.value) !== typNorm(typVeld.dataset.typBevestig)) {
+      typStand(typVeld, 'fout', typFout(typVeld));
+      typVeld.focus();
+      return;
+    }
     if (form.dataset.bevestig && !window.confirm(form.dataset.bevestig)) return;
     if (form.dataset.bezigMet) return; // al bezig: niet twee keer versturen
     form.dataset.bezigMet = '1';

@@ -1419,7 +1419,11 @@ export function DomeinenPage(
           Vanuit je domein vinden we je websites, mail en servers. We scannen alleen domeinen waarvan je hebt bevestigd dat ze van jullie zijn.
         </p>
       </div>
-      {props.verwijderd ? <p class="melding ok">{props.verwijderd} is verwijderd en wordt niet meer gescand.</p> : null}
+      {props.verwijderd ? (
+        <p class="melding ok" role="status">
+          <b class="break">{props.verwijderd}</b> is verwijderd en wordt niet meer gescand. In het logboek staat wie dat deed en wanneer.
+        </p>
+      ) : null}
       {props.sent && props.testMail ? (
         <p class="melding warn">
           Testmodus: er is geen echte mail verstuurd. De bevestigingslink staat in het Terminal-venster waarin je Qbicle hebt gestart.
@@ -1851,13 +1855,25 @@ export function DomeinBeherenPage(props: Ctx & { impact: DomainImpact; overview:
           <li>In het logboek staat wie het domein heeft verwijderd en wanneer.</li>
         </ul>
         <form class="stack" data-api={api} data-method="DELETE" data-next={`${back}?verwijderd=${encodeURIComponent(d.name)}`}>
-          <FormError />
           <label>
             <span>
               Typ <b class="break">{d.name}</b> om te bevestigen
             </span>
-            <input type="text" name="bevestiging" required autocomplete="off" spellcheck={false} placeholder={d.name} />
+            <input
+              type="text"
+              name="bevestiging"
+              required
+              autocomplete="off"
+              spellcheck={false}
+              placeholder={d.name}
+              data-typ-bevestig={d.name}
+              aria-describedby="weg-hint"
+            />
           </label>
+          <p class="veld-hint" id="weg-hint" aria-live="polite">
+            Typ de volledige naam{d.name.includes('.') ? `, met ${d.name.slice(d.name.indexOf('.'))} erachter` : ''}. Hoofdletters maken niet uit.
+          </p>
+          <FormError />
           <div>
             <button class="btn danger" type="submit">
               {d.name} definitief verwijderen

@@ -327,6 +327,7 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(beheer).toContain('dit kun je niet ongedaan maken');
       expect(beheer).toMatch(/assets gaan naar het archief/);
       expect(beheer).toContain('data-method="DELETE"');
+      expect(beheer).toContain('data-typ-bevestig="voorbeeldbedrijf.example"');
       expect(beheer).not.toMatch(/style="/);
       const del = (bevestiging: string) =>
         web.request(`/api/v1/organisaties/${org}/domeinen/${demoId}`, {
