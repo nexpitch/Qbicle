@@ -461,6 +461,35 @@ label.vink input { width: 18px; height: 18px; accent-color: var(--petrol); }
 [data-scan-vast] strong { display: block; }
 [data-scan-vast] .hint { display: block; color: inherit; opacity: .85; font-size: .84rem; }
 
+/* Controle-status: altijd zichtbaar óf, wanneer en met welke uitkomst we iets gecontroleerd hebben.
+   Eén vorm voor de hele app (DNS-controle, hercontrole, koppelingen, updates). */
+.controle { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: start; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); font-size: .92rem; }
+.controle p { margin: 0; }
+.controle-titel { font-weight: 600; color: var(--fg); }
+.controle-tekst { color: var(--muted); }
+.controle-tijd { color: var(--fg); }
+.controle-icoon { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; margin-top: 1px; background: var(--st-unk-bg); position: relative; }
+.controle-icoon::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--st-unk-dot); }
+.cs-ok { background: var(--st-ok-bg); border-color: #C7E6D6; }
+.cs-ok .controle-titel { color: var(--st-ok); }
+.cs-ok .controle-icoon { background: var(--st-ok-dot); }
+.cs-ok .controle-icoon::after { width: 9px; height: 5px; border-radius: 0; background: none; border: solid #fff; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+.cs-nog_niet { background: var(--surface); border-color: #F0DDBB; }
+.cs-nog_niet .controle-icoon { background: var(--st-warn-bg); }
+.cs-nog_niet .controle-icoon::after { background: var(--st-warn-dot); }
+.cs-fout { background: var(--st-crit-bg); border-color: #EBC3C8; }
+.cs-fout .controle-titel { color: var(--st-crit); }
+.cs-fout .controle-icoon { background: var(--st-crit-dot); }
+.cs-fout .controle-icoon::after { content: "!"; width: auto; height: auto; background: none; color: #fff; font: 800 .8rem/1 var(--f-ui); }
+.cs-bezig { background: var(--surface); border-color: var(--line-strong); }
+.cs-bezig .controle-icoon { background: none; border: 2.5px solid var(--line-strong); border-top-color: var(--petrol); animation: q-draai .8s linear infinite; }
+.cs-bezig .controle-icoon::after { display: none; }
+/* Knop tijdens een actie: kleine draaier, tekst blijft staan zodat de knop niet verspringt. */
+.btn.bezig, .linkbtn.bezig { cursor: progress; opacity: 1; }
+.btn.bezig::before, .linkbtn.bezig::before { content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: q-draai .7s linear infinite; flex: none; }
+@keyframes q-draai { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .cs-bezig .controle-icoon, .btn.bezig::before, .linkbtn.bezig::before { animation-duration: 2.4s; } }
+.linkbtn.bezig { display: inline-flex; align-items: center; gap: 6px; }
 /* Zo los je het op: icoon per soort ingreep, stappen, DNS-regel, hercontrole */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .btn.klein { padding: 8px 12px; font-size: .88rem; }
