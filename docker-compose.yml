@@ -84,6 +84,8 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://qbicle:qbicle@db:5432/qbicle
+      # Kluis voor meldkanalen (webhookadressen versleuteld). Lokaal een vaste ONTWIKKELsleutel; productie zet een eigen geheim.
+      QBICLE_SECRETS_KEYS: ${QBICLE_SECRETS_KEYS:-lokaal:YMgEmRo0LMjBKcj5WzK9b6OoFFdMdCUIJSJcwlSYBAE=}
       QBICLE_APP_ORIGIN: ${QBICLE_WEB_ORIGIN:-http://localhost:3000}
       QBICLE_SCANNER_INFO_URL: ${QBICLE_SCANNER_INFO_URL:-https://qbicle.example/scanner}
       QBICLE_DOH_URL: ${QBICLE_DOH_URL:-https://cloudflare-dns.com/dns-query}
@@ -152,6 +154,10 @@ services:
         condition: service_started
     environment:
       DATABASE_URL: postgres://qbicle:qbicle@db:5432/qbicle
+      # Kluis voor meldkanalen (webhookadressen versleuteld). Lokaal een vaste ONTWIKKELsleutel; productie zet een eigen geheim.
+      QBICLE_SECRETS_KEYS: ${QBICLE_SECRETS_KEYS:-lokaal:YMgEmRo0LMjBKcj5WzK9b6OoFFdMdCUIJSJcwlSYBAE=}
+      # Algemene webhook (Zapier, Make, eigen systeem): lokaal aan om te testen; in productie uit tot na de pentest.
+      QBICLE_WEBHOOK_AAN: ${QBICLE_WEBHOOK_AAN:-1}
       # Moet het adres zijn dat je in de browser gebruikt (inloglinks en controle op herkomst).
       QBICLE_APP_ORIGIN: ${QBICLE_WEB_ORIGIN:-http://localhost:3000}
       QBICLE_SECURE_COOKIES: "uit"

@@ -269,11 +269,11 @@ async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): P
   }
 }
 
-/** Teams en Slack, naast de mail. Fouten komen bij het kanaal te staan en stoppen de worker niet. */
+/** Meldkanalen (Teams, Slack, e-mail IT-partner, webhook), naast de mail. Fouten komen bij het kanaal te staan en stoppen de worker niet. */
 export async function meldKanalen(ctx: WorkerContext, organizationId: string, m: Parameters<typeof meldViaKanalen>[3]): Promise<void> {
   if (!ctx.kluis) return;
   try {
-    await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, m, { fetch: ctx.kanaalFetch });
+    await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, m, { fetch: ctx.kanaalFetch, mailer: ctx.mailer });
   } catch (err) {
     ctx.log?.(`Teams/Slack-melding mislukt: ${err instanceof Error ? err.message : err}`);
   }

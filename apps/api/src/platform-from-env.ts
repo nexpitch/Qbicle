@@ -1,4 +1,4 @@
-import { BrevoMailer, createPool, DEFAULT_CONFIG, kluisFromEnv, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, vraagClientFromEnv, type Platform } from '@qbicle/platform';
+import { BrevoMailer, createPool, DEFAULT_CONFIG, kluisFromEnv, loadCatalog, webhookAanUitEnv, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, vraagClientFromEnv, type Platform } from '@qbicle/platform';
 import { LoggingMailer, loadUsageConfig, meteredAiCall } from '@qbicle/ops';
 
 /**
@@ -25,6 +25,7 @@ export function platformFromEnv(env = process.env): Platform {
     payments: paymentProviderFromEnv(appOrigin, env, pool),
     vies: viesFromEnv(env),
     kluis: kluisFromEnv(env),
+    webhookAan: webhookAanUitEnv(env),
     // Elke vraag telt mee in het AI-gebruik per klant (cockpit, budget).
     vraag: vraagClientFromEnv(env, (meta, call) => meteredAiCall({ pool, config: (gebruik ??= loadUsageConfig()) }, meta, call)),
   };

@@ -64,6 +64,7 @@ import {
 import { ScanPage } from './pages/scan.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
+import { MeldingenKaart, MeldingenPage, OntvangerPage } from './pages/meldingen.tsx';
 
 /**
  * De web-app voor klanten (Licht-stijl). Server-side gerenderde pagina's;
@@ -448,8 +449,35 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/koppelingen', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    return c.html(<KoppelingenPage user={ctx.user} org={ctx.org} standen={koppelingen.lijst(ctx.org.id)} plan={await huidigPakket(ctx.org.id)} />);
+    const info = await listMeldkanalen(p, ctx.s.user.id, ctx.org.id);
+    return c.html(
+      <KoppelingenPage
+        user={ctx.user}
+        org={ctx.org}
+        standen={koppelingen.lijst(ctx.org.id)}
+        plan={await huidigPakket(ctx.org.id)}
+        meldingen={<MeldingenKaart orgId={ctx.org.id} info={info} />}
+      />,
+    );
   });
+
+  // Meldingen en tickets: één plek voor alle integraties die iets naar de klant sturen.
+  // Staat vóór /koppelingen/:koppeling, anders telt "meldingen" als koppeling.
+  app.get('/o/:org/koppelingen/meldingen', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    return c.html(<MeldingenPage user={ctx.user} org={ctx.org} info={await listMeldkanalen(p, ctx.s.user.id, ctx.org.id)} />);
+  });
+
+  // Ontvanger van een e-mailkanaal: eerst een pagina met een knop, zodat linkscanners in mailprogramma's
+  // niet per ongeluk bevestigen of afmelden.
+  for (const soort of ['bevestigen', 'afmelden'] as const) {
+    app.get(`/meldingen/${soort}/:token`, (c) => {
+      c.header('X-Robots-Tag', 'noindex');
+      c.header('Referrer-Policy', 'no-referrer');
+      return c.html(<OntvangerPage soort={soort} token={c.req.param('token')} klaar={c.req.query('klaar') ?? null} />);
+    });
+  }
 
   app.get('/o/:org/koppelingen/:koppeling', async (c) => {
     const ctx = await withOrg(c);
