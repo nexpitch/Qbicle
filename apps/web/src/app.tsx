@@ -297,7 +297,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     const [a, opl] = await Promise.all([
-      getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
+      getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset'), { pgTermijn: Number(c.req.query('pg')) || undefined }),
       getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
     ]);
     if (!can(ctx.access, 'scans:starten')) for (const o of opl.perBevinding.values()) o.kanHercontrole = false;

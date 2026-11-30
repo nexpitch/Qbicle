@@ -53,6 +53,14 @@ describe('koppelcode en schoonmaken (zonder database)', () => {
     expect(s.site).toBe('https://www.bakker.nl');
     expect(schoonInventaris({ php: '8.2' }, 'x')).toBeNull();
   });
+
+  it('persoonsgegevens: alleen aantallen per jaar komen door', () => {
+    const s = schoonInventaris(
+      { ...OVERZICHT, persoonsgegevens: { bronnen: [{ bron: 'elementor', perJaar: { '2024': 7 }, ouderDan: { '12': 7 }, namen: ['Jan'] }] } },
+      'https://www.bakker.nl',
+    )!;
+    expect(s.persoonsgegevens).toEqual({ bronnen: [{ bron: 'elementor', perJaar: { '2024': 7 }, ouderDan: { '12': 7 } }] });
+  });
 });
 
 describe.skipIf(!hasDb)('WordPress-plug-in koppelen en ontvangen', () => {

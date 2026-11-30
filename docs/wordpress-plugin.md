@@ -33,6 +33,20 @@ Op de detailpagina van een WordPress-website, sectie **WordPress · via de Qbicl
 Zonder plug-in staat er onder "Software en server" eerlijk wat van buitenaf **wel** en **niet gecontroleerd** is.
 Niet gecontroleerd telt nooit als in orde.
 
+## Persoonsgegevens per jaar (bèta, 0.2.0)
+
+Doel: bij een incident niet meer oude persoonsgegevens kwijtraken dan nodig. De plug-in (`persoonsgegevens.php`) telt per
+bron alleen aantallen per jaar, de oudste datum en hoeveel er ouder is dan 6, 12, 24 en 84 maanden (alleen `COUNT`, `MIN`,
+`YEAR`; de inhoud wordt nooit opgehaald). Bronnen: Flamingo (Contact Form 7), WPForms, Gravity Forms, Elementor, Ninja Forms,
+Formidable, Fluent Forms, maillogs (WP Mail SMTP, Post SMTP, WP Mail Logging), WooCommerce-bestellingen, accounts zonder
+beheerrechten en reacties. Ingestelde opschoning lezen we bij WooCommerce en Gravity Forms; elders zeggen we eerlijk dat we
+het niet konden zien. Contact Form 7 zonder Flamingo slaat niets op en staat als "alleen e-mail" in beeld.
+
+Beoordeling (`packages/scanner/src/wp-persoonsgegevens.ts`): formulieren en maillogs tegen de termijn die de klant kiest
+(6, 12 of 24 maanden, standaard 12, `?pg=` op de websitepagina), bestellingen tegen 7 jaar (fiscale bewaarplicht), accounts en
+reacties alleen ter informatie. Knop: *Vraag je webbouwer een bewaartermijn van X in te stellen* met per bron hoe je dat
+instelt. Geen juridisch advies (staat op het scherm); de tekst hoort op de jurist-agenda. Telt niet mee in de score.
+
 ## Server: wat de plug-in wel en niet kan lezen
 
 De plug-in draait op de server, dus hij ziet vaak wat van buitenaf verborgen is. Wat hij leest, staat in de sectie
