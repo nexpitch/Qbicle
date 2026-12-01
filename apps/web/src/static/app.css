@@ -315,6 +315,40 @@ a.kpi:hover { border-color: var(--line-strong); box-shadow: 0 1px 0 var(--line);
 .filters a span { color: var(--muted); margin-left: 4px; }
 .filters a[aria-current="page"] { background: var(--petrol); border-color: var(--petrol); color: #fff; }
 .filters a[aria-current="page"] span { color: #CFE3EA; }
+/* Gedeeld lijstpatroon (lijstbediening.tsx): zoeken, chips, teller, sorteren/indelen, groepen met teller. */
+.lijst-bediening { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.lijst-zoek { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.lijst-zoek .grow { flex: 1 1 240px; }
+.lijst-zoek input[type="search"] { width: 100%; }
+.lijst-kop { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: center; justify-content: space-between; padding-top: 4px; }
+.lijst-teller { margin: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.lijst-keuzes { display: flex; gap: 8px; flex-wrap: wrap; }
+.lijst-groep { display: grid; gap: 6px; padding-top: 14px; border-top: 1px solid var(--line); scroll-margin-top: 80px; }
+.lijst-groep-kop { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.lijst-groep h2 { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 1.15rem; }
+.lijst-groep > p { margin: 0 0 4px; }
+.lijst-groep-teller { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font: 700 .85rem/1 var(--f-ui); }
+.lijst-groep-urgent { color: var(--st-crit); font-weight: 600; }
+/* Kolommen van alle groepen op één lijn (alleen breed scherm). */
+@media (min-width: 760px) {
+  .lijst-groep .table { table-layout: fixed; }
+  .lijst-groep .table th:nth-child(1) { width: 36%; }
+  .lijst-groep .table th:nth-child(2) { width: 16%; }
+  .lijst-groep .table th:nth-child(3) { width: 19%; }
+  .lijst-groep .table th:nth-child(4) { width: 11%; }
+  .lijst-groep .table th:nth-child(5) { width: 6%; }
+  .lijst-groep .table td:first-child { overflow-wrap: anywhere; }
+}
+/* Smal scherm: chips in één rij om te vegen, zoekknop naast het veld, keuzes zonder afbreken. */
+@media (max-width: 640px) {
+  .lijst-zoek { flex-wrap: nowrap; }
+  .lijst-zoek .grow { flex: 1 1 0; min-width: 0; }
+  .lijst-bediening .filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .lijst-bediening .filters a, .lijst-keuzes .segment a { white-space: nowrap; flex: none; }
+  .lijst-keuzes { width: 100%; }
+  .lijst-keuzes .segment { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .lijst-keuzes .segment a { padding: 6px 11px; }
+}
 
 .finding { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-left: 4px solid var(--st-unk-dot); border-radius: 8px; }
 .finding.lvl-crit { border-left-color: var(--st-crit-dot); }

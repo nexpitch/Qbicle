@@ -68,3 +68,5 @@ export * from './pakketfuncties.ts';
 export * from './ontvangst.ts';
 export * from './dmarc.ts';
 export * from './backup.ts';
+export * from './lijstfilter.ts';
+export * from './assetlijst.ts';

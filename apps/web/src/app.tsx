@@ -139,6 +139,7 @@ import { shodanAan } from '@qbicle/shodan';
 import { ShodanPage, ShodanUitPage } from './pages/shodan.tsx';
 import { shodanPdf } from './shodanpdf.ts';
 import { shodanOverzicht, shodanRapport, shodanSuggesties } from '@qbicle/platform';
+import { leesAssetFilter } from '@qbicle/platform';
 import { aansluitingAan, bereikbaarheidAan, normaalIp, weergave } from '@qbicle/aansluiting';
 import { AansluitingKaart, AansluitingPage, AansluitingUitPage } from './pages/aansluiting.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
@@ -565,7 +566,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       .lijst(ctx.org.id)
       .filter((k) => k.status === 'actief' || k.status === 'let_op')
       .map((k) => k.id);
-    const soort = c.req.query('soort');
+    // Gedeeld lijstpatroon: ?onderdeel= (oud: ?soort=), ?status=, ?zoek=, ?sortering=, ?indeling=.
+    const filter = leesAssetFilter(c.req.query());
+    const soort = filter.onderdeel;
     let mail;
     if (soort === 'mail') {
       const gw = koppelingen.get(ctx.org.id, 'google-workspace');
@@ -576,7 +579,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       };
     }
     return c.html(
-      <AssetsPage user={ctx.user} org={ctx.org} d={d} soort={soort} gekoppeld={gekoppeld} mail={mail}>
+      <AssetsPage user={ctx.user} org={ctx.org} d={d} filter={filter} gekoppeld={gekoppeld} mail={mail}>
         {soort ? null : <CloudAssetsSectie orgId={ctx.org.id} standen={koppelingen.lijst(ctx.org.id)} />}
       </AssetsPage>,
     );

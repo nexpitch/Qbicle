@@ -22,6 +22,8 @@ import { PLATFORM_KEUZES, platformLabel, type PlatformKeuze, type WebsitePlatfor
 import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, DEMO_DOMAIN, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
+import { LijstBediening, LijstGroep } from './lijstbediening.tsx';
+import { ASSET_INDELINGEN, ASSET_SORTERINGEN, ASSET_STATUS, ASSET_STATUSSEN, filterAssets, groepeerAssets, groepZin, heeftLijstFilter, sorteerAssets, statusVan, telPerStatus, type LijstFilter } from '@qbicle/platform';
 import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, tijd, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { DomeinScanBlok } from './scan.tsx';
 import { OplosBlok } from './oplossen.tsx';
@@ -849,7 +851,7 @@ function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
               <td class="hide-sm">{kort(a.lastSeen)}</td>
               <td class="num">{a.openFindings}</td>
               <td>
-                <Status kind={a.level}>{LEVEL_LABEL[a.level]}</Status>
+                <Status kind={a.level}>{ASSET_STATUS[statusVan(a.level)].label}</Status>
               </td>
             </tr>
           ))}
@@ -1105,32 +1107,32 @@ function EmptyState(props: { base: string; demo: boolean }) {
 
 // Alle assets -------------------------------------------------------------------------------
 
-export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; soort: string | undefined; gekoppeld?: string[]; mail?: { nagemaakt: NagemaaktOverzicht[]; oordelen: Map<string, NagemaaktBeoordeling>; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
-  const { d, org } = props;
+export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; filter: LijstFilter; gekoppeld?: string[]; mail?: { nagemaakt: NagemaaktOverzicht[]; oordelen: Map<string, NagemaaktBeoordeling>; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
+  const { d, org, filter } = props;
   const base = `/o/${org.id}`;
-  const group = ASSET_GROUPS.find((g) => g.key === props.soort);
+  const pad = `${base}/assets`;
+  const group = ASSET_GROUPS.find((g) => g.key === filter.onderdeel);
   const o = group ? dekkingVoor(d, props.gekoppeld ?? [], base).onderdelen.find((x) => x.key === group.key) : undefined;
-  const list = group ? d.assets.filter((a) => a.group === group.key) : d.assets;
+  const list = filterAssets(d.assets, filter);
+  // Tellers per chip: wat je zou zien als je die chip kiest (de andere filters blijven staan).
+  const perStatus = telPerStatus(filterAssets(d.assets, { ...filter, status: undefined }));
+  const zonderOnderdeel = filterAssets(d.assets, { ...filter, onderdeel: undefined });
+  const perGroep = (k: string) => zonderOnderdeel.filter((a) => a.group === k).length;
+  const ingedeeld = !group && filter.indeling !== 'lijst';
+  const groepen = ingedeeld ? groepeerAssets(list, filter.sortering) : [];
+  const gesorteerd = ingedeeld ? [] : sorteerAssets(list, filter.sortering);
+  const leeg = o && o.dekking === 'niet' ? 'Nog niet gecontroleerd, dus hier staat nog niets.' : 'Hier hebben we nog niets van in beeld.';
   return (
     <Layout title="Assets" user={props.user} org={org} active="assets" bron={list.some((a) => a.gevondenVia === VIA_SHODAN_DNS) ? <ShodanBron /> : undefined}>
       <div class="intro">
         <p class="small">
-          <a href={`${base}/overzicht`}>Overzicht</a> / Assets
+          <a href={`${base}/overzicht`}>Overzicht</a> / {group ? <a href={pad}>Assets</a> : 'Assets'}
+          {group ? ` / ${group.label}` : ''}
         </p>
         <h1>{group ? group.label : 'Wat we voor je bewaken'}</h1>
         <p class="lead">{group ? group.uitleg : bewaakZin(d)}</p>
       </div>
       <VoorbeeldMelding namen={d.domains.namen} base={base} />
-      <nav class="filters" aria-label="Soort asset">
-        <a href={`${base}/assets`} aria-current={group ? undefined : 'page'}>
-          Alles <span>{d.counts.assets}</span>
-        </a>
-        {d.groups.map((g) => (
-          <a href={`${base}/assets?soort=${g.key}`} aria-current={group?.key === g.key ? 'page' : undefined}>
-            {g.label} <span>{g.count}</span>
-          </a>
-        ))}
-      </nav>
       {o ? (
         <section class={`card dekking-kaart dk-${o.dekking}`} aria-labelledby="dekking-kop">
           <div class="row between">
@@ -1147,12 +1149,44 @@ export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; soor
         </section>
       ) : null}
       {group?.key === 'mail' && props.mail ? <MailbeschermingSectie d={d} base={base} google={props.mail.google} nagemaakt={props.mail.nagemaakt} oordelen={props.mail.oordelen} orgId={org.id} /> : null}
-      <section class="card">
-        {list.length ? (
-          <AssetTable assets={list} base={base} />
+      <section class="card stack assetlijst" aria-label="Assets">
+        <LijstBediening
+          pad={pad}
+          filter={filter}
+          zoek={{ label: 'Zoeken in je assets', placeholder: 'Zoek op naam, soort of platform' }}
+          rijen={[
+            {
+              param: 'onderdeel',
+              label: 'Onderdeel',
+              alles: 'Alles',
+              alleAantal: zonderOnderdeel.length,
+              opties: d.groups.filter((g) => g.count > 0 || g.key === filter.onderdeel).map((g) => ({ waarde: g.key, label: g.label, aantal: perGroep(g.key) })),
+            },
+            {
+              param: 'status',
+              label: 'Status',
+              alles: 'Elke status',
+              opties: ASSET_STATUSSEN.filter((s) => perStatus[s] > 0 || s === filter.status).map((s) => ({ waarde: s, label: ASSET_STATUS[s].label, aantal: perStatus[s] })),
+            },
+          ]}
+          keuzes={[
+            ...(group ? [] : [{ param: 'indeling' as const, label: 'Indelen', opties: ASSET_INDELINGEN, standaard: 'onderdeel' }]),
+            { param: 'sortering' as const, label: 'Sorteren', opties: ASSET_SORTERINGEN, standaard: 'belangrijk' },
+          ]}
+          teller={{ getoond: list.length, totaal: group ? d.assets.filter((a) => a.group === group.key).length : d.assets.length, een: 'asset', meer: 'assets' }}
+        />
+        {!list.length ? (
+          <p class="small">{heeftLijstFilter({ ...filter, onderdeel: undefined }) ? 'Niets gevonden met dit filter.' : leeg}</p>
+        ) : ingedeeld ? (
+          groepen.map((g) => (
+            <LijstGroep id={g.key} naam={g.label} aantal={g.assets.length} zin={groepZin(g)} urgent={g.urgent}>
+              <AssetTable assets={g.assets} base={base} />
+            </LijstGroep>
+          ))
         ) : (
-          <p class="small">{o && o.dekking === 'niet' ? 'Nog niet gecontroleerd, dus hier staat nog niets.' : 'Hier hebben we nog niets van in beeld.'}</p>
+          <AssetTable assets={gesorteerd} base={base} />
         )}
+        {d.assets.some((a) => a.level === 'unk') && !filter.status ? <p class="small muted">Wat we niet kunnen zien staat er bewust bij, als “niet gecontroleerd”. Dat betekent niet dat het in orde is.</p> : null}
       </section>
       {props.children as any}
     </Layout>
