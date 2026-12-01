@@ -25,6 +25,8 @@ export interface PartnerLink {
   clientOrgId: string;
   clientName: string;
   access: PartnerAccessLevel;
+  /** De klant laat deze partner het abonnement beheren (werkt alleen met het partnerportaal aan). */
+  abonnement: boolean;
   since: Date;
 }
 
@@ -51,7 +53,7 @@ export async function createClientForPartner(
       [name, actor.userId],
     );
     await q.query(
-      "INSERT INTO partner_access (partner_org_id, client_org_id, access, granted_by) VALUES ($1, $2, 'beheerder', $3)",
+      "INSERT INTO partner_access (partner_org_id, client_org_id, access, abonnement_beheren, granted_by) VALUES ($1, $2, 'beheerder', true, $3)",
       [partnerOrgId, org!.id, actor.userId],
     );
     const detail = { partner: partnerOrgId, klant: org!.id, naam: name };
@@ -66,7 +68,7 @@ export async function grantPartnerAccess(
   p: Platform,
   actor: UserActor,
   clientOrgId: string,
-  input: { partnerOrgId: string; access: PartnerAccessLevel },
+  input: { partnerOrgId: string; access: PartnerAccessLevel; abonnement?: boolean },
 ): Promise<PartnerLink> {
   await authorize(p.pool, actor.userId, clientOrgId, 'partners:beheren');
   if (!isUuid(input.partnerOrgId) || input.partnerOrgId === clientOrgId) {
@@ -77,6 +79,8 @@ export async function grantPartnerAccess(
     // Zelfde melding voor "bestaat niet" en "geen partner": geen organisaties raden.
     throw new PlatformError('ongeldige_invoer', 'Deze partner-ID klopt niet.');
   }
+  // Abonnement beheren alleen samen met beheerderstoegang: een meekijkende partner wijzigt niets.
+  const abonnement = input.access === 'beheerder' && input.abonnement === true;
   await withTransaction(p.pool, async (q) => {
     // Bestaande toegang wordt vervangen (bijv. van lezer naar beheerder).
     await q.query(
@@ -85,10 +89,10 @@ export async function grantPartnerAccess(
       [input.partnerOrgId, clientOrgId, actor.userId],
     );
     await q.query(
-      'INSERT INTO partner_access (partner_org_id, client_org_id, access, granted_by) VALUES ($1, $2, $3, $4)',
-      [input.partnerOrgId, clientOrgId, input.access, actor.userId],
+      'INSERT INTO partner_access (partner_org_id, client_org_id, access, abonnement_beheren, granted_by) VALUES ($1, $2, $3, $4, $5)',
+      [input.partnerOrgId, clientOrgId, input.access, abonnement, actor.userId],
     );
-    const detail = { partner: input.partnerOrgId, klant: clientOrgId, toegang: input.access };
+    const detail = { partner: input.partnerOrgId, klant: clientOrgId, toegang: input.access, abonnement };
     await audit(q, actor, { organizationId: clientOrgId, action: 'partner.toegang_verleend', subject: input.partnerOrgId, detail });
     await audit(q, actor, { organizationId: input.partnerOrgId, action: 'partner.toegang_verleend', subject: clientOrgId, detail });
   });
@@ -136,10 +140,11 @@ async function linksWhere(p: Platform, where: string, params: unknown[]): Promis
     client_org_id: string;
     client_name: string;
     access: PartnerAccessLevel;
+    abonnement_beheren: boolean;
     created_at: Date;
   }>(
     p.pool,
-    `SELECT pa.id, pa.partner_org_id, po.name AS partner_name, pa.client_org_id, co.name AS client_name, pa.access, pa.created_at
+    `SELECT pa.id, pa.partner_org_id, po.name AS partner_name, pa.client_org_id, co.name AS client_name, pa.access, pa.abonnement_beheren, pa.created_at
        FROM partner_access pa
        JOIN organization po ON po.id = pa.partner_org_id
        JOIN organization co ON co.id = pa.client_org_id
@@ -154,6 +159,7 @@ async function linksWhere(p: Platform, where: string, params: unknown[]): Promis
     clientOrgId: r.client_org_id,
     clientName: r.client_name,
     access: r.access,
+    abonnement: r.abonnement_beheren,
     since: r.created_at,
   }));
 }

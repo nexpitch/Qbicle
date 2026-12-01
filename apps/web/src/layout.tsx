@@ -43,6 +43,8 @@ export function Layout(props: {
   children: Child;
   user?: PageUser | undefined;
   org?: NavOrg | undefined;
+  /** Partnerportaal: de IT-partner waarvoor je werkt (alleen als er geen klant open staat). */
+  partner?: NavOrg | undefined;
   active?: string;
   /** Minimale kop (registreren, betalen). */
   minimal?: boolean;
@@ -87,6 +89,8 @@ export function Layout(props: {
                 {org ? link(`/o/${org.id}/systemen`, 'Systemen', 'systemen') : null}
                 {org ? link(`/o/${org.id}/koppelingen`, 'Koppelingen', 'koppelingen') : null}
                 {org && poortscanAan() ? link(`/o/${org.id}/poortscan`, 'Poorten', 'poortscan') : null}
+                {!org && props.partner ? <span class="org-name hide-sm">{props.partner.name}</span> : null}
+                {!org && props.partner ? link(`/p/${props.partner.id}`, 'Klanten', 'partner') : null}
               </nav>
             ) : (
               <nav aria-label="Hoofdmenu">

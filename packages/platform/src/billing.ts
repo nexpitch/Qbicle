@@ -433,7 +433,7 @@ export async function startSubscription(
   organizationId: string,
   input: { plan: string; interval: string },
 ): Promise<Subscription> {
-  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  const access = await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const plan = planOrFail(p, input.plan);
   const interval = parseInterval(input.interval);
   const price = plan.maandprijsCenten[interval];
@@ -441,6 +441,10 @@ export async function startSubscription(
   return withTransaction(p.pool, async (q) => {
     await q.query('SELECT 1 FROM organization WHERE id = $1 FOR UPDATE', [organizationId]);
     const cur = await currentSubscription(q, organizationId, true);
+    if (cur && access.via === 'partner') {
+      // Een partner wijzigt een lopend abonnement alleen via changePlan (naar rato, downgrade na de periode).
+      throw new PlatformError('geen_toegang', 'Er loopt al een abonnement. Kies "Pakket wijzigen".');
+    }
     if (cur) {
       // Pakket of interval wijzigen. De nieuwe prijs geldt vanaf de volgende betaling.
       const r = await one<SubRow>(
@@ -482,7 +486,7 @@ export async function cancelSubscription(
   organizationId: string,
   input: { reden?: string | null; toelichting?: string | null } = {},
 ): Promise<Subscription> {
-  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const reason = input.reden && (CANCEL_REASONS as readonly string[]).includes(input.reden) ? input.reden : null;
   const feedback = input.toelichting?.replace(/\s+/g, ' ').trim().slice(0, 1000) || null;
   return withTransaction(p.pool, async (q) => {
@@ -522,7 +526,12 @@ export interface BillingOverview {
   dagenOver: number | null;
   openBetaling: Payment | null;
   betalingen: Payment[];
+  /** Betalen, betaalwijze en factuurgegevens (alleen de eigenaar). */
   magBeheren: boolean;
+  /** Pakket kiezen, up-/downgraden en opzeggen: de eigenaar, of een IT-partner met toestemming. */
+  magWijzigen: boolean;
+  /** De gebruiker kijkt mee via een IT-partner. */
+  viaPartner: boolean;
   /** Geplande wijziging bij de volgende periode. */
   gepland: { pakket: Plan | null; interval: BillingInterval; per: Date | null } | null;
   /** Eerstvolgende gewone betaling (verlenging), als die er komt. */
@@ -601,6 +610,8 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
     openBetaling: open ? toPay(open) : null,
     betalingen: pays.map(toPay),
     magBeheren: can(access, 'abonnement:beheren'),
+    magWijzigen: can(access, 'abonnement:wijzigen'),
+    viaPartner: access.via === 'partner',
   };
 }
 
@@ -1282,7 +1293,7 @@ export async function changePlan(
   organizationId: string,
   input: { plan: string; interval: string },
 ): Promise<{ preview: PlanChangePreview; subscription: Subscription; payment?: Payment; checkoutUrl?: string }> {
-  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  const access = await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const plan = planOrFail(p, input.plan);
   const interval = parseInterval(input.interval);
   const first = await currentSubscription(p.pool, organizationId);
@@ -1327,6 +1338,15 @@ export async function changePlan(
       return { preview, subscription: toSub(r!) };
     }
 
+    if (preview.soort === 'upgrade' && access.via === 'partner') {
+      // Wie betaalt bij een partner (partner op één factuur of de klant zelf) kiest Erik nog.
+      // Tot dan rondt de eigenaar van de klant een bijbetaling zelf af.
+      throw new PlatformError(
+        'geen_toegang',
+        `Deze upgrade vraagt nu een bijbetaling van ${(preview.bijbetalingExclCents / 100).toFixed(2).replace('.', ',')} euro excl. btw. Die rondt de eigenaar van de klant af.`,
+      );
+    }
+
     if (preview.soort === 'upgrade') {
       const target: PlanChangeTarget = { plan: plan.id, interval: sub.interval, ...(interval !== sub.interval ? { pendingInterval: interval } : {}) };
       const excl = preview.bijbetalingExclCents;
@@ -1367,7 +1387,7 @@ export async function changePlan(
 
 /** Een geplande wijziging (downgrade of andere termijn) weer laten vallen. */
 export async function cancelScheduledChange(p: Platform, actor: UserActor, organizationId: string): Promise<Subscription> {
-  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const r = await one<SubRow>(
     p.pool,
     `UPDATE subscription SET pending_plan = NULL, pending_interval = NULL
@@ -1410,7 +1430,7 @@ export async function applyScheduledChange(p: Platform, q: Queryable, subscripti
 
 /** Opzegging intrekken zolang de betaalde periode nog loopt. */
 export async function resumeSubscription(p: Platform, actor: UserActor, organizationId: string): Promise<Subscription> {
-  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const r = await one<SubRow>(
     p.pool,
     `UPDATE subscription SET status = 'actief', cancel_at_period_end = false, ends_at = NULL, canceled_at = NULL, cancel_reason = NULL, cancel_feedback = NULL

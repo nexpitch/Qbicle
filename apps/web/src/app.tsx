@@ -135,6 +135,9 @@ import { artikel as helpArtikel, zoek as helpZoek } from '@qbicle/help';
 import { loadUsageConfig, statusJson, systeemStatus, type SysteemStatus, type UsageConfig } from '@qbicle/ops';
 import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
 import { KOPPELINGEN } from '@qbicle/koppelingen';
+import QRCode from 'qrcode';
+import { getPartnerPortaal, openstaandeMfaSleutel, partnerportaalAan, partnerSessieNodig, portaalToegang } from '@qbicle/platform';
+import { KlantToevoegenPage, PartnerMfaPage, PartnerPortaalPage } from './pages/partnerportaal.tsx';
 import { CloudAssetsSectie, CloudKiezenPage, type CloudKoppelInfo } from './pages/cloud.tsx';
 import { MeldingenKaart, MeldkanalenPage, OntvangerPage } from './pages/meldkanalen.tsx';
 
@@ -182,6 +185,13 @@ const CSP = [
 export const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()';
 
 type Vars = { session: Session | undefined };
+
+/** Toegang via een IT-partner met het partnerportaal aan, maar de sessie deed nog geen tweede stap. */
+class PartnerMfaNodig extends Error {
+  constructor(readonly partnerId: string) {
+    super('Tweestapsverificatie nodig');
+  }
+}
 
 export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars }> {
   const api = createApi(p, opts);
@@ -256,6 +266,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   }
 
   app.onError((err, c) => {
+    if (err instanceof PartnerMfaNodig) {
+      const terug = new URL(c.req.url).pathname;
+      return c.redirect(`/p/${err.partnerId}/beveiliging?terug=${encodeURIComponent(terug)}`);
+    }
     if (err instanceof PlatformError && (err.code === 'niet_gevonden' || err.code === 'geen_toegang')) {
       return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
     }
@@ -317,8 +331,44 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!s) return c.redirect('/inloggen');
     const orgs = await listOrganizationChoices(p, s.user.id);
     const verwijderd = c.req.query('verwijderd')?.slice(0, 120);
-    if (orgs.length === 1 && !verwijderd) return c.redirect(`/o/${orgs[0]!.id}/overzicht`);
-    return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} />);
+    const portalen = orgs.filter((o) => o.via === 'lid' && (o.kind === 'it-partner' || o.kind === 'adviseur') && partnerportaalAan(o.id));
+    if (orgs.length === 1 && !verwijderd && !portalen.length) return c.redirect(`/o/${orgs[0]!.id}/overzicht`);
+    return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} portalen={portalen.map((o) => ({ id: o.id, name: o.name }))} />);
+  });
+
+  // Partnerportaal (vlag QBICLE_PARTNERPORTAAL) ------------------------------------------
+  /** Alleen een pad binnen de app als terugadres (geen open redirect). */
+  const veiligTerug = (x: string | undefined, standaard: string) => (x && /^\/[a-zA-Z0-9/_-]*$/.test(x) && !x.startsWith('//') ? x : standaard);
+
+  app.get('/p/:partner', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const t = await portaalToegang(p, s, c.req.param('partner'));
+    if (!t.mfa.sessieSterk) return c.redirect(`/p/${t.partner.id}/beveiliging`);
+    const pp = await getPartnerPortaal(p, s, t.partner.id);
+    return c.html(<PartnerPortaalPage user={s.user} pp={pp} />);
+  });
+
+  app.get('/p/:partner/klant-toevoegen', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const t = await portaalToegang(p, s, c.req.param('partner'));
+    if (!t.mfa.sessieSterk) return c.redirect(`/p/${t.partner.id}/beveiliging?terug=${encodeURIComponent(`/p/${t.partner.id}/klant-toevoegen`)}`);
+    if (t.rol === 'lezer') return c.redirect(`/p/${t.partner.id}`);
+    return c.html(<KlantToevoegenPage user={s.user} partner={t.partner} catalog={p.catalog} />);
+  });
+
+  app.get('/p/:partner/beveiliging', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const t = await portaalToegang(p, s, c.req.param('partner'));
+    const terug = veiligTerug(c.req.query('terug'), `/p/${t.partner.id}`);
+    if (t.mfa.sessieSterk) return c.redirect(terug);
+    const open = t.mfa.ingesteld ? null : await openstaandeMfaSleutel(p, s);
+    const instellen = open
+      ? { sleutel: open.sleutel, qrSvg: await QRCode.toString(open.uri, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#0B2A3B', light: '#FFFFFF' } }) }
+      : null;
+    return c.html(<PartnerMfaPage user={s.user} partner={t.partner} ingesteld={t.mfa.ingesteld} instellen={instellen} terug={terug} />);
   });
 
   const withOrg = async (c: Context<{ Variables: Vars }>, arg: string | { telAlsGebruik?: boolean; orgId?: string } = {}) => {
@@ -328,6 +378,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const org = await getOrganization(p, s.user.id, opts.orgId ?? c.req.param('org') ?? '');
     // Een Audit-account (koperbedrijf) hoort niet in de gewone klantomgeving.
     if (org.kind === 'audit') throw new PlatformError('niet_gevonden', 'Deze organisatie bestaat niet.');
+    if (org.access.via === 'partner') {
+      const partnerId = await partnerSessieNodig(p, s, org.id);
+      if (partnerId) throw new PartnerMfaNodig(partnerId);
+    }
     // Voor "Kies een organisatie": de laatst geopende staat bovenaan. De verwijderpagina telt
     // niet mee, anders lijkt een lege organisatie ineens de actieve.
     if (opts.telAlsGebruik !== false) await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
@@ -624,7 +678,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       throw err;
     }
     const proefTot = b.toegang === 'proef' ? (b.abonnement?.trialEndsAt ?? null) : null;
-    return c.html(<WijzigenPage user={ctx.user} org={ctx.org} w={w} magBeheren={b.magBeheren} proefTot={proefTot} />);
+    return c.html(<WijzigenPage user={ctx.user} org={ctx.org} w={w} magBeheren={b.magWijzigen} proefTot={proefTot} />);
   });
 
   app.get('/o/:org/abonnement/afrekenen', async (c) => {

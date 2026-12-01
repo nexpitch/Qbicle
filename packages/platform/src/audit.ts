@@ -35,6 +35,8 @@ export type AuditAction =
   | 'partner.klant_aangemaakt'
   | 'partner.toegang_verleend'
   | 'partner.toegang_ingetrokken'
+  | 'mfa.ingesteld'
+  | 'mfa.gecontroleerd'
   | 'domein.toegevoegd'
   | 'domein.geverifieerd'
   | 'domein.verificatie_mislukt'
