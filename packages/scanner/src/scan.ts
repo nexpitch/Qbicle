@@ -65,6 +65,11 @@ export interface ScanOptions {
    * functie gebruiken we alleen de vaste lijst; null = het logboek antwoordde niet.
    */
   ct?: (domein: string) => Promise<{ namen: string[] } | null>;
+  /**
+   * Tweede bron voor subdomeinen (achter vlag QBICLE_SHODAN_DNS): openbare DNS-gegevens van Shodan.
+   * Alleen meegegeven voor domeinen die bij een klant bevestigd zijn. null = geen antwoord.
+   */
+  extraSubdomeinen?: (domein: string) => Promise<{ namen: string[] } | null>;
   /** false: geen andere domeinen van de klant zoeken (de gratis check doet alleen het opgegeven domein). */
   verwant?: boolean;
 }
@@ -246,13 +251,14 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
   const subdomeinen = needsSub
     ? await vindSubdomeinen(opts.net, domain, {
         ctNamen: opts.ct ? await opts.ct(domain).then((w) => w?.namen ?? null).catch(() => null) : undefined,
+        shodanNamen: opts.extraSubdomeinen ? await opts.extraSubdomeinen(domain).then((w) => w?.namen ?? null).catch(() => null) : undefined,
         uitsluiten: websites.filter((w) => w.status === 'gevonden').map((w) => w.host),
       }).catch(() => undefined)
     : undefined;
   const subAssets: Asset[] = (subdomeinen?.subdomeinen ?? []).map((s) => ({
     type: 'subdomein',
     value: s.naam,
-    source: s.bronnen.includes('certificaat') ? 'certificaatlogboek' : 'dns',
+    source: s.bronnen.includes('certificaat') ? 'certificaatlogboek' : s.bronnen.includes('shodan') ? 'shodan-dns' : 'dns',
     visibility: 'primair',
   }));
 

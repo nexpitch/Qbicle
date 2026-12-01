@@ -144,7 +144,7 @@ export interface DashboardAsset {
   platform?: WebsitePlatform;
   /** Inlogpagina op deze website of dit subdomein: "Beheerscherm (phpMyAdmin)". */
   inlog?: { omschrijving: string; soort: string };
-  /** Subdomein: waar we het vonden ("certificaatlogboek" of "vaste lijst"). */
+  /** Subdomein: waar we het vonden ("certificaatlogboek", "openbare DNS-gegevens" (Shodan) of "vaste lijst"). */
   gevondenVia?: string;
 }
 
@@ -613,7 +613,8 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
       inlogVan.set(r.asset_id, { soort: v.soort, omschrijving: inlogOmschrijving({ soort: v.soort as InlogSoort, product: typeof v.product === 'string' ? v.product : null }) });
     }
     if (r.key === 'subdomein.info' && Array.isArray(v.bronnen)) {
-      viaVan.set(r.asset_id, (v.bronnen as string[]).includes('certificaat') ? 'certificaatlogboek' : 'vaste lijst');
+      const b = v.bronnen as string[];
+      viaVan.set(r.asset_id, b.includes('certificaat') ? 'certificaatlogboek' : b.includes('shodan') ? 'openbare DNS-gegevens' : 'vaste lijst');
     }
   }
 

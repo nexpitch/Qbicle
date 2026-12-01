@@ -249,3 +249,73 @@ describe('bronvermelding', () => {
     expect(shodanHostUrl('81.204.1.10')).toBe('https://www.shodan.io/host/81.204.1.10');
   });
 });
+
+describe('historie, subdomeinen en querycredits', () => {
+  it('historie per poort: eerste en laatste keer, software met datum, geen ruwe banners', async () => {
+    const { vanShodanHistorie, eersteKeerGezien } = await import('../src/index.ts');
+    const h = vanShodanHistorie({
+      data: [
+        { port: 3389, transport: 'tcp', timestamp: '2025-01-05T12:00:00.000000', product: 'Remote Desktop Protocol', data: 'x'.repeat(5000) },
+        { port: 3389, transport: 'tcp', timestamp: '2024-03-02T10:00:00', product: 'Remote Desktop Protocol' },
+        { port: 443, transport: 'tcp', timestamp: '2026-11-30T08:00:00', product: 'nginx', version: '1.18.0' },
+        { port: 443, transport: 'tcp', timestamp: '2025-06-01T08:00:00', product: 'nginx', version: '1.14.0' },
+        { port: 99999, timestamp: '2025-06-01T08:00:00' },
+        { port: 22 },
+      ],
+    });
+    expect(h.banners).toBe(4);
+    expect(h.vroegste).toBe('2024-03-02T10:00:00.000Z');
+    expect(h.poorten.map((p) => p.poort)).toEqual([443, 3389]);
+    expect(h.poorten[1]).toMatchObject({ eersteKeer: '2024-03-02T10:00:00.000Z', laatsteKeer: '2025-01-05T12:00:00.000Z', keren: 2 });
+    expect(h.poorten[0]!.software.map((s) => s.versie)).toEqual(['1.14.0', '1.18.0']);
+    expect(JSON.stringify(h)).not.toContain('xxxx');
+    expect(eersteKeerGezien(h, 3389, 'tcp')).toBe('2024-03-02T10:00:00.000Z');
+    expect(eersteKeerGezien(h, 3389, 'udp')).toBeNull();
+    expect(eersteKeerGezien(null, 3389, 'tcp')).toBeNull();
+  });
+
+  it('subdomeinen uit DNS: alleen geldige namen onder het domein, geen wildcards', async () => {
+    const { vanShodanDns } = await import('../src/index.ts');
+    const r = vanShodanDns('Bakkerij.nl', {
+      subdomains: ['www', 'vpn', '*', '*.dev', 'mail.', 'Remote', 'kapot_naam', ''],
+      data: [{ subdomain: 'portal', type: 'A', value: '1.2.3.4' }, { subdomain: '', type: 'MX' }],
+      more: true,
+    });
+    expect(r).toEqual({ namen: ['mail.bakkerij.nl', 'portal.bakkerij.nl', 'remote.bakkerij.nl', 'vpn.bakkerij.nl', 'www.bakkerij.nl'], meer: true });
+  });
+
+  it('querycredits: geel, rood (geen nieuwe meer), vol', async () => {
+    const { creditStand, creditVrij } = await import('../src/index.ts');
+    expect(creditVrij(creditStand(100, 10000))).toBe(true);
+    expect(creditStand(7000, 10000)).toMatchObject({ niveau: 'geel', procent: 70 });
+    expect(creditVrij(creditStand(7000, 10000))).toBe(true);
+    expect(creditStand(9000, 10000).niveau).toBe('rood');
+    expect(creditVrij(creditStand(9000, 10000))).toBe(false);
+    expect(creditStand(10000, 10000).zin).toMatch(/op/);
+  });
+
+  it('client: DNS en historie met de juiste url, sleutel nooit in een foutmelding, ongeldig domein geweigerd', async () => {
+    const { shodanClient, Tempo, ShodanFout } = await import('../src/index.ts');
+    const urls: string[] = [];
+    const sleutel = 'GEHEIM-0123456789abcdef';
+    const client = shodanClient({
+      sleutel,
+      tempo: new Tempo(0),
+      fetch: (async (u: string) => {
+        urls.push(u);
+        if (u.includes('/dns/domain/')) return new Response(JSON.stringify({ subdomains: ['vpn'], more: false }), { status: 200 });
+        if (u.includes('history=true')) return new Response(JSON.stringify({ data: [{ port: 22, timestamp: '2025-01-01T00:00:00' }] }), { status: 200 });
+        return new Response('{}', { status: 500 });
+      }) as typeof fetch,
+    });
+    expect(await client.dnsDomein!('bakkerij.nl')).toEqual({ namen: ['vpn.bakkerij.nl'], meer: false });
+    expect((await client.hostHistorie!('81.204.1.10'))!.poorten[0]!.poort).toBe(22);
+    expect(urls[0]).toMatch(/^https:\/\/api\.shodan\.io\/dns\/domain\/bakkerij\.nl\?key=/);
+    expect(urls[1]).toMatch(/\/shodan\/host\/81\.204\.1\.10\?key=.*&history=true$/);
+    await expect(client.dnsDomein!('niet geldig/../x')).rejects.toBeInstanceOf(ShodanFout);
+    await expect(client.hostHistorie!('10.0.0.1')).rejects.toThrow(/geen openbaar adres/);
+    const kapot = shodanClient({ sleutel, tempo: new Tempo(0), fetch: (async () => new Response('{}', { status: 503 })) as typeof fetch });
+    const fout = await kapot.dnsDomein!('bakkerij.nl').catch((e: Error) => e);
+    expect(String((fout as Error).message)).not.toContain(sleutel);
+  });
+});

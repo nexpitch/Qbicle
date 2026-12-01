@@ -28,6 +28,7 @@ import { OplosBlok } from './oplossen.tsx';
 import { ChecklistVoortgang } from './acties.tsx';
 import type { Checklist, Startgids } from '@qbicle/platform';
 import { StartgidsKaart } from './startgids.tsx';
+import { ShodanBron, VIA_SHODAN_DNS } from './bron.tsx';
 import { softwareSamenvatting, WebProfielSectie } from './webprofiel.tsx';
 import { AssetTabs, kiesTab, type AssetOnderdeel } from './assettabs.tsx';
 import { ToegankelijkheidSectie, toegankelijkheidTab } from './toegankelijkheid.tsx';
@@ -772,7 +773,9 @@ function assetUitlegBasis(a: { type: string; label: string; ookAls?: string[] | 
     case 'subdomein':
       return a.gevondenVia === 'certificaatlogboek'
         ? 'Een naam onder je domein, gevonden in de openbare certificaatlogboeken'
-        : 'Een naam onder je domein';
+        : a.gevondenVia === VIA_SHODAN_DNS
+          ? 'Een naam onder je domein, gevonden in openbare DNS-gegevens'
+          : 'Een naam onder je domein';
     case 'certificaat':
       return 'Het beveiligingscertificaat (slotje) van deze naam';
     case 'mailserver':
@@ -1056,7 +1059,7 @@ export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; soor
   const o = group ? dekkingVoor(d, props.gekoppeld ?? [], base).onderdelen.find((x) => x.key === group.key) : undefined;
   const list = group ? d.assets.filter((a) => a.group === group.key) : d.assets;
   return (
-    <Layout title="Assets" user={props.user} org={org} active="assets">
+    <Layout title="Assets" user={props.user} org={org} active="assets" bron={list.some((a) => a.gevondenVia === VIA_SHODAN_DNS) ? <ShodanBron /> : undefined}>
       <div class="intro">
         <p class="small">
           <a href={`${base}/overzicht`}>Overzicht</a> / Assets
@@ -1570,7 +1573,7 @@ export function AssetPage(
   }
 
   return (
-    <Layout title={a.asset.label} user={props.user} org={org} active="assets">
+    <Layout title={a.asset.label} user={props.user} org={org} active="assets" bron={a.asset.gevondenVia === VIA_SHODAN_DNS ? <ShodanBron /> : undefined}>
       <div class="intro">
         <p class="small">
           <a href={`${base}/overzicht`}>Overzicht</a> / <a href={`${base}/assets?soort=${a.asset.group}`}>{group?.label ?? 'Assets'}</a>

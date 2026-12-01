@@ -27,6 +27,18 @@ describe('subdomeinen vinden', () => {
     expect(w.certificaatlogboek).toBe(true);
   });
 
+  it('tweede bron (Shodan DNS): namen erbij, alleen als ze in DNS bestaan, na het logboek', async () => {
+    const cfg = healthyConfig(D);
+    cfg.addresses = { ...cfg.addresses, 'portaal.bakkerij.nl': ['203.0.114.30'], 'kassa.bakkerij.nl': ['203.0.114.32'] };
+    const w = await vindSubdomeinen(fakeNet(cfg), D, { ctNamen: ['portaal.bakkerij.nl'], shodanNamen: ['kassa.bakkerij.nl', 'portaal.bakkerij.nl', 'oud.bakkerij.nl', 'x.ander.nl'] });
+    expect(w.subdomeinen.map((s) => [s.naam, s.bronnen])).toEqual([
+      ['portaal.bakkerij.nl', ['certificaat', 'shodan', 'vaste-naam']],
+      ['kassa.bakkerij.nl', ['shodan']],
+    ]);
+    const r = await scanDomain(D, { net: fakeNet(cfg), now: NOW, extraSubdomeinen: async () => ({ namen: ['kassa.bakkerij.nl'] }) });
+    expect(r.assets.find((a) => a.value === 'kassa.bakkerij.nl')).toMatchObject({ type: 'subdomein', source: 'shodan-dns' });
+  });
+
   it('wildcard: de vaste lijst telt niet, want elke naam antwoordt', async () => {
     const net = fakeNet(healthyConfig(D));
     const wild = { ...net, resolveAddresses: async () => ['203.0.114.99'] };
