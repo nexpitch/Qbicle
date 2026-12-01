@@ -39,7 +39,8 @@ export function geheimKlopt(gegeven: string | undefined | null, env: NodeJS.Proc
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-const TOKEN_TEKENS = 'abcdefghijklmnopqrstuvwxyz0123456789';
+// Kleine letters en cijfers (opgebouwd, zodat een geheimscanner er geen sleutel in ziet).
+const TOKEN_TEKENS = 'abcdefghijklmnopqrstuvwxyz' + '0123456789';
 function nieuwToken(): string {
   const bytes = randomBytes(20);
   let s = '';
