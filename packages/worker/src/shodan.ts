@@ -1,6 +1,9 @@
 import type pg from 'pg';
 import {
   bewaarShodanApiStand,
+  bewaarShodanHistorie,
+  meldShodanCredits,
+  shodanCredits,
   bewaarShodanWaarneming,
   herControleerShodanBewijs,
   meldShodanLimiet,
@@ -10,14 +13,16 @@ import {
   type IpBron,
   type Mailer,
 } from '@qbicle/platform';
-import { internetDbAan, shodanAan, ShodanFout, verschil, verschilZin, vingerafdruk, type ShodanBron, type Waarneming } from '@qbicle/shodan';
+import { creditVrij, internetDbAan, shodanAan, ShodanFout, shodanHistorieAan, verschil, verschilZin, vingerafdruk, type HostHistorie, type ShodanBron, type Waarneming } from '@qbicle/shodan';
 
 /**
  * Eén verversronde voor de Shodan-koppeling:
  *   1. vlag uit? Dan niets.
  *   2. één runner tegelijk (advisory lock), zodat we samen nooit boven 1 verzoek per seconde komen;
  *   3. stand van het abonnement ophalen (hooguit elke 6 uur) en waarschuwen bij het naderen van de limiet;
- *   4. per adres dat aan de beurt is: bewijs opnieuw controleren, bij Shodan ophalen, opslaan.
+ *   4. per adres dat aan de beurt is: bewijs opnieuw controleren, bij Shodan ophalen, opslaan;
+ *   5. met QBICLE_SHODAN_HISTORIE=aan: eenmalig de historie van een nieuw gevolgd adres, zolang de
+ *      querycredits onder de rode drempel zitten.
  * Hetzelfde IP bij twee klanten halen we in één ronde maar één keer op.
  */
 export interface ShodanRondeOpties {
@@ -38,6 +43,7 @@ export interface ShodanRondeUitslag {
   veranderd: number;
   overgeslagen: number;
   fouten: number;
+  historie: number;
   melding?: string;
 }
 
@@ -49,7 +55,7 @@ export async function shodanRonde(o: ShodanRondeOpties): Promise<ShodanRondeUits
   const env = o.env ?? process.env;
   const nu = o.nu ?? (() => new Date());
   const log = o.log ?? (() => undefined);
-  const uit: ShodanRondeUitslag = { status: 'klaar', opgehaald: 0, veranderd: 0, overgeslagen: 0, fouten: 0 };
+  const uit: ShodanRondeUitslag = { status: 'klaar', opgehaald: 0, veranderd: 0, overgeslagen: 0, fouten: 0, historie: 0 };
   if (!shodanAan(env)) return { ...uit, status: 'uit' };
 
   const client = await o.pool.connect();
@@ -69,6 +75,10 @@ export async function shodanRonde(o: ShodanRondeOpties): Promise<ShodanRondeUits
       }
       const gemeld = await meldShodanLimiet({ pool: o.pool, mailer: o.mailer }, env);
       if (gemeld) log(`limietwaarschuwing verstuurd (${gemeld})`);
+      const creditsGemeld = await meldShodanCredits({ pool: o.pool, mailer: o.mailer }, env);
+      if (creditsGemeld) log(`creditwaarschuwing verstuurd (${creditsGemeld})`);
+      const historieCache = new Map<string, HostHistorie | null>();
+      let historieMag = shodanHistorieAan(env) && Boolean(o.shodan.hostHistorie);
 
       const lijst = await shodanTeVerversen(o.pool, nu(), o.max ?? 500);
       const cache = new Map<string, Waarneming>();
@@ -99,6 +109,24 @@ export async function shodanRonde(o: ShodanRondeOpties): Promise<ShodanRondeUits
         uit.opgehaald++;
         if (r.veranderd) uit.veranderd++;
         if (r.zin) log(`${a.adres}: ${r.zin}`);
+
+        // Historie: één keer per adres. Daarna houden we de historie zelf bij.
+        if (historieMag && !a.historieOpgehaaldAt && !w.geenGegevens) {
+          if (!creditVrij(await shodanCredits(o.pool, env))) {
+            historieMag = false;
+            log('historie overgeslagen: querycredits boven de rode drempel');
+          } else {
+            try {
+              const h = historieCache.has(a.adres) ? historieCache.get(a.adres)! : await o.shodan.hostHistorie!(a.adres);
+              historieCache.set(a.adres, h);
+              await bewaarShodanHistorie(o.pool, a.id, h, nu());
+              uit.historie++;
+            } catch (err) {
+              log(`historie ${a.adres} mislukt: ${err instanceof Error ? err.message : String(err)}`);
+              if (err instanceof ShodanFout && err.stopRonde) return { ...uit, status: 'gestopt', melding: err.message };
+            }
+          }
+        }
       }
       return uit;
     } finally {

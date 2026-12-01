@@ -15,7 +15,7 @@ import {
   type Regel,
   type Verbind,
 } from '@qbicle/poortscan';
-import { many, one, sterkBevestigdeDomeinen, type IpBron } from '@qbicle/platform';
+import { bewaakPoortscan, many, meldViaKanalen, one, sterkBevestigdeDomeinen, type IpBron, type Kluis, type Mailer, type PoortBewaakResultaat } from '@qbicle/platform';
 
 /**
  * Runner voor poortscans met scanopdracht. Los van de gewone scan-worker, zodat de
@@ -37,6 +37,12 @@ export interface PoortscanContext {
   slaap?: (ms: number) => Promise<void>;
   nu?: () => Date;
   log?: (m: string) => void;
+  /** Voor meldingen bij een nieuw open poort (mail aan eigenaren en beheerders). Zonder: alleen het signaal. */
+  mailer?: Mailer;
+  /** Teams, Slack en andere meldkanalen. */
+  kluis?: Kluis;
+  kanaalFetch?: typeof fetch;
+  appOrigin?: string;
 }
 
 interface OpdrachtR {
@@ -192,6 +198,54 @@ export async function voerVolgendePoortscanUit(ctx: PoortscanContext): Promise<R
     `UPDATE poortscan_run SET status = $2, finished_at = now(), pogingen = $3, bevindingen = $4, toetsing = $5, melding = $6 WHERE id = $1`,
     [kandidaat.id, status, uitslag.pogingen, JSON.stringify(b), JSON.stringify(toetsing), uitslag.gestopt ? 'Gestopt: opdracht ingetrokken, vlag uit of tijdvenster voorbij.' : null],
   );
+  // Bewaking: alleen een volledige run zegt iets over wat dicht is.
+  if (status === 'klaar') {
+    try {
+      const bewaakt = await bewaakPoortscan(ctx.pool, { id: kandidaat.id, organizationId: o.organization_id }, adressen, b, nu());
+      if (bewaakt.melden.length) await meldPoorten(ctx, o.organization_id, bewaakt);
+    } catch (err) {
+      log(`poortscan run ${kandidaat.id}: bewaking bijwerken mislukt: ${err instanceof Error ? err.message : err}`);
+    }
+  }
   return { status, runId: kandidaat.id, pogingen: uitslag.pogingen, open: uitslag.open.length };
+}
+
+/** Eén melding per run, ook als er meer poorten open gingen. */
+async function meldPoorten(ctx: PoortscanContext, organizationId: string, r: PoortBewaakResultaat): Promise<void> {
+  const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${organizationId}/bewaking`;
+  const urgent = r.melden.some((m) => m.ernst === 'crit');
+  if (ctx.kluis) {
+    try {
+      await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, { ernst: urgent ? 'crit' : 'warn', titel: 'Er staat een poort open die we niet kenden', regels: r.melden.map((m) => m.titel), link }, { fetch: ctx.kanaalFetch, mailer: ctx.mailer });
+    } catch (err) {
+      ctx.log?.(`Teams/Slack-melding mislukt: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  if (!ctx.mailer) return;
+  const to = await many<{ email: string }>(
+    ctx.pool,
+    `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND u.meldingen_mail ORDER BY u.email LIMIT 10`,
+    [organizationId],
+  );
+  const regels = r.melden.slice(0, 5).map((m) => `- ${m.ernst === 'crit' ? '[Direct nakijken] ' : ''}${m.titel}`).join('\n');
+  const meer = r.melden.length > 5 ? `\n- en nog ${r.melden.length - 5} meer` : '';
+  let verstuurd = false;
+  for (const { email } of to) {
+    try {
+      await ctx.mailer.send({
+        to: email,
+        subject: urgent ? 'Belangrijk: er staat een poort open die dicht moet' : 'Er staat een poort open die we niet kenden',
+        text:
+          `Bij de poortscan uit jullie scanopdracht zagen we iets anders dan normaal:\n\n${regels}${meer}\n\n` +
+          `We hebben alleen gekeken of de poort antwoordt; we hebben niets geprobeerd. Was dit een bewuste wijziging, klik dan op "Dit klopt". ` +
+          `Herken je het niet, klik dan op "Dit herken ik niet" en volg de stappen.\n\n${link}`,
+      });
+      verstuurd = true;
+    } catch {
+      // LoggingMailer legt de fout al vast in de cockpit.
+    }
+  }
+  if (verstuurd) await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [r.melden.map((m) => m.id)]);
 }
 

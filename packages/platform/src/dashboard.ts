@@ -17,6 +17,7 @@ import {
   metNamen,
   naamLijst,
   BUITEN_SCORE_CHECKS,
+  urgentieZonder,
 } from '@qbicle/score';
 import type { InlogSoort, ToegankelijkheidRapport, WebProfiel, WpOverzicht } from '@qbicle/scanner';
 import { beoordeelInventaris, inlogOmschrijving, mailAssetDeel, schoonTermijnen, wpInventarisUit } from '@qbicle/scanner';
@@ -101,6 +102,8 @@ export interface DashboardAction {
   assets: DashboardAssetRef[];
   /** Gezet als de klant dit via een platform regelt (bijv. certificaat op Wix). */
   platform?: string;
+  /** Urgentie als alleen deze actie is opgelost: zo zie je wat hij met het getal doet. */
+  urgentieNa?: number;
 }
 
 /** Bevindingen die alleen een platform kan veranderen: geen taak, één regel per platform. */
@@ -144,7 +147,7 @@ export interface DashboardAsset {
   platform?: WebsitePlatform;
   /** Inlogpagina op deze website of dit subdomein: "Beheerscherm (phpMyAdmin)". */
   inlog?: { omschrijving: string; soort: string };
-  /** Subdomein: waar we het vonden ("certificaatlogboek" of "vaste lijst"). */
+  /** Subdomein: waar we het vonden ("certificaatlogboek", "openbare DNS-gegevens" (Shodan) of "vaste lijst"). */
   gevondenVia?: string;
 }
 
@@ -613,7 +616,8 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
       inlogVan.set(r.asset_id, { soort: v.soort, omschrijving: inlogOmschrijving({ soort: v.soort as InlogSoort, product: typeof v.product === 'string' ? v.product : null }) });
     }
     if (r.key === 'subdomein.info' && Array.isArray(v.bronnen)) {
-      viaVan.set(r.asset_id, (v.bronnen as string[]).includes('certificaat') ? 'certificaatlogboek' : 'vaste lijst');
+      const b = v.bronnen as string[];
+      viaVan.set(r.asset_id, b.includes('certificaat') ? 'certificaatlogboek' : b.includes('shodan') ? 'openbare DNS-gegevens' : 'vaste lijst');
     }
   }
 
@@ -697,6 +701,7 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
         findingCount: g.fps.length,
         assets: [...refs.values()],
         ...(g.platform ? { platform: g.platform } : {}),
+        urgentieNa: urgentieZonder(current, key),
       };
     })
     .sort((x, y) => y.weight - x.weight);

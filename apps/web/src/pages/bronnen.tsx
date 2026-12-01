@@ -19,7 +19,7 @@ const BRONNEN: { naam: string; url: string; waarvoor: string }[] = [
 
 export function BronnenPage(props: { user?: PageUser | undefined; shodan: boolean }) {
   const lijst = props.shodan
-    ? [...BRONNEN, { naam: SHODAN_BRON.naam, url: SHODAN_BRON.url, waarvoor: 'diensten die van buiten te zien zijn op je vaste adressen ("Van buiten gezien")' }]
+    ? [...BRONNEN, { naam: SHODAN_BRON.naam, url: SHODAN_BRON.url, waarvoor: 'diensten die van buiten te zien zijn op je vaste adressen ("Van buiten gezien") en, als dat aanstaat, namen onder je domein uit openbare DNS-gegevens' }]
     : BRONNEN;
   return (
     <Layout title="Bronnen" user={props.user}>

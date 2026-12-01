@@ -48,7 +48,8 @@ describe('prijscatalogus', () => {
   it('het meegeleverde bestand is geldig', async () => {
     const { loadCatalog } = await import('../src/index.ts');
     const c = loadCatalog();
-    expect(c.plans.map((x) => x.product)).toEqual(['mkb', 'corporate']);
+    expect(c.plans.map((x) => x.id)).toEqual(['start', 'mkb', 'business']);
+    expect(c.plans.map((x) => x.product)).toEqual(['mkb', 'mkb', 'corporate']);
     expect(findPlan(c, 'business')!.functies.join(' ')).toMatch(/Infra-inventaris/);
   });
 });

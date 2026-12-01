@@ -8,6 +8,7 @@ import {
   exploitFactor,
   score,
   urgencyFromWeight,
+  urgentieZonder,
   type Finding,
 } from '../src/index.ts';
 
@@ -193,5 +194,21 @@ describe('v0.3: dekking en KEV', () => {
     expect(mog.bandRaisedByKev).toBe(false);
     const vast = score({ findings: [{ ...base, key: 'web.software_kwetsbaar', certainty: 'vastgesteld', fingerprint: 'b', vulns }], outcomes: [] });
     expect(vast.band.key).toBe('hoog');
+  });
+});
+
+describe('urgentieZonder', () => {
+  it('geeft de urgentie als één actie is opgelost, met dezelfde rekenwijze als score()', () => {
+    const r = score({ findings: [f('dmarc.missing'), f('cert.expired'), f('spf.missing')], outcomes: [] });
+    for (const a of new Set(r.contributions.map((c) => c.action))) {
+      const zonder = score({ findings: [f('dmarc.missing'), f('cert.expired'), f('spf.missing')].filter((x) => WEIGHTS[x.key]?.action !== a), outcomes: [] });
+      expect(urgentieZonder(r, a)).toBe(zonder.urgency);
+      expect(urgentieZonder(r, a)).toBeLessThanOrEqual(r.urgency);
+    }
+  });
+  it('is 0 als de enige actie is opgelost en verandert niets bij een onbekende actie', () => {
+    const r = score({ findings: [f('dmarc.missing')], outcomes: [] });
+    expect(urgentieZonder(r, r.contributions[0]!.action)).toBe(0);
+    expect(urgentieZonder(r, 'bestaat-niet')).toBe(r.urgency);
   });
 });

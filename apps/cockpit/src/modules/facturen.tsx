@@ -1,4 +1,5 @@
 /** @jsxImportSource hono/jsx */
+import { isTestProvider } from '@qbicle/platform';
 import { listPayments, PAY_FILTERS, type PayFilter } from '../core/billing-admin.ts';
 import { METHOD_LABEL, PayStatusFull } from '../labels.tsx';
 import { datum, Empty, euro, Kpi } from '../layout.tsx';
@@ -76,7 +77,7 @@ export const facturen: CockpitModule = {
                           </td>
                           <td>
                             {r.description}
-                            {r.provider === 'nep' ? <span class="tag">test</span> : null}
+                            {isTestProvider(r.provider) ? <span class="tag">test</span> : null}
                           </td>
                           <td>
                             <PayStatusFull status={r.status} refundedAt={r.refunded_at} refundedCents={r.refunded_cents} amountCents={r.amount_incl_cents} />

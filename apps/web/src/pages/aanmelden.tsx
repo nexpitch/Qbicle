@@ -30,7 +30,8 @@ function PlanCard(props: { plan: Plan; checked: boolean }) {
           <li>{f}</li>
         ))}
         <li>
-          Tot {plan.limieten.domeinen} domeinen en {plan.limieten.gebruikers} gebruikers
+          {plan.extraDomeinen ? 'Tot ' : ''}
+          {plan.limieten.domeinen} {plan.limieten.domeinen === 1 ? 'domein' : 'domeinen'} en {plan.limieten.gebruikers} {plan.limieten.gebruikers === 1 ? 'gebruiker' : 'gebruikers'}
         </li>
       </ul>
     </label>
@@ -54,9 +55,9 @@ export function AanmeldenPage(props: {
   const { catalog } = props;
   const mkb = catalog.plans.filter((p) => p.product === 'mkb');
   const corp = catalog.plans.filter((p) => p.product === 'corporate');
-  const defaultPlan =
-    props.plan ??
-(props.product === 'corporate' ? corp : mkb)[0]?.id;
+  // Standaard het aanbevolen pakket, anders het grootste binnen het product (MKB boven Start).
+  const lijst = props.product === 'corporate' ? corp : mkb;
+  const defaultPlan = props.plan ?? (lijst.find((p) => p.aanbevolen) ?? lijst[lijst.length - 1])?.id;
   const korting = (() => {
     const p = mkb[0];
     if (!p) return 0;

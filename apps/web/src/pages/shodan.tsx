@@ -1,8 +1,9 @@
 /** @jsxImportSource hono/jsx */
 import type { ShodanAdres, ShodanOverzicht } from '@qbicle/platform';
 import type { Soort, Urgentie } from '@qbicle/poortscan';
-import { NIET_GEZIEN_IS_NIET_IN_ORDE, SHODAN_BRON, type GezienDienst, type ShodanMethode } from '@qbicle/shodan';
+import { eersteKeerGezien, NIET_GEZIEN_IS_NIET_IN_ORDE, type GezienDienst, type ShodanMethode } from '@qbicle/shodan';
 import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { ShodanBron } from './bron.tsx';
 import { Copy } from './dashboard.tsx';
 
 type Ctx = { user: PageUser; org: NavOrg };
@@ -34,20 +35,7 @@ const KNOP = {
   bekijk: { label: 'Bekijk de diensten', href: '#adressen' },
 } as const;
 
-/**
- * De vaste bronvermelding (voorwaarde van Shodan). Staat in de voettekst van elke pagina met
- * Shodan-gegevens; in de lopende tekst noemen we de naam niet (Erik, 1-12-2026).
- */
-export function ShodanBron() {
-  return (
-    <p class="bron-shodan small">
-      Bron:{' '}
-      <a href={SHODAN_BRON.url} rel="noopener noreferrer" target="_blank">
-        {SHODAN_BRON.naam}
-      </a>
-    </p>
-  );
-}
+export { ShodanBron } from './bron.tsx';
 
 export function ShodanUitPage(props: Ctx) {
   return (
@@ -84,7 +72,7 @@ function Stand(props: { o: ShodanOverzicht; orgId: string }) {
   );
 }
 
-function Dienst(props: { d: GezienDienst; adres: string }) {
+function Dienst(props: { d: GezienDienst; adres: string; sinds?: string | null }) {
   const { d } = props;
   return (
     <li>
@@ -100,6 +88,7 @@ function Dienst(props: { d: GezienDienst; adres: string }) {
       <p class="small">
         <b>Wat te doen:</b> {d.actie}
       </p>
+      {props.sinds ? <p class="small muted">Voor het eerst van buiten gezien op {NL.format(new Date(props.sinds))}.</p> : null}
       {d.cves.length ? (
         <p class="small">
           Op basis van de versie {d.cves.length === 1 ? 'is er mogelijk een bekend lek' : `zijn er mogelijk ${d.cves.length} bekende lekken`}. Dat hebben wij niet bevestigd; laat het nakijken.
@@ -231,7 +220,7 @@ function AdresKaart(props: { a: ShodanAdres; orgId: string; magBeheren: boolean;
           ) : (
             <ul class="poortlijst">
               {w.diensten.map((d) => (
-                <Dienst d={d} adres={a.adres} />
+                <Dienst d={d} adres={a.adres} sinds={eersteKeerGezien(a.sindsWanneer, d.poort, d.transport)} />
               ))}
             </ul>
           )}

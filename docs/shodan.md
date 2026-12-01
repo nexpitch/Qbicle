@@ -65,7 +65,48 @@ scanopdracht nodig, en telt `dns` niet. Hier sturen wij niets naar het adres; we
   "tijdelijk vol", niet het totaal). Per organisatie hooguit `QBICLE_SHODAN_MAX_PER_ORG` (standaard 64).
 - **InternetDB** alleen live via `https://internetdb.shodan.io/{ip}` als aanvulling bij "geen gegevens"
   (`QBICLE_SHODAN_INTERNETDB=aan`). Nooit een lokale kopie (daarvoor is een aparte licentie nodig).
-- Wat we niet gebruiken: zoeken (`/shodan/host/search`), scans aanvragen (`/shodan/scan`), Shodan Monitor.
+- Wat we niet gebruiken: zoeken (`/shodan/host/search`), scans aanvragen (`/shodan/scan`), Shodan Monitor, CVEDB
+  (commercieel alleen met Enterprise-licentie), het certificaatlogboek van Shodan.
+
+## Subdomeinen en historie (achter eigen vlag)
+
+Erik, 1-12-2026: subdomeinen via Shodan DNS als tweede bron naast crt.sh, en historie per adres. Niet: Network
+Monitoring (Shodan scant dan actief), CVEDB (commercieel alleen met Enterprise-licentie), het certificaatlogboek
+van Shodan (geen voorwaarden gepubliceerd).
+
+**Subdomeinen** (`QBICLE_SHODAN_DNS=aan`, in de scan-worker, naast `QBICLE_SHODAN=aan` en de sleutel):
+
+- `GET /dns/domain/{domein}`, alleen pagina 1. Kost volgens de documentatie 1 querycredit.
+- Alleen voor domeinen die bij een klant bevestigd zijn (de worker scant niets anders, en `shodanSubdomeinen`
+  controleert het nog eens). Audit-deals en de gratis check gebruiken het niet.
+- De lijst blijft 7 dagen bewaard (`shodan_dns_domein`): hooguit één credit per domein per week.
+- Elke naam gaat door dezelfde DNS-controle als die uit crt.sh; een naam die niet (meer) bestaat, telt niet.
+- In de interface: "gevonden in openbare DNS-gegevens"; "Bron: Shodan" in de voettekst van Assets en de assetpagina.
+
+**Historie** (`QBICLE_SHODAN_HISTORIE=aan`, in de Shodan-worker):
+
+- `GET /shodan/host/{ip}?history=true`, **één keer per gevolgd adres** (alleen adressen met bewijs van eigendom).
+  Daarna houden we de historie zelf bij in `shodan_waarneming`.
+- We bewaren alleen een samenvatting per poort (eerste en laatste keer gezien, aantal keren, software met datum),
+  nooit de ruwe banners.
+- Klant ziet per dienst: "Voor het eerst van buiten gezien op ..." (pagina en pdf).
+- Voor Qbicle Audit: alleen bruikbaar als de doelonderneming zelf eigendom aantoont (route Verkoopklaar). Voor
+  adressen van een overnamekandidaat zonder diens bewijs halen we niets op; dat is een vraag voor de jurist.
+
+**Querycredits** (`QBICLE_SHODAN_CREDITS`, standaard 10.000 per maand voor Freelancer):
+
+- Teller = de hoogste van onze eigen telling (DNS- en historieverzoeken deze maand) en wat `/api-info` meldt.
+  Historie tellen we voor de zekerheid mee tot de meting zegt dat het gratis is.
+- Geel vanaf 70%, rood vanaf 90% (zelfde drempels als de IP-limiet). **Vanaf rood vragen we geen nieuwe credits
+  meer aan**: subdomeinen komen dan uit de bewaarde lijst, historie wacht tot de eerste van de maand.
+- Cockpit: kaart "Querycredits deze maand" op Shodan en Gebruik, banner bij geel/rood; mail naar
+  `QBICLE_SHODAN_MELDING_AAN`, hooguit één per niveau per week.
+
+**Meten** op een eigen domein en adres: `bash scripts/shodan-credits-test.sh nexpitch.com <kantoor-ip>`. Vijf
+verzoeken; het script laat zien wat subdomeinen en historie kostten.
+
+**Wat het kost (schatting, nog te meten):** subdomeinen 1 credit per bevestigd domein per week, dus 1.000 domeinen
+is ~4.300 per maand. Historie: 0 of 1 credit per nieuw adres, eenmalig.
 
 ## Cockpit: alert bij het naderen van de limiet
 
@@ -83,7 +124,7 @@ Erik, 1-12-2026: op tijd opschalen naar Small Business ($3.949/jaar, 65.536 IP's
 QBICLE_SHODAN=aan
 SHODAN_API_KEY=<sleutel van het abonnement van Nexpitch BV>
 QBICLE_SHODAN_MELDING_AAN=<mailadres voor de limietwaarschuwing>
-npm run db:migrate          # migratie 0083_shodan.sql, daarna db/rollen/app-rol.sql opnieuw
+npm run db:migrate          # migraties 0083_shodan.sql en 0086_shodan_dns_historie.sql, daarna db/rollen/app-rol.sql opnieuw
 npm run shodan              # worker
 ```
 
@@ -106,3 +147,5 @@ Uitzetten = vlag weghalen: de pagina zegt "binnenkort", de API weigert, de worke
 5. **Tekst bij het vinkje** ("Deze adressen zijn van ons of worden door ons beheerd") en de verantwoordelijkheid van de
    klant als die bevestiging niet klopt: in de algemene voorwaarden opnemen?
 6. **Doorgeven in rapporten**: mag de klant de pdf met Shodan-gegevens doorgeven aan derden (IT-partner, verzekeraar, koper)?
+7. **Historie voor Qbicle Audit**: mogen we de Shodan-historie van adressen van een overnamekandidaat ophalen als die
+   zelf geen eigendom aantoont (de koper vraagt erom)? Nu: nee, alleen met bewijs van de doelonderneming zelf.

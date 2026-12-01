@@ -84,6 +84,14 @@ services:
     entrypoint: ["node_modules/.bin/tsx", "packages/koppelingen/src/google/cli.ts"]
 
   # Microsoft 365 alleen-lezen: de vijf controles. Makkelijker: bash scripts/m365-test.sh
+  # Mollie-testsleutel uitproberen (scripts/mollie-test.sh). Alleen test_-sleutels; geen database nodig.
+  mollie:
+    build: .
+    profiles: ["tools"]
+    environment:
+      MOLLIE_API_KEY: ${MOLLIE_API_KEY:-}
+    entrypoint: ["node_modules/.bin/tsx", "packages/platform/src/mollie-cli.ts"]
+
   m365:
     build: .
     profiles: ["tools"]
@@ -136,6 +144,11 @@ services:
       QBICLE_DOH_URL: ${QBICLE_DOH_URL:-https://cloudflare-dns.com/dns-query}
       QBICLE_SCAN_INTERVAL_DAGEN: ${QBICLE_SCAN_INTERVAL_DAGEN:-7}
       QBICLE_BEWAKING_DAGELIJKS: ${QBICLE_BEWAKING_DAGELIJKS:-1}
+      # Vlaggen uit .env (leeg = uit). Weekmail staat standaard aan; QBICLE_WEEKMAIL=uit zet hem uit.
+      QBICLE_WEEKMAIL: ${QBICLE_WEEKMAIL:-}
+      QBICLE_DATALEK: ${QBICLE_DATALEK:-}
+      QBICLE_DATALEK_BRON: ${QBICLE_DATALEK_BRON:-}
+      QBICLE_HIBP_API_KEY: ${QBICLE_HIBP_API_KEY:-}
       # Lokale testopstelling: zonder Brevo-sleutel gaat de mail "eerste scan klaar" naar de log.
       NODE_ENV: development
       BREVO_API_KEY: ${BREVO_API_KEY:-}
@@ -153,6 +166,12 @@ services:
       QBICLE_HANDELSNAAM: ${QBICLE_HANDELSNAAM:-}
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
+      # Subdomeinen uit Shodan DNS als tweede bron naast crt.sh (docs/shodan.md): alleen met alle drie.
+      # De sleutel blijft op de server (worker); nooit bij web, Connector of plug-in.
+      QBICLE_SHODAN: ${QBICLE_SHODAN:-}
+      QBICLE_SHODAN_DNS: ${QBICLE_SHODAN_DNS:-}
+      SHODAN_API_KEY: ${SHODAN_API_KEY:-}
+      QBICLE_SHODAN_CREDITS: ${QBICLE_SHODAN_CREDITS:-}
     restart: unless-stopped
     entrypoint: ["node_modules/.bin/tsx", "packages/worker/src/cli.ts"]
 
@@ -179,6 +198,8 @@ services:
       QBICLE_SHODAN_DREMPEL_ROOD: ${QBICLE_SHODAN_DREMPEL_ROOD:-90}
       QBICLE_SHODAN_MELDING_AAN: ${QBICLE_SHODAN_MELDING_AAN:-}
       QBICLE_SHODAN_INTERNETDB: ${QBICLE_SHODAN_INTERNETDB:-}
+      QBICLE_SHODAN_HISTORIE: ${QBICLE_SHODAN_HISTORIE:-}
+      QBICLE_SHODAN_CREDITS: ${QBICLE_SHODAN_CREDITS:-}
       BREVO_API_KEY: ${BREVO_API_KEY:-}
       QBICLE_MAIL_FROM: ${QBICLE_MAIL_FROM:-}
       QBICLE_MAIL_FROM_NAME: ${QBICLE_MAIL_FROM_NAME:-Qbicle}
@@ -264,8 +285,12 @@ services:
       PORT: "3000"
       # Dit is de lokale testopstelling, geen productie (de image zet standaard NODE_ENV=production).
       NODE_ENV: development
-      # Testbetalingen tot Mollie gekoppeld is (wacht op de BV).
-      QBICLE_BETAALPROVIDER: nep
+      # Betalen: standaard de testbetaalpagina. Met QBICLE_MOLLIE=test en MOLLIE_API_KEY=test_... in .env
+      # gaat het via Mollie in testmodus (docs/betalingen.md). Live staat uit.
+      QBICLE_BETAALPROVIDER: ${QBICLE_BETAALPROVIDER:-nep}
+      QBICLE_MOLLIE: ${QBICLE_MOLLIE:-}
+      MOLLIE_API_KEY: ${MOLLIE_API_KEY:-}
+      QBICLE_MOLLIE_WEBHOOK_ORIGIN: ${QBICLE_MOLLIE_WEBHOOK_ORIGIN:-}
       QBICLE_NEPBETALING: "aan"
       QBICLE_DEMODATA: "aan"
       # Registreren/inloggen met Microsoft of Google (docs/aanmelden-microsoft-google.md).
@@ -279,6 +304,11 @@ services:
       # Qbicle Connector (bèta): pagina Apparaten aan, plus de testsleutel voor scanopdrachten (scripts/connector-test.sh).
       QBICLE_CONNECTOR: ${QBICLE_CONNECTOR:-}
       QBICLE_CONNECTOR_TEKENSLEUTEL: ${QBICLE_CONNECTOR_TEKENSLEUTEL:-}
+      # Vlaggen voor functies in bèta (leeg = uit), aan te zetten in .env, bijv. QBICLE_PARTNERPORTAAL=aan.
+      QBICLE_PARTNERPORTAAL: ${QBICLE_PARTNERPORTAAL:-}
+      QBICLE_DATALEK: ${QBICLE_DATALEK:-}
+      QBICLE_AANSLUITING: ${QBICLE_AANSLUITING:-}
+      QBICLE_POORTSCAN: ${QBICLE_POORTSCAN:-}
       # 'aan' = mail (inloglinks) in het Terminal-venster in plaats van via Brevo.
       QBICLE_MAIL_CONSOLE: ${QBICLE_MAIL_CONSOLE:-}
       BREVO_API_KEY: ${BREVO_API_KEY:-}
@@ -331,6 +361,9 @@ services:
       QBICLE_SHODAN_IP_LIMIET: ${QBICLE_SHODAN_IP_LIMIET:-5120}
       QBICLE_SHODAN_DREMPEL_GEEL: ${QBICLE_SHODAN_DREMPEL_GEEL:-70}
       QBICLE_SHODAN_DREMPEL_ROOD: ${QBICLE_SHODAN_DREMPEL_ROOD:-90}
+      QBICLE_SHODAN_DNS: ${QBICLE_SHODAN_DNS:-}
+      QBICLE_SHODAN_HISTORIE: ${QBICLE_SHODAN_HISTORIE:-}
+      QBICLE_SHODAN_CREDITS: ${QBICLE_SHODAN_CREDITS:-}
       DATABASE_URL: postgres://qbicle:qbicle@db:5432/qbicle
       # Moet het adres zijn dat je in de browser gebruikt (inloglinks en controle op herkomst).
       QBICLE_COCKPIT_ORIGIN: ${QBICLE_COCKPIT_ORIGIN:-http://localhost:3100}
@@ -339,7 +372,14 @@ services:
       PORT: "3100"
       # Lokaal: zonder Brevo-sleutel staan inloglinks in de terminal in plaats van in je mail.
       NODE_ENV: development
-      QBICLE_BETAALPROVIDER: nep
+      # Betalen: standaard de testbetaalpagina. Met QBICLE_MOLLIE=test en MOLLIE_API_KEY=test_... in .env
+      # gaat het via Mollie in testmodus (docs/betalingen.md). Live staat uit.
+      QBICLE_BETAALPROVIDER: ${QBICLE_BETAALPROVIDER:-nep}
+      QBICLE_MOLLIE: ${QBICLE_MOLLIE:-}
+      MOLLIE_API_KEY: ${MOLLIE_API_KEY:-}
+      QBICLE_MOLLIE_WEBHOOK_ORIGIN: ${QBICLE_MOLLIE_WEBHOOK_ORIGIN:-}
+      QBICLE_BETAALHERINNERING: ${QBICLE_BETAALHERINNERING:-}
+      QBICLE_INCASSO_KLAARZETTEN: ${QBICLE_INCASSO_KLAARZETTEN:-}
       # Versleuteling van MFA-geheimen; zonder waarde lokaal een vaste ontwikkelsleutel.
       QBICLE_SECRETS_KEYS: ${QBICLE_SECRETS_KEYS:-}
       BREVO_API_KEY: ${BREVO_API_KEY:-}

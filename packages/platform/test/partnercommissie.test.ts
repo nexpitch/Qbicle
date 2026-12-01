@@ -30,7 +30,7 @@ type U = Awaited<ReturnType<typeof loginAs>> & { s: Session };
 const PDF = Buffer.from('%PDF-1.4\n% factuur partnercommissie\n').toString('base64');
 const QBICLE = { userId: null, kind: 'medewerker' as const };
 
-describe.skipIf(!hasDb)('partnercommissie: 20%, uitbetalen vanaf €450 via een factuur', () => {
+describe.skipIf(!hasDb)('partnercommissie: 20%, uitbetalen vanaf een drempel via een factuur', () => {
   let p: TestPlatform;
   let msp: string;
   let ander: string;
@@ -73,6 +73,9 @@ describe.skipIf(!hasDb)('partnercommissie: 20%, uitbetalen vanaf €450 via een 
   beforeAll(async () => {
     process.env.QBICLE_PARTNERPORTAAL = 'aan';
     p = await createTestPlatform();
+    // Het meegeleverde bestand zegt €150 (Erik 1-12); deze test controleert het mechanisme met een hogere drempel.
+    expect(p.catalog.partnerCommissie).toEqual({ procent: 20, uitbetaalDrempelCenten: 15_000 });
+    p.catalog = { ...p.catalog, partnerCommissie: { procent: 20, uitbetaalDrempelCenten: 45_000 } };
     p.kluis = kluisUitSleutels(`t1:${randomBytes(32).toString('base64')}`);
     sanne = await metSessie('sanne@itpartner.nl');
     eva = await metSessie('eva@concurrent.nl');

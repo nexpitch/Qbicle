@@ -12,7 +12,7 @@ import {
   type LimitMetric,
 } from '@qbicle/ops';
 import { notFound, one, shodanGebruik } from '@qbicle/platform';
-import { ShodanAlert, ShodanLimietKaart } from './shodan.tsx';
+import { ShodanAlert, ShodanCreditKaart, ShodanLimietKaart } from './shodan.tsx';
 import { z } from 'zod';
 import { Bars, Meter } from '../charts.tsx';
 import { opsActor, opsContext, getal, getalKort, microEuro, periode } from '../core/ops.ts';
@@ -81,6 +81,7 @@ export const gebruik: CockpitModule = {
             </section>
 
             <ShodanLimietKaart g={shodanStand} />
+            <ShodanCreditKaart g={shodanStand} />
 
             <div class="cols">
               <section class="card">
