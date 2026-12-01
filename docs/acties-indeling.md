@@ -37,10 +37,10 @@ De indeling staat in `packages/platform/src/actiegroepen.ts`. Elke actie uit het
 
 ## Filters (voor het overzicht)
 
-`/o/:org/acties?onderdeel=<tegel>&urgentie=crit|warn&wie=<wie>&indeling=wie`
+`/o/:org/acties?onderdeel=<tegel>&urgentie=crit|warn|info&wie=<wie>&indeling=wie`
 
 - `onderdeel`: een tegel van "Alles in beeld" (domeinen, websites, mail, servers, cloud, netwerk, apparaten); een actie telt mee als één van zijn assets daar hoort.
-- `urgentie`: `crit` (Urgent) of `warn` (Aandacht).
+- `urgentie`: `crit` (Urgent), `warn` (Aandacht) of `info` (Ter info: level info of onbekend).
 - `wie`: zelf, it-partner, webbouwer, hosting, platform.
 - Link maken met `actiesFilterUrl(orgId, { onderdeel, urgentie, wie })`. Onbekende waarden worden genegeerd.
 

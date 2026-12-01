@@ -73,6 +73,8 @@ describe('filters op de pagina Acties (doorklik vanaf het overzicht)', () => {
     x('cert-automatisch', 'webbouwer', 'warn', ['websites']),
     x('software-bijwerken', 'webbouwer', 'crit', ['websites', 'servers']),
     x('dmarc-instellen', 'zelf', 'warn', ['domeinen']),
+    x('caa-instellen', 'it-partner', 'info', ['domeinen']),
+    x('securitytxt-plaatsen', 'webbouwer', 'unk', ['websites']),
   ];
 
   it('leest alleen bekende waarden uit de adresbalk', () => {
@@ -82,10 +84,12 @@ describe('filters op de pagina Acties (doorklik vanaf het overzicht)', () => {
   });
 
   it('filtert op tegel, urgentie en wie, en combineert', () => {
-    expect(filterActies(lijst, { onderdeel: 'websites' }).map((i) => i.key)).toEqual(['cert-automatisch', 'software-bijwerken']);
+    expect(filterActies(lijst, { onderdeel: 'websites' }).map((i) => i.key)).toEqual(['cert-automatisch', 'software-bijwerken', 'securitytxt-plaatsen']);
     expect(filterActies(lijst, { onderdeel: 'servers' }).map((i) => i.key)).toEqual(['software-bijwerken']);
     expect(filterActies(lijst, { urgentie: 'crit' }).map((i) => i.key)).toEqual(['firmware-bijwerken', 'software-bijwerken']);
     expect(filterActies(lijst, { onderdeel: 'websites', urgentie: 'warn', wie: 'webbouwer' }).map((i) => i.key)).toEqual(['cert-automatisch']);
+    expect(filterActies(lijst, { urgentie: 'info' }).map((i) => i.key)).toEqual(['caa-instellen', 'securitytxt-plaatsen']);
+    expect(leesActiesFilter({ urgentie: 'info' })).toEqual({ urgentie: 'info' });
   });
 
   it('maakt links voor het overzicht', () => {
@@ -98,5 +102,6 @@ describe('filters op de pagina Acties (doorklik vanaf het overzicht)', () => {
     expect(filterZin(3, { onderdeel: 'websites' })).toBe('3 acties bij Websites en certificaten.');
     expect(filterZin(1, { urgentie: 'crit', wie: 'it-partner' })).toBe('1 urgente actie voor je IT-partner.');
     expect(filterZin(2, { urgentie: 'warn', wie: 'zelf' })).toBe('2 acties voor jezelf die aandacht vragen.');
+    expect(filterZin(2, { urgentie: 'info' })).toBe('2 acties ter info.');
   });
 });

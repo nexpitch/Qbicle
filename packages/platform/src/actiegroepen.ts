@@ -139,12 +139,12 @@ export function leesIndeling(v: string | undefined | null): ActieIndeling {
  * Filters op /o/:org/acties, voor doorklikken vanaf het overzicht (een tegel, een getal).
  * Combineerbaar. Onbekende waarden negeren we, dan zie je gewoon alles.
  * - onderdeel: een tegel van "Alles in beeld" (AssetGroupKey); de actie telt mee als één van zijn assets daar hoort
- * - urgentie:  crit (Urgent) of warn (Aandacht)
+ * - urgentie:  crit (Urgent), warn (Aandacht) of info (Ter info: alles wat niet crit of warn is)
  * - wie:       wie het oplost (ForWho)
  */
 export interface ActiesFilter {
   onderdeel?: AssetGroupKey;
-  urgentie?: 'crit' | 'warn';
+  urgentie?: 'crit' | 'warn' | 'info';
   wie?: ForWho;
 }
 
@@ -154,7 +154,7 @@ const GROEP_SLEUTELS = ASSET_GROUPS.map((g) => g.key);
 export function leesActiesFilter(q: { onderdeel?: string | null; urgentie?: string | null; wie?: string | null }): ActiesFilter {
   const f: ActiesFilter = {};
   if (q.onderdeel && (GROEP_SLEUTELS as string[]).includes(q.onderdeel)) f.onderdeel = q.onderdeel as AssetGroupKey;
-  if (q.urgentie === 'crit' || q.urgentie === 'warn') f.urgentie = q.urgentie;
+  if (q.urgentie === 'crit' || q.urgentie === 'warn' || q.urgentie === 'info') f.urgentie = q.urgentie;
   if (q.wie && (WIE_SLEUTELS as string[]).includes(q.wie)) f.wie = q.wie as ForWho;
   return f;
 }
@@ -165,7 +165,7 @@ export function heeftFilter(f: ActiesFilter): boolean {
 
 export function filterActies<T extends { forWho: ForWho; level: string; assets: { group?: AssetGroupKey }[] }>(items: T[], f: ActiesFilter): T[] {
   return items.filter(
-    (i) => (!f.onderdeel || i.assets.some((a) => a.group === f.onderdeel)) && (!f.urgentie || i.level === f.urgentie) && (!f.wie || i.forWho === f.wie),
+    (i) => (!f.onderdeel || i.assets.some((a) => a.group === f.onderdeel)) && (!f.urgentie || (f.urgentie === 'info' ? i.level === 'info' || i.level === 'unk' : i.level === f.urgentie)) && (!f.wie || i.forWho === f.wie),
   );
 }
 
@@ -195,5 +195,6 @@ export function filterZin(aantal: number, f: ActiesFilter): string {
   if (f.onderdeel) delen.push(`bij ${ASSET_GROUPS.find((g) => g.key === f.onderdeel)!.label}`);
   if (f.wie) delen.push(WIE_IN_ZIN[f.wie]);
   if (f.urgentie === 'warn') delen.push(aantal === 1 ? 'die aandacht vraagt' : 'die aandacht vragen');
+  if (f.urgentie === 'info') delen.push('ter info');
   return delen.join(' ') + '.';
 }
