@@ -459,6 +459,8 @@ const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht', 
  * Origin of cookie. Veilig omdat we de inhoud niet vertrouwen: we halen de betaling zelf op bij Mollie.
  */
 const BETAAL_WEBHOOK_PAD = '/api/v1/betalingen/webhook';
+/** Ontvangstadres: Brevo (of onze eigen mailserver) stuurt zonder Origin; het geheim is het bewijs. */
+const ONTVANGST_PADEN = new Set(['/api/v1/ontvangst/brevo', '/api/v1/ontvangst/mime']);
 
 export function createApi(p: Platform & { assistent?: Assistent | null }, opts: ApiOptions): Hono<Env> {
   // Verwerkers voor het ontvangstadres (doen niets zolang hun eigen vlag uit staat).
@@ -482,9 +484,10 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   });
 
   // CSRF: wijzigende aanvragen alleen als JSON en vanaf onze eigen app.
-  // Uitzondering: de WordPress-plug-in (server naar server, geen cookie; bewijs is de code of de sleutel).
+  // Uitzondering: de WordPress-plug-in (server naar server, geen cookie; bewijs is de code of de sleutel),
+  // de betaalwebhook en het ontvangstadres (geheim in de URL).
   app.use('*', async (c, next) => {
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !WP_PLUGIN_PADEN.has(c.req.path) && c.req.path !== BETAAL_WEBHOOK_PAD) {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !WP_PLUGIN_PADEN.has(c.req.path) && c.req.path !== BETAAL_WEBHOOK_PAD && !ONTVANGST_PADEN.has(c.req.path)) {
       const origin = c.req.header('origin');
       if (!origin || !allowedOrigins.has(origin)) {
         return c.json({ fout: 'geen_toegang', bericht: 'Aanvraag van een onbekende herkomst geweigerd.' }, 403);
