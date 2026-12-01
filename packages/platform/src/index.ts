@@ -27,6 +27,7 @@ export * from './payments.ts';
 export * from './mollie.ts';
 export * from './betaalwebhook.ts';
 export * from './billing.ts';
+export * from './proef.ts';
 export * from './btw.ts';
 export * from './systemen.ts';
 export * from './cloudpartijen.ts';

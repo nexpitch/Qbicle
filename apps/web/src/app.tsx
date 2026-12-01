@@ -57,7 +57,10 @@ import {
   basisPakket,
   getGratisCheck,
   gratisCheckVanOrganisatie,
+  getProefKeuze,
+  proefMetBetaalmethodeNodig,
 } from '@qbicle/platform';
+import { ProefBevestigdPage, ProefStartenPage } from './pages/proef.tsx';
 import { Hono, type Context } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { readFileSync } from 'node:fs';
@@ -148,7 +151,7 @@ import { MeldingenPage } from './pages/meldingen.tsx';
 import { DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
 import { MailNamensJouPage, MailNamensJouUitPage } from './pages/mailnamensjou.tsx';
 import { dmarcAan, getMailNamensJou } from '@qbicle/platform';
-import { audit as auditLog, datalekAan, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
+import { audit as auditLog, datalekLancering, datalekZichtbaar, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
 import { StandPage } from './pages/stand.tsx';
 import { BackupPage, BackupUitPage } from './pages/backup.tsx';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien } from '@qbicle/platform';
@@ -724,9 +727,20 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<OrganisatieVerwijderenPage user={ctx.user} org={ctx.org} info={info} />);
   });
 
+  // Start je proef: na het aanmelden eerst een betaalmethode (Erik, 1-12-2026).
+  app.get('/o/:org/proef', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const k = await getProefKeuze(p, ctx.s.user.id, ctx.org.id, { plan: c.req.query('pakket') ?? null, interval: c.req.query('interval') ?? null });
+    if (!k) return c.redirect(`/o/${ctx.org.id}/abonnement`);
+    return c.html(<ProefStartenPage user={ctx.user} org={ctx.org} k={k} magBeheren={can(ctx.access, 'abonnement:beheren')} testmodus={p.payments.testmodus} />);
+  });
+
   app.get('/o/:org/welkom', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
+    // Pakket gekozen bij het aanmelden, nog geen betaalmethode: eerst de proef starten.
+    if (await getProefKeuze(p, ctx.s.user.id, ctx.org.id)) return c.redirect(`/o/${ctx.org.id}/proef`);
     const [b, check, basis] = await Promise.all([
       getBilling(p, ctx.s.user.id, ctx.org.id),
       gratisCheckVanOrganisatie(p, ctx.org.id),
@@ -754,6 +768,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     } catch (err) {
       if (err instanceof PlatformError && err.code === 'ongeldige_invoer') return c.redirect(`/o/${ctx.org.id}/abonnement#wijzigen`);
       throw err;
+    }
+    // Eerste pakket vanuit het basisaccount: met betaalmethode vooraf via "Start je proef".
+    if (!b.abonnement && (await proefMetBetaalmethodeNodig(p, ctx.org.id))) {
+      return c.redirect(`/o/${ctx.org.id}/proef?pakket=${encodeURIComponent(w.naar.plan.id)}&interval=${w.naar.interval}`);
     }
     const proefTot = b.toegang === 'proef' ? (b.abonnement?.trialEndsAt ?? null) : null;
     return c.html(<WijzigenPage user={ctx.user} org={ctx.org} w={w} magBeheren={b.magWijzigen} proefTot={proefTot} />);
@@ -1163,10 +1181,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/datalekken', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    if (!datalekAan()) return c.html(<DatalekkenUitPage user={ctx.user} org={ctx.org} />);
+    if (!(await datalekZichtbaar(p.pool, ctx.org.id))) return c.html(<DatalekkenUitPage user={ctx.user} org={ctx.org} />);
     const o = await getDatalekken(p, ctx.s.user.id, ctx.org.id, datalekBronFromEnv());
     const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
-    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} />);
+    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} lancering={o.stand === 'test' ? datalekLancering() : null} />);
   });
 
   // Back-up-bewijs (vlag QBICLE_BACKUP, standaard uit) -----------------------------------------
@@ -1305,6 +1323,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       return c.html(<AuditBetalingPage user={s.user} status={pay.status} dealId={dealId} bedrag={euro(pay.amountInclCents)} />);
     }
     const org = await getOrganization(p, s.user.id, pay.organizationId);
+    if (pay.purpose === 'bevestiging') {
+      const b = await getBilling(p, s.user.id, org.id);
+      const proef = b.abonnement?.status === 'proef' ? b.abonnement : null;
+      return c.html(<ProefBevestigdPage user={s.user} org={{ id: org.id, name: org.name }} pay={pay} proefTot={proef?.trialEndsAt ?? null} pakket={proef?.pakket?.naam ?? null} />);
+    }
     const invoice = pay.status === 'betaald' ? (await listInvoices(p, s.user.id, org.id)).find((i) => i.paymentId === pay.id) : undefined;
     return c.html(<BetalingPage user={s.user} org={{ id: org.id, name: org.name }} pay={pay} invoice={invoice} />);
   });

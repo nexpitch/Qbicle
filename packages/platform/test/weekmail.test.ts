@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   bouwWeekmail,
+  datalekAan,
   datalekBronFromEnv,
+  datalekLancering,
+  datalekStand,
+  datalekTestdomeinen,
   gegevensInGewoneTaal,
   HibpBron,
   isEersteMaandag,
@@ -162,6 +166,29 @@ describe('datalekcheck: bron', () => {
     expect(ok).toMatchObject({ status: 'ok', treffers: [{ alias: 'info', lek: 'Webwinkel' }] });
     expect(calls).toContain('https://haveibeenpwned.com/api/v3/breacheddomain/a.nl');
     expect(JSON.stringify(new HibpBron({ apiKey: 'geheim123' }))).not.toContain('geheim123');
+  });
+
+  it('vlag: uit, test of aan; drie stappen tot livegang', () => {
+    expect(datalekStand({})).toBe('uit');
+    expect(datalekStand({ QBICLE_DATALEK: 'test' })).toBe('test');
+    expect(datalekStand({ QBICLE_DATALEK: 'AAN' })).toBe('aan');
+    expect(datalekAan({ QBICLE_DATALEK: 'test' })).toBe(false); // geen menu-item voor klanten in testmodus
+    expect(datalekTestdomeinen({ QBICLE_DATALEK_TESTDOMEINEN: ' Nexpitch.nl, ,qbicle.nl' })).toEqual(['nexpitch.nl', 'qbicle.nl']);
+    const l = datalekLancering({ QBICLE_DATALEK: 'test' });
+    expect(l.stappen.map((x) => x.klaar)).toEqual([false, false, false]);
+    expect(datalekLancering({ QBICLE_DATALEK: 'aan', QBICLE_HIBP_API_KEY: 'x', QBICLE_DATALEK_JURIST: 'akkoord' }).stappen.every((x) => x.klaar)).toBe(true);
+  });
+
+  it('nagemaakte HIBP loopt door dezelfde code als de echte', async () => {
+    const b = datalekBronFromEnv({ QBICLE_DATALEK: 'test', QBICLE_DATALEK_BRON: 'nep-hibp' })!;
+    expect(b.vermelding.tekst).toContain('nagemaakte');
+    const r = await b.zoekDomein('nexpitch.nl');
+    expect(r.status).toBe('ok');
+    // Datingsite (gevoelig) en spamlijst vallen weg: jan@ verschijnt niet.
+    expect(r.status === 'ok' && [...new Set(r.treffers.map((t) => t.alias))].sort()).toEqual(['boekhouding', 'info']);
+    expect(await b.zoekDomein('geen-lekken.nl')).toEqual({ status: 'ok', treffers: [] });
+    expect((await b.zoekDomein('niet-geverifieerd.nl')).status).toBe('niet_toegestaan');
+    expect(() => datalekBronFromEnv({ QBICLE_DATALEK: 'test', QBICLE_DATALEK_BRON: 'nep-hibp', NODE_ENV: 'production' })).toThrow();
   });
 
   it('vlag standaard uit; testbron niet in productie', () => {

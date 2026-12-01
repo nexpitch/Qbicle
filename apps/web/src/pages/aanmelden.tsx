@@ -149,7 +149,11 @@ export function AanmeldenPage(props: {
 
         <div class="card narrow aanmeld-kaart">
           <h2>Start {catalog.proefDagen} dagen gratis</h2>
-          <p class="small">Zonder betaalgegevens. Na de proef kies je zelf of je doorgaat.</p>
+          <p class="small">
+            {catalog.proef.betaalmethodeVooraf
+              ? 'Na het aanmaken kies je je betaalmethode. Tot het einde van de proef betaal je niets en opzeggen kan met één klik.'
+              : 'Zonder betaalgegevens. Na de proef kies je zelf of je doorgaat.'}
+          </p>
           <AanmeldMelding code={props.melding} />
           <FormError />
           <label>
