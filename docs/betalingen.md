@@ -19,6 +19,28 @@ Zonder Mollie-instellingen werkt alles zoals eerst: de testbetaalpagina in onze 
 | Partnercommissie | 20% van wat de klant betaalt (excl. btw), pas als de factuur er is, dus pas na betaling. Teruggeboekt = geen commissie. |
 | Afscherming | Testbetalingen via Mollie heten intern `mollie_test`. Machtigingen en klanten uit testmodus werken nooit met een live sleutel. Een live sleutel (`live_...`) wordt geweigerd: Qbicle start dan niet. |
 
+## Incasso en facturen in de cockpit (beheerportaal)
+
+Alles rond incasso en facturen zit in de interne cockpit (Financiën > Incasso's en Facturen):
+
+1. **Elke ochtend vanaf 7 uur** zet een agent de verlengingen van de komende 5 dagen klaar als concept. Hooguit één keer per dag, en niet zolang er nog een batch op controle wacht. Uitzetten: `QBICLE_INCASSO_KLAARZETTEN=uit`.
+2. **Jij controleert en valideert**, daarna dien je in. Er gaat nooit iets automatisch naar de bank.
+3. **De uitkomst** komt via de webhook van Mollie. De cockpit werkt elke 10 minuten de incassoregels bij (of meteen met **Uitkomst ophalen bij Mollie**).
+4. **Facturen ontstaan pas na betaling**, automatisch, met btw, een doorlopend nummer (QB-jaar-nnnnnn, in testmodus TEST-) en als pdf. Je ziet ze per klant en onder Facturen. Facturen zijn onwijzigbaar.
+5. **Partnercommissie** (20%) ontstaat uit betaalde facturen en vervalt bij een storno.
+6. **Mislukt**: de reden van de bank staat bij de regel en onder Mislukt staat een vervolgvoorstel.
+
+### Betaalherinnering (achter vlag, standaard uit)
+
+Met `QBICLE_BETAALHERINNERING=aan` krijgt de klant bij een mislukte incasso meteen zelf een mail met een betaallink, zonder dat jij het eerst goedkeurt:
+
+- alleen bij de **eerste** mislukking van een regel. Levert de betaallink niets op, dan beslis jij de volgende stap;
+- **niet** als het voorstel "bellen" is (3 of meer mislukte incasso's in een half jaar);
+- niet als de klant de periode intussen al zelf betaald heeft;
+- in de cockpit staat de vervolgactie dan op uitgevoerd, met "Automatisch verstuurd".
+
+Zonder de vlag blijft het zoals het was: jij keurt elke vervolgactie goed.
+
 ## Testen op je Mac (stap voor stap)
 
 Je hebt Docker nodig en je repo in `~/Claude/qbicle`. Eerst in GitHub Desktop de laatste versie ophalen (Fetch origin, dan Pull).
@@ -97,6 +119,12 @@ Op de testserver of productie is dit niet nodig: daar is het adres van de app al
 7. Wat doen we bij herhaalde storno's: toegang beperken na hoeveel dagen, en hoe staat dat in de voorwaarden? (Nu: achterstallig na mislukken, 3 dagen respijt.)
 8. Mag de partnercommissie direct na "betaald" ontstaan, of pas als de stornotermijn voorbij is? Nu: direct, en bij storno vervalt de nog niet uitbetaalde commissie.
 
+**Automatisch incasseren, herinneringen en bewaren**
+12. Mogen we een betaalherinnering automatisch mailen zonder menselijke controle, en wat moet daarin staan (bedrag, factuurnummer, termijn, gevolgen van niet betalen)?
+13. Moet de eerste herinnering bij zakelijke klanten een termijn noemen voordat we toegang beperken of incassokosten rekenen (B2B: geen WIK-veertiendagenbrief verplicht, wel in AV opnemen)?
+14. Factuurnummering: één doorlopende reeks QB-jaar-nnnnnn per jaar; is opnieuw beginnen per jaar met jaartal in het nummer akkoord voor de Belastingdienst?
+15. Bewaartermijn van facturen, betalingen, machtigingen en incassogegevens: 7 jaar fiscaal; hoe lang bewaren we machtigingen na opzegging (bewijs bij storno tot 13 maanden)?
+
 **Privacy en Mollie als partij**
 9. Is Mollie verwerker of zelfstandig verantwoordelijke voor de betaalgegevens? Mollie stelt zich op als zelfstandig verantwoordelijke voor betaaldiensten; klopt dat met onze privacyverklaring en verwerkersovereenkomst?
 10. Moeten we Mollie (Nederland, EU) noemen in de privacyverklaring als ontvanger, met wat we delen: bedrijfsnaam, bedrag, omschrijving? We delen geen e-mail of adres.
@@ -110,6 +138,8 @@ Op de testserver of productie is dit niet nodig: daar is het adres van de app al
 | `MOLLIE_API_KEY` | Testsleutel `test_...`. Alleen in `.env`. |
 | `QBICLE_MOLLIE_WEBHOOK_ORIGIN` | Publiek adres voor de webhook (tunnel). Leeg = het app-adres, maar alleen als dat publiek is. |
 | `QBICLE_MOLLIE_METHODEN` | Betaalmethoden op de betaalpagina, standaard `ideal,creditcard`. |
+| `QBICLE_BETAALHERINNERING` | `aan` = klant krijgt bij een mislukte incasso meteen een betaallink. Standaard uit. |
+| `QBICLE_INCASSO_KLAARZETTEN` | `uit` = geen dagelijkse batch. Standaard aan (alleen klaarzetten, nooit indienen). |
 
 In productie (`NODE_ENV=production`) start Mollie-testmodus alleen met `QBICLE_NEPBETALING=aan` (gesloten bèta), net als de testbetaalpagina.
 
