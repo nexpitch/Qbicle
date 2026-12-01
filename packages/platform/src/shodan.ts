@@ -610,15 +610,15 @@ export async function meldShodanLimiet(p: Pick<Platform, 'pool' | 'mailer'>, env
 
 /**
  * Querycredits deze maand. Twee bronnen, we nemen de hoogste: onze eigen telling van verzoeken die
- * credits kosten (subdomeinen en historie; we tellen historie voor de zekerheid mee tot de meting
- * zegt dat het gratis is), en wat Shodan zelf meldt via /api-info als die stand van deze maand is.
+ * credits kosten (alleen subdomeinen; historie kost niets, meting Erik 1-12-2026), en wat Shodan
+ * zelf meldt via /api-info als die stand van deze maand is.
  */
 export async function shodanCredits(q: Queryable, env: NodeJS.ProcessEnv = process.env): Promise<LimietStand> {
   const [eigen, api] = await Promise.all([
     one<{ n: string }>(
       q,
       `SELECT coalesce(sum(ok + fout), 0)::text AS n FROM shodan_verzoek_dag
-        WHERE soort IN ('dns', 'historie') AND dag >= date_trunc('month', now() AT TIME ZONE 'Europe/Amsterdam')::date`,
+        WHERE soort = 'dns' AND dag >= date_trunc('month', now() AT TIME ZONE 'Europe/Amsterdam')::date`,
     ),
     one<{ gegevens: Record<string, unknown>; deze_maand: boolean }>(
       q,
@@ -651,7 +651,7 @@ export async function meldShodanCredits(p: Pick<Platform, 'pool' | 'mailer'>, en
     await p.mailer.send({
       to: naar,
       subject: `${stand.niveau === 'geel' ? 'Let op' : 'Actie nodig'}: Shodan-querycredits ${stand.procent}% gebruikt`,
-      text: `${stand.zin}\n\nGebruikt: ${stand.inGebruik} van ${stand.limiet} querycredits deze maand (subdomeinen en historie).\nZie de cockpit, onderdeel Shodan.`,
+      text: `${stand.zin}\n\nGebruikt: ${stand.inGebruik} van ${stand.limiet} querycredits deze maand (subdomeinen).\nZie de cockpit, onderdeel Shodan.`,
     });
   }
   return stand.niveau;

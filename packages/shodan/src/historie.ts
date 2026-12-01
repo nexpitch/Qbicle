@@ -27,7 +27,15 @@ export interface HostHistorie {
   /** Oudste waarneming in de historie (ISO), als die er is. */
   vroegste: string | null;
   banners: number;
+  /**
+   * Shodan geeft hooguit 1000 waarnemingen terug (de nieuwste). Zitten we daarop, dan is de
+   * historie afgekapt en zegt "eerste keer" niets: dan tonen we geen "voor het eerst gezien".
+   */
+  afgekapt?: boolean;
 }
+
+/** Zoveel waarnemingen geeft Shodan hooguit terug in de historie (meting 1-12-2026: precies 1000). */
+export const MAX_HISTORIE_BANNERS = 1000;
 
 const MAX_POORTEN = 200;
 const MAX_SOFTWARE = 10;
@@ -80,12 +88,13 @@ export function vanShodanHistorie(j: unknown): HostHistorie {
   const poorten = [...per.values()]
     .map(({ p, sw }) => ({ ...p, software: [...sw.values()].sort((a, b) => a.eersteKeer.localeCompare(b.eersteKeer)).slice(-MAX_SOFTWARE) }))
     .sort((a, b) => a.poort - b.poort || a.transport.localeCompare(b.transport));
-  return { poorten, vroegste, banners: geteld };
+  return { poorten, vroegste, banners: geteld, afgekapt: banners.length >= MAX_HISTORIE_BANNERS };
 }
 
 /** Sinds wanneer staat deze poort (volgens de historie) van buiten open? */
 export function eersteKeerGezien(h: HostHistorie | null | undefined, poort: number, transport: 'tcp' | 'udp'): string | null {
-  return h?.poorten.find((p) => p.poort === poort && p.transport === transport)?.eersteKeer ?? null;
+  if (!h || h.afgekapt) return null;
+  return h.poorten.find((p) => p.poort === poort && p.transport === transport)?.eersteKeer ?? null;
 }
 
 const NAAM = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))*$/;
