@@ -18,8 +18,70 @@ import { authorize } from './organizations.ts';
  * - Geen antwoord van de bron = "niet gecontroleerd", nooit "geen lekken".
  */
 
+/**
+ * Stand van de vlag QBICLE_DATALEK:
+ * - uit (standaard): niets, nergens.
+ * - test: alleen voor domeinen in QBICLE_DATALEK_TESTDOMEINEN (bijv. Eriks eigen domein). Klanten zien niets:
+ *   geen menu-item, geen weekmailregel, en de worker controleert alleen die domeinen.
+ * - aan: voor iedereen. Pas na het HIBP-abonnement én akkoord van de jurist (zie docs/datalekcheck.md).
+ */
+export type DatalekStand = 'uit' | 'test' | 'aan';
+export function datalekStand(env: NodeJS.ProcessEnv = process.env): DatalekStand {
+  const v = (env.QBICLE_DATALEK ?? '').trim().toLowerCase();
+  return v === 'aan' ? 'aan' : v === 'test' ? 'test' : 'uit';
+}
+
+/** Voor iedereen aan (menu-item tonen). In testmodus false: daar gaat het per organisatie, zie datalekZichtbaar. */
 export function datalekAan(env: NodeJS.ProcessEnv = process.env): boolean {
-  return (env.QBICLE_DATALEK ?? '').trim().toLowerCase() === 'aan';
+  return datalekStand(env) === 'aan';
+}
+
+/** Domeinen waarvoor de testmodus geldt (kleine letters). */
+export function datalekTestdomeinen(env: NodeJS.ProcessEnv = process.env): string[] {
+  return (env.QBICLE_DATALEK_TESTDOMEINEN ?? '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** Mag deze organisatie de datalekcheck zien? Aan: ja. Test: alleen met een bevestigd testdomein. */
+export async function datalekZichtbaar(q: Queryable, organizationId: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const stand = datalekStand(env);
+  if (stand === 'aan') return true;
+  if (stand === 'uit') return false;
+  const test = datalekTestdomeinen(env);
+  if (!test.length) return false;
+  const r = await one<{ ok: boolean }>(
+    q,
+    'SELECT EXISTS (SELECT 1 FROM domain WHERE organization_id = $1 AND verified_at IS NOT NULL AND name = ANY($2::text[])) AS ok',
+    [organizationId, test],
+  );
+  return Boolean(r?.ok);
+}
+
+/** De drie stappen tot livegang, voor de cockpit en de testmodus. Een stap is pas klaar als hij aantoonbaar gezet is. */
+export interface DatalekLancering {
+  stand: DatalekStand;
+  stappen: { titel: string; uitleg: string; klaar: boolean }[];
+}
+export function datalekLancering(env: NodeJS.ProcessEnv = process.env): DatalekLancering {
+  const stand = datalekStand(env);
+  return {
+    stand,
+    stappen: [
+      {
+        titel: 'HIBP Pro-abonnement afnemen',
+        uitleg: 'Pas na akkoord van Erik (prijs voor ons aantal domeinen). Daarna de sleutel als QBICLE_HIBP_API_KEY in de secrets.',
+        klaar: Boolean(env.QBICLE_HIBP_API_KEY?.trim()),
+      },
+      {
+        titel: 'Akkoord van de jurist',
+        uitleg: 'Op de 7 vragen in docs/datalekcheck.md. Daarna QBICLE_DATALEK_JURIST=akkoord zetten.',
+        klaar: (env.QBICLE_DATALEK_JURIST ?? '').trim().toLowerCase() === 'akkoord',
+      },
+      { titel: 'Vlag aanzetten voor klanten', uitleg: 'QBICLE_DATALEK=aan. Tot die tijd: uit, of test voor eigen domeinen.', klaar: stand === 'aan' },
+    ],
+  };
 }
 
 /** Eén treffer zoals de bron hem geeft, al vertaald naar gewone taal. */
@@ -93,7 +155,7 @@ interface HibpLek {
  */
 export class HibpBron implements DatalekBron {
   readonly naam = 'hibp';
-  readonly vermelding = { tekst: 'Have I Been Pwned', url: 'https://haveibeenpwned.com' };
+  vermelding = { tekst: 'Have I Been Pwned', url: 'https://haveibeenpwned.com' };
   readonly #sleutel: string;
   readonly #fetch: typeof fetch;
   #catalogus: { at: number; lekken: Map<string, HibpLek> } | null = null;
@@ -193,12 +255,43 @@ export class TestDatalekBron implements DatalekBron {
   }
 }
 
-/** Kiest de bron uit de omgeving. Zonder vlag of sleutel: geen bron (dan gebeurt er niets). */
+/**
+ * Nagemaakte HIBP: dezelfde antwoorden als de echte API (verzonnen lekken), zodat de hele HibpBron-code
+ * (vertalen, filteren van gevoelige lekken en spamlijsten, 403/404) getest wordt zonder abonnement.
+ * Domeinen met "geen-lekken" geven 404, met "niet-geverifieerd" 403.
+ */
+export const nepHibpFetch: typeof fetch = async (input) => {
+  const url = String(input instanceof Request ? input.url : input);
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
+  if (url.endsWith('/api/v3/breaches')) {
+    return json([
+      { Name: 'NepWebwinkel', Title: 'Nep Webwinkel (test)', BreachDate: '2025-03-14', DataClasses: ['Email addresses', 'Passwords', 'Names', 'Phone numbers'] },
+      { Name: 'NepForum', Title: 'Nep Forum (test)', BreachDate: '2023-08-02', DataClasses: ['Email addresses', 'Usernames', 'IP addresses'] },
+      { Name: 'NepDating', Title: 'Nep Datingsite (test)', BreachDate: '2024-05-01', DataClasses: ['Email addresses', 'Passwords'], IsSensitive: true },
+      { Name: 'NepSpam', Title: 'Nep Spamlijst (test)', BreachDate: '2022-01-01', DataClasses: ['Email addresses'], IsSpamList: true },
+    ]);
+  }
+  const m = /\/api\/v3\/breacheddomain\/([^/?]+)/.exec(url);
+  if (!m) return json({ error: 'onbekend' }, 404);
+  const domein = decodeURIComponent(m[1]!);
+  if (domein.includes('niet-geverifieerd')) return json({ statusCode: 403 }, 403);
+  if (domein.includes('geen-lekken')) return new Response(null, { status: 404 });
+  return json({ info: ['NepWebwinkel', 'NepForum', 'NepSpam'], boekhouding: ['NepWebwinkel'], jan: ['NepDating'] });
+};
+
+/**
+ * Kiest de bron uit de omgeving. Vlag uit: geen bron (dan gebeurt er niets).
+ * QBICLE_DATALEK_BRON: hibp (standaard, echte sleutel nodig), nep-hibp (nagemaakte HIBP) of test (vaste verzonnen lekken).
+ * Nagemaakte bronnen weigeren in productie.
+ */
 export function datalekBronFromEnv(env: NodeJS.ProcessEnv = process.env): DatalekBron | null {
-  if (!datalekAan(env)) return null;
-  if (env.QBICLE_DATALEK_BRON === 'test') {
-    if (env.NODE_ENV === 'production') throw new Error('QBICLE_DATALEK_BRON=test mag niet in productie.');
-    return new TestDatalekBron();
+  if (datalekStand(env) === 'uit') return null;
+  const soort = (env.QBICLE_DATALEK_BRON ?? 'hibp').trim().toLowerCase();
+  if (soort === 'test' || soort === 'nep-hibp') {
+    if (env.NODE_ENV === 'production') throw new Error(`QBICLE_DATALEK_BRON=${soort} mag niet in productie.`);
+    if (soort === 'test') return new TestDatalekBron();
+    const b = new HibpBron({ apiKey: 'nep-sleutel', fetch: nepHibpFetch });
+    return Object.assign(b, { vermelding: { tekst: 'nagemaakte Have I Been Pwned (test, verzonnen lekken)', url: 'https://haveibeenpwned.com' } });
   }
   const key = env.QBICLE_HIBP_API_KEY?.trim();
   return key ? new HibpBron({ apiKey: key }) : null;
@@ -254,6 +347,8 @@ export interface DatalekAdres {
 
 export interface DatalekOverzicht {
   aan: boolean;
+  /** 'test' = alleen voor testdomeinen, nog niet voor klanten. */
+  stand: DatalekStand;
   bron: { tekst: string; url: string } | null;
   /** Het ene getal: adressen in een lek die nog niet afgehandeld zijn. */
   open: number;
@@ -295,6 +390,7 @@ export async function getDatalekken(p: Platform, userId: string, organizationId:
   );
   return {
     aan: datalekAan(env),
+    stand: datalekStand(env),
     bron: bron?.vermelding ?? null,
     open: adressen.filter((a) => !a.afgehandeld).length,
     adressen,
@@ -331,16 +427,28 @@ export async function nieuweDatalekken(q: Queryable, organizationId: string, sin
   return r ?? { adressen: 0, inlog: false };
 }
 
-/** Domeinen die (opnieuw) gecontroleerd moeten worden: bevestigd en langer dan `dagen` niet gecontroleerd. */
-export async function domeinenVoorDatalekcheck(q: Queryable, now = new Date(), dagen = 7, max = 200): Promise<string[]> {
+/**
+ * Domeinen die (opnieuw) gecontroleerd moeten worden: bevestigd en langer dan `dagen` niet gecontroleerd.
+ * Met `alleen` (testmodus): uitsluitend die domeinnamen.
+ */
+export async function domeinenVoorDatalekcheck(q: Queryable, now = new Date(), dagen = 7, max = 200, alleen?: string[]): Promise<string[]> {
+  if (alleen && !alleen.length) return [];
   const r = await many<{ id: string }>(
     q,
     `SELECT d.id FROM domain d JOIN organization o ON o.id = d.organization_id
        LEFT JOIN datalek_controle c ON c.domain_id = d.id
       WHERE d.verified_at IS NOT NULL AND o.kind = 'klant'
+        AND ($4::text[] IS NULL OR d.name = ANY($4::text[]))
         AND (c.gecontroleerd_at IS NULL OR c.gecontroleerd_at < $1::timestamptz - make_interval(days => $2))
       ORDER BY c.gecontroleerd_at NULLS FIRST LIMIT $3`,
-    [now, dagen, max],
+    [now, dagen, max, alleen ?? null],
   );
   return r.map((x) => x.id);
+}
+
+/** Domeinen die de worker nu mag controleren: alles bij "aan", alleen testdomeinen bij "test", niets bij "uit". */
+export async function datalekRonde(q: Queryable, env: NodeJS.ProcessEnv = process.env, now = new Date(), max = 20): Promise<string[]> {
+  const stand = datalekStand(env);
+  if (stand === 'uit') return [];
+  return domeinenVoorDatalekcheck(q, now, 7, max, stand === 'test' ? datalekTestdomeinen(env) : undefined);
 }

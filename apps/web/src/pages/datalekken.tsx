@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { DatalekOverzicht } from '@qbicle/platform';
+import type { DatalekLancering, DatalekOverzicht } from '@qbicle/platform';
 import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -7,7 +7,7 @@ import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout
  * Eén getal (open adressen), één zin, één knop. Nooit wachtwoorden: die hebben we niet.
  * Bron alleen onderaan (ontwerpregel), maar wel zichtbaar: dat vraagt de licentie (CC BY 4.0).
  */
-export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekOverzicht; magAfhandelen: boolean }) {
+export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekOverzicht; magAfhandelen: boolean; lancering?: DatalekLancering | null }) {
   const { o, org } = props;
   const base = `/o/${org.id}`;
   const bevestigd = o.domeinen.filter((d) => d.bevestigd);
@@ -39,6 +39,23 @@ export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekO
 
   return (
     <Layout title="Datalekken" user={props.user} org={org} active="datalekken">
+      {props.lancering ? (
+        <section class="card stack" data-datalek-testmodus>
+          <div class="row">
+            <h2>Testmodus: klanten zien dit nog niet</h2>
+            <Status kind="warn">Test</Status>
+          </div>
+          <p class="small">Alleen jouw testdomeinen worden gecontroleerd. Voor klanten gaat de check pas aan na deze drie stappen:</p>
+          <ol class="small">
+            {props.lancering.stappen.map((x) => (
+              <li>
+                <b>{x.titel}</b>
+                {x.klaar ? ' (klaar)' : ''}: {x.uitleg}
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : null}
       <section class="stack">
         <h1>Datalekken</h1>
         <div class={`bw-stand bw-${stand.kind}`}>

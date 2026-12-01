@@ -1,7 +1,7 @@
 import { FOR_WHO_LABELS, getDashboard, type Dashboard } from './dashboard.ts';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
-import { datalekAan, nieuweDatalekken } from './datalek.ts';
+import { datalekZichtbaar, nieuweDatalekken } from './datalek.ts';
 import { hashToken, looksLikeToken, newToken } from './tokens.ts';
 
 /**
@@ -371,7 +371,7 @@ async function dingVoorOrganisatie(p: WeekmailPlatform, userId: string, org: { i
     `SELECT action_key FROM action_task WHERE organization_id = $1 AND status IN ('gedaan', 'bevestigd', 'genegeerd')`,
     [org.id],
   );
-  const datalek = datalekAan(c.env) ? await nieuweDatalekken(p.pool, org.id, c.sinds) : null;
+  const datalek = (await datalekZichtbaar(p.pool, org.id, c.env)) ? await nieuweDatalekken(p.pool, org.id, c.sinds) : null;
   return kiesEenDing({ organisatieId: org.id, organisatie: org.name, dashboard, alOpgepakt: new Set(opgepakt.map((x) => x.action_key)), datalek });
 }
 
