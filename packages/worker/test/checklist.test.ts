@@ -48,6 +48,18 @@ describe('checklist samenvoegen (zonder database)', () => {
     expect(c.summary.herbeoordelen).toBe(1);
   });
 
+  it('uitstel: label met soort reden, en 14 dagen vooraf "loopt af"', () => {
+    const now = new Date('2027-06-01T12:00:00Z');
+    const t = (review: string) => task({ status: 'genegeerd', reason: 'r', reason_kind: 'vals', review_at: new Date(review) }) as never;
+    const bijna = buildChecklist([actie], [t('2027-06-10T00:00:00Z')], [], now).items[0]!;
+    expect(bijna.statusLabel).toBe('Uitgesteld: valse melding');
+    expect(bijna).toMatchObject({ reasonKind: 'vals', reviewSoon: true, reviewDue: false });
+    expect(buildChecklist([actie], [t('2027-08-01T00:00:00Z')], [], now).items[0]!.reviewSoon).toBe(false);
+    // Oude rijen zonder soort gelden als bewust geaccepteerd.
+    const oud = buildChecklist([actie], [task({ status: 'genegeerd', reason: 'r' }) as never], [], now).items[0]!;
+    expect(oud.statusLabel).toBe('Uitgesteld: risico geaccepteerd');
+  });
+
   it('bewust niet telt niet mee in het totaal; bevestigd blijft 90 dagen zichtbaar', () => {
     const now = new Date('2026-12-01T12:00:00Z');
     const old = task({ action_key: 'caa-instellen', status: 'bevestigd', confirmed_at: new Date('2026-08-01T00:00:00Z') });
@@ -178,10 +190,12 @@ describe.skipIf(!hasDb)('checklist en scans', () => {
     expect(na.urgency).toBeLessThan(voor.urgency);
     let c = await getChecklist(p, eigenaar.userId, org);
     let i = c.items.find((x) => x.key === ACTIE)!;
-    expect(i.statusLabel).toBe('Geaccepteerd risico');
+    expect(i.statusLabel).toBe('Uitgesteld: risico geaccepteerd');
     expect(i.findingCount).toBe(1);
-    const maanden = (i.reviewAt!.getTime() - Date.now()) / (30 * 24 * 3600 * 1000);
-    expect(maanden).toBeGreaterThan(5.5);
+    // Zonder looptijd: standaard 90 dagen.
+    const dagen = (i.reviewAt!.getTime() - Date.now()) / (24 * 3600 * 1000);
+    expect(dagen).toBeGreaterThan(89);
+    expect(dagen).toBeLessThan(91);
     expect(c.summary.genegeerd).toBe(1);
 
     // Volgende scan ziet het nog: blijft geaccepteerd, geen "terug"/"opgelost".
@@ -195,6 +209,57 @@ describe.skipIf(!hasDb)('checklist en scans', () => {
     expect((await getDashboard(p, eigenaar.userId, org)).actions.map((a) => a.key)).toContain(ACTIE);
     i = (await getChecklist(p, eigenaar.userId, org)).items.find((x) => x.key === ACTIE)!;
     expect(i.reviewAt).toBeNull();
+  });
+
+  it('uitstel met soort en looptijd; verlengen; na de einddatum zet de scan het terug en telt het weer mee', async () => {
+    await scan();
+    await updateTask(p, eigenaar, org, ACTIE, { status: 'genegeerd', reason: 'IT-partner past het aan in maart', reasonKind: 'later', days: 30 });
+    let i = (await item())!;
+    expect(i.statusLabel).toBe('Uitgesteld: later oplossen');
+    const dagen = (i.reviewAt!.getTime() - Date.now()) / (24 * 3600 * 1000);
+    expect(dagen).toBeGreaterThan(29);
+    expect(dagen).toBeLessThan(31);
+    expect(i.log[0]!.text).toMatch(/^Later oplossen, tot \d+ \w+ \d{4}\. IT-partner/);
+
+    // Verlengen: zelfde reden, nieuwe einddatum, regel in het logboek.
+    await updateTask(p, eigenaar, org, ACTIE, { status: 'genegeerd', days: 180 });
+    i = (await item())!;
+    expect((i.reviewAt!.getTime() - Date.now()) / (24 * 3600 * 1000)).toBeGreaterThan(179);
+    expect(i.reason).toBe('IT-partner past het aan in maart');
+    expect(i.log[0]!.text).toMatch(/^Verlengd\. Later oplossen/);
+
+    // Bijna afgelopen: de volgende scan mailt het één keer.
+    const mails: { subject: string; text: string }[] = [];
+    const metMail = async () => {
+      await p.pool.query(`INSERT INTO scan (domain_id, trigger) VALUES ($1, 'handmatig')`, [domain]);
+      const c = { ...ctx(), mailer: { send: async (m: { subject: string; text: string }) => void mails.push(m) } } as unknown as WorkerContext;
+      expect(await drainQueue(c)).toEqual({ klaar: 1, mislukt: 0 });
+    };
+    await p.pool.query("UPDATE action_task SET review_at = now() + interval '10 days' WHERE organization_id = $1 AND action_key = $2", [org, ACTIE]);
+    await metMail();
+    const uitstelMails = () => mails.filter((m) => /Uitgestelde acties/.test(m.subject));
+    expect(uitstelMails().length).toBeGreaterThan(0);
+    expect(uitstelMails()[0]!.subject).toBe('Uitgestelde acties lopen binnenkort af');
+    const n = uitstelMails().length;
+    await metMail();
+    expect(uitstelMails().length).toBe(n);
+    expect((await item())!.reviewSoon).toBe(true);
+
+    // Einddatum voorbij: terug op open, telt weer mee in de urgentie.
+    await p.pool.query("UPDATE action_task SET review_at = now() - interval '1 minute' WHERE organization_id = $1 AND action_key = $2", [org, ACTIE]);
+    await metMail();
+    expect(uitstelMails().at(-1)!.subject).toBe('Uitgestelde acties tellen weer mee');
+    i = (await item())!;
+    expect(i.status).toBe('open');
+    expect(i.reviewAt).toBeNull();
+    expect(i.log.some((l) => /uitstel is voorbij/.test(l.text ?? ''))).toBe(true);
+    expect((await getDashboard(p, eigenaar.userId, org)).actions.map((a) => a.key)).toContain(ACTIE);
+  });
+
+  it('uitstellen kent geen "voor altijd" en geen onbekende reden', async () => {
+    await scan();
+    await expect(updateTask(p, eigenaar, org, ACTIE, { status: 'genegeerd', reason: 'Nooit', days: 3650 as never })).rejects.toThrow(/Kies hoe lang/);
+    await expect(updateTask(p, eigenaar, org, ACTIE, { status: 'genegeerd', reason: 'x y z', reasonKind: 'zomaar' as never })).rejects.toThrow(/waarom/);
   });
 
   it('geaccepteerd risico dat echt wordt opgelost = bevestigd door scan', async () => {

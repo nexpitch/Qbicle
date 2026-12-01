@@ -9,7 +9,7 @@
  * de versie, zodat oude rapporten niet veranderen.
  */
 
-export const MODEL_VERSION = 'light-2026.11-v0.6';
+export const MODEL_VERSION = 'light-2026.11-v0.8';
 
 /**
  * v0.2, na de eerste testset (22 domeinen, 26-11-2026):
@@ -56,7 +56,38 @@ export const COVERAGE_WARN_PCT = 80;
  * - nieuw: web.plugin_update_achter, één bevinding per website als zichtbare plug-ins of thema's
  *   ouder zijn dan de nieuwste versie op WordPress.org (snapshot). Altijd "mogelijk" (versie uit ?ver=),
  *   licht gewicht; actie software-bijwerken (webbouwer).
+ *
+ * v0.7, dreigingsnieuws (29-11-2026):
+ * - de KEV-lijst (actief misbruikt) en EPSS (kans op misbruik) worden dagelijks ververst,
+ *   zodat een bestaand lek direct zwaarder weegt zodra criminelen het gaan gebruiken;
+ * - nieuwe trap in de misbruikfactor: EPSS vanaf EPSS_HOOG telt 1,75 (tussen 1,5 en KEV 2,0).
  */
+export const EPSS_HOOG = 0.5;
+
+/**
+ * v0.8, eigenaar per hostingtype (27-11-2026, besluit Erik):
+ * - elke bevinding kan een eigenaar hebben (Finding.owner). Bevindingen die alleen het
+ *   platform kan veranderen (Wix, Shopify ...) tellen niet mee en geven geen taak, behalve
+ *   een kapot of bijna verlopen certificaat, geen https en een actief misbruikt lek (PLATFORM_TELT_MEE);
+ * - gewicht 3 en lager is "Ter info" (INFO_MAX_B): zichtbaar, maar geen aandachtspunt;
+ * - "Geen Referrer-Policy" is geen bevinding meer (alleen een onveilige waarde, web.referrer_unsafe);
+ *   oude bevindingen met web.referrer_missing tellen niet meer mee;
+ * - insluiten zonder bescherming telt zwaarder als de pagina een inlog- of betaalformulier heeft
+ *   (web.framing_login); zonder formulier is het ter info.
+ */
+export const INFO_MAX_B = 3;
+
+/** Bevindingen die ook op een platform meetellen: daar moet de klant zelf in actie komen. */
+export const PLATFORM_TELT_MEE = new Set([
+  'cert.expired',
+  'cert.invalid',
+  'cert.chain_incomplete',
+  'cert.self_signed',
+  'cert.untrusted_ca',
+  'cert.name_mismatch',
+  'cert.expires_14d',
+  'web.no_https_redirect',
+]);
 
 /**
  * Nalevingschecks die niet meetellen in de urgentiescore en ook niet in de dekking ervan
@@ -87,7 +118,7 @@ export const ACTION_CAP: Record<string, number> = {
 /** Deler in de afvlakking 100 × (1 − e^(−som/DIVISOR)). */
 export const DIVISOR = 60;
 
-export type ForWho = 'zelf' | 'it-partner' | 'webbouwer' | 'hosting';
+export type ForWho = 'zelf' | 'it-partner' | 'webbouwer' | 'hosting' | 'platform';
 
 export interface ActionDef {
   title: string;
@@ -112,6 +143,11 @@ export const ACTIONS: Record<string, ActionDef> = {
     why: 'Het certificaat verloopt binnenkort. Verloopt het, dan krijgen bezoekers een waarschuwing.',
     forWho: 'webbouwer',
   },
+  'tls-oud-uitzetten': {
+    title: 'Laat oude, onveilige verbindingen (TLS 1.0 en 1.1) uitzetten',
+    why: 'Je website accepteert nog versleuteling die sinds 2021 als onveilig geldt. Moderne browsers gebruiken die niet meer; aanvallers kunnen er soms wel misbruik van maken.',
+    forWho: 'webbouwer',
+  },
   'spf-instellen': {
     title: 'Leg vast welke servers namens jou mogen mailen (SPF)',
     why: 'Zonder deze instelling kan iedereen makkelijker mail versturen die van jouw domein lijkt te komen.',
@@ -125,6 +161,26 @@ export const ACTIONS: Record<string, ActionDef> = {
   'dmarc-instellen': {
     title: 'Zet DMARC aan, zodat anderen niet uit jouw naam kunnen mailen',
     why: 'DMARC vertelt ontvangers wat ze moeten doen met nepmail uit jouw naam. Nu staat het niet aan. Begin met meekijken (p=none) en zet het stap voor stap strenger, dan loopt je eigen mail geen risico.',
+    forWho: 'it-partner',
+  },
+  'subdomein-overname': {
+    title: 'Ruim vergeten verwijzingen op die een ander kan overnemen',
+    why: 'Een subdomein wijst nog naar een dienst die jullie niet meer gebruiken. Een ander kan die plek claimen en een nepsite op jullie eigen adres zetten.',
+    forWho: 'it-partner',
+  },
+  'dns-opruimen': {
+    title: 'Haal oude verwijzingen uit je DNS',
+    why: 'Er staan verwijzingen naar namen die niet meer bestaan. Opruimen voorkomt verrassingen later.',
+    forWho: 'it-partner',
+  },
+  'beheer-afschermen': {
+    title: 'Zet beheerschermen alleen open voor je eigen netwerk',
+    why: 'Een beheerscherm is voor iedereen op internet bereikbaar. Aanvallers proberen daar de hele dag in te komen.',
+    forWho: 'it-partner',
+  },
+  'toegang-op-afstand': {
+    title: 'Houd de inlog voor medewerkers van buitenaf extra goed bij',
+    why: 'VPN- en Citrix-portalen zijn een favoriet doelwit. Installeer updates meteen en zet tweestapsverificatie aan.',
     forWho: 'it-partner',
   },
   'nagemaakt-domein': {
@@ -244,6 +300,8 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'cert.untrusted_ca': { b: 45, action: 'cert-vernieuwen', voorlopig: true },
   'cert.name_mismatch': { b: 45, action: 'cert-vernieuwen', voorlopig: true },
   'cert.expires_14d': { b: 20, action: 'cert-automatisch' },
+  'tls.only_legacy': { b: 45, action: 'tls-oud-uitzetten', voorlopig: true },
+  'tls.legacy_enabled': { b: 5, action: 'tls-oud-uitzetten', voorlopig: true },
   'cert.expires_30d': { b: 10, action: 'cert-automatisch', voorlopig: true },
 
   // E-mail: SPF
@@ -270,6 +328,16 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'dmarc.no_rua': { b: 2, action: 'dmarc-aanscherpen', voorlopig: true },
   // Nagemaakte domeinen: zekerheid "mogelijk" (kan ook een eerlijk ander bedrijf zijn).
   'lookalike.mail': { b: 8, action: 'nagemaakt-domein', voorlopig: true },
+  // Iemand anders heeft een domein dat naar jullie website doorstuurt (klant zei "niet van ons").
+  'lookalike.doorsturen': { b: 8, action: 'nagemaakt-domein', voorlopig: true },
+
+  // Subdomeinen (30-11): vergeten verwijzingen en inlogpagina's.
+  'subdomein.overname': { b: 40, action: 'subdomein-overname', voorlopig: true },
+  'subdomein.dode_verwijzing': { b: 2, action: 'dns-opruimen', voorlopig: true },
+  'inlog.beheer_open': { b: 15, action: 'beheer-afschermen', voorlopig: true },
+  'inlog.zonder_https': { b: 15, action: 'https-afdwingen', voorlopig: true },
+  // Alleen ter informatie: normaal, maar goed om te weten. Telt niet mee.
+  'inlog.op_afstand': { b: 0, action: 'toegang-op-afstand', voorlopig: true },
 
   // Domein
   'dnssec.missing': { b: 3, action: 'dnssec-aanzetten' },
@@ -282,8 +350,11 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'web.hsts_short': { b: 2, action: 'website-headers', voorlopig: true },
   'web.csp_missing': { b: 3, action: 'website-headers' },
   'web.framing_unprotected': { b: 3, action: 'website-headers', voorlopig: true },
+  'web.framing_login': { b: 6, action: 'website-headers', voorlopig: true },
   'web.xcto_missing': { b: 2, action: 'website-headers', voorlopig: true },
-  'web.referrer_missing': { b: 1, action: 'website-headers', voorlopig: true },
+  'web.referrer_unsafe': { b: 2, action: 'website-headers', voorlopig: true },
+  // Vervallen in v0.6; blijft staan zodat oude bevindingen niet als onbekend meetellen.
+  'web.referrer_missing': { b: 0, action: 'website-headers', voorlopig: true },
   'web.cookie_insecure': { b: 5, action: 'cookies-beveiligen', voorlopig: true },
   'web.cookie_no_httponly': { b: 2, action: 'cookies-beveiligen', voorlopig: true },
   'web.version_disclosed': { b: 3, action: 'versies-verbergen', voorlopig: true },

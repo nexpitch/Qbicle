@@ -1,0 +1,5 @@
+{
+  "_uitleg": "Vaste IP-adressen waarvandaan Qbicle scant. Komen in de stap 'Laat onze scans door' in Aan de slag, met een kopieerknop. Alleen echte adressen invullen (IPv4/IPv6, los of als reeks met /). 'nodig': true zet de stap aan voor alle klanten; laat hem uit zolang we alleen van buiten kijken zoals elke bezoeker (DNS, website, certificaat) en er nog geen vaste scanservers zijn. Overschrijven per omgeving kan met QBICLE_SCAN_ADRESSEN (komma-gescheiden) en QBICLE_SCAN_ADRESSEN_NODIG=1. Zie docs/aan-de-slag.md.",
+  "adressen": [],
+  "nodig": false
+}

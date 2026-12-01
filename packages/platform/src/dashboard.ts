@@ -4,8 +4,10 @@ import {
   score,
   type Certainty,
   type Finding as ScoreFinding,
+  type Contribution,
   type ForWho,
   type LinkedVuln,
+  type Owner,
   type Outcome,
   type ScoreResult,
   type Source,
@@ -16,8 +18,8 @@ import {
   naamLijst,
   BUITEN_SCORE_CHECKS,
 } from '@qbicle/score';
-import type { ToegankelijkheidRapport, WebProfiel, WpOverzicht } from '@qbicle/scanner';
-import { beoordeelInventaris, mailAssetDeel, wpInventarisUit } from '@qbicle/scanner';
+import type { InlogSoort, ToegankelijkheidRapport, WebProfiel, WpOverzicht } from '@qbicle/scanner';
+import { beoordeelInventaris, inlogOmschrijving, mailAssetDeel, wpInventarisUit } from '@qbicle/scanner';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
@@ -33,7 +35,11 @@ import { authorize, isUuid } from './organizations.ts';
  * geschiedenis van bevindingen (eerst gezien, opgelost, geaccepteerd).
  */
 
-export type Level = 'crit' | 'warn' | 'unk' | 'ok';
+/**
+ * Niveau van een bevinding of asset. "info" = Ter info: zichtbaar, maar geen
+ * aandachtspunt (licht gewicht, of iets dat alleen het platform kan veranderen).
+ */
+export type Level = 'crit' | 'warn' | 'unk' | 'info' | 'ok';
 
 export type AssetGroupKey = 'domeinen' | 'websites' | 'mail' | 'servers' | 'cloud' | 'netwerk' | 'apparaten';
 
@@ -70,10 +76,11 @@ export const FOR_WHO_LABELS: Record<ForWho, string> = {
   'it-partner': 'Voor je IT-partner',
   webbouwer: 'Voor je webbouwer',
   hosting: 'Voor je hostingpartij',
+  platform: 'Ligt bij je platform',
 };
 
 /** Vanaf dit gewicht (na alle factoren) is een bevinding rood. */
-const CRIT_WEIGHT = 30;
+export const CRIT_WEIGHT = 30;
 const TREND_WEEKS = 12;
 const CHANGE_DAYS = 30;
 const DAY = 24 * 60 * 60 * 1000;
@@ -90,6 +97,15 @@ export interface DashboardAction {
   forWho: ForWho;
   weight: number;
   level: Level;
+  findingCount: number;
+  assets: DashboardAssetRef[];
+  /** Gezet als de klant dit via een platform regelt (bijv. certificaat op Wix). */
+  platform?: string;
+}
+
+/** Bevindingen die alleen een platform kan veranderen: geen taak, één regel per platform. */
+export interface DashboardPlatform {
+  naam: string;
   findingCount: number;
   assets: DashboardAssetRef[];
 }
@@ -126,6 +142,10 @@ export interface DashboardAsset {
   mx?: { host: string; priority: number | null }[];
   /** Website: op welk platform hij draait (WordPress, Wix ...), uit de laatste scan. */
   platform?: WebsitePlatform;
+  /** Inlogpagina op deze website of dit subdomein: "Beheerscherm (phpMyAdmin)". */
+  inlog?: { omschrijving: string; soort: string };
+  /** Subdomein: waar we het vonden ("certificaatlogboek" of "vaste lijst"). */
+  gevondenVia?: string;
 }
 
 /** Alle mailservers (MX-hosts) uit de e-mailassets; oude assets (één per server) tellen met hun naam. */
@@ -183,6 +203,19 @@ export interface NextStep {
   text: string;
   /** Over welke domeinen of assets het gaat (met extensie), als dat niet al in de titel staat. */
   voor?: string;
+  /**
+   * Alleen bij een actie: welke actie het is, om hoeveel onderdelen het gaat, waarom hij
+   * bovenaan staat en hoeveel acties er in totaal open staan. Zo snapt een gebruiker die
+   * naar zijn website kijkt waarom er iets over een router bovenaan staat (Erik, 30-11).
+   */
+  actie?: {
+    key: string;
+    level: Level;
+    nummer: 1;
+    totaal: number;
+    waarom: string;
+    assets: { id: string; label: string; soort: string; exposure: string; domein: string | null }[];
+  };
   href: string;
   label: string;
 }
@@ -232,6 +265,7 @@ export interface Dashboard {
   /** Begin van "sinds vorige keer": de periode waarover opgelost en nieuw gaan. */
   since: Date;
   actions: DashboardAction[];
+  platforms: DashboardPlatform[];
   groups: DashboardAssetGroup[];
   assets: DashboardAsset[];
   trend: TrendPoint[];
@@ -270,6 +304,8 @@ interface FindingRow {
   first_seen: Date;
   last_seen: Date;
   resolved_at: Date | null;
+  owner: Owner | null;
+  platform: string | null;
   accepted_at: Date | null;
 }
 
@@ -282,7 +318,7 @@ interface VulnRow {
   epss: string | null;
 }
 
-function assetLabel(a: Pick<AssetRow, 'type' | 'value'>): string {
+export function assetLabel(a: { type: string; value: string }): string {
   if (a.type === 'mailserver') {
     const m = mailAssetDeel(a.value);
     if (m) return `E-mail voor ${m.domein} · ${m.naam}`;
@@ -334,6 +370,8 @@ function toScoreFinding(f: FindingRow, a: AssetRow, vulns: VulnRow[]): ScoreFind
     fingerprint: f.fingerprint,
     vulns: vulnsOf(vulns),
     z: zFor(a),
+    ...(f.owner ? { owner: f.owner } : {}),
+    ...(f.platform ? { platform: f.platform } : {}),
   };
 }
 
@@ -342,8 +380,29 @@ function levelFromWeight(weight: number, kev: boolean): Level {
   return weight > 0 ? 'warn' : 'unk';
 }
 
+/** Niveau van één bevinding uit zijn bijdrage aan de score (zonder herhalingskorting). */
+function levelOf(c: Contribution | undefined, kev: boolean): Level {
+  if (!c) return 'unk';
+  const raw = c.b * c.m * c.z * c.k * c.p;
+  if (kev || raw >= CRIT_WEIGHT) return 'crit';
+  if (c.k === 0) return 'unk';
+  if (c.p === 0 || c.info || raw === 0) return 'info';
+  return 'warn';
+}
+
+/** Doelgroep van een actie: de eigenaar van de bevindingen als die gelijk is, anders die uit het model. */
+function forWhoOf(owners: Owner[], fallback: ForWho): ForWho {
+  const who = owners.map((o) => (o === 'platform' ? 'zelf' : o));
+  return who.length > 0 && who.every((o) => o === who[0]) ? who[0]! : fallback;
+}
+
+/** Bij één bevinding: telt hij niet mee omdat alleen het platform het kan, dan "platform". */
+function ownerLabelOf(c: Contribution): ForWho {
+  return c.owner === 'platform' && c.p > 0 ? 'zelf' : c.owner;
+}
+
 function worst(levels: Level[]): Level {
-  for (const l of ['crit', 'warn', 'unk'] as const) if (levels.includes(l)) return l;
+  for (const l of ['crit', 'warn', 'unk', 'info'] as const) if (levels.includes(l)) return l;
   return 'ok';
 }
 
@@ -367,7 +426,7 @@ async function load(p: Platform, organizationId: string, historySince: Date): Pr
   const findings = await many<FindingRow>(
     p.pool,
     `SELECT f.id, f.asset_id, f.check_key, f.finding_key, f.fingerprint, f.certainty, f.title, f.detail, f.sources,
-            f.first_seen, f.last_seen, f.resolved_at, f.accepted_at
+            f.first_seen, f.last_seen, f.resolved_at, f.accepted_at, f.owner, f.platform
        FROM finding f JOIN asset a ON a.id = f.asset_id
       WHERE a.organization_id = $1 AND (f.resolved_at IS NULL OR f.resolved_at > $2)
       ORDER BY f.first_seen`,
@@ -440,6 +499,7 @@ const ACTIVITY_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   'domein.geverifieerd': (d) => `Domein ${d.domein ?? ''} bevestigd als van jullie`,
   'domein.verwijderd': (d) => `Domein ${d.domein ?? ''} verwijderd`,
   'domein.gewijzigd': (d) => `Domein ${d.van ?? ''} gewijzigd in ${d.naar ?? ''}`,
+  'domein.verplaatst': (d) => `Domein ${d.domein ?? ''} verplaatst`,
   'domein.verificatie_vervallen': (d) => `Bevestiging van ${d.domein ?? 'een domein'} is vervallen`,
   'scan.aangevraagd': (d) => `Scan aangevraagd${d.domein ? ` voor ${d.domein}` : ''}`,
   'uitnodiging.geaccepteerd': () => 'Een nieuwe collega doet mee',
@@ -492,8 +552,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   for (const f of openFindings) {
     const c = contribution.get(f.fingerprint);
     const kev = f.certainty === 'vastgesteld' && (l.vulns.get(f.id) ?? []).some((v) => v.in_kev);
-    const raw = c ? c.b * c.m * c.z * c.k : 0;
-    assetLevels.set(f.asset_id, [...(assetLevels.get(f.asset_id) ?? []), levelFromWeight(raw, kev)]);
+    assetLevels.set(f.asset_id, [...(assetLevels.get(f.asset_id) ?? []), levelOf(c, kev)]);
   }
   const openPerAsset = new Map<string, number>();
   for (const f of openFindings) openPerAsset.set(f.asset_id, (openPerAsset.get(f.asset_id) ?? 0) + 1);
@@ -537,13 +596,33 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     [organizationId],
   );
   const profielVan = new Map(profielRows.map((r) => [r.asset_id, webProfielUit([r])]));
+  // Inlogpagina's en waar we subdomeinen vonden (de scanner legt dat vast).
+  const extraRows = await many<{ asset_id: string; key: string; value: Record<string, unknown> | null }>(
+    p.pool,
+    `SELECT aa.asset_id, aa.key, aa.value FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id
+      WHERE a.organization_id = $1 AND aa.key IN ('inlog', 'subdomein.info') AND a.status = 'actief'`,
+    [organizationId],
+  );
+  const inlogVan = new Map<string, { omschrijving: string; soort: string }>();
+  const viaVan = new Map<string, string>();
+  for (const r of extraRows) {
+    const v = r.value ?? {};
+    if (r.key === 'inlog' && typeof v.soort === 'string') {
+      inlogVan.set(r.asset_id, { soort: v.soort, omschrijving: inlogOmschrijving({ soort: v.soort as InlogSoort, product: typeof v.product === 'string' ? v.product : null }) });
+    }
+    if (r.key === 'subdomein.info' && Array.isArray(v.bronnen)) {
+      viaVan.set(r.asset_id, (v.bronnen as string[]).includes('certificaat') ? 'certificaatlogboek' : 'vaste lijst');
+    }
+  }
 
-  const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, ok: 3 };
+  const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, info: 3, ok: 4 };
   const assets: DashboardAsset[] = zichtbaar
     .map((a) => ({
       ...(ookAls.has(a.id) ? { ookAls: ookAls.get(a.id)!.sort() } : {}),
       ...(mxVan.get(a.id) ? { mx: mxVan.get(a.id)! } : {}),
       ...(a.type === 'website' ? { platform: websitePlatform(profielVan.get(a.id)) } : {}),
+      ...(inlogVan.get(a.id) ? { inlog: inlogVan.get(a.id)! } : {}),
+      ...(viaVan.get(a.id) ? { gevondenVia: viaVan.get(a.id)! } : {}),
       id: a.id,
       type: a.type,
       typeLabel: TYPE_LABELS[a.type] ?? a.type,
@@ -570,12 +649,15 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   });
 
   // Alle acties (het scoremodel geeft er maximaal drie terug), zwaarste eerst.
-  const grouped = new Map<string, { weight: number; fps: string[] }>();
+  const grouped = new Map<string, { weight: number; fps: string[]; owners: Owner[]; info: boolean; platform?: string }>();
   for (const c of current.contributions) {
     if (c.weight <= 0) continue;
-    const g = grouped.get(c.action) ?? { weight: 0, fps: [] };
+    const g = grouped.get(c.action) ?? { weight: 0, fps: [], owners: [], info: true };
     g.weight += c.weight;
     g.fps.push(c.fingerprint);
+    g.owners.push(c.owner);
+    g.info &&= c.info;
+    if (c.owner === 'platform' && c.platform) g.platform = c.platform;
     grouped.set(c.action, g);
   }
   const domeinenVanActie = new Map<string, Set<string>>();
@@ -606,11 +688,13 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
         key,
         title: metNamen(def.title, namen),
         why: metNamen(def.why, namen),
-        forWho: def.forWho,
+        forWho: forWhoOf(g.owners, def.forWho),
         weight: Math.round(g.weight * 10) / 10,
-        level: levelFromWeight(g.weight, kev),
+        // Alleen lichte punten (gewicht 3 of lager): ter info, geen aandachtspunt.
+        level: g.info && !kev && g.weight < CRIT_WEIGHT ? ('info' as const) : levelFromWeight(g.weight, kev),
         findingCount: g.fps.length,
         assets: [...refs.values()],
+        ...(g.platform ? { platform: g.platform } : {}),
       };
     })
     .sort((x, y) => y.weight - x.weight);
@@ -648,6 +732,15 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
       };
     })
     .sort((x, y) => standOrder[x.stand] - standOrder[y.stand] || y.acties - x.acties || x.naam.localeCompare(y.naam));
+  const platforms: DashboardPlatform[] = current.platformNotes.map((n) => {
+    const refs = new Map<string, DashboardAssetRef>();
+    for (const fp of n.fingerprints) {
+      const f = byFingerprint.get(fp);
+      const a = f ? byId.get(f.asset_id) : undefined;
+      if (a) refs.set(a.id, { id: a.id, label: assetLabel(a) });
+    }
+    return { naam: n.platform, findingCount: n.fingerprints.length, assets: [...refs.values()] };
+  });
 
   // Trend: wekelijks punt, teruggerekend uit de geschiedenis van bevindingen.
   const firstKnown = l.assets.reduce<Date | null>((m, a) => (!m || a.first_seen < m ? a.first_seen : m), null);
@@ -780,9 +873,27 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     nextStep = {
       title: a.title,
       voor: voor && !a.title.includes(a.assets[0]!.label) ? voor : undefined,
+      actie: {
+        key: a.key,
+        level: a.level,
+        nummer: 1,
+        totaal: actions.length,
+        waarom: waaromBovenaan(a, actions.length, a.assets.some((x) => byId.get(x.id)?.exposure === 'internet')),
+        assets: a.assets.map((x) => {
+          const r = byId.get(x.id);
+          return {
+            id: x.id,
+            label: x.label,
+            soort: r ? (TYPE_LABELS[r.type] ?? r.type) : 'onderdeel',
+            exposure: r?.exposure ?? 'onbekend',
+            domein: r?.domain_id ? (domeinRijen.find((d) => d.id === r.domain_id)?.name ?? null) : null,
+          };
+        }),
+      },
       text: `${a.why} ${a.forWho === 'zelf' ? 'Dit kun je zelf doen.' : a.forWho === 'webbouwer' ? 'Stuur dit door naar je webbouwer.' : a.forWho === 'hosting' ? 'Stuur dit door naar je hostingpartij.' : 'Stuur dit door naar je IT-partner.'}`,
-      href: a.assets[0] ? `${base}/assets/${a.assets[0].id}` : `${base}/acties`,
-      label: a.assets.length === 1 ? 'Bekijk wat we zagen' : 'Bekijk de details',
+      // Eén asset: meteen naar wat we zagen. Meer assets: naar deze actie in de checklist, waar ze allemaal staan.
+      href: a.assets.length === 1 ? `${base}/assets/${a.assets[0]!.id}` : `${base}/acties#actie-${encodeURIComponent(a.key)}`,
+      label: a.assets.length === 1 ? 'Bekijk wat we zagen' : 'Bekijk deze actie',
     };
   } else {
     nextStep = { title: 'Alles in orde', text: 'We vonden niets dat je nu hoeft op te pakken. We blijven je systemen bewaken en melden het als er iets verandert.', href: `${base}/domeinen`, label: 'Bekijk je domeinen' };
@@ -804,6 +915,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     counts,
     since,
     actions,
+    platforms,
     groups,
     assets,
     trend,
@@ -871,6 +983,8 @@ export interface AssetFindingDetail {
   certainty: Certainty;
   level: Level;
   action: { key: string; title: string; why: string; forWho: ForWho } | null;
+  /** Platform of hostingpartij waar het asset draait, als de scanner die herkende. */
+  platform: string | null;
   vulns: { cveId: string; cvss: number | null; inKev: boolean; epss: number | null }[];
   sources: Source[];
   firstSeen: Date;
@@ -906,7 +1020,7 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
   const findings = await many<FindingRow>(
     p.pool,
     `SELECT id, asset_id, check_key, finding_key, fingerprint, certainty, title, detail, sources,
-            first_seen, last_seen, resolved_at, accepted_at
+            first_seen, last_seen, resolved_at, accepted_at, owner, platform
        FROM finding WHERE asset_id = $1 ORDER BY resolved_at DESC NULLS FIRST, first_seen DESC LIMIT 200`,
     [a.id],
   );
@@ -938,8 +1052,9 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       title: f.title,
       detail: f.detail,
       certainty: f.certainty,
-      level: f.resolved_at || f.accepted_at ? 'ok' : levelFromWeight(c ? c.b * c.m * c.z * c.k : 0, kev),
-      action: actionKey && def ? { key: actionKey, title: metNamen(def.title, [label]), why: metNamen(def.why, [label]), forWho: def.forWho } : null,
+      level: f.resolved_at || f.accepted_at ? 'ok' : levelOf(c, kev),
+      action: actionKey && def ? { key: actionKey, title: metNamen(def.title, [label]), why: metNamen(def.why, [label]), forWho: c ? ownerLabelOf(c) : def.forWho } : null,
+      platform: f.platform,
       vulns: vs.map((v) => ({ cveId: v.cve_id, cvss: v.cvss === null ? null : Number(v.cvss), inKev: v.in_kev, epss: v.epss === null ? null : Number(v.epss) })),
       sources: sourcesFor(Array.isArray(f.sources) ? f.sources : [], vs),
       firstSeen: f.first_seen,
@@ -949,7 +1064,7 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
     };
   };
   const open = openRows.map(detail);
-  const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, ok: 3 };
+  const order: Record<Level, number> = { crit: 0, warn: 1, unk: 2, info: 3, ok: 4 };
   open.sort((x, y) => order[x.level] - order[y.level]);
 
   const attributes = await many<{ key: string; value: unknown; certainty: Certainty; observed_at: Date }>(
@@ -989,4 +1104,19 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
     open,
     closed: findings.filter((f) => f.resolved_at || f.accepted_at).map(detail),
   };
+}
+
+/**
+ * Eén zin: waarom deze actie bovenaan staat. Acties staan op gewicht (ernst, zekerheid,
+ * bereikbaarheid vanaf internet, actief misbruik), niet per onderdeel waar je naar kijkt.
+ */
+export function waaromBovenaan(a: Pick<DashboardAction, 'level'>, totaal: number, vanafInternet: boolean): string {
+  const reden =
+    a.level === 'crit'
+      ? 'het is ernstig en moet snel opgelost worden'
+      : vanafInternet
+        ? 'het is vanaf internet bereikbaar, dus ook voor aanvallers'
+        : 'het is de zwaarste bevinding die we nu zien';
+  if (totaal <= 1) return `Dit is je enige open actie: ${reden}.`;
+  return `Staat bovenaan van je ${totaal} acties, want ${reden}.`;
 }

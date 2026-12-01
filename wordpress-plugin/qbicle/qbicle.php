@@ -3,7 +3,7 @@
  * Plugin Name:       Qbicle
  * Plugin URI:        https://qbicle.nl
  * Description:       Geeft Qbicle één keer per dag door welke versies van WordPress, PHP, plug-ins en thema's je gebruikt, zodat je ziet wat bijgewerkt moet worden. Alleen-lezen: leest nooit inhoud, gebruikers of wachtwoorden en verandert niets.
- * Version:           0.2.0
+ * Version:           0.3.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Qbicle (Nexpitch BV)
@@ -14,6 +14,8 @@
  *  - Je koppelt hem één keer met een koppelcode uit Qbicle (Extra > Qbicle).
  *  - Daarna stuurt hij één keer per dag een overzicht naar Qbicle: versies van WordPress, PHP, de database,
  *    de webserver, plug-ins en thema's, en welke updates WordPress al klaar heeft staan.
+ *  - Plus een paar controles (signalen.php): back-ups, gevaarlijke instellingen, tweestapsverificatie van beheerders
+ *    (alleen aantallen), openstaande AVG-verzoeken (aantal en leeftijd) en de privacyverklaring (datum).
  *  - Hij telt hoeveel persoonsgegevens de site bewaart (formulieren, bestellingen, maillogs, accounts, reacties):
  *    alleen aantallen per jaar en de oudste datum, nooit de inhoud.
  *  - Hij leest geen berichten, pagina's, gebruikers, e-mailadressen, wachtwoorden of bestanden van bezoekers,
@@ -24,7 +26,7 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
-define('QBICLE_PLUGIN_VERSIE', '0.2.0');
+define('QBICLE_PLUGIN_VERSIE', '0.3.0');
 if (!defined('QBICLE_API')) {
 	// Te overschrijven in wp-config.php, bijvoorbeeld voor een testomgeving.
 	define('QBICLE_API', 'https://app.qbicle.nl/api/v1');
@@ -33,6 +35,8 @@ if (!defined('QBICLE_API')) {
 const QBICLE_OPTIE_SLEUTEL = 'qbicle_sleutel';
 const QBICLE_OPTIE_STATUS  = 'qbicle_status';
 const QBICLE_CRON          = 'qbicle_dagelijks';
+
+require_once __DIR__ . '/signalen.php';
 
 /* ------------------------------------------------------------------ */
 /* Inventaris: alleen versies en een paar instellingen                 */
@@ -114,7 +118,7 @@ function qbicle_auto_updates_kern(): bool {
 require_once __DIR__ . '/persoonsgegevens.php';
 
 /** Het overzicht dat naar Qbicle gaat. Bevat alleen versies, namen van plug-ins/thema's en een paar instellingen. */
-function qbicle_inventaris(): array {
+function qbicle_inventaris(bool $vers = false): array {
 	if (!function_exists('get_plugins')) {
 		require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	}
@@ -163,6 +167,7 @@ function qbicle_inventaris(): array {
 		'autoUpdatesKern' => qbicle_auto_updates_kern(),
 		'plugins'         => $plugins,
 		'themas'          => $themas,
+		'signalen'        => qbicle_signalen($vers),
 		'persoonsgegevens' => qbicle_persoonsgegevens(),
 	);
 	$db = qbicle_database();
@@ -214,7 +219,7 @@ function qbicle_verstuur(): void {
 		wp_update_plugins();
 		wp_update_themes();
 	}
-	$r = qbicle_post('/wp/overzicht', qbicle_inventaris(), (string) $sleutel);
+	$r = qbicle_post('/wp/overzicht', qbicle_inventaris(true), (string) $sleutel);
 	if ($r['ok']) {
 		qbicle_zet_status(array('laatst' => time(), 'fout' => ''));
 		return;

@@ -52,7 +52,7 @@ updates), websitelevering (Netlify, Vercel), beschermlaag. Niet herkend: dat zeg
 
 - Einde-ondersteuning en nieuwste versies: snapshot van [endoflife.date](https://endoflife.date) in
   `packages/scanner/src/kennis/eol-snapshot.json` (21 producten). Verversen: `npm run kennis:bijwerken`
-  (zonder node, in Docker: `docker compose run --rm --entrypoint npx scanner tsx packages/scanner/src/kennis/bijwerken.ts /data/eol-snapshot.json`,
+  (zonder node, in Docker: `docker compose run --rm --entrypoint node_modules/.bin/tsx scanner packages/scanner/src/kennis/bijwerken.ts /data/eol-snapshot.json`,
   daarna `testset/eol-snapshot.json` over het bestand in de repo zetten). In productie wordt dit een wekelijkse taak. Leest de openbare bronbestanden
   op GitHub; mislukt één product, dan wordt niets overschreven. Een ander bestand gebruiken: `QBICLE_EOL_FILE`.
 - Lekken: dezelfde VulnDb als voorheen (startset met bron, plus NVD/KEV/EPSS-snapshots via `QBICLE_VULN_DIR`).

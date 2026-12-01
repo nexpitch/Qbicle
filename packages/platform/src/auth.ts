@@ -1,6 +1,6 @@
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
-import { one, withTransaction } from './db.ts';
+import { one, withTransaction, type Queryable } from './db.ts';
 import { PlatformError } from './errors.ts';
 import { hit, LIMITS } from './ratelimit.ts';
 import { hashToken, looksLikeToken, newToken } from './tokens.ts';
@@ -39,7 +39,20 @@ export function normalizeEmail(input: string): string {
   return email;
 }
 
-export async function requestLoginLink(p: Platform, rawEmail: string, actor: Actor): Promise<void> {
+/** Een Microsoft- of Google-account dat pas na het klikken op de inloglink gekoppeld wordt. */
+export interface PendingIdentity {
+  provider: 'microsoft' | 'google';
+  subject: string;
+  tenant?: string | null;
+}
+
+export async function requestLoginLink(
+  p: Platform,
+  rawEmail: string,
+  actor: Actor,
+  /** identity: Microsoft/Google-account dat na de link gekoppeld wordt. audit: Qbicle Audit (apart product), eigen ingang en onderwerp. */
+  opts: { identity?: PendingIdentity | undefined; audit?: { origin: string } } = {},
+): Promise<void> {
   const email = normalizeEmail(rawEmail);
   if (actor.ip) await hit(p.pool, LIMITS.inloglinkPerIp, actor.ip);
   await hit(p.pool, LIMITS.inloglinkPerEmail, email);
@@ -49,16 +62,16 @@ export async function requestLoginLink(p: Platform, rawEmail: string, actor: Act
 
   const { token, hash } = newToken('login');
   await p.pool.query(
-    `INSERT INTO login_token (email, token_hash, expires_at)
-     VALUES ($1, $2, now() + make_interval(mins => $3))`,
-    [email, hash, p.config.loginTokenMinutes],
+    `INSERT INTO login_token (email, token_hash, expires_at, identity_provider, identity_subject, identity_tenant)
+     VALUES ($1, $2, now() + make_interval(mins => $3), $4, $5, $6)`,
+    [email, hash, p.config.loginTokenMinutes, opts.identity?.provider ?? null, opts.identity?.subject ?? null, opts.identity?.tenant ?? null],
   );
   await audit(p.pool, actor, { organizationId: null, action: 'auth.inloglink_aangevraagd', subject: email });
 
-  const link = `${p.config.appOrigin}/inloggen/bevestigen#token=${token}`;
+  const link = opts.audit ? `${opts.audit.origin}/audit/inloggen/bevestigen#token=${token}` : `${p.config.appOrigin}/inloggen/bevestigen#token=${token}`;
   await p.mailer.send({
     to: email,
-    subject: 'Inloggen bij Qbicle',
+    subject: opts.audit ? 'Inloggen bij Qbicle Audit' : 'Inloggen bij Qbicle',
     text:
       `Klik op de link hieronder om in te loggen bij Qbicle. De link werkt ${p.config.loginTokenMinutes} minuten en één keer.\n\n` +
       `${link}\n\n` +
@@ -78,52 +91,79 @@ export async function login(
 
   return withTransaction(p.pool, async (q) => {
     // Eenmalig: alleen de eerste die het token gebruikt krijgt een rij terug.
-    const row = await one<{ email: string }>(
+    const row = await one<{ email: string; identity_provider: 'microsoft' | 'google' | null; identity_subject: string | null; identity_tenant: string | null }>(
       q,
       `UPDATE login_token SET used_at = now()
         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
-        RETURNING email::text`,
+        RETURNING email::text, identity_provider, identity_subject, identity_tenant`,
       [hashToken(loginToken)],
     );
     if (!row) throw invalid;
 
-    let user = await one<{ id: string; email: string; display_name: string | null; disabled_at: Date | null }>(
-      q,
-      'SELECT id, email::text, display_name, disabled_at FROM app_user WHERE email = $1',
-      [row.email],
-    );
-    let isNewUser = false;
-    if (!user) {
-      user = await one(
-        q,
-        'INSERT INTO app_user (email) VALUES ($1) RETURNING id, email::text, display_name, disabled_at',
-        [row.email],
-      );
-      isNewUser = true;
-      await audit(q, { ...actor, userId: user!.id }, { organizationId: null, action: 'auth.account_aangemaakt', subject: user!.id });
+    const { user, isNewUser } = await findOrCreateUser(q, row.email, actor);
+    if (user.disabled_at) throw invalid;
+    // Het e-mailadres is nu bewezen (de link kwam in die mailbox aan): koppel het
+    // Microsoft- of Google-account waarmee deze link werd aangevraagd.
+    if (row.identity_provider && row.identity_subject) {
+      await linkIdentity(q, user.id, { provider: row.identity_provider, subject: row.identity_subject, tenant: row.identity_tenant }, row.email, actor);
     }
-    if (user!.disabled_at) throw invalid;
-
-    await q.query('UPDATE app_user SET last_login_at = now() WHERE id = $1', [user!.id]);
-    const { token, hash } = newToken('sessie');
-    const s = await one<{ id: string; expires_at: Date }>(
-      q,
-      `INSERT INTO user_session (user_id, token_hash, expires_at, ip, user_agent)
-       VALUES ($1, $2, now() + make_interval(days => $3), $4, $5)
-       RETURNING id, expires_at`,
-      [user!.id, hash, p.config.sessionMaxDays, actor.ip ?? null, actor.userAgent?.slice(0, 400) ?? null],
-    );
-    await audit(q, { ...actor, userId: user!.id }, { organizationId: null, action: 'auth.ingelogd', subject: s!.id });
-    return {
-      sessionToken: token,
-      session: {
-        id: s!.id,
-        expiresAt: s!.expires_at,
-        user: { id: user!.id, email: user!.email, displayName: user!.display_name },
-      },
-      isNewUser,
-    };
+    const s = await startSession(p, q, user, actor);
+    return { ...s, isNewUser };
   });
+}
+
+type UserRow = { id: string; email: string; display_name: string | null; disabled_at: Date | null };
+
+/** Zoekt de gebruiker bij een (al bewezen) e-mailadres, of maakt hem aan. */
+export async function findOrCreateUser(q: Queryable, email: string, actor: Actor): Promise<{ user: UserRow; isNewUser: boolean }> {
+  const found = await one<UserRow>(q, 'SELECT id, email::text, display_name, disabled_at FROM app_user WHERE email = $1', [email]);
+  if (found) return { user: found, isNewUser: false };
+  const created = await one<UserRow>(
+    q,
+    `INSERT INTO app_user (email) VALUES ($1)
+     ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
+     RETURNING id, email::text, display_name, disabled_at`,
+    [email],
+  );
+  await audit(q, { ...actor, userId: created!.id }, { organizationId: null, action: 'auth.account_aangemaakt', subject: created!.id });
+  return { user: created!, isNewUser: true };
+}
+
+/** Koppelt een Microsoft- of Google-account aan een gebruiker (alleen na een bewezen e-mailadres). */
+export async function linkIdentity(q: Queryable, userId: string, identity: PendingIdentity, email: string | null, actor: Actor): Promise<void> {
+  const r = await q.query(
+    `INSERT INTO user_identity (provider, subject, user_id, email, tenant)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (provider, subject) DO NOTHING`,
+    [identity.provider, identity.subject, userId, email, identity.tenant ?? null],
+  );
+  if (r.rowCount) {
+    await audit(q, { ...actor, userId }, { organizationId: null, action: 'auth.account_gekoppeld', subject: userId, detail: { provider: identity.provider } });
+  }
+}
+
+/** Nieuwe sessie voor een gebruiker (na inloglink, of na Microsoft/Google). */
+export async function startSession(
+  p: Platform,
+  q: Queryable,
+  user: UserRow,
+  actor: Actor,
+  detail?: Record<string, unknown>,
+): Promise<{ sessionToken: string; session: Session }> {
+  await q.query('UPDATE app_user SET last_login_at = now() WHERE id = $1', [user.id]);
+  const { token, hash } = newToken('sessie');
+  const s = await one<{ id: string; expires_at: Date }>(
+    q,
+    `INSERT INTO user_session (user_id, token_hash, expires_at, ip, user_agent)
+     VALUES ($1, $2, now() + make_interval(days => $3), $4, $5)
+     RETURNING id, expires_at`,
+    [user.id, hash, p.config.sessionMaxDays, actor.ip ?? null, actor.userAgent?.slice(0, 400) ?? null],
+  );
+  await audit(q, { ...actor, userId: user.id }, { organizationId: null, action: 'auth.ingelogd', subject: s!.id, ...(detail ? { detail } : {}) });
+  return {
+    sessionToken: token,
+    session: { id: s!.id, expiresAt: s!.expires_at, user: { id: user.id, email: user.email, displayName: user.display_name } },
+  };
 }
 
 /**

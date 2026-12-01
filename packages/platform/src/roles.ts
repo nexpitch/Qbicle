@@ -17,7 +17,11 @@ export const PARTNER_ACCESS = ['beheerder', 'lezer'] as const;
 export type PartnerAccessLevel = (typeof PARTNER_ACCESS)[number];
 
 export const ORG_KINDS = ['klant', 'it-partner', 'adviseur'] as const;
-export type OrgKind = (typeof ORG_KINDS)[number];
+/**
+ * 'audit' = het koperbedrijf bij Qbicle Audit (apart M&A-product). Bewust niet in ORG_KINDS:
+ * zo'n organisatie maak je alleen via de eigen Audit-ingang, en ze staat nergens in de gewone klantomgeving.
+ */
+export type OrgKind = (typeof ORG_KINDS)[number] | 'audit';
 
 const RANK: Record<Role, number> = { lezer: 1, beheerder: 2, eigenaar: 3 };
 

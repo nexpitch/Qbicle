@@ -92,7 +92,11 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(d.urgencyBefore).toBeGreaterThan(d.urgency);
     expect(d.coverage!.pct).toBeGreaterThan(80);
     expect(d.meldingen.some((m) => /^Herinnering: .*certificaat/i.test(m.text) && /uitleg=/.test(m.href ?? ""))).toBe(true);
-    expect(d.nextStep.href).toMatch(new RegExp(`^/o/${org}/assets/`));
+    // Meer onderdelen: naar de actie in de checklist; de stap zegt waarom hij bovenaan staat en waar hij over gaat.
+    expect(d.nextStep.href).toMatch(new RegExp(`^/o/${org}/(assets/|acties#actie-)`));
+    expect(d.nextStep.actie?.totaal).toBe(d.actions.length);
+    expect(d.nextStep.actie?.waarom).toMatch(/bovenaan|enige/);
+    expect(d.nextStep.actie?.assets.every((x) => x.soort && x.exposure)).toBe(true);
     expect(d.activity.length).toBeGreaterThan(2);
     // Volgende wekelijkse controle: laatste geslaagde scan + 7 dagen.
     expect(d.scanPlan.status).toBe('gepland');
@@ -119,7 +123,7 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(o['wordpress']).toBeDefined();
     expect(o['plugin:elementor-pro']).toBe('onbekend');
     // Wat de WordPress-plug-in zou doorgeven (voorbeeld): PHP 8.1 zonder updates en een lek staan bovenaan.
-    expect(detail.wordpress).toMatchObject({ voorbeeld: true, aantal: { plugins: 6, uit: 1, themas: 2 } });
+    expect(detail.wordpress).toMatchObject({ voorbeeld: true, aantal: { plugins: 9, uit: 2, themas: 2 } });
     expect(detail.wordpress!.nodig[0]).toMatchObject({ ernst: 'hoog' });
     expect(detail.wordpress!.regels.find((r) => r.soort === 'php')).toMatchObject({ versie: '8.1.31', update: 'einde' });
     // Met de WordPress.org-gegevens in de repo: WooCommerce loopt achter, Yoast is actueel.
@@ -183,6 +187,22 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     await expect(getDashboard(p, vreemde.userId, org)).rejects.toMatchObject({ code: 'niet_gevonden' });
     const d = await getDashboard(p, eigenaar.userId, org);
     await expect(getAssetDetail(p, vreemde.userId, org, d.assets[0]!.id)).rejects.toMatchObject({ code: 'niet_gevonden' });
+  });
+
+  it('bevinding die alleen het platform kan veranderen: geen actie, ter info, één regel per platform', async () => {
+    const d0 = await getDashboard(p, eigenaar.userId, org);
+    const site = d0.assets.find((a) => a.type === 'website')!;
+    await p.pool.query(
+      `INSERT INTO finding (asset_id, check_key, finding_key, fingerprint, certainty, title, detail, first_seen, last_seen, owner, platform)
+       VALUES ($1, 'web.headers', 'web.csp_missing', 'fp-wix-csp', 'vastgesteld', 'Geen Content-Security-Policy', '', now(), now(), 'platform', 'Wix')`,
+      [site.id],
+    );
+    const d = await getDashboard(p, eigenaar.userId, org);
+    expect(d.platforms).toEqual([{ naam: 'Wix', findingCount: 1, assets: [{ id: site.id, label: site.label }] }]);
+    expect(d.urgency).toBe(d0.urgency);
+    const f = (await getAssetDetail(p, eigenaar.userId, org, site.id)).open.find((x) => x.title === 'Geen Content-Security-Policy' && x.platform === 'Wix')!;
+    expect(f).toMatchObject({ level: 'info', action: { forWho: 'platform' } });
+    await p.pool.query(`DELETE FROM finding WHERE fingerprint = 'fp-wix-csp'`);
   });
 
   it('voorbeelddata staat uit zonder QBICLE_DEMODATA', async () => {

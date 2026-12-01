@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DomainInputError } from './domain.ts';
 import { createNodeNet } from './net.ts';
+import { ctVoorDomein } from './ct.ts';
 import { mailDiagnose } from './maildiagnose.ts';
 import { loadOptOut } from './optout.ts';
 import { formatReport } from './report.ts';
@@ -54,6 +55,8 @@ const opts = {
   }),
   maxLevel: (values.niveau === '0' ? 0 : 1) as 0 | 1,
   optOut: loadOptOut(process.env.QBICLE_OPTOUT_FILE || undefined),
+  // Openbare certificaatlogboeken voor subdomeinen; QBICLE_CT_UIT=1 zet het uit.
+  ct: process.env.QBICLE_CT_UIT === '1' ? undefined : (d: string) => ctVoorDomein(d),
 };
 
 if (values.mail) {

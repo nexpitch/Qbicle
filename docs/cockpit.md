@@ -18,7 +18,7 @@ bash scripts/cockpit.sh
 3. De inloglink komt in je mail (als Brevo in `.env` staat) of in de Terminal, op de regel met `inloggen/bevestigen`. Open die link.
 4. Scan de QR-code met een authenticator-app op je telefoon (Microsoft Authenticator, Google Authenticator, 1Password) en vul de code in.
 
-Stoppen: Ctrl+C. Authenticator kwijt? `docker compose --profile cockpit run --rm --no-deps --entrypoint npx cockpit --no-install tsx apps/cockpit/src/cli.ts mfa-reset jij@voorbeeld.nl`
+Stoppen: Ctrl+C. Authenticator kwijt? `docker compose --profile cockpit run --rm --no-deps --entrypoint node_modules/.bin/tsx cockpit apps/cockpit/src/cli.ts mfa-reset jij@voorbeeld.nl`
 
 ## Beveiliging
 

@@ -68,7 +68,7 @@ describe.skipIf(!hasDb)('abonnementen, betalen en facturen', () => {
   afterAll(async () => p?.close());
 
   it('registreren: eerst een inloglink, bij inloggen organisatie en proef', async () => {
-    await registerSignup(p, { email: 'Nieuw@Bouwbedrijf.nl', organizationName: 'Bouwbedrijf Nieuw', plan: 'mkb', interval: 'jaar' }, { userId: null, ip: '198.51.100.7' });
+    await registerSignup(p, { email: 'Nieuw@Bouwbedrijf.nl', organizationName: 'Bouwbedrijf Nieuw', plan: 'mkb', interval: 'jaar', akkoord: true }, { userId: null, ip: '198.51.100.7' });
     const mail = p.mailer.last('nieuw@bouwbedrijf.nl')!;
     const token = extractToken(mail.text, 'qbl_')!;
     const r = await login(p, token, { userId: null });
@@ -87,7 +87,13 @@ describe.skipIf(!hasDb)('abonnementen, betalen en facturen', () => {
 
   it('weigert een onbekend pakket', async () => {
     await expect(
-      registerSignup(p, { email: 'x@y.nl', organizationName: 'X', plan: 'goud', interval: 'jaar' }, { userId: null }),
+      registerSignup(p, { email: 'x@y.nl', organizationName: 'X', plan: 'goud', interval: 'jaar', akkoord: true }, { userId: null }),
+    ).rejects.toMatchObject({ code: 'ongeldige_invoer' });
+  });
+
+  it('Qbicle Audit is niet te kiezen bij de gewone aanmelding', async () => {
+    await expect(
+      registerSignup(p, { email: 'koper@fonds.nl', organizationName: 'Fonds', plan: 'audit-quick', interval: 'jaar', akkoord: true }, { userId: null }),
     ).rejects.toMatchObject({ code: 'ongeldige_invoer' });
   });
 

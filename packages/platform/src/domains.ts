@@ -155,24 +155,99 @@ const AL_BEVESTIGD_ELDERS =
  * andermans domein. Een nog niet bevestigd domein van een vreemde blokkeert niet,
  * zodat niemand een domein kan "bezetten" zonder het te bewijzen.
  */
+/** Het domein staat al ergens anders: in een andere organisatie van jou, of bevestigd bij een ander bedrijf. */
+export class DomeinEldersError extends PlatformError {
+  constructor(
+    readonly soort: 'eigen' | 'bevestigd',
+    readonly domein: string,
+    message: string,
+    readonly eigen?: { organizationId: string; organizationName: string; domainId: string; magVerplaatsen: boolean },
+  ) {
+    super('conflict', message);
+  }
+}
+
+/** Waar staat dit domein bij deze gebruiker (andere organisatie dan `organizationId`)? */
+export async function vindDomeinBijGebruiker(
+  q: Queryable,
+  name: string,
+  organizationId: string,
+  userId: string,
+): Promise<{ organizationId: string; organizationName: string; domainId: string; magVerplaatsen: boolean } | undefined> {
+  const r = await one<{ org_id: string; org: string; domain_id: string; role: string }>(
+    q,
+    `SELECT o.id AS org_id, o.name AS org, d.id AS domain_id, m.role FROM domain d JOIN organization o ON o.id = d.organization_id
+       JOIN membership m ON m.organization_id = o.id AND m.user_id = $3
+      WHERE d.name = $1 AND d.organization_id <> $2
+      ORDER BY o.created_at LIMIT 1`,
+    [name, organizationId, userId],
+  );
+  return r ? { organizationId: r.org_id, organizationName: r.org, domainId: r.domain_id, magVerplaatsen: r.role === 'eigenaar' || r.role === 'beheerder' } : undefined;
+}
+
 async function assertDomeinVrij(q: Queryable, name: string, organizationId: string, userId: string | null): Promise<void> {
-  const eigen = userId
-    ? await one<{ org: string }>(
-        q,
-        `SELECT o.name AS org FROM domain d JOIN organization o ON o.id = d.organization_id
-           JOIN membership m ON m.organization_id = o.id AND m.user_id = $3
-          WHERE d.name = $1 AND d.organization_id <> $2 LIMIT 1`,
-        [name, organizationId, userId],
-      )
-    : undefined;
+  const eigen = userId ? await vindDomeinBijGebruiker(q, name, organizationId, userId) : undefined;
   if (eigen) {
-    throw new PlatformError(
-      'conflict',
-      `${name} staat al in je organisatie "${eigen.org}". Een domein kan maar in één organisatie staan. Gebruik die organisatie, of verwijder het domein daar eerst.`,
+    throw new DomeinEldersError(
+      'eigen',
+      name,
+      `${name} staat al in je organisatie "${eigen.organizationName}". Een domein kan maar in één organisatie staan.${eigen.magVerplaatsen ? ' Je kunt het naar deze organisatie verplaatsen.' : ''}`,
+      eigen,
     );
   }
   const elders = await one(q, 'SELECT 1 FROM domain WHERE name = $1 AND organization_id <> $2 AND verified_at IS NOT NULL LIMIT 1', [name, organizationId]);
-  if (elders) throw new PlatformError('conflict', AL_BEVESTIGD_ELDERS);
+  if (elders) throw new DomeinEldersError('bevestigd', name, AL_BEVESTIGD_ELDERS);
+}
+
+/**
+ * Verplaatst een domein van een andere organisatie van dezelfde gebruiker naar deze
+ * (Erik, 30-11-2026). Je moet het domein in beide organisaties mogen beheren. De
+ * bevestiging, scans, assets en bevindingen gaan mee; een asset die in deze
+ * organisatie al bestaat, blijft in de oude achter als verdwenen. Beide logboeken
+ * krijgen een regel.
+ */
+export async function moveDomain(p: Platform, actor: UserActor, toOrganizationId: string, domainId: string): Promise<{ domein: string; van: string }> {
+  await authorize(p.pool, actor.userId, toOrganizationId, 'domeinen:beheren');
+  if (!isUuid(domainId)) throw notFound('Dit domein');
+  const bron = await one<{ organization_id: string; name: string; org: string }>(
+    p.pool,
+    'SELECT d.organization_id, d.name, o.name AS org FROM domain d JOIN organization o ON o.id = d.organization_id WHERE d.id = $1',
+    [domainId],
+  );
+  if (!bron) throw notFound('Dit domein');
+  await authorize(p.pool, actor.userId, bron.organization_id, 'domeinen:beheren');
+  if (bron.organization_id === toOrganizationId) return { domein: bron.name, van: bron.org };
+  try {
+    await withTransaction(p.pool, async (q) => {
+      await q.query('SELECT 1 FROM domain WHERE id = $1 FOR UPDATE', [domainId]);
+      const verplaatst = await many<{ id: string }>(
+        q,
+        `UPDATE asset a SET organization_id = $2
+          WHERE a.domain_id = $1 AND a.organization_id = $3
+            AND NOT EXISTS (SELECT 1 FROM asset x WHERE x.organization_id = $2 AND x.type = a.type AND x.value = a.value)
+          RETURNING a.id`,
+        [domainId, toOrganizationId, bron.organization_id],
+      );
+      const ids = verplaatst.map((r) => r.id);
+      if (ids.length) {
+        await q.query(
+          `DELETE FROM asset_identifier i WHERE i.asset_id = ANY($1::uuid[])
+             AND EXISTS (SELECT 1 FROM asset_identifier x WHERE x.organization_id = $2 AND x.type = i.type AND x.value = i.value AND x.scope = i.scope)`,
+          [ids, toOrganizationId],
+        );
+        await q.query('UPDATE asset_identifier SET organization_id = $2 WHERE asset_id = ANY($1::uuid[])', [ids, toOrganizationId]);
+      }
+      // Wat niet mee kon (bestond hier al): in de oude organisatie archiveren, los van het domein.
+      await q.query(`UPDATE asset SET status = 'verdwenen', domain_id = NULL WHERE domain_id = $1 AND organization_id = $2`, [domainId, bron.organization_id]);
+      await q.query('UPDATE domain SET organization_id = $2 WHERE id = $1', [domainId, toOrganizationId]);
+      await audit(q, actor, { organizationId: bron.organization_id, action: 'domein.verplaatst', subject: domainId, detail: { domein: bron.name, naar: toOrganizationId } });
+      await audit(q, actor, { organizationId: toOrganizationId, action: 'domein.verplaatst', subject: domainId, detail: { domein: bron.name, van: bron.organization_id, assets: ids.length } });
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new PlatformError('conflict', `${bron.name} staat al in deze organisatie.`);
+    throw err;
+  }
+  return { domein: bron.name, van: bron.org };
 }
 
 export async function addDomain(p: Platform, actor: UserActor, organizationId: string, input: { name: string }): Promise<Domain> {
@@ -257,9 +332,10 @@ async function archiveAssets(q: pg.PoolClient, domainId: string): Promise<number
 export async function removeDomain(p: Platform, actor: UserActor, organizationId: string, domainId: string, input: { bevestiging: string }): Promise<{ gearchiveerd: number }> {
   await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
   const row = await loadDomain(p, organizationId, domainId);
-  const typed = String(input.bevestiging ?? '').trim().toLowerCase().replace(/\.$/, '');
+  // Hoofdletters, spaties en een punt aan het eind maken niet uit (zelfde regel als in de browser).
+  const typed = String(input.bevestiging ?? '').replace(/\s+/g, '').toLowerCase().replace(/\.$/, '');
   if (typed !== row.name) {
-    throw new PlatformError('ongeldige_invoer', `Typ ${row.name} om te bevestigen dat je dit domein wilt verwijderen.`);
+    throw new PlatformError('ongeldige_invoer', `Dit klopt nog niet. Typ de volledige naam: ${row.name}`);
   }
   return withTransaction(p.pool, async (q) => {
     const gearchiveerd = await archiveAssets(q, row.id);

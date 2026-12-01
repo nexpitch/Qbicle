@@ -15,12 +15,21 @@ COPY packages/platform/package.json packages/platform/
 COPY packages/ops/package.json packages/ops/
 COPY packages/koppelingen/package.json packages/koppelingen/
 COPY packages/assistent/package.json packages/assistent/
+COPY packages/poortscan/package.json packages/poortscan/
 COPY packages/worker/package.json packages/worker/
+COPY packages/help/package.json packages/help/
+COPY packages/pentest/package.json packages/pentest/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY apps/cockpit/package.json apps/cockpit/
-# tsx draait de TypeScript direct; een aparte build-stap volgt bij de web-app.
-RUN npm ci --ignore-scripts && npm cache clean --force
+# Alleen wat in productie draait: geen devDependencies (typescript, vitest).
+# tsx draait de TypeScript direct en staat daarom bij dependencies.
+# Daarna gaan npm, npx en corepack eruit: die zijn in productie niet nodig en
+# brengen eigen (vaak verouderde) modules mee die Trivy terecht meldt.
+RUN npm ci --omit=dev --ignore-scripts \
+ && npm cache clean --force \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg /root/.npm
 
 COPY tsconfig.json ./
 COPY config ./config
@@ -32,5 +41,5 @@ RUN rm -rf packages/*/test apps/*/test
 # Niet als root draaien.
 USER node
 ENV NODE_ENV=production
-ENTRYPOINT ["npx", "--no-install", "tsx", "packages/scanner/src/cli.ts"]
+ENTRYPOINT ["node_modules/.bin/tsx", "packages/scanner/src/cli.ts"]
 CMD ["--help"]
