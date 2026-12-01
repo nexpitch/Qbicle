@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { onderdelenVoor, soortKlant, zoekKlanten, basisPakket, controleerPdf, loadCatalog, parseCatalog, partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
+import { onderdelenVoor, soortKlant, zoekAbonnementen, zoekKlanten, basisPakket, controleerPdf, loadCatalog, parseCatalog, partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
 
 const k = (x: Partial<PortaalKlant>): PortaalKlant => ({
   id: x.naam ?? 'x',
@@ -24,6 +24,7 @@ const k = (x: Partial<PortaalKlant>): PortaalKlant => ({
   abonnementStatus: null,
   proefTot: null,
   maandprijsCenten: null,
+  betaalwijze: null,
   ...x,
 });
 
@@ -113,5 +114,27 @@ describe('klantenlijst: onderdelen, zoeken, filteren en sorteren', () => {
     expect(zoekKlanten(metSoort, { soort: 'gratis' }).map((x) => x.naam)).toEqual(['Apotheek']);
     expect(zoekKlanten(metSoort, { sortering: 'soort' })[0]!.naam).toBe('Apotheek');
     expect(soortKlant({ gratisBasis: false, abonnementZichtbaar: false, pakket: null, abonnementStatus: null }).soortNaam).toBe('Onbekend');
+  });
+  it('abonnementen: zoeken, filteren op pakket, status en betaalwijze, en sorteren', () => {
+    const lijst = [
+      k({ naam: 'Jansen', soort: 'business', soortNaam: 'Business', abonnementStatus: 'actief', betaalwijze: 'jaar', maandprijsCenten: 14900 }),
+      k({ naam: 'Bakker', soort: 'mkb', soortNaam: 'MKB', abonnementStatus: 'actief', betaalwijze: 'maand', maandprijsCenten: 5900, abonnementBeheren: false }),
+      k({ naam: 'Fysio', soort: 'mkb', soortNaam: 'MKB', abonnementStatus: 'proef', betaalwijze: 'jaar', maandprijsCenten: 4900 }),
+      k({ naam: 'Koster', soort: 'gratis', soortNaam: 'Gratis', gratisBasis: true }),
+      k({ naam: 'Groen', soort: 'onbekend', soortNaam: 'Onbekend', abonnementZichtbaar: false, abonnementBeheren: false }),
+      k({ naam: 'Lotte', soort: 'start', soortNaam: 'Start', abonnementStatus: 'actief', betaalwijze: 'jaar', maandprijsCenten: 2900 }),
+    ];
+    const n = (x: PortaalKlant[]) => x.map((y) => y.naam);
+    expect(n(zoekAbonnementen(lijst, {}))).toEqual(['Bakker', 'Fysio', 'Groen', 'Jansen', 'Koster', 'Lotte']);
+    expect(n(zoekAbonnementen(lijst, { zoek: 'jan' }))).toEqual(['Jansen']);
+    expect(n(zoekAbonnementen(lijst, { pakket: 'mkb' }))).toEqual(['Bakker', 'Fysio']);
+    expect(n(zoekAbonnementen(lijst, { status: 'proef' }))).toEqual(['Fysio']);
+    expect(n(zoekAbonnementen(lijst, { status: 'betaald' }))).toEqual(['Bakker', 'Jansen', 'Lotte']);
+    expect(n(zoekAbonnementen(lijst, { status: 'gratis' }))).toEqual(['Koster']);
+    expect(n(zoekAbonnementen(lijst, { status: 'zelf' }))).toEqual(['Bakker', 'Groen']);
+    expect(n(zoekAbonnementen(lijst, { betaalwijze: 'maand' }))).toEqual(['Bakker']);
+    expect(n(zoekAbonnementen(lijst, { sortering: 'pakket' }))).toEqual(['Jansen', 'Bakker', 'Fysio', 'Lotte', 'Koster', 'Groen']);
+    expect(n(zoekAbonnementen(lijst, { sortering: 'bedrag' })).slice(0, 2)).toEqual(['Jansen', 'Bakker']);
+    expect(n(zoekAbonnementen(lijst, { sortering: 'commissie' }))).toEqual(n(zoekAbonnementen(lijst, { sortering: 'bedrag' })));
   });
 });

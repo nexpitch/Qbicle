@@ -172,6 +172,12 @@ describe.skipIf(!hasDb)('poortscan met scanopdracht', () => {
     expect(new Set(gezien)).toEqual(new Set(['81.204.1.10'])); // nooit de CDN
     const detail = await getScanopdracht(p, anna.userId, org, o.id);
     expect(detail.runs[0]!.bevindingen[0]).toMatchObject({ poort: 3389, urgentie: 'crit' });
+    // Bewaking: RDP open bij de eerste scan moet direct dicht, dus een signaal op het IP-asset.
+    const sig = await p.pool.query(
+      `SELECT s.feit, s.ernst, a.type, a.value FROM bewaking_signaal s JOIN asset a ON a.id = s.asset_id WHERE s.organization_id = $1 AND s.feit LIKE 'poort.%'`,
+      [org],
+    );
+    expect(sig.rows).toEqual([{ feit: 'poort.3389', ernst: 'crit', type: 'ip-adres', value: '81.204.1.10' }]);
     const log = await p.pool.query(`SELECT count(*)::int AS n FROM poortscan_log WHERE run_id = $1`, [detail.runs[0]!.id]);
     expect(log.rows[0].n).toBe(detail.runs[0]!.pogingen);
     // Logboek is alleen aan te vullen.

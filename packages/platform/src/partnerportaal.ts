@@ -2,7 +2,7 @@ import { audit, listAudit, type Actor, type AuditAction } from './audit.ts';
 import { checkSignupChoice, getBilling, startSubscription } from './billing.ts';
 import { inviteMember } from './members.ts';
 import { createClientForPartner, telGratisBasisklanten } from './partners.ts';
-import { BASIS_PAKKET, basisPakket, findPlan } from './catalog.ts';
+import { BASIS_PAKKET, basisPakket, findPlan, type BillingInterval } from './catalog.ts';
 import type { Platform } from './context.ts';
 import { getDashboard } from './dashboard.ts';
 import { many, one } from './db.ts';
@@ -96,6 +96,56 @@ export function isKlantFilter(x: unknown): x is KlantFilter {
   return ['alle', 'urgent', 'aandacht', 'niet_gecontroleerd', 'rustig', 'onbevestigd', 'gratis'].includes(String(x));
 }
 
+// Tabblad Abonnementen (Erik 1-12-2026: 'ook hier sortering en filtering'). Zelfde bediening als de klantenlijst.
+export type AboStatusFilter = 'alle' | 'proef' | 'betaald' | 'gratis' | 'geen' | 'zelf';
+export type AboSortering = 'naam' | 'pakket' | 'bedrag' | 'commissie';
+export type AboBetaalwijze = 'alle' | 'maand' | 'jaar';
+export function isAboStatusFilter(x: unknown): x is AboStatusFilter {
+  return ['alle', 'proef', 'betaald', 'gratis', 'geen', 'zelf'].includes(String(x));
+}
+export function isAboSortering(x: unknown): x is AboSortering {
+  return x === 'naam' || x === 'pakket' || x === 'bedrag' || x === 'commissie';
+}
+export function isAboBetaalwijze(x: unknown): x is AboBetaalwijze {
+  return x === 'alle' || x === 'maand' || x === 'jaar';
+}
+/** Betaald = een lopend abonnement na de proef (ook opgezegd of met betaling nodig: daar loopt nog geld). */
+const PAKKET_RANG: Record<string, number> = { corporate: 0, business: 1, mkb: 2, start: 3, gratis: 5, geen: 6, onbekend: 7 };
+const pakketRang = (s: string) => PAKKET_RANG[s] ?? 4;
+function aboBetaald(k: PortaalKlant): boolean {
+  return !k.gratisBasis && k.abonnementZichtbaar && (k.abonnementStatus === 'actief' || k.abonnementStatus === 'opgezegd' || k.abonnementStatus === 'achterstallig');
+}
+export function zoekAbonnementen(
+  klanten: PortaalKlant[],
+  opts: { zoek?: string; pakket?: string; status?: AboStatusFilter; betaalwijze?: AboBetaalwijze; sortering?: AboSortering },
+): PortaalKlant[] {
+  const z = (opts.zoek ?? '').trim().toLocaleLowerCase('nl');
+  const st = opts.status ?? 'alle';
+  const lijst = klanten.filter((k) => {
+    if (z && !k.naam.toLocaleLowerCase('nl').includes(z)) return false;
+    if (opts.pakket && opts.pakket !== 'alle' && k.soort !== opts.pakket) return false;
+    if (opts.betaalwijze && opts.betaalwijze !== 'alle' && k.betaalwijze !== opts.betaalwijze) return false;
+    if (st === 'proef') return !k.gratisBasis && k.abonnementStatus === 'proef';
+    if (st === 'betaald') return aboBetaald(k);
+    if (st === 'gratis') return k.gratisBasis;
+    if (st === 'geen') return k.soort === 'geen';
+    if (st === 'zelf') return !k.abonnementBeheren;
+    return true;
+  });
+  const naam = (a: PortaalKlant, b: PortaalKlant) => a.naam.localeCompare(b.naam, 'nl');
+  switch (opts.sortering ?? 'naam') {
+    case 'pakket':
+      // Duurste pakket eerst, dan gratis, dan zonder abonnement.
+      return [...lijst].sort((a, b) => pakketRang(a.soort) - pakketRang(b.soort) || naam(a, b));
+    case 'bedrag':
+    case 'commissie':
+      // Commissie is een vast percentage van het bedrag, dus dezelfde volgorde: hoogste eerst.
+      return [...lijst].sort((a, b) => (b.maandprijsCenten ?? -1) - (a.maandprijsCenten ?? -1) || naam(a, b));
+    default:
+      return [...lijst].sort(naam);
+  }
+}
+
 /** Zoeken (naam), filteren en sorteren. Puur, zodat het ook bij 200 klanten zonder database-rondjes kan. */
 export function zoekKlanten(klanten: PortaalKlant[], opts: { zoek?: string; filter?: KlantFilter; soort?: string; sortering?: KlantSortering }): PortaalKlant[] {
   const z = (opts.zoek ?? '').trim().toLocaleLowerCase('nl');
@@ -156,6 +206,8 @@ export interface PortaalKlant {
   proefTot: Date | null;
   /** Lijstprijs per maand in centen (excl. btw); null zonder abonnement. */
   maandprijsCenten: number | null;
+  /** Maand- of jaarbetaling; null zonder (zichtbaar) abonnement. */
+  betaalwijze: BillingInterval | null;
 }
 
 export interface PartnerPortaal {
@@ -176,6 +228,8 @@ export interface PartnerPortaal {
   };
   /** Gratis basisaccounts die deze partner nu heeft, en hoeveel er tegelijk mogen. */
   gratisBasis: { gebruikt: number; max: number };
+  /** Commissiepercentage voor de eigenaar; null voor wie geen bedragen ziet. */
+  commissieProcent: number | null;
   klanten: PortaalKlant[];
   meerDanScherm: boolean;
   logboek: { at: Date; actie: string; door: string | null; klant: string | null }[];
@@ -279,6 +333,7 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
       abonnementStatus: sub?.status ?? null,
       proefTot: sub?.status === 'proef' ? sub.trialEndsAt : null,
       maandprijsCenten: geldZichtbaar && sub && sub.status !== 'beeindigd' ? sub.monthlyPriceCents : null,
+      betaalwijze: sub && sub.status !== 'beeindigd' && !l.basis ? sub.interval : null,
     };
     const basis = { ...basis0, ...soortKlant(basis0) };
     if (!d) {
@@ -319,6 +374,7 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
       metAbonnement: gesorteerd.filter((k) => k.abonnementStatus !== null && k.abonnementStatus !== 'beeindigd').length,
     },
     gratisBasis: { gebruikt: await telGratisBasisklanten(p.pool, partnerOrgId), max: basisPakket(p.catalog).maxPerPartner },
+    commissieProcent: geldZichtbaar ? p.catalog.partnerCommissie.procent : null,
     klanten: gesorteerd,
     meerDanScherm,
     logboek: audit.map((a) => ({ at: a.at, actie: a.action, door: a.actor_email, klant: a.subject ? (namen.get(a.subject) ?? null) : null })),

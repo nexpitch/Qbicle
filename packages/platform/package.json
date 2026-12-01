@@ -9,6 +9,8 @@
   },
   "dependencies": {
     "@qbicle/devices": "*",
+    "@qbicle/dmarc": "*",
+    "@qbicle/ontvangst": "*",
     "@qbicle/inventory": "*",
     "@qbicle/koppelingen": "*",
     "@qbicle/aansluiting": "*",

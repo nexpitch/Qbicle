@@ -7,6 +7,10 @@ import {
   type PartnerAccount,
   type PartnerCommissie,
   zoekKlanten,
+  zoekAbonnementen,
+  type AboBetaalwijze,
+  type AboSortering,
+  type AboStatusFilter,
   type KlantFilter,
   type KlantSortering,
   type OnderdeelStand,
@@ -481,10 +485,39 @@ export function TeDoenPage(props: { user: PageUser; td: TeDoen }) {
 }
 
 /** Abonnementen van je klanten. Bedragen alleen voor de eigenaar; wijzigen alleen met toestemming van de klant. */
-export function AbonnementenPage(props: { user: PageUser; pp: PartnerPortaal }) {
+const ABO_STATUS: [AboStatusFilter, string][] = [
+  ['alle', 'Alle statussen'],
+  ['betaald', 'Betaald'],
+  ['proef', 'Proef'],
+  ['gratis', 'Gratis basis'],
+  ['geen', 'Geen abonnement'],
+  ['zelf', 'Klant beheert zelf'],
+];
+const ABO_BETAALWIJZE: [AboBetaalwijze, string][] = [
+  ['alle', 'Maand en jaar'],
+  ['maand', 'Per maand'],
+  ['jaar', 'Per jaar'],
+];
+
+export type AboZoek = { zoek?: string; pakket?: string; status?: AboStatusFilter; betaalwijze?: AboBetaalwijze; sortering?: AboSortering };
+
+export function AbonnementenPage(props: { user: PageUser; pp: PartnerPortaal; zoek?: AboZoek }) {
   const { pp } = props;
   const base = `/p/${pp.partner.id}`;
   const t = pp.totalen;
+  const z = props.zoek ?? {};
+  const lijst = zoekAbonnementen(pp.klanten, z);
+  const pakketten = [...new Map(pp.klanten.map((k) => [k.soort, k.soortNaam])).entries()];
+  const geld = pp.geldZichtbaar;
+  const procent = pp.commissieProcent;
+  const commissie = (c: number) => (procent === null ? 0 : Math.round((c * procent) / 100));
+  const totaal = lijst.reduce((s, k) => s + (k.maandprijsCenten ?? 0), 0);
+  const gefilterd = lijst.length !== pp.klanten.length;
+  const sorteringen: [AboSortering, string][] = [
+    ['naam', 'Naam A-Z'],
+    ['pakket', 'Pakket, duurste eerst'],
+    ...(geld ? ([['bedrag', 'Bedrag, hoogste eerst'], ['commissie', 'Commissie, hoogste eerst']] as [AboSortering, string][]) : []),
+  ];
   return (
     <Layout title="Abonnementen" user={props.user} partner={nav({ ...pp.partner, rol: pp.rol })} active="partner">
       <div class="intro">
@@ -497,54 +530,128 @@ export function AbonnementenPage(props: { user: PageUser; pp: PartnerPortaal }) 
       </div>
       <KlantenNav base={base} actief="abonnementen" />
       {pp.klanten.length ? (
-        <section class="card">
-          <div class="table-wrap">
-            <table class="table">
-              <thead>
-                <tr>
-                  <th>Klant</th>
-                  <th>Pakket</th>
-                  {pp.geldZichtbaar ? <th class="num">Lijstprijs p/m</th> : null}
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {pp.klanten.map((k) => (
-                  <tr>
-                    <td class="break">{k.naam}</td>
-                    <td>{abonnementTekst(k)}</td>
-                    {pp.geldZichtbaar ? <td class="num">{k.maandprijsCenten === null ? '' : euroKort(k.maandprijsCenten)}</td> : null}
-                    <td class="num">
-                      {k.abonnementBeheren ? (
-                        <a href={`/o/${k.id}/abonnement`}>Wijzigen</a>
-                      ) : (
-                        <span class="small muted">De klant beheert dit zelf. Vraag de eigenaar of jullie het abonnement mogen beheren.</span>
-                      )}
-                    </td>
-                  </tr>
+        <>
+          <form class="pp-zoekbalk" method="get" action={`${base}/abonnementen`} role="search">
+            <label class="pp-zoek">
+              <span class="sr-only">Zoek een klant</span>
+              <input type="search" name="zoek" value={z.zoek ?? ''} placeholder="Zoek een klant" maxlength={120} autocomplete="off" />
+            </label>
+            <label>
+              <span class="sr-only">Pakket</span>
+              <select name="pakket" aria-label="Pakket">
+                <option value="alle">Alle pakketten</option>
+                {pakketten.map(([v, l]) => (
+                  <option value={v} selected={z.pakket === v}>
+                    {l}
+                  </option>
                 ))}
-              </tbody>
-              {pp.geldZichtbaar ? (
-                <tfoot>
-                  <tr>
-                    <td>
-                      <b>Totaal</b>
-                    </td>
-                    <td></td>
-                    <td class="num">
-                      <b>{euroKort(t.maandprijsCenten)}</b>
-                    </td>
-                    <td></td>
-                  </tr>
-                </tfoot>
+              </select>
+            </label>
+            <label>
+              <span class="sr-only">Status</span>
+              <select name="status" aria-label="Status">
+                {ABO_STATUS.map(([v, l]) => (
+                  <option value={v} selected={(z.status ?? 'alle') === v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span class="sr-only">Betaalwijze</span>
+              <select name="betaalwijze" aria-label="Betaalwijze">
+                {ABO_BETAALWIJZE.map(([v, l]) => (
+                  <option value={v} selected={(z.betaalwijze ?? 'alle') === v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span class="sr-only">Sorteer op</span>
+              <select name="sortering" aria-label="Sorteer op">
+                {sorteringen.map(([v, l]) => (
+                  <option value={v} selected={(z.sortering ?? 'naam') === v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button class="btn secondary" type="submit">
+              Toon
+            </button>
+          </form>
+          {lijst.length === 0 ? (
+            <p class="melding small">
+              Geen klanten gevonden. <a href={`${base}/abonnementen`}>Toon alle abonnementen</a>
+            </p>
+          ) : (
+            <section class="card">
+              {gefilterd ? (
+                <p class="small muted" aria-live="polite">
+                  {lijst.length} van {pp.klanten.length} klanten, totaal hieronder alleen voor deze selectie · <a href={`${base}/abonnementen`}>filters wissen</a>
+                </p>
               ) : null}
-            </table>
-          </div>
-          <p class="small muted">
-            Lijstprijzen excl. btw. Een pakket wijzigen kan alleen als de klant je dat toestaat. Betalen doet de klant altijd zelf.
-            {pp.geldZichtbaar ? ' Je commissie staat bij Commissie.' : ''}
-          </p>
-        </section>
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>Klant</th>
+                      <th>Pakket</th>
+                      <th>Betaalwijze</th>
+                      {geld ? <th class="num">Lijstprijs p/m</th> : null}
+                      {geld && procent !== null ? <th class="num">Jouw commissie p/m</th> : null}
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lijst.map((k) => (
+                      <tr>
+                        <td class="break">{k.naam}</td>
+                        <td>{abonnementTekst(k)}</td>
+                        <td>{k.betaalwijze === 'maand' ? 'Per maand' : k.betaalwijze === 'jaar' ? 'Per jaar' : <span class="muted">–</span>}</td>
+                        {geld ? <td class="num">{k.maandprijsCenten === null ? '–' : euroKort(k.maandprijsCenten)}</td> : null}
+                        {geld && procent !== null ? <td class="num">{k.maandprijsCenten === null || k.abonnementStatus === 'proef' ? '–' : euroKort(commissie(k.maandprijsCenten))}</td> : null}
+                        <td>
+                          {k.abonnementBeheren ? (
+                            <a href={`/o/${k.id}/abonnement`}>Wijzigen</a>
+                          ) : (
+                            <span class="small muted" title="Vraag de eigenaar of jullie het abonnement mogen beheren.">
+                              Klant beheert zelf
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  {geld ? (
+                    <tfoot>
+                      <tr>
+                        <td>
+                          <b>Totaal</b>
+                        </td>
+                        <td></td>
+                        <td></td>
+                        <td class="num">
+                          <b>{euroKort(totaal)}</b>
+                        </td>
+                        {procent !== null ? (
+                          <td class="num">
+                            <b>{euroKort(commissie(lijst.reduce((s, k) => s + (k.abonnementStatus === 'proef' ? 0 : (k.maandprijsCenten ?? 0)), 0)))}</b>
+                          </td>
+                        ) : null}
+                        <td></td>
+                      </tr>
+                    </tfoot>
+                  ) : null}
+                </table>
+              </div>
+              <p class="small muted">
+                Lijstprijzen excl. btw. Jaarcontracten staan als bedrag per maand. Een proef levert nog geen commissie op. Een pakket wijzigen kan alleen als de klant je dat toestaat; staat er Klant beheert zelf, vraag de eigenaar dan om toestemming. Betalen doet de klant altijd zelf.
+              </p>
+            </section>
+          )}
+        </>
       ) : (
         <section class="card empty-state">
           <p>Nog geen klanten.</p>
