@@ -26,6 +26,8 @@ Code: `packages/platform/src/datalek.ts`, pagina `/o/:org/datalekken`, worker (e
 
 **Advies: HIBP Pro** (kleinste MSP-niveau dat zoeken voor klanten toestaat). Klein beginnen met de bètaklanten; opschalen als het aantal domeinen groeit.
 
+**Besluit Erik (1-12-2026): HIBP Pro is de voorkeursbron.** Er is nog niets afgenomen. De vlag `QBICLE_DATALEK` blijft uit tot Erik het abonnement neemt én de jurist akkoord is.
+
 ### Hoe HIBP verifieert, en hoe dat bij Qbicle past
 
 HIBP wil per klantdomein een eigen bewijs, los van het Qbicle-bewijs. Met Pro kan dat via de API:
@@ -49,7 +51,7 @@ Lokaal proberen met verzonnen lekken: `QBICLE_DATALEK=aan QBICLE_DATALEK_BRON=te
 
 ## Vragen voor Erik
 
-1. HIBP Pro afnemen? Eerst prijs voor ons aantal domeinen bekijken op haveibeenpwned.com/Subscription. Wij betalen of nemen niets af zonder jouw akkoord.
+1. ~~Welke bron?~~ Besloten: HIBP Pro (1-12-2026). Nog open: wanneer afnemen? Eerst prijs voor ons aantal domeinen bekijken op haveibeenpwned.com/Subscription. Wij betalen of nemen niets af zonder jouw akkoord.
 2. HIBP vragen of een SaaS die per klant het domein laat verifiëren (via hun API) onder "zoeken voor klanten" valt, en of de tekst "Bron: Have I Been Pwned" onderaan de pagina genoeg is als bronvermelding.
 
 ## Vragen voor de jurist
