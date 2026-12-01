@@ -1,4 +1,4 @@
-import { audit, isNepProvider, many, one, PlatformError, syncPayment, SYSTEM_ACTOR, withTransaction, type Actor, type Platform, type Queryable } from '@qbicle/platform';
+import { audit, isNepProvider, many, one, paymentSequenceFor, PlatformError, syncPayment, SYSTEM_ACTOR, withTransaction, type Actor, type Platform, type Queryable } from '@qbicle/platform';
 import { FAILURE_LABEL, type FailureReason } from './collections.ts';
 
 /**
@@ -255,12 +255,27 @@ async function newPaymentFor(p: Platform, q: Queryable, itemId: string, prefix: 
      RETURNING id, amount_incl_cents, description`,
     [itemId, prefix, p.payments.name, actor.userId],
   );
+  // Bij Mollie: een herpoging is een nieuwe incasso op de machtiging; een betaalverzoek is een
+  // betaallink (zonder geldige machtiging een eerste betaling, die meteen een nieuwe machtiging geeft).
+  const seq = await paymentSequenceFor(p, q, pay!.id);
+  const mandate =
+    prefix.startsWith('Herpoging') && p.payments.name !== 'nep'
+      ? await one<{ provider_mandate_id: string }>(
+          q,
+          `SELECT provider_mandate_id FROM payment_mandate WHERE organization_id = $1 AND status = 'geldig' AND provider = $2 AND provider_mandate_id IS NOT NULL`,
+          [seq.organizationId, p.payments.name],
+        )
+      : null;
+  if (prefix.startsWith('Herpoging') && p.payments.name !== 'nep' && !mandate) {
+    throw new PlatformError('conflict', 'Opnieuw incasseren kan niet: er is geen geldige machtiging. Stuur een betaalverzoek.');
+  }
   const created = await p.payments.createPayment({
     paymentId: pay!.id,
     amountInclCents: pay!.amount_incl_cents,
     description: `Qbicle ${pay!.description}`,
     redirectUrl: `${p.config.appOrigin}/betaling/${pay!.id}`,
     webhookUrl: `${p.config.appOrigin}/api/v1/betalingen/webhook`,
+    ...(mandate ? { organizationId: seq.organizationId, sequence: 'terugkerend' as const, mandateId: mandate.provider_mandate_id } : seq),
   });
   await q.query('UPDATE payment SET provider_payment_id = $2, checkout_url = $3 WHERE id = $1', [pay!.id, created.providerPaymentId, created.checkoutUrl]);
   return { id: pay!.id, checkoutUrl: created.checkoutUrl };
@@ -427,4 +442,43 @@ export async function settleTestFollowupPayment(p: Platform, followupId: string,
   const status = (await syncPayment(p, r.id, actor)).status;
   await refreshFollowups(p);
   return status;
+}
+
+/**
+ * Betaalherinnering (QBICLE_BETAALHERINNERING=aan, standaard uit). Mislukt een incasso, dan krijgt
+ * de klant meteen zelf een mail met een betaallink, zonder dat een medewerker het eerst goedkeurt.
+ * - Alleen bij de eerste mislukking van een regel. Leverde die betaallink niets op, dan maakt de
+ *   cockpit een nieuw voorstel (poging 2) en beslist een medewerker.
+ * - Niet als het voorstel "bellen" is (vaak mislukt): dan is persoonlijk contact beter.
+ * - Is de periode intussen al betaald, dan vervalt het voorstel (zelfde regel als met de hand).
+ * - Met een geldige machtiging betaalt de klant via de link eenmalig; zonder machtiging is het een
+ *   eerste betaling die meteen een nieuwe machtiging geeft.
+ * Geeft het mailadres terug als er een herinnering is verstuurd.
+ */
+export function betaalherinneringAan(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.QBICLE_BETAALHERINNERING === 'aan';
+}
+
+export async function autoRemind(p: Platform, itemId: string): Promise<string | null> {
+  const f = await one<{ id: string; suggested_action: FollowupAction }>(
+    p.pool,
+    `SELECT id, suggested_action FROM collection_followup WHERE item_id = $1 AND attempt = 1 AND status = 'voorgesteld'`,
+    [itemId],
+  );
+  if (!f || f.suggested_action === 'bellen') return null;
+  const it = await itemContext(p.pool, itemId);
+  const draft = mailDraft(it, 'factuur_sturen', p.config.appOrigin);
+  try {
+    const r = await executeFollowup(
+      p,
+      f.id,
+      { actie: 'factuur_sturen', onderwerp: draft.subject, tekst: draft.body, notitie: 'Automatisch verstuurd (betaalherinnering)' },
+      SYSTEM_ACTOR,
+    );
+    return r.mailedTo ?? null;
+  } catch (err) {
+    // Lukt het niet (bijv. geen mailadres), dan blijft het voorstel gewoon in de cockpit staan.
+    console.error(`Betaalherinnering niet verstuurd: ${err instanceof Error ? err.message : 'onbekende fout'}`);
+    return null;
+  }
 }

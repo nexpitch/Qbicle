@@ -1,0 +1,183 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import type { InkomendBericht } from '@qbicle/ontvangst';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  addDomain,
+  beoordeelAfzender,
+  createOrganization,
+  getMailNamensJou,
+  leesAdres,
+  ontvangstAdres,
+  registreerDmarc,
+  registreerVerwerker,
+  verwerkInkomend,
+  verwijderVerwerker,
+  vernieuwOntvangstAdres,
+} from '../src/index.ts';
+import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
+import { loginAs } from './support/users.ts';
+
+const GOOGLE = readFileSync(join(import.meta.dirname, '../../dmarc/test/fixtures/google.xml'), 'utf8');
+const DAG = 86_400_000;
+
+/** Rapport met een eigen id en periode (seconden), zodat we meerdere dagen kunnen nabootsen. */
+function rapport(id: string, eindMs: number, aanpassing: (x: string) => string = (x) => x): string {
+  const eind = Math.floor(eindMs / 1000);
+  return aanpassing(GOOGLE.replace('17733462401234567890', id).replace('<begin>1764460800</begin>', `<begin>${eind - 86_399}</begin>`).replace('<end>1764547199</end>', `<end>${eind}</end>`));
+}
+
+function bericht(aan: string, xml: string, extra: Partial<InkomendBericht> = {}): InkomendBericht {
+  return {
+    berichtId: `id-${Math.random().toString(36).slice(2)}`,
+    van: 'noreply-dmarc-support@google.com',
+    aan: [aan],
+    onderwerp: 'Report domain: bakkerij-jan.nl Submitter: google.com',
+    tekst: '',
+    datum: new Date(),
+    bijlagen: [{ naam: 'google.com!bakkerij-jan.nl.xml.gz', type: 'application/gzip', grootte: 0, inhoud: gzipSync(Buffer.from(xml)) }],
+    ...extra,
+  };
+}
+
+describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () => {
+  let p: TestPlatform;
+  let u: Awaited<ReturnType<typeof loginAs>>;
+  let org: string;
+  let adres: string;
+  const env = { ...process.env };
+
+  beforeAll(async () => {
+    process.env.QBICLE_ONTVANGST = 'aan';
+    process.env.QBICLE_DMARC = 'aan';
+    p = await createTestPlatform();
+    p.ptr = async (ip) => (ip === '209.85.220.41' ? ['mail-sor-f41.google.com.'] : []);
+    registreerDmarc();
+    u = await loginAs(p, 'jan@bakkerij-jan.nl');
+    org = (await createOrganization(p, u, { name: 'Bakkerij Jan', kind: 'klant' })).id;
+    const d = await addDomain(p, u, org, { name: 'bakkerij-jan.nl' });
+    await p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'dns-txt' WHERE id = $1", [d.id]);
+    adres = (await ontvangstAdres(p.pool, org, 'dmarc')).adres;
+  });
+  afterAll(async () => {
+    process.env = env;
+    await p?.close();
+  });
+  beforeEach(() => p.mailer.sent.splice(0));
+
+  it('één adres per organisatie en dienst, herkenbaar en vernieuwbaar', async () => {
+    expect(adres).toMatch(/^dmarc-[a-z0-9]{20}@rapport\.qbicle\.nl$/);
+    expect((await ontvangstAdres(p.pool, org, 'dmarc')).adres).toBe(adres);
+    expect(leesAdres(adres)).toMatchObject({ dienst: 'dmarc' });
+    expect(leesAdres('dmarc-kort@rapport.qbicle.nl')).toBeNull();
+    expect(leesAdres(adres.replace('rapport.qbicle.nl', 'elders.nl'))).toBeNull();
+    const backup = await ontvangstAdres(p.pool, org, 'backup');
+    expect(backup.adres).toMatch(/^backup-/);
+    const org2 = (await createOrganization(p, u, { name: 'Ander', kind: 'klant' })).id;
+    const oud = (await ontvangstAdres(p.pool, org2, 'dmarc')).adres;
+    const nieuw = (await vernieuwOntvangstAdres(p.pool, org2, 'dmarc')).adres;
+    expect(nieuw).not.toBe(oud);
+    expect(await verwerkInkomend(p, bericht(oud, rapport('x', Date.now())))).toEqual([{ adres: oud, status: 'onbekend_adres' }]);
+  });
+
+  it('rapport wordt opgeslagen, afzenders herkend; hetzelfde bericht twee keer = één keer', async () => {
+    const b = bericht(adres, rapport('r1', Date.now() - 20 * DAG));
+    const [eerste] = await verwerkInkomend(p, b);
+    expect(eerste).toMatchObject({ status: 'verwerkt' });
+    expect(await verwerkInkomend(p, b)).toEqual([{ adres, status: 'dubbel' }]);
+    const rijen = await p.pool.query('SELECT afzender, aantal, geslaagd, ptr FROM dmarc_rij ORDER BY aantal DESC');
+    expect(rijen.rows).toEqual([
+      { afzender: 'mailchimp', aantal: 310, geslaagd: false, ptr: null },
+      { afzender: 'google', aantal: 42, geslaagd: true, ptr: 'mail-sor-f41.google.com' },
+      { afzender: 'ip:45.137.21.9', aantal: 3, geslaagd: false, ptr: null },
+    ]);
+    // Zelfde rapport in een ander bericht (andere Message-ID): ook niet dubbel.
+    await verwerkInkomend(p, bericht(adres, rapport('r1', Date.now() - 20 * DAG)));
+    expect((await p.pool.query('SELECT count(*)::int AS n FROM dmarc_rapport')).rows[0].n).toBe(1);
+    const a = await p.pool.query('SELECT aantal_ontvangen FROM ontvangst_adres WHERE token = $1', [leesAdres(adres)!.token]);
+    expect(a.rows[0].aantal_ontvangen).toBe(2);
+    // Bij het begin is alles nieuw: geen melding.
+    expect(p.mailer.sent).toHaveLength(0);
+  });
+
+  it('forensisch rapport en rapport over een vreemd domein: genegeerd, niets bewaard', async () => {
+    const voor = (await p.pool.query('SELECT count(*)::int AS n FROM dmarc_rapport')).rows[0].n;
+    const [f] = await verwerkInkomend(p, bericht(adres, rapport('f1', Date.now()), { onderwerp: 'DMARC Failure Report for bakkerij-jan.nl' }));
+    expect(f).toMatchObject({ status: 'genegeerd' });
+    const [v] = await verwerkInkomend(p, bericht(adres, rapport('v1', Date.now(), (x) => x.replace('<domain>bakkerij-jan.nl</domain>', '<domain>iemand-anders.nl</domain>'))));
+    expect(v).toMatchObject({ status: 'genegeerd' });
+    const [leeg] = await verwerkInkomend(p, bericht(adres, '', { bijlagen: [] }));
+    expect(leeg).toMatchObject({ status: 'genegeerd' });
+    expect((await p.pool.query('SELECT count(*)::int AS n FROM dmarc_rapport')).rows[0].n).toBe(voor);
+  });
+
+  it('kapotte bijlage: fout, en dan mag het opnieuw', async () => {
+    const b = bericht(adres, '', { bijlagen: [{ naam: 'r.xml', type: 'text/xml', grootte: 3, inhoud: Buffer.from('<feedback><a></feedback>') }] });
+    expect((await verwerkInkomend(p, b))[0]).toMatchObject({ status: 'fout' });
+    b.bijlagen = [{ naam: 'r.xml', type: 'text/xml', grootte: 0, inhoud: Buffer.from(rapport('r-herkans', Date.now() - 19 * DAG)) }];
+    expect((await verwerkInkomend(p, b))[0]).toMatchObject({ status: 'verwerkt' });
+  });
+
+  it('overzicht: één getal, stappenplan en afzenders met status', async () => {
+    p.dns.set('_dmarc.bakkerij-jan.nl', [`v=DMARC1; p=none; rua=mailto:${adres}`]);
+    // Recente rapporten, zodat het getal "deze week" iets is.
+    await verwerkInkomend(p, bericht(adres, rapport('r2', Date.now() - 2 * DAG)));
+    const o = await getMailNamensJou(p, u.userId, org);
+    expect(o.adres).toBe(adres);
+    const d = o.domeinen[0]!;
+    expect(d).toMatchObject({ domein: 'bakkerij-jan.nl', bevestigd: true });
+    expect(d.plan).toMatchObject({ stap: 1, klaar: false });
+    expect(d.afzenders.map((a) => [a.sleutel, a.status])).toEqual([
+      ['mailchimp', 'vraag'],
+      ['google', 'in_orde'],
+      ['ip:45.137.21.9', 'vraag'],
+    ]);
+    expect(o.onbekendDezeWeek).toBe(2);
+    expect(d.afzenders[0]!.instellen).toContain('Mailchimp');
+  });
+
+  it('antwoorden: Mailchimp is van ons (moet ingesteld), het IP-adres niet; daarna telt het niet meer', async () => {
+    const d = (await getMailNamensJou(p, u.userId, org)).domeinen[0]!;
+    await beoordeelAfzender(p, u, org, d.domainId, 'mailchimp', 'van_ons');
+    await beoordeelAfzender(p, u, org, d.domainId, 'ip:45.137.21.9', 'niet_van_ons');
+    const na = await getMailNamensJou(p, u.userId, org);
+    expect(na.domeinen[0]!.afzenders.map((a) => a.status)).toEqual(['instellen', 'in_orde', 'nep']);
+    expect(na.onbekendDezeWeek).toBe(0);
+    expect(na.domeinen[0]!.plan.wachtOp).toContain('Mailchimp is van jullie, maar nog niet goed ingesteld.');
+    const log = await p.pool.query(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'dmarc.afzender_beoordeeld'`);
+    expect(log.rows[0].n).toBe(2);
+    await expect(beoordeelAfzender(p, u, org, d.domainId, 'bestaat-niet', 'van_ons')).rejects.toThrow();
+  });
+
+  it('nieuwe onbekende afzender na de inleerperiode: één melding per mail, één keer', async () => {
+    const nieuw = (x: string) =>
+      x.replace('<source_ip>45.137.21.9</source_ip>', '<source_ip>91.200.12.34</source_ip>').replace('<count>3</count>', '<count>17</count>');
+    // Inleerperiode voorbij: de eerste rapporten kwamen tien dagen geleden binnen.
+    await p.pool.query(`UPDATE dmarc_rapport SET ontvangen_at = now() - interval '10 days'`);
+    await verwerkInkomend(p, bericht(adres, rapport('r3', Date.now() - DAG, nieuw)));
+    expect(p.mailer.sent).toHaveLength(1);
+    expect(p.mailer.sent[0]).toMatchObject({ to: 'jan@bakkerij-jan.nl', subject: 'Nieuwe afzender verstuurt mail namens bakkerij-jan.nl' });
+    expect(p.mailer.sent[0]!.text).toContain('91.200.12.34');
+    expect(p.mailer.sent[0]!.text).toContain('/mail-namens-jou');
+    await verwerkInkomend(p, bericht(adres, rapport('r4', Date.now(), nieuw)));
+    expect(p.mailer.sent).toHaveLength(1);
+  });
+
+  it('dienst zonder verwerker of met een crashende verwerker: geen crash van de ontvangst', async () => {
+    const backup = (await ontvangstAdres(p.pool, org, 'backup')).adres;
+    verwijderVerwerker('backup');
+    expect((await verwerkInkomend(p, bericht(backup, '')))[0]).toMatchObject({ status: 'genegeerd' });
+    registreerVerwerker('backup', async () => {
+      throw new Error('kapot');
+    });
+    expect((await verwerkInkomend(p, bericht(backup, '')))[0]).toMatchObject({ status: 'fout', reden: 'kapot' });
+    verwijderVerwerker('backup');
+  });
+
+  it('vlag uit: verwerker doet niets', async () => {
+    process.env.QBICLE_DMARC = '';
+    expect((await verwerkInkomend(p, bericht(adres, rapport('r9', Date.now()))))[0]).toMatchObject({ status: 'genegeerd' });
+    process.env.QBICLE_DMARC = 'aan';
+  });
+});
