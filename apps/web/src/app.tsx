@@ -142,6 +142,8 @@ import { shodanOverzicht, shodanRapport, shodanSuggesties } from '@qbicle/platfo
 import { aansluitingAan, bereikbaarheidAan, normaalIp, weergave } from '@qbicle/aansluiting';
 import { AansluitingKaart, AansluitingPage, AansluitingUitPage } from './pages/aansluiting.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
+import { ApparatenPage } from './pages/apparaten.tsx';
+import { connectorAan, listNetwerken } from '@qbicle/platform';
 import { MeldingenPage } from './pages/meldingen.tsx';
 import { DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
 import { audit as auditLog, datalekAan, datalekBronFromEnv, getDatalekken, getStand, weekmailAfmelden } from '@qbicle/platform';
@@ -727,6 +729,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<FactuurPage user={ctx.user} org={ctx.org} inv={inv} />);
   });
 
+  // Apparaten via de Qbicle Connector (bèta, alleen met QBICLE_CONNECTOR=aan) ---------
+  app.get('/o/:org/apparaten', async (c) => {
+    if (!connectorAan()) return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    return c.html(<ApparatenPage user={ctx.user} org={ctx.org} o={await listNetwerken(p, ctx.s.user.id, ctx.org.id)} />);
+  });
   // Register bedrijfskritische systemen ----------------------------------------------
   app.get('/o/:org/systemen', async (c) => {
     const ctx = await withOrg(c);

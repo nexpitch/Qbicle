@@ -1,0 +1,15 @@
+{
+  "name": "@qbicle/connector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Qbicle Connector: kijkt mee in één netwerk (ARP, Bonjour, modem via UPnP) en stuurt een minimaal overzicht naar Qbicle",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@qbicle/devices": "*",
+    "@qbicle/inventory": "*"
+  }
+}

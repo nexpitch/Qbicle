@@ -927,3 +927,9 @@ select.pg-keuze { max-width: 13em; padding: 8px 10px; }
 .zelfopgave fieldset { border: 0; margin: 0; padding: 16px 0 0; border-top: 1px solid var(--line); min-width: 0; }
 .zelfopgave legend { padding: 0; }
 .zelfopgave .radio { display: inline-flex; gap: 6px; align-items: center; }
+
+/* Apparaten (Qbicle Connector, bèta) */
+.feiten { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 18px; margin: 0; }
+.feiten dt { font-size: .78rem; color: var(--muted); }
+.feiten dd { margin: 2px 0 0; font-size: .92rem; overflow-wrap: anywhere; }
+pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; font: .82rem/1.5 var(--f-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

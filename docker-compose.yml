@@ -13,7 +13,28 @@
 #   docker compose --profile web up web                      klantomgeving op http://localhost:3000
 #   docker compose --profile cockpit up cockpit              interne cockpit op http://localhost:3100
 #                                                            (makkelijker: bash scripts/cockpit.sh)
+#   bash scripts/mijn-netwerk.sh                             eerste test eigen netwerk (Mac), zie docs/eerste-netwerktest.md
 services:
+  # Qbicle Connector (bèta), lokaal testen tegen de klantomgeving: bash scripts/connector-test.sh
+  # Op een Mac ziet Docker het netwerk niet; het script maakt daarom de tabellen (ARP, Bonjour) op de Mac zelf.
+  connector:
+    build:
+      context: .
+      dockerfile: packages/connector/Dockerfile
+    profiles: ["connector"]
+    environment:
+      QBICLE_API: http://web:3000/api/v1
+      QBICLE_TESTMODUS: "aan"
+      QBICLE_TABELLEN: /tabellen
+      QBICLE_GATEWAY: ${QBICLE_GATEWAY:-}
+      QBICLE_SUBNET: ${QBICLE_SUBNET:-}
+      QBICLE_KOPPELCODE: ${QBICLE_KOPPELCODE:-}
+      QBICLE_OPDRACHT_SLEUTEL: ${QBICLE_OPDRACHT_SLEUTEL:-}
+      QBICLE_TEST_SCANOPDRACHT: ${QBICLE_TEST_SCANOPDRACHT:-}
+    volumes:
+      - qbicle-connector-test:/data
+      - ./netwerk-connector:/tabellen:ro
+
   db:
     image: postgres:16
     environment:
@@ -177,6 +198,16 @@ services:
       QBICLE_PENTEST: ${QBICLE_PENTEST:-}
     entrypoint: ["node_modules/.bin/tsx", "packages/pentest/src/cli.ts"]
 
+  # Eerste test eigen netwerk: start via scripts/mijn-netwerk.sh (maakt de ARP-tabel op de Mac).
+  apparaten:
+    build: .
+    profiles: ["tools"]
+    environment:
+      QBICLE_OUI_FILE: /data/oui.csv
+    volumes:
+      - ./netwerk:/data
+    entrypoint: ["node_modules/.bin/tsx", "packages/devices/src/cli.ts"]
+
   api:
     build: .
     profiles: ["api"]
@@ -245,6 +276,9 @@ services:
       QBICLE_LOGIN_MICROSOFT_TENANT: ${QBICLE_LOGIN_MICROSOFT_TENANT:-}
       QBICLE_LOGIN_GOOGLE_CLIENT_ID: ${QBICLE_LOGIN_GOOGLE_CLIENT_ID:-}
       QBICLE_LOGIN_GOOGLE_CLIENT_SECRET: ${QBICLE_LOGIN_GOOGLE_CLIENT_SECRET:-}
+      # Qbicle Connector (bèta): pagina Apparaten aan, plus de testsleutel voor scanopdrachten (scripts/connector-test.sh).
+      QBICLE_CONNECTOR: ${QBICLE_CONNECTOR:-}
+      QBICLE_CONNECTOR_TEKENSLEUTEL: ${QBICLE_CONNECTOR_TEKENSLEUTEL:-}
       # 'aan' = mail (inloglinks) in het Terminal-venster in plaats van via Brevo.
       QBICLE_MAIL_CONSOLE: ${QBICLE_MAIL_CONSOLE:-}
       BREVO_API_KEY: ${BREVO_API_KEY:-}
@@ -328,4 +362,5 @@ services:
     entrypoint: ["node_modules/.bin/tsx", "apps/cockpit/src/server.ts"]
 
 volumes:
+  qbicle-connector-test:
   qbicle-db:
