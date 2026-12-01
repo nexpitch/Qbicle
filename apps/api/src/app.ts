@@ -166,6 +166,8 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { BEWIJS_METHODES, FREQUENTIES } from '@qbicle/poortscan';
+import { SHODAN_METHODES } from '@qbicle/shodan';
+import { bevestigShodanEigenAdres, controleerShodanBewijs, shodanOverzicht, verwijderShodanAdres, voegShodanAdressenToe } from '@qbicle/platform';
 
 /**
  * Basis-API van Qbicle (JSON, /api/v1). Bewust los van een webframework
@@ -312,6 +314,8 @@ const schemas = {
   }),
   scanbewijs: z.object({ methode: z.enum(BEWIJS_METHODES), mailNaar: z.string().max(320).optional() }),
   eigenServer: z.object({ bevestigd: vink }),
+  shodanToevoegen: z.object({ adressen: z.string().trim().min(1).max(4000), bevestigd: vink }),
+  shodanBewijs: z.object({ methode: z.enum(SHODAN_METHODES) }),
   scanTekenen: z.object({
     naam: z.string().max(200),
     functie: z.string().max(200),
@@ -1060,6 +1064,29 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/poortscan/adres-bevestigen', async (c) => {
     const { token } = await body(c, schemas.token);
     return c.json(await bevestigScanadres(p, token, c.get('actor')));
+  });
+
+  // Shodan: passieve waarnemingen over eigen, bewezen adressen (feature-vlag QBICLE_SHODAN) ----
+  // Geen zoekfunctie en geen Shodan-sleutel hier: alleen de worker praat met Shodan.
+  v1.get('/organisaties/:org/shodan', requireUser, async (c) => c.json(await shodanOverzicht(p, user(c).userId, param(c, 'org'))));
+  v1.post('/organisaties/:org/shodan/adressen', requireUser, async (c) => {
+    const input = await body(c, schemas.shodanToevoegen);
+    return c.json(await voegShodanAdressenToe(p, user(c), param(c, 'org'), input), 201);
+  });
+  v1.post('/organisaties/:org/shodan/adressen/:id/bewijs', requireUser, async (c) => {
+    const { methode } = await body(c, schemas.shodanBewijs);
+    const r = await controleerShodanBewijs(p, user(c), param(c, 'org'), param(c, 'id'), methode);
+    if (r.ok === false) throw new PlatformError('ongeldige_invoer', r.melding);
+    return c.json(r);
+  });
+  v1.post('/organisaties/:org/shodan/adressen/:id/eigen-adres', requireUser, async (c) => {
+    const { bevestigd } = await body(c, schemas.eigenServer);
+    await bevestigShodanEigenAdres(p, user(c), param(c, 'org'), param(c, 'id'), bevestigd);
+    return c.body(null, 204);
+  });
+  v1.post('/organisaties/:org/shodan/adressen/:id/verwijderen', requireUser, async (c) => {
+    await verwijderShodanAdres(p, user(c), param(c, 'org'), param(c, 'id'));
+    return c.body(null, 204);
   });
 
   // Koppelingen (testmodus) ---------------------------------------------------------

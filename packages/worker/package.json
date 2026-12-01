@@ -13,6 +13,7 @@
     "@qbicle/platform": "*",
     "@qbicle/poortscan": "*",
     "@qbicle/scanner": "*",
+    "@qbicle/shodan": "*",
     "@qbicle/score": "*",
     "pg": "^8.23.1"
   }

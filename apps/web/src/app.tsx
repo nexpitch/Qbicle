@@ -127,6 +127,10 @@ import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organis
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { NieuweScanopdrachtPage, PoortscanPage, PoortscanUitPage, ScanadresBevestigdPage, ScanopdrachtPage } from './pages/poortscan.tsx';
 import { poortscanAan } from '@qbicle/poortscan';
+import { shodanAan } from '@qbicle/shodan';
+import { ShodanPage, ShodanUitPage } from './pages/shodan.tsx';
+import { shodanPdf } from './shodanpdf.ts';
+import { shodanOverzicht, shodanRapport, shodanSuggesties } from '@qbicle/platform';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
 import { MeldingenPage } from './pages/meldingen.tsx';
 import { StatusPage } from './pages/status.tsx';
@@ -741,6 +745,27 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<TokenPage title="Adres bevestigen voor een scan" api="/api/v1/poortscan/adres-bevestigen" next="/scanadres-bevestigd" />);
   });
   app.get('/scanadres-bevestigd', (c) => c.html(<ScanadresBevestigdPage />));
+
+  // Van buiten gezien: Shodan-waarnemingen (feature-vlag QBICLE_SHODAN) ----------------
+  app.get('/o/:org/shodan', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!shodanAan()) return c.html(<ShodanUitPage user={ctx.user} org={ctx.org} />);
+    const o = await shodanOverzicht(p, ctx.s.user.id, ctx.org.id);
+    const suggesties = o.magBeheren && o.heeftSterkDomein && o.adressen.length === 0 ? await shodanSuggesties(p, ctx.s.user.id, ctx.org.id) : [];
+    return c.html(<ShodanPage user={ctx.user} org={ctx.org} o={o} suggesties={suggesties} />);
+  });
+  app.get('/o/:org/shodan/rapport.pdf', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!shodanAan()) return c.redirect(`/o/${ctx.org.id}/shodan`);
+    const pdf = shodanPdf(await shodanRapport(p, ctx.s.user.id, ctx.org.id));
+    return c.body(pdf as Uint8Array<ArrayBuffer>, 200, {
+      'content-type': 'application/pdf',
+      'content-disposition': `attachment; filename="Qbicle-van-buiten-gezien.pdf"`,
+      'cache-control': 'private, no-store',
+    });
+  });
 
   // Koppelingen (testmodus) ------------------------------------------------------------
   const koppelingen = teststandVoor(p);

@@ -866,3 +866,7 @@ fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
   .bw-stand { grid-template-columns: auto minmax(0, 1fr); }
   .bw-stand > .btn { grid-column: 1 / -1; justify-self: stretch; text-align: center; }
 }
+
+/* Shodan: bronvermelding onder elk blok met Shodan-gegevens (voorwaarde van Shodan). */
+.bron-shodan { margin: 0; }
+.bron-shodan a { color: inherit; text-decoration: underline; }

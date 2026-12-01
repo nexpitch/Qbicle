@@ -1,0 +1,102 @@
+# Shodan-koppeling: "Van buiten gezien"
+
+Status: **gebouwd, staat UIT** (`QBICLE_SHODAN` niet gezet). Gebouwd 1-12-2026.
+
+Shodan bevestigde per mail (1-12-2026, sales, schriftelijk): commercieel gebruik mag, met bronvermelding "Shodan" op
+elke pagina en pdf met Shodan-gegevens; opslaan in onze eigen database en in pdf-rapporten mag; de API-sleutel
+nooit buiten Nexpitch delen. Abonnement: Freelancer ($69/maand), 5.120 IP-adressen, 1 verzoek per seconde.
+De API kijkt maar 90 dagen terug, dus we bewaren de resultaten zelf.
+
+## Wat de klant ziet
+
+Pagina **Van buiten** (`/o/:org/shodan`), alleen met de vlag aan:
+
+- één getal (diensten om op te pakken), één zin, één knop;
+- per adres de diensten die Shodan zag, in gewone taal met wat te doen (zelfde poortlijst als de poortscan),
+  vermoede lekken als "niet door ons bevestigd", techniek achter "Technisch";
+- wat er veranderde tussen verversingen (nieuw, andere software, niet meer gezien);
+- onder elk blok **Bron: Shodan** met link (naar www.shodan.io of de Shodan-pagina van dat adres);
+- pdf-download (`/o/:org/shodan/rapport.pdf`) met "Bron: Shodan (https://www.shodan.io)" in de voet van **elke** pagina
+  en onder elk adres.
+
+"Niet gezien" is nooit "in orde": nul bevindingen staat grijs, met de zin dat Shodan af en toe kijkt en niet naar elke poort.
+
+## Welke adressen (eigendom)
+
+Geen zoekfunctie. We vragen alleen adressen op die bij de klant horen. Alle drie nodig:
+
+1. De organisatie heeft een **sterk bevestigd domein** (DNS-TXT of beheermailbox, zie `sterkBevestigdeDomeinen`).
+2. Een gebruiker met beheerrechten vinkt aan: **"Deze adressen zijn van ons of worden door ons beheerd."**
+   Bij cloud, hosting en internetaansluiting daarnaast: **"vast adres dat alleen wij gebruiken"**.
+3. Eén **bewijs** dat het adres bij dat domein hoort:
+
+| Bewijs | Wat | Telt bij |
+|---|---|---|
+| `dns` | een naam onder het domein (domein, www, mail, vpn, remote, of een bekende asset) wijst naar het adres | alle soorten behalve CDN |
+| `ptr` | reverse DNS onder het domein, en die naam wijst terug | alle soorten behalve CDN |
+| `ripe-domein` | een RIPE-contact van het bereik ligt op het domein | eigen bereik, onbekend |
+| `webbestand` | `http://<adres>/.well-known/qbicle-scanopdracht.txt` bevat de code | alle soorten behalve CDN |
+
+- **CDN-adressen** (Cloudflare, Akamai, ...) nemen we nooit mee: wat Shodan daar ziet is van de CDN.
+- `dns` en `ptr` controleert de worker vóór elke verversing opnieuw. Klopt het niet meer: bewijs vervalt, niets ophalen,
+  regel in het audit-log. De bewaarde historie blijft voor de klant zichtbaar.
+- Bewijs vervalt na 30 dagen als het niet opnieuw bevestigd is.
+- Lege lijst? De pagina vult de adressen in waar het domein nu naar wijst (klant haalt weg wat niet klopt).
+
+Verschil met de poortscan (`docs/poortscan.md`): daar sturen wij verkeer naar het adres en is een getekende
+scanopdracht nodig, en telt `dns` niet. Hier sturen wij niets naar het adres; we lezen openbare gegevens van Shodan.
+
+## Verversing en limieten
+
+- `npm run shodan` (worker, apart proces): elke 10 minuten een ronde; adressen zijn aan de beurt **dagelijks**
+  (pakket Business) of **wekelijks** (MKB). Eén runner tegelijk (advisory lock).
+- Tempo: hooguit één verzoek per 1,1 seconde voor het hele proces. 5.120 adressen per dag = ruim anderhalf uur.
+- Hetzelfde IP bij twee klanten halen we in één ronde één keer op.
+- Opslag: `shodan_waarneming` krijgt alleen een nieuwe regel als poorten, software of CVE's veranderen; anders
+  schuift `laatst_bevestigd_at` op. Verwijderen van een adres verwijdert ook de historie.
+- 404 van Shodan = "geen gegevens", geen "in orde". 401/403 (sleutel) en 429 (te snel) stoppen de ronde.
+- **IP-limiet over alle klanten samen** (`QBICLE_SHODAN_IP_LIMIET`, standaard 5.120). Shodan moet nog bevestigen dat dit
+  het totaal over al onze klanten is; we gaan uit van het strengste. Vol = geen nieuwe adressen (klant ziet alleen
+  "tijdelijk vol", niet het totaal). Per organisatie hooguit `QBICLE_SHODAN_MAX_PER_ORG` (standaard 64).
+- **InternetDB** alleen live via `https://internetdb.shodan.io/{ip}` als aanvulling bij "geen gegevens"
+  (`QBICLE_SHODAN_INTERNETDB=aan`). Nooit een lokale kopie (daarvoor is een aparte licentie nodig).
+- Wat we niet gebruiken: zoeken (`/shodan/host/search`), scans aanvragen (`/shodan/scan`), Shodan Monitor.
+
+## Cockpit: alert bij het naderen van de limiet
+
+Erik, 1-12-2026: op tijd opschalen naar Small Business ($3.949/jaar, 65.536 IP's).
+
+- Onderdeel **Shodan** (`/shodan`) en een kaart op **Gebruik**: gevolgde IP's tegen de limiet, verzoeken vandaag en
+  deze maand, querycredits en plan uit `/api-info` (hooguit elke 6 uur opgevraagd).
+- **Geel vanaf 70%, rood vanaf 90%**, instelbaar met `QBICLE_SHODAN_DREMPEL_GEEL` en `QBICLE_SHODAN_DREMPEL_ROOD` (procenten).
+  Dan een banner op het cockpitoverzicht, Gebruik en Shodan.
+- Mail naar `QBICLE_SHODAN_MELDING_AAN` bij geel, rood en vol: hooguit één per niveau per week.
+
+## Aanzetten
+
+```
+QBICLE_SHODAN=aan
+SHODAN_API_KEY=<sleutel van het abonnement van Nexpitch BV>
+QBICLE_SHODAN_MELDING_AAN=<mailadres voor de limietwaarschuwing>
+npm run db:migrate          # migratie 0080_shodan.sql, daarna db/rollen/app-rol.sql opnieuw
+npm run shodan              # worker
+```
+
+De sleutel staat alleen in `.env` op de server van de worker. Hij komt niet in de web-app, de API, de Connector, de
+WordPress-plug-in, logs of meldingen (getest: foutmeldingen bevatten de sleutel nooit).
+
+Uitzetten = vlag weghalen: de pagina zegt "binnenkort", de API weigert, de worker haalt niets op.
+
+## Voor de jurist (nalezen, niet als advies)
+
+1. **Eigendomsbewijs `dns`**: een DNS-record bewijst beheer van het domein, niet van het IP-adres. Voor passieve, openbare
+   gegevens accepteren we het samen met de expliciete bevestiging van de klant. Voldoende, of alleen ptr/RIPE/webbestand?
+2. **AVG**: IP-adressen van een eenmanszaak of thuisaansluiting kunnen persoonsgegevens zijn. Qbicle is verwerker;
+   doel, bewaartermijn van `shodan_waarneming` (nu: tot de klant het adres verwijdert of de organisatie opheft) en
+   vermelding van Shodan als bron/subverwerker in privacyverklaring en verwerkersovereenkomst.
+3. **Voorwaarden Shodan**: de toezeggingen staan in een mail van sales. Is dat voldoende, of moeten ze in het contract of de
+   licentievoorwaarden staan? Klopt onze lezing dat de IP-limiet het totaal over al onze klanten is?
+4. **Bronvermelding**: is "Bron: Shodan" met link onder elk blok en in de voet van elke pdf-pagina genoeg?
+5. **Tekst bij het vinkje** ("Deze adressen zijn van ons of worden door ons beheerd") en de verantwoordelijkheid van de
+   klant als die bevestiging niet klopt: in de algemene voorwaarden opnemen?
+6. **Doorgeven in rapporten**: mag de klant de pdf met Shodan-gegevens doorgeven aan derden (IT-partner, verzekeraar, koper)?
