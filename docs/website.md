@@ -28,10 +28,25 @@ De publieke website staat als één zelfstandig HTML-bestand in `apps/website/in
 - **Nieuw scherm Help en status**: zoekbaar helpcentrum (voorbeeldartikelen) en systeemstatus, waarin "niet gemeten" nooit als werkend telt.
 - **Toegankelijk**: labels bij alle velden, skip-link, foutmeldingen met `role="alert"`, zichtbare focus, Escape sluit het menu, beweging uit bij "minder beweging". Getest zonder horizontaal scrollen op 390 en 1440 pixels.
 
-## Aannames (graag bevestigen)
+## Besluiten (Erik, 1 december 2026)
 
-1. Cloudkoppelingen en Microsoft/Google-koppeling staan in **Business**; MKB krijgt alles van buiten. Cloudflare in MKB is nog een open keuze.
+Erik zei ja op alle vijf aannames. De site volgt ze al; er verandert niets aan `apps/website/index.html`.
+
+1. Cloudkoppelingen en Microsoft/Google-koppeling staan in **Business**; MKB krijgt alles van buiten. Cloudflare in MKB of Business blijft een aparte open keuze (zie cloudkoppelingen).
 2. De WordPress-plug-in en de assistent staan in **MKB** (bèta).
 3. De kwetsbaarhedenteller blijft, lager op de pagina.
-4. De aparte landingspagina "Qbicle Light" is vervallen: de nieuwe home is zelf de landingspagina.
-5. Tekst "Je gegevens worden niet gebruikt om AI-modellen te trainen" in de FAQ: jurist laten meelezen.
+4. De aparte landingspagina "Qbicle Light" vervalt: de nieuwe home is zelf de landingspagina.
+5. De zin over AI-training gaat langs de jurist (zie hieronder). Tot dat akkoord blijft hij staan als concepttekst.
+
+## Vraag voor de jurist
+
+**Waar:** FAQ op de home, vraag "Wat doet de assistent met mijn gegevens?" (`apps/website/index.html`).
+
+**Tekst:** "Vraag Qbicle antwoordt alleen uit jouw eigen overzicht en ons helpcentrum, met bron. Hij voert niets uit zonder jouw bevestiging. Je gegevens worden niet gebruikt om AI-modellen te trainen."
+
+**Vragen:**
+1. Mogen we "niet gebruikt om AI-modellen te trainen" zo stellig beloven? Het hangt af van de voorwaarden van de modelleverancier en de verwerkersovereenkomst met die partij.
+2. Moet de zin verwijzen naar de privacyverklaring of de algemene voorwaarden (onderdeel AI-assistent)?
+3. Is "voert niets uit zonder jouw bevestiging" juist en voldoende als omschrijving van de beperking?
+
+Hoort bij de jurist-agenda voor de AI-assistent, zie `docs/assistent.md`.
