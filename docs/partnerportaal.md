@@ -47,6 +47,15 @@ Ontwerpregels: één getal, één zin, één knop. "Niet gecontroleerd" is nooit
 2. **Bestaande klant geeft toegang** met de partner-ID die onderaan het portaal staat (bestaande flow). De klant kiest meekijken of beheren, en of de partner het abonnement mag beheren.
 3. De klant kan de toegang altijd zelf stoppen; dan verdwijnt hij direct uit lijst en totalen.
 
+### Gratis basisaccounts (Erik, 1-12-2026: ja, max 5)
+
+Een partner kan bij "Klant toevoegen" ook **Qbicle Basis · gratis** kiezen, zodat hij een prospect kan laten zien wat er speelt. Zo'n klant krijgt geen abonnement en geen proef, en dezelfde grenzen als het gewone gratis basisaccount (`basis` in `config/abonnementen.json`: 1 domein, maandelijkse controle).
+
+- **Hooguit 5 tegelijk per partner**, in te stellen met `basis.maxPerPartner` (0 = uit). Mee telt: een klant met actieve partnertoegang die als basisaccount begon en nu geen lopend abonnement heeft. Neemt de klant een pakket, of stopt hij de toegang, dan komt er een plek vrij.
+- Tellen en aanmaken gebeuren in één transactie met een slot per partner, zodat twee tegelijk verstuurde formulieren niet samen boven de grens komen.
+- In het portaal staat bij de klant "Basis, gratis" en onder Klanten hoeveel gratis accounts de partner heeft; in het formulier "2 van 5 gebruikt" (vol: de keuze staat uit met uitleg).
+- Geen commissie: er is geen factuur. Zet de klant om naar een pakket, dan loopt de commissie vanaf de eerste betaalde factuur zoals gewoonlijk.
+
 ## Beveiliging
 
 - **Strikte scheiding.** Het portaal heeft geen eigen rechtenpad: elke klantregel wordt opgehaald met `getDashboard`/`getBilling` en dus met de gewone `authorize` van de ingelogde medewerker. Zonder actieve `partner_access` geen klant, ook niet in de totalen. Een andere partner krijgt "niet gevonden" (ids zijn niet te raden). Getest in `packages/platform/test/partnerportaal.test.ts`.
@@ -62,6 +71,7 @@ Ontwerpregels: één getal, één zin, één knop. "Niet gecontroleerd" is nooit
 5. Open redirect via `?terug=` op `/p/:partner/beveiliging`.
 6. Klant trekt toegang in: verdwijnt de klant direct, ook uit totalen en sessies die al open stonden?
 7. Commissie: andere partner leest commissie of downloadt een geüploade factuur (`/p/:partner/commissie/facturen/:id.pdf`), lezer of beheerder dient een factuur in, upload van een niet-pdf of te groot bestand, twee keer indienen voor hetzelfde saldo (race).
+8. Gratis basisaccounts: meer dan het maximum aanmaken (tegelijk versturen, via de API met `pakket: "basis"`).
 
 ## Commissie (Erik, 1-12-2026)
 
@@ -108,8 +118,7 @@ Migratie: tabellen `partner_commissie` en `partner_uitbetaling` in `0085_partner
 
 ## Open voor Erik
 
-1. **Gratis basisaccounts door partners:** advies ja, maximaal 5 tegelijk per partner, zodat een partner een prospect kan laten zien wat er speelt (past bij het besluit "gratis basisaccount" van 1-12).
-2. Commissie ook over klanten die de partner al had vóór Qbicle (bestaande klant die toegang geeft)? Nu: ja, vanaf de eerste factuur na het geven van toegang.
+1. Commissie ook over klanten die de partner al had vóór Qbicle (bestaande klant die toegang geeft)? Nu: ja, vanaf de eerste factuur na het geven van toegang.
 
 ## Later (niet in deze versie)
 

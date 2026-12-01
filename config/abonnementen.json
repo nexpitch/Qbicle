@@ -9,12 +9,13 @@
   "_partnerCommissie": "Commissie voor IT-partners (keuze Erik 1-12): de klant betaalt zelf, de partner krijgt dit percentage van wat zijn klanten betalen (excl. btw). Uitbetalen kan zodra het openstaande saldo minstens 'uitbetalenVanaf' euro is; de partner uploadt dan een factuur in zijn partneraccount.",
   "partnerCommissie": { "procent": 20, "uitbetalenVanaf": 450 },
   "valuta": "EUR",
-  "_basis": "Gratis basisaccount na de gratis check (Erik 1-12: 'basis gratis'). VOORSTEL, nog niet besloten: 1 domein, elke 30 dagen een controle, 3 hercontroles per maand, met getal en acties. controleElkeDagen 0 = alleen de eerste controle na bevestiging.",
+  "_basis": "Gratis basisaccount na de gratis check (Erik 1-12: 'basis gratis'). VOORSTEL, nog niet besloten: 1 domein, elke 30 dagen een controle, 3 hercontroles per maand, met getal en acties. controleElkeDagen 0 = alleen de eerste controle na bevestiging. maxPerPartner (Erik 1-12: ja, max 5): zoveel gratis basisaccounts mag een IT-partner tegelijk hebben; een klant die een abonnement neemt telt niet meer mee.",
   "basis": {
     "naam": "Qbicle Basis",
     "limieten": { "domeinen": 1, "gebruikers": 1, "itPartners": 1 },
     "controleElkeDagen": 30,
     "hercontrolesPerMaand": 3,
+    "maxPerPartner": 5,
     "functies": [
       "Eén domein: e-mail, website, certificaat en domeinnaam",
       "Urgentiescore en actielijst in gewone taal",

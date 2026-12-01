@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { Catalog, PartnerCommissie, PartnerPortaal, PortaalKlant, UitbetalingStatus } from '@qbicle/platform';
+import { BASIS_PAKKET, basisPakket, type Catalog, type PartnerCommissie, type PartnerPortaal, type PortaalKlant, type UitbetalingStatus } from '@qbicle/platform';
 import { raw } from 'hono/html';
 import { controleTijd, datum, datumTijd, euroKort, FormError, Layout, Status, type PageUser } from '../layout.tsx';
 
@@ -33,6 +33,7 @@ const ACTIE: Record<string, string> = {
 };
 
 function abonnementTekst(k: PortaalKlant): string {
+  if (k.gratisBasis) return 'Basis, gratis';
   if (!k.abonnementZichtbaar) return 'Abonnement niet zichtbaar';
   if (!k.pakket || !k.abonnementStatus || k.abonnementStatus === 'beeindigd') return 'Geen abonnement';
   const naam = k.pakket.naam.replace(/^Qbicle /, '');
@@ -94,7 +95,9 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
         <div class="kpi">
           <span class="kpi-label">Klanten</span>
           <span class="kpi-value">{t.klanten}</span>
-          <span class="small muted">{t.metAbonnement} met abonnement</span>
+          <span class="small muted">
+            {t.metAbonnement} met abonnement · {props.pp.gratisBasis.gebruikt} gratis
+          </span>
         </div>
       </div>
 
@@ -188,8 +191,11 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
   );
 }
 
-export function KlantToevoegenPage(props: { user: PageUser; partner: Partner; catalog: Catalog }) {
+export function KlantToevoegenPage(props: { user: PageUser; partner: Partner; catalog: Catalog; gratisBasis: { gebruikt: number; max: number } }) {
   const base = `/p/${props.partner.id}`;
+  const basis = basisPakket(props.catalog);
+  const gb = props.gratisBasis;
+  const basisVol = gb.gebruikt >= gb.max;
   return (
     <Layout title="Klant toevoegen" user={props.user} partner={{ id: props.partner.id, name: props.partner.naam }} active="partner">
       <PartnerKop partner={props.partner} titel="Klant toevoegen" terug />
@@ -210,6 +216,17 @@ export function KlantToevoegenPage(props: { user: PageUser; partner: Partner; ca
                 </span>
               </label>
             ))}
+            {gb.max > 0 ? (
+              <label class="radio">
+                <input type="radio" name="pakket" value={BASIS_PAKKET} disabled={basisVol} />
+                <span>
+                  <b>{basis.naam}</b> · gratis{' '}
+                  <span class="muted">
+                    ({basisVol ? `je hebt er al ${gb.gebruikt}, hooguit ${gb.max} tegelijk` : `${gb.gebruikt} van ${gb.max} gebruikt`})
+                  </span>
+                </span>
+              </label>
+            ) : null}
           </fieldset>
           <input type="hidden" name="interval" value="jaar" />
           <label class="veldlabel">
@@ -217,7 +234,7 @@ export function KlantToevoegenPage(props: { user: PageUser; partner: Partner; ca
             <input name="eigenaarEmail" type="email" maxlength={254} autocomplete="off" />
           </label>
           <p class="small muted">
-            De klant start met {props.catalog.proefDagen} dagen proef. Jij wordt beheerder en mag het abonnement beheren. De eigenaar krijgt een uitnodiging en kan je toegang
+            Met een pakket start de klant met {props.catalog.proefDagen} dagen proef. {gb.max > 0 ? `${basis.naam} is gratis, zonder proef en zonder betaling. ` : ''}Jij wordt beheerder en mag het abonnement beheren. De eigenaar krijgt een uitnodiging en kan je toegang
             altijd stoppen.
           </p>
           <div class="row">

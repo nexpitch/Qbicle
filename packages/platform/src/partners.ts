@@ -1,6 +1,6 @@
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
-import { many, one, withTransaction } from './db.ts';
+import { many, one, withTransaction, type Queryable } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, cleanName, isUuid, type Organization } from './organizations.ts';
 import type { PartnerAccessLevel } from './roles.ts';
@@ -41,12 +41,26 @@ export async function createClientForPartner(
   p: Platform,
   actor: UserActor,
   partnerOrgId: string,
-  input: { name: string },
+  input: { name: string; basis?: { max: number } },
 ): Promise<Organization> {
   await authorize(p.pool, actor.userId, partnerOrgId, 'klanten:beheren');
   await assertPartnerOrg(p, partnerOrgId);
   const name = cleanName(input.name);
   return withTransaction(p.pool, async (q) => {
+    if (input.basis) {
+      // Gratis basisaccount: tellen en aanmaken in één transactie, met een slot per partner,
+      // zodat twee tegelijk verstuurde formulieren samen niet boven de grens komen.
+      await q.query("SELECT pg_advisory_xact_lock(hashtext('partner-basis:' || $1::text))", [partnerOrgId]);
+      const gebruikt = await telGratisBasisklanten(q, partnerOrgId);
+      if (gebruikt >= input.basis.max) {
+        throw new PlatformError(
+          'conflict',
+          input.basis.max === 0
+            ? 'Gratis basisaccounts aanmaken staat uit voor partners.'
+            : `Je hebt al ${gebruikt} gratis basisaccounts (hooguit ${input.basis.max} tegelijk). Zet er eerst een om naar een abonnement.`,
+        );
+      }
+    }
     const org = await one<{ id: string; name: string; kind: 'klant'; plan: string; created_at: Date }>(
       q,
       "INSERT INTO organization (name, kind, created_by) VALUES ($1, 'klant', $2) RETURNING id, name, kind, plan, created_at",
@@ -56,11 +70,30 @@ export async function createClientForPartner(
       "INSERT INTO partner_access (partner_org_id, client_org_id, access, abonnement_beheren, granted_by) VALUES ($1, $2, 'beheerder', true, $3)",
       [partnerOrgId, org!.id, actor.userId],
     );
-    const detail = { partner: partnerOrgId, klant: org!.id, naam: name };
+    if (input.basis) await q.query('UPDATE organization SET basis_since = now() WHERE id = $1', [org!.id]);
+    const detail = { partner: partnerOrgId, klant: org!.id, naam: name, ...(input.basis ? { basis: true } : {}) };
     await audit(q, actor, { organizationId: partnerOrgId, action: 'partner.klant_aangemaakt', subject: org!.id, detail });
     await audit(q, actor, { organizationId: org!.id, action: 'partner.klant_aangemaakt', subject: org!.id, detail });
     return { id: org!.id, name: org!.name, kind: org!.kind, plan: org!.plan, createdAt: org!.created_at };
   });
+}
+
+/**
+ * Gratis basisaccounts van deze partner die nu meetellen voor de grens: klanten met actieve
+ * partnertoegang die als basisaccount begonnen en nog geen lopend abonnement hebben.
+ * (Zelfde regel als basisGrens in basis.ts.)
+ */
+export async function telGratisBasisklanten(q: Queryable, partnerOrgId: string): Promise<number> {
+  const r = await one<{ n: number }>(
+    q,
+    `SELECT count(*)::int AS n
+       FROM partner_access pa JOIN organization o ON o.id = pa.client_org_id
+      WHERE pa.partner_org_id = $1 AND pa.revoked_at IS NULL AND o.kind = 'klant'
+        AND o.basis_since IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM subscription s WHERE s.organization_id = o.id AND s.status IN ('proef', 'actief', 'achterstallig', 'opgezegd'))`,
+    [partnerOrgId],
+  );
+  return r?.n ?? 0;
 }
 
 /** Klant geeft een partner toegang. Alleen de eigenaar van de klant. */

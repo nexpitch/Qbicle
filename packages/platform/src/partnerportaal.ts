@@ -1,8 +1,8 @@
 import { audit, listAudit, type Actor, type AuditAction } from './audit.ts';
 import { checkSignupChoice, getBilling, startSubscription } from './billing.ts';
 import { inviteMember } from './members.ts';
-import { createClientForPartner } from './partners.ts';
-import { findPlan } from './catalog.ts';
+import { createClientForPartner, telGratisBasisklanten } from './partners.ts';
+import { BASIS_PAKKET, basisPakket, findPlan } from './catalog.ts';
 import type { Platform } from './context.ts';
 import { getDashboard } from './dashboard.ts';
 import { many, one } from './db.ts';
@@ -49,6 +49,8 @@ export interface PortaalKlant {
   nieuwDezeWeek: number;
   opgelostDezeWeek: number;
   pakket: { id: string; naam: string } | null;
+  /** Gratis basisaccount zonder lopend abonnement (telt mee voor de grens per partner). */
+  gratisBasis: boolean;
   /** Mag deze medewerker het abonnement zien? (Een meekijkende partner niet.) */
   abonnementZichtbaar: boolean;
   abonnementStatus: string | null;
@@ -71,6 +73,8 @@ export interface PartnerPortaal {
     maandprijsCenten: number;
     metAbonnement: number;
   };
+  /** Gratis basisaccounts die deze partner nu heeft, en hoeveel er tegelijk mogen. */
+  gratisBasis: { gebruikt: number; max: number };
   klanten: PortaalKlant[];
   meerDanScherm: boolean;
   logboek: { at: Date; actie: string; door: string | null; klant: string | null }[];
@@ -142,9 +146,10 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
   const t = await portaalToegang(p, session, partnerOrgId);
   eisSterkeSessie(t);
   const userId = session.user.id;
-  const links = await many<{ client_org_id: string; name: string; access: 'beheerder' | 'lezer'; abonnement_beheren: boolean }>(
+  const links = await many<{ client_org_id: string; name: string; access: 'beheerder' | 'lezer'; abonnement_beheren: boolean; basis: boolean }>(
     p.pool,
-    `SELECT pa.client_org_id, co.name, pa.access, pa.abonnement_beheren
+    `SELECT pa.client_org_id, co.name, pa.access, pa.abonnement_beheren, co.basis_since IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM subscription s WHERE s.organization_id = co.id AND s.status IN ('proef', 'actief', 'achterstallig', 'opgezegd')) AS basis
        FROM partner_access pa JOIN organization co ON co.id = pa.client_org_id
       WHERE pa.partner_org_id = $1 AND pa.revoked_at IS NULL AND co.kind = 'klant'
       ORDER BY co.name LIMIT $2`,
@@ -167,6 +172,7 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
       abonnementBeheren: Boolean(b?.magWijzigen),
       abonnementZichtbaar: b !== null,
       pakket: plan ? { id: plan.id, naam: plan.naam } : sub ? { id: sub.plan, naam: sub.plan } : null,
+      gratisBasis: l.basis,
       abonnementStatus: sub?.status ?? null,
       proefTot: sub?.status === 'proef' ? sub.trialEndsAt : null,
       maandprijsCenten: sub && sub.status !== 'beeindigd' ? sub.monthlyPriceCents : null,
@@ -206,6 +212,7 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
       maandprijsCenten: gesorteerd.reduce((s, k) => s + (k.maandprijsCenten ?? 0), 0),
       metAbonnement: gesorteerd.filter((k) => k.maandprijsCenten !== null).length,
     },
+    gratisBasis: { gebruikt: await telGratisBasisklanten(p.pool, partnerOrgId), max: basisPakket(p.catalog).maxPerPartner },
     klanten: gesorteerd,
     meerDanScherm,
     logboek: audit.map((a) => ({ at: a.at, actie: a.action, door: a.actor_email, klant: a.subject ? (namen.get(a.subject) ?? null) : null })),
@@ -223,13 +230,18 @@ export async function klantToevoegen(
   session: Pick<Session, 'id' | 'user'>,
   partnerOrgId: string,
   input: { naam: string; pakket?: string | null; interval?: string | null; eigenaarEmail?: string | null },
-): Promise<{ klantId: string; proef: boolean; uitgenodigd: boolean }> {
+): Promise<{ klantId: string; proef: boolean; uitgenodigd: boolean; gratisBasis: boolean }> {
   const t = await portaalToegang(p, session, partnerOrgId);
   eisSterkeSessie(t);
-  if (input.pakket) checkSignupChoice(p, input.pakket, input.interval ?? 'jaar');
-  const klant = await createClientForPartner(p, actor, partnerOrgId, { name: input.naam });
+  // Gratis basisaccount (Erik 1-12-2026): geen abonnement en geen proef, wel een grens per partner.
+  const gratisBasis = input.pakket === BASIS_PAKKET;
+  if (input.pakket && !gratisBasis) checkSignupChoice(p, input.pakket, input.interval ?? 'jaar');
+  const klant = await createClientForPartner(p, actor, partnerOrgId, {
+    name: input.naam,
+    ...(gratisBasis ? { basis: { max: basisPakket(p.catalog).maxPerPartner } } : {}),
+  });
   let proef = false;
-  if (input.pakket) {
+  if (input.pakket && !gratisBasis) {
     await startSubscription(p, actor, klant.id, { plan: input.pakket, interval: input.interval ?? 'jaar' });
     proef = true;
   }
@@ -238,7 +250,7 @@ export async function klantToevoegen(
     await inviteMember(p, actor, klant.id, { email: input.eigenaarEmail, role: 'eigenaar' });
     uitgenodigd = true;
   }
-  return { klantId: klant.id, proef, uitgenodigd };
+  return { klantId: klant.id, proef, uitgenodigd, gratisBasis };
 }
 
 /**

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { controleerPdf, parseCatalog, partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
+import { basisPakket, controleerPdf, loadCatalog, parseCatalog, partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
 
 const k = (x: Partial<PortaalKlant>): PortaalKlant => ({
   id: x.naam ?? 'x',
   naam: 'x',
   toegang: 'beheerder',
   abonnementBeheren: true,
+  gratisBasis: false,
   urgentie: null,
   band: null,
   stand: 'rustig',
@@ -55,6 +56,15 @@ describe('commissie: regels', () => {
     expect(parseCatalog(basis).partnerCommissie).toEqual({ procent: 20, uitbetaalDrempelCenten: 45_000 });
     expect(parseCatalog({ ...basis, partnerCommissie: { procent: 15, uitbetalenVanaf: 250 } }).partnerCommissie).toEqual({ procent: 15, uitbetaalDrempelCenten: 25_000 });
     expect(() => parseCatalog({ ...basis, partnerCommissie: { procent: 120 } })).toThrow(/procent/);
+  });
+  it('gratis basisaccounts per partner: standaard 5, instelbaar in config, echte config staat op 5', () => {
+    const cat = { btwPercentage: 21, abonnementen: [{ id: 'mkb', product: 'mkb', naam: 'M', kort: 'k', voorWie: 'v', perMaandBijJaar: 49, perMaandBijMaand: 59, limieten: { domeinen: 3, gebruikers: 5, itPartners: 1 }, functies: [] }] };
+    const b = { naam: 'B', limieten: { domeinen: 1, gebruikers: 1, itPartners: 1 }, controleElkeDagen: 30, hercontrolesPerMaand: 3, functies: [] };
+    expect(basisPakket(parseCatalog(cat)).maxPerPartner).toBe(5);
+    expect(parseCatalog({ ...cat, basis: b }).basis?.maxPerPartner).toBe(5);
+    expect(parseCatalog({ ...cat, basis: { ...b, maxPerPartner: 10 } }).basis?.maxPerPartner).toBe(10);
+    expect(() => parseCatalog({ ...cat, basis: { ...b, maxPerPartner: -1 } })).toThrow(/maxPerPartner/);
+    expect(basisPakket(loadCatalog()).maxPerPartner).toBe(5);
   });
   it('alleen echte pdf\'s tot 5 MB', () => {
     expect(controleerPdf(Buffer.from('%PDF-1.4 test').toString('base64')).length).toBeGreaterThan(0);

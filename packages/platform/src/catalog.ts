@@ -61,6 +61,11 @@ export interface BasisPakket {
   /** Hercontroles ("Opnieuw controleren" na een oplossing) per 30 dagen per organisatie. */
   hercontrolesPerMaand: number;
   functies: string[];
+  /**
+   * Hoeveel gratis basisaccounts een IT-partner tegelijk mag hebben (Erik 1-12-2026: ja, max 5).
+   * Telt alleen klanten die nu nog gratis zijn; wie een abonnement neemt, maakt een plek vrij.
+   */
+  maxPerPartner: number;
 }
 
 export const STANDAARD_BASIS: BasisPakket = {
@@ -69,6 +74,7 @@ export const STANDAARD_BASIS: BasisPakket = {
   controleElkeDagen: 30,
   hercontrolesPerMaand: 3,
   functies: ['Eén domein', 'Urgentiescore en actielijst', 'Elke maand een controle'],
+  maxPerPartner: 5,
 };
 
 export function basisPakket(c: Pick<Catalog, 'basis'>): BasisPakket {
@@ -179,6 +185,7 @@ export function parseCatalog(raw: unknown): Catalog {
         controleElkeDagen: int(b.controleElkeDagen, 'basis.controleElkeDagen'),
         hercontrolesPerMaand: int(b.hercontrolesPerMaand, 'basis.hercontrolesPerMaand'),
         functies: strings(b.functies, 'basis.functies'),
+        maxPerPartner: b.maxPerPartner === undefined ? STANDAARD_BASIS.maxPerPartner : int(b.maxPerPartner, 'basis.maxPerPartner'),
       }
     : undefined;
   const extra = r.extraDomeinPerMaand ?? 5;

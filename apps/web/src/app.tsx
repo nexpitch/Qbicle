@@ -55,6 +55,7 @@ import {
   BASIS_PAKKET,
   basisGrens,
   basisPakket,
+  telGratisBasisklanten,
   getGratisCheck,
   gratisCheckVanOrganisatie,
 } from '@qbicle/platform';
@@ -425,7 +426,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const t = await portaalToegang(p, s, c.req.param('partner'));
     if (!t.mfa.sessieSterk) return c.redirect(`/p/${t.partner.id}/beveiliging?terug=${encodeURIComponent(`/p/${t.partner.id}/klant-toevoegen`)}`);
     if (t.rol === 'lezer') return c.redirect(`/p/${t.partner.id}`);
-    return c.html(<KlantToevoegenPage user={s.user} partner={t.partner} catalog={p.catalog} />);
+    const gratisBasis = { gebruikt: await telGratisBasisklanten(p.pool, t.partner.id), max: basisPakket(p.catalog).maxPerPartner };
+    return c.html(<KlantToevoegenPage user={s.user} partner={t.partner} catalog={p.catalog} gratisBasis={gratisBasis} />);
   });
 
   app.get('/p/:partner/beveiliging', async (c) => {
