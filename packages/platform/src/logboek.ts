@@ -49,10 +49,10 @@ export const LOG_WIE_LABELS: Record<LogWie, string> = {
 export const LOG_PERIODES = [7, 30, 90, 365] as const;
 export type LogPeriode = (typeof LOG_PERIODES)[number];
 export const LOG_PERIODE_LABELS: Record<LogPeriode, string> = {
-  7: 'Laatste 7 dagen',
-  30: 'Laatste 30 dagen',
-  90: 'Laatste 90 dagen',
-  365: 'Laatste 12 maanden',
+  7: '7 dagen',
+  30: '30 dagen',
+  90: '90 dagen',
+  365: '12 maanden',
 };
 
 export type LogVolgorde = 'nieuw' | 'oud';
