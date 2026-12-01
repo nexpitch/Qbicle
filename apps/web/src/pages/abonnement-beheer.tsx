@@ -84,7 +84,11 @@ function MijnPakket(props: Ctx & { b: BillingOverview; extraDomeinCenten: number
         ) : null}
       </div>
 
-      {sub && b.toegang === 'proef' ? (
+      {sub && b.toegang === 'proef' && sub.trialMandate ? (
+        <p>
+          <b>Geen kosten als je opzegt vóór {datum(sub.trialEndsAt)}.</b> Op die dag start je abonnement en schrijven we de eerste betaling automatisch af.
+        </p>
+      ) : sub && b.toegang === 'proef' ? (
         <p>Je proef loopt tot en met {datum(sub.trialEndsAt)}. Betaal je eerder, dan begint de betaalde periode pas daarna. Je verliest dus geen proefdagen.</p>
       ) : null}
       {sub && b.toegang === 'actief' && sub.status !== 'opgezegd' ? (
@@ -207,7 +211,7 @@ function MijnPakket(props: Ctx & { b: BillingOverview; extraDomeinCenten: number
 
       {b.magBeheren && sub ? (
         <div class="row">
-          {b.toegang !== 'actief' ? <PayButton orgId={org.id} label={b.toegang === 'proef' ? 'Nu betalen' : 'Betalen'} /> : null}
+          {b.toegang !== 'actief' && !(b.toegang === 'proef' && sub.trialMandate) ? <PayButton orgId={org.id} label={b.toegang === 'proef' ? 'Nu betalen' : 'Betalen'} /> : null}
           {b.toegang === 'actief' && b.volgendeBetaling && !b.openBetaling ? <PayButton orgId={org.id} label="Volgende periode vooruitbetalen" secondary /> : null}
         </div>
       ) : null}
@@ -592,7 +596,10 @@ export function OpzeggenPage(props: Ctx & { b: BillingOverview; catalog: Catalog
             <h3>Wat er gebeurt</h3>
             <ul class="uitleg">
               {proef ? (
-                <li>Je proef stopt direct. Je hebt niets betaald en betaalt ook niets.</li>
+                <>
+                  <li>Je proef stopt direct. Je betaalt niets{sub?.trialMandate ? ' en er komt geen incasso' : ''}.</li>
+                  <li>Je houdt een gratis basisaccount voor één domein, met een controle elke maand. Je overzicht en acties blijven staan.</li>
+                </>
               ) : b.opzeggen?.nogEenBetaling ? (
                 <>
                   <li>
