@@ -174,6 +174,11 @@ import {
   GraphClient,
   GraphFout,
   leesM365VoorOrganisatie,
+  appsToegangAan,
+  APPS_RECHTEN,
+  APPS_RECHTEN_SMAL,
+  beoordeelAppsToegang,
+  leesM365AppsToegang,
   controleerKlantArn,
   echteKoppelingAan,
   externeIdVoor,
@@ -1482,15 +1487,23 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     if (!clientId || !clientSecret) return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'microsoft365', 'Qbicle heeft de Microsoft-app nog niet ingesteld. Dit ligt aan ons, niet aan jullie.')));
     const domeinen = (await listDomains(p, user(c).userId, org)).filter((d) => d.verified).map((d) => d.name);
     try {
-      const r = await leesM365VoorOrganisatie(new GraphClient({ tenantId: tenant, clientId, clientSecret }), domeinen);
+      const graph = new GraphClient({ tenantId: tenant, clientId, clientSecret });
+      const r = await leesM365VoorOrganisatie(graph, domeinen);
       const ontbreekt = r.ruw.ontbrekendeRechten.length ? ` Ontbrekende rechten: ${r.ruw.ontbrekendeRechten.join(', ')}.` : '';
+      // Apps met toegang (vlag QBICLE_APPS_TOEGANG, standaard uit): pas na de tenantverificatie,
+      // en het extra leesrecht telt dan niet als "te veel".
+      const apps = appsToegangAan(org) ? beoordeelAppsToegang(await leesM365AppsToegang(graph, r.ruw, { eigenAppId: clientId })) : undefined;
+      const extra: string[] = apps ? [...APPS_RECHTEN, ...APPS_RECHTEN_SMAL] : [];
+      const teVeel = r.uitkomst.teVeelRechten.filter((x) => !extra.includes(x));
       return c.json(
         viaKoppeling(() =>
           koppelingen.echtGecontroleerd(org, 'microsoft365', {
-            teVeel: r.uitkomst.teVeelRechten,
+            teVeel,
             ontbrekend: r.ruw.ontbrekendeRechten,
             uitkomst: r.uitkomst,
-            notitie: `Tenant ${r.tenantNaam || tenant} hoort bij ${r.gedeeldeDomeinen.join(', ')}. Vijf controles gelezen.${ontbreekt}`,
+            extraRechten: r.uitkomst.teVeelRechten.filter((x) => extra.includes(x)),
+            ...(apps ? { appsToegang: apps } : {}),
+            notitie: `Tenant ${r.tenantNaam || tenant} hoort bij ${r.gedeeldeDomeinen.join(', ')}. Vijf controles gelezen.${apps ? ' Apps met toegang en vergeten accounts gelezen.' : ''}${ontbreekt}`,
           }),
         ),
       );

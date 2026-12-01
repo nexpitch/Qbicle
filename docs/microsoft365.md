@@ -64,6 +64,11 @@ Wat we bewust **niet** vragen: alles met `Write`, `Mail.*`, `Files.*`, `Sites.*`
 `Calendars.*`, `MailboxSettings.Read`, `UserAuthenticationMethod.Read.All`, `Directory.Read.All`.
 Een test (`packages/koppelingen/test/microsoft365.test.ts`) faalt als zo'n recht in de lijst komt.
 
+Uitzondering in afwachting van Eriks keuze: de dienst *Apps met toegang en vergeten accounts*
+(vlag `QBICLE_APPS_TOEGANG`, standaard uit) heeft `Directory.Read.All` nodig om de toestemmingen van
+medewerkers te lezen. Zie [apps-met-toegang.md](apps-met-toegang.md). De zes rechten hierboven blijven
+de basis; met de vlag uit telt `Directory.Read.All` als te veel.
+
 **Wat we bewaren** (nu in het geheugen van de teststand; straks in de database, bouwplan stap 2):
 de tenant-ID, per controle de stand en één zin, en per bevinding hooguit 10 regels bewijs
 (UPN's van accounts, namen van rollen, het domein van een gast). Geen namen of telefoonnummers, geen

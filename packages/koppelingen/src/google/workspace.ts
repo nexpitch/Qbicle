@@ -64,6 +64,7 @@ export interface WorkspaceRuw {
 }
 
 interface TokenEvent {
+  id?: { time?: string };
   actor?: { email?: string };
   events?: { name?: string; parameters?: { name: string; value?: string; multiValue?: string[] }[] }[];
 }
@@ -94,7 +95,9 @@ export async function leesWorkspace(c: GoogleClient, nu: Date = new Date()): Pro
   const apps = await poging('apps', async () => {
     const start = new Date(nu.getTime() - 180 * 86_400_000).toISOString();
     const items = await c.alles<TokenEvent>(`${REPORTS}/activity/users/all/applications/token?eventName=authorize&maxResults=1000&startTime=${start}`, 'items', 5_000);
-    return appsUitTokens(items);
+    // Ingetrokken toestemmingen tellen niet meer mee (apps met toegang, marktdienst 3).
+    const ingetrokken = await c.alles<TokenEvent>(`${REPORTS}/activity/users/all/applications/token?eventName=revoke&maxResults=1000&startTime=${start}`, 'items', 5_000);
+    return appsUitTokens([...items, ...ingetrokken]);
   });
   const instellingen = await poging('instellingen', async () => (await c.alles<WsPolicy>(`${POLICIES}?pageSize=100`, 'policies', 2_000)).map(normaliseerPolicy));
 
@@ -110,24 +113,37 @@ export async function leesWorkspace(c: GoogleClient, nu: Date = new Date()): Pro
   return { gebruikers, domeinen, apps, instellingen, fouten, teVeelRechten };
 }
 
+/**
+ * Eén regel per app uit het logboek met toestemmingen. Een "revoke" van dezelfde persoon na de
+ * laatste "authorize" haalt die persoon weg; een app zonder mensen valt weg. Zonder tijd telt de
+ * volgorde van het logboek.
+ */
 export function appsUitTokens(items: TokenEvent[]): WsApp[] {
-  const perApp = new Map<string, { naam: string; scopes: Set<string>; gebruikers: Set<string> }>();
-  for (const it of items) {
-    for (const ev of it.events ?? []) {
-      if (ev.name !== 'authorize') continue;
-      const p = Object.fromEntries((ev.parameters ?? []).map((x) => [x.name, x]));
-      const id = p.client_id?.value;
-      if (!id) continue;
-      let a = perApp.get(id);
-      if (!a) {
-        a = { naam: p.app_name?.value || id, scopes: new Set(), gebruikers: new Set() };
-        perApp.set(id, a);
-      }
-      for (const s of p.scope?.multiValue ?? (p.scope?.value ? p.scope.value.split(/\s+/).filter(Boolean) : [])) a.scopes.add(s);
-      if (it.actor?.email) a.gebruikers.add(it.actor.email);
+  const perApp = new Map<string, { naam: string; scopes: Set<string>; gebruikers: Set<string>; zonderAdres: boolean }>();
+  const gebeurtenissen = items
+    .flatMap((it, i) => (it.events ?? []).map((ev) => ({ it, ev, tijd: it.id?.time ? Date.parse(it.id.time) : 0, i })))
+    .filter((x) => x.ev.name === 'authorize' || x.ev.name === 'revoke')
+    .sort((a, b) => a.tijd - b.tijd || a.i - b.i);
+  for (const { it, ev } of gebeurtenissen) {
+    const p = Object.fromEntries((ev.parameters ?? []).map((x) => [x.name, x]));
+    const id = p.client_id?.value;
+    if (!id) continue;
+    let a = perApp.get(id);
+    if (ev.name === 'revoke') {
+      if (a && it.actor?.email) a.gebruikers.delete(it.actor.email);
+      continue;
     }
+    if (!a) {
+      a = { naam: p.app_name?.value || id, scopes: new Set(), gebruikers: new Set(), zonderAdres: false };
+      perApp.set(id, a);
+    }
+    for (const s of p.scope?.multiValue ?? (p.scope?.value ? p.scope.value.split(/\s+/).filter(Boolean) : [])) a.scopes.add(s);
+    if (it.actor?.email) a.gebruikers.add(it.actor.email);
+    else a.zonderAdres = true;
   }
-  return [...perApp].map(([clientId, a]) => ({ naam: a.naam, clientId, scopes: [...a.scopes].sort(), gebruikers: a.gebruikers.size }));
+  return [...perApp]
+    .filter(([, a]) => a.gebruikers.size > 0 || a.zonderAdres)
+    .map(([clientId, a]) => ({ naam: a.naam, clientId, scopes: [...a.scopes].sort(), gebruikers: a.gebruikers.size }));
 }
 
 /** Scopes waarmee een app mail of alle bestanden kan lezen of versturen. */

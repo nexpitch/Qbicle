@@ -13,6 +13,9 @@ import type { CloudAsset, CloudUitkomst } from './cloud/types.ts';
 import type { Dekking } from './google/client.ts';
 import { beoordeelM365, type M365Controle } from './microsoft365/controles.ts';
 import { M365_TEST_NU, testRuwM365 } from './microsoft365/testmodus.ts';
+import type { AppsToegangUitkomst } from './appstoegang/beoordeel.ts';
+import { appsToegangAan } from './appstoegang/vlag.ts';
+import { testAppsToegang } from './appstoegang/voorbeeld.ts';
 
 /**
  * Testmodus voor koppelingen. Er wordt niets met een echte dienst verbonden:
@@ -60,6 +63,8 @@ export interface KoppelingStand {
   controles?: M365Controle[];
   /** Microsoft 365: Secure Score in procenten, ter informatie. */
   secureScore?: number | null;
+  /** Microsoft 365 en Google Workspace: apps met toegang en vergeten accounts (vlag QBICLE_APPS_TOEGANG). */
+  appsToegang?: AppsToegangUitkomst;
 }
 
 export interface CloudGegevens {
@@ -209,6 +214,7 @@ export class KoppelingenTeststand {
     delete s.cloud;
     delete s.controles;
     delete s.secureScore;
+    delete s.appsToegang;
     s.status = 'wacht_op_it';
     s.gestartOp = this.now();
     this.log(s, `Koppeling gestart door ${door}. Wacht op toestemming van IT.`);
@@ -272,6 +278,7 @@ export class KoppelingenTeststand {
       delete s.assets;
     }
     if (k.id === 'google-workspace') s.mailbescherming = beoordeelWorkspace(testRuwWorkspace(), TEST_NU).mailbescherming;
+    if ((k.id === 'microsoft365' || k.id === 'google-workspace') && appsToegangAan(org)) s.appsToegang = testAppsToegang(k.id);
     this.log(s, 'Toestemming gevonden. Rechten gecontroleerd.');
     this.log(s, `Eerste ronde: instellingen gelezen, ${s.bevindingen.length} bevindingen.`);
     return structuredClone(s);
@@ -289,6 +296,7 @@ export class KoppelingenTeststand {
     delete s.mailbescherming;
     delete s.controles;
     delete s.secureScore;
+    delete s.appsToegang;
     delete s.assets;
     delete s.dekking;
     delete s.cloud;
@@ -316,14 +324,14 @@ export class KoppelingenTeststand {
    * Echte controle gelukt (vlag aan). Zolang de dagelijkse uitlezing nog niet gebouwd is, staan
    * alle onderdelen eerlijk op "niet gecontroleerd" tenzij er een uitkomst is meegegeven.
    */
-  echtGecontroleerd(org: string, id: string, r: { teVeel: string[]; uitkomst?: CloudUitkomst & { controles?: M365Controle[]; secureScore?: number | null }; notitie: string; ontbrekend?: string[] }): KoppelingStand {
+  echtGecontroleerd(org: string, id: string, r: { teVeel: string[]; uitkomst?: CloudUitkomst & { controles?: M365Controle[]; secureScore?: number | null }; notitie: string; ontbrekend?: string[]; appsToegang?: AppsToegangUitkomst; extraRechten?: string[] }): KoppelingStand {
     const k = this.koppeling(id);
     const s = this.stand(org, k.id);
     if (s.status !== 'wacht_op_it' && s.status !== 'fout') throw new KoppelingFout('verkeerde_stap', 'Start eerst de koppeling.');
     const nu = this.now();
     s.status = r.teVeel.length ? 'let_op' : 'actief';
     s.melding = r.teVeel.length ? 'Er zijn meer rechten gegeven dan Qbicle nodig heeft. We gebruiken ze niet, maar haal ze voor de zekerheid weg.' : null;
-    s.verleendeRechten = [...k.rechten.map((x) => x.naam).filter((x) => !r.ontbrekend?.includes(x)), ...r.teVeel];
+    s.verleendeRechten = [...k.rechten.map((x) => x.naam).filter((x) => !r.ontbrekend?.includes(x)), ...(r.extraRechten ?? []), ...r.teVeel];
     s.gekoppeldOp = nu;
     s.laatsteRonde = r.uitkomst ? nu : null;
     s.bevindingen = r.uitkomst ? r.uitkomst.bevindingen.map(({ urgentie, titel, actie }) => ({ urgentie, titel, actie })) : [];
@@ -334,6 +342,8 @@ export class KoppelingenTeststand {
       s.secureScore = r.uitkomst.secureScore ?? null;
       delete s.assets; // Microsoft 365 levert geen internetgerichte onderdelen op
     }
+    if (r.appsToegang) s.appsToegang = r.appsToegang;
+    else delete s.appsToegang;
     this.log(s, r.notitie);
     return structuredClone(s);
   }

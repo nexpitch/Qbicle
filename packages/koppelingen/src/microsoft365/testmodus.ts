@@ -1,5 +1,6 @@
 import type { Fetch } from '../google/client.ts';
 import { GraphClient, M365_RECHTEN } from './graph.ts';
+import { testAppsM365 } from '../appstoegang/testmodus.ts';
 import { GLOBALE_BEHEERDER, OUDE_METHODEN, type M365Beleid, type M365Gebruiker, type M365RolToewijzing, type M365Ruw } from './controles.ts';
 
 /**
@@ -169,6 +170,16 @@ export function m365TestFetch(variant: M365TestVariant = 'normaal', verzoeken: s
     if (pad === '/roleManagement/directory/roleAssignments') return json(200, { value: rollen(variant, ps) });
     if (pad === '/security/secureScores') return json(200, { value: [secureScore(variant).score] });
     if (pad === '/security/secureScoreControlProfiles') return json(200, { value: secureScore(variant).profielen });
+    // Apps met toegang (marktdienst 3): bedrijfstoepassingen, toestemmingen en applicatierechten.
+    const apps = testAppsM365(variant === 'alles_goed');
+    if (pad === '/servicePrincipals') {
+      const filter = url.searchParams.get('$filter') ?? '';
+      const appId = /appId eq '([^']+)'/.exec(filter)?.[1];
+      return json(200, { value: appId ? apps.sps.filter((x) => x.appId === appId) : apps.sps.map(({ appRoles: _r, ...x }) => x) });
+    }
+    const toegewezen = /^\/servicePrincipals\/([^/]+)\/appRoleAssignedTo$/.exec(pad);
+    if (toegewezen) return json(200, { value: apps.rollen.find((x) => x.resource.id === decodeURIComponent(toegewezen[1]!))?.toewijzingen ?? [] });
+    if (pad === '/oauth2PermissionGrants') return json(200, { value: apps.grants });
     if (pad === '/auditLogs/signIns') return p1 ? json(200, { value: oudeInlogs(variant) }) : geenP1();
     return json(404, { error: { code: 'Request_ResourceNotFound', message: `Niet in de testdata: ${pad}` } });
   }) as Fetch;

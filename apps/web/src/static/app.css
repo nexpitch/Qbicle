@@ -971,3 +971,9 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
 .melding.pakketgrens { gap: 12px; flex-wrap: wrap; align-items: center; background: var(--surface); }
 .melding.pakketgrens p { margin: 0; flex: 1 1 260px; }
 .form-fout .upgrade-knop { margin-left: 8px; }
+
+/* Apps met toegang en vergeten accounts (vlag QBICLE_APPS_TOEGANG) */
+.apps-toegang h3 { margin: 20px 0 6px; font-size: 1rem; }
+.apps-toegang .row { gap: 10px; align-items: center; flex-wrap: wrap; }
+.apps-toegang li .row { margin-top: 8px; }
+.apps-toegang code.mono { font-family: var(--f-mono, ui-monospace, monospace); font-size: .8rem; word-break: break-word; }

@@ -102,6 +102,41 @@ describe.skipIf(!hasDb)('Microsoft 365 koppelen', () => {
     await json(`${base()}/intrekken`, {});
   });
 
+  it('apps met toegang: zonder eigen vlag geen kaart en geen extra lezen', async () => {
+    const s = await echt('normaal');
+    expect(s.appsToegang).toBeUndefined();
+    expect(await (await page(`/o/${org}/koppelingen/microsoft365`)).text()).not.toContain('Apps met toegang en vergeten accounts');
+    await json(`${base()}/intrekken`, {});
+  });
+
+  it('apps met toegang: met vlag per organisatie twee lijstjes, per app en nooit per medewerker', async () => {
+    vi.stubEnv('QBICLE_APPS_TOEGANG', org);
+    const s = await echt('normaal');
+    expect(s.status).toBe('actief');
+    expect(s.appsToegang.apps.zin).toBe('4 apps kunnen bij jullie mail of bestanden. 2 daarvan vragen meer dan nodig.');
+    expect(s.appsToegang.accounts.regels.length).toBeGreaterThan(0);
+    expect(s.logboek[0].tekst).toContain('Apps met toegang');
+    const html = await (await page(`/o/${org}/koppelingen/microsoft365`)).text();
+    expect(html).toContain('Apps met toegang en vergeten accounts');
+    expect(html).toContain('Meer dan nodig');
+    expect(html).toContain('Intrekken bij Microsoft');
+    expect(html).toContain('Blokkeren bij Microsoft');
+    expect(html).toContain('stagiair2025@voorbeeld.nl');
+    // Bij een app staat het aantal mensen, niet wie.
+    expect(html).toContain('2 mensen');
+    await json(`${base()}/intrekken`, {});
+  });
+
+  it('apps met toegang: testmodus met vlag toont de voorbeeldkaart', async () => {
+    vi.stubEnv('QBICLE_APPS_TOEGANG', 'aan');
+    await json(`${base()}/starten`, {});
+    await page((await toestemmingsLink())!);
+    const s = (await (await json(`${base()}/controleren`, {})).json()) as any;
+    expect(s.appsToegang.getal).toBeGreaterThan(0);
+    expect(await (await page(`/o/${org}/koppelingen/microsoft365`)).text()).toContain('Apps die bij jullie gegevens kunnen');
+    await json(`${base()}/intrekken`, {});
+  });
+
   it('vlag aan: te veel rechten zet de koppeling op let op', async () => {
     const s = await echt('te_veel_rechten');
     expect(s.status).toBe('let_op');
