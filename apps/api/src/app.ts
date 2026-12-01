@@ -158,6 +158,7 @@ import {
 } from '@qbicle/platform';
 import { createNodeNet, type Net } from '@qbicle/scanner';
 import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode } from '@qbicle/platform';
+import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
 import { datalekAan, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
@@ -466,6 +467,7 @@ const ONTVANGST_PADEN = new Set(['/api/v1/ontvangst/brevo', '/api/v1/ontvangst/m
 export function createApi(p: Platform & { assistent?: Assistent | null }, opts: ApiOptions): Hono<Env> {
   // Verwerkers voor het ontvangstadres (doen niets zolang hun eigen vlag uit staat).
   registreerDmarc();
+  registreerBackup();
   const app = new Hono<Env>();
   const cookieName = opts.secureCookies ? SESSION_COOKIE : DEV_SESSION_COOKIE;
   const oidcCookieName = opts.secureCookies ? OIDC_COOKIE : DEV_OIDC_COOKIE;
@@ -1692,6 +1694,15 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.put('/organisaties/:org/zelfopgave', requireUser, async (c) => {
     await setZelfopgave(p, user(c), param(c, 'org'), await body(c, schemas.zelfopgave));
     return c.json({ ok: true, bericht: 'Opgeslagen. Dit staat nu in je pdf onder "Opgegeven door jou".' });
+  });
+
+  // Back-up-bewijs (achter vlag QBICLE_BACKUP, standaard uit; zie docs/backup-bewijs.md).
+  v1.get('/organisaties/:org/backup', requireUser, async (c) => {
+    const org = param(c, 'org');
+    if (!backupAan(org)) throw new PlatformError('niet_gevonden', 'Back-up-bewijs staat nog niet aan.');
+    const o = await getBackupOverzicht(p, user(c).userId, org);
+    const adres = (await magBackupAdresZien(p, user(c).userId, org)) ? await backupAdres(p, user(c).userId, org) : null;
+    return c.json({ ...o, adres });
   });
 
   // Mail namens jou (achter vlag QBICLE_DMARC, standaard uit; zie docs/mail-namens-jou.md).

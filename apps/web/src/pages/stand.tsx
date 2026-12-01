@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { ZELFOPGAVE_ANTWOORDEN, ZELFOPGAVE_LABEL, type Stand } from '@qbicle/platform';
+import { backupAan, ZELFOPGAVE_ANTWOORDEN, ZELFOPGAVE_LABEL, type Stand } from '@qbicle/platform';
 import { controleTijd, FormError, Layout, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -42,6 +42,14 @@ export function StandPage(props: { user: PageUser; org: NavOrg; s: Stand; magOpg
                 <b>{z.titel}</b>
               </legend>
               <p class="small">{z.tekst}</p>
+              {z.vraag === 'backup' && backupAan(org.id) ? (
+                <p class="small row">
+                  {s.backup ? `Qbicle controleert dit ook zelf: ${s.backup.zin}` : 'Qbicle kan dit ook zelf controleren, met de meldingen van je back-uppakket.'}
+                  <a class="btn secondary klein" href={`/o/${org.id}/backup`}>
+                    {s.backup ? 'Bekijk back-up' : 'Laat Qbicle het controleren'}
+                  </a>
+                </p>
+              ) : null}
               <div class="row">
                 {ZELFOPGAVE_ANTWOORDEN.map((a) => (
                   <label class="radio">
