@@ -94,7 +94,7 @@ const ACTIE_STATUS: Record<string, string> = { open: 'weer open', bezig: 'opgepa
 
 function abonnementTekst(k: PortaalKlant): string {
   if (k.gratisBasis) return 'Basis, gratis';
-  if (!k.abonnementZichtbaar) return 'Abonnement niet zichtbaar';
+  if (!k.abonnementZichtbaar) return 'De klant beheert het abonnement zelf';
   if (!k.pakket || !k.abonnementStatus || k.abonnementStatus === 'beeindigd') return 'Geen abonnement';
   const naam = k.pakket.naam.replace(/^Qbicle /, '');
   if (k.abonnementStatus === 'proef') return `${naam}, proef${k.proefTot ? ` tot ${datum(k.proefTot)}` : ''}`;
@@ -274,7 +274,9 @@ function TeDoenRegel(props: { r: TeDoenActie }) {
             </span>
           ) : null}
         </p>
-        <h2>{a.title}</h2>
+        <h2>
+          <a href={`/o/${r.klant.id}/acties`}>{a.title}</a>
+        </h2>
         {wie ? <p class="small">{wie}</p> : <p class="small muted">{a.why}</p>}
       </div>
       <div class="pp-knoppen">
@@ -400,7 +402,7 @@ export function AbonnementenPage(props: { user: PageUser; pp: PartnerPortaal }) 
                       {k.abonnementBeheren ? (
                         <a href={`/o/${k.id}/abonnement`}>Wijzigen</a>
                       ) : (
-                        <span class="small muted">{k.abonnementZichtbaar ? 'Klant beheert zelf' : ''}</span>
+                        <span class="small muted">De klant beheert dit zelf. Vraag de eigenaar of jullie het abonnement mogen beheren.</span>
                       )}
                     </td>
                   </tr>
