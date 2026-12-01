@@ -30,7 +30,7 @@ Alle pakketten en prijzen staan in **`config/abonnementen.json`** (euro's per ma
 
 **Qbicle Audit** (M&A) is een apart product en hoort niet in deze flow (Erik, 30-11-2026). Een gewone klant ziet het niet bij aanmelden, abonnement of in de klantomgeving, en `registerSignup` weigert de Audit-pakketten. De pakketten staan nog in `auditPakketten` in hetzelfde bestand en `createAuditOrder` blijft in het platform als bouwsteen voor de eigen Audit-ingang (dealomgeving per overname), die nog gebouwd wordt.
 
-Rechten: alleen de **eigenaar** betaalt, wijzigt het pakket of zegt op. Een beheerder ziet abonnement en facturen. Via een IT-partner kan niemand betalen of opzeggen.
+Rechten: alleen de **eigenaar** betaalt, wijzigt het pakket of zegt op. Een beheerder ziet abonnement en facturen. Via een IT-partner kan niemand betalen; met het partnerportaal aan (`QBICLE_PARTNERPORTAAL`) kan een partner het pakket wijzigen of opzeggen als de klant dat toestond, zie [partnerportaal.md](partnerportaal.md).
 
 ## Betaalprovider
 

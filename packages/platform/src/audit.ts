@@ -42,6 +42,8 @@ export type AuditAction =
   | 'partner.klant_aangemaakt'
   | 'partner.toegang_verleend'
   | 'partner.toegang_ingetrokken'
+  | 'mfa.ingesteld'
+  | 'mfa.gecontroleerd'
   | 'domein.toegevoegd'
   | 'domein.geverifieerd'
   | 'domein.verificatie_mislukt'
@@ -110,7 +112,9 @@ export type AuditAction =
   | `aansluiting.${string}`
   | `cockpit.${string}`
   | `ops.${string}`
-  | `deal.${string}`;
+  | `deal.${string}`
+  // Partnercommissie: factuur ingediend, goedgekeurd, afgewezen, betaald.
+  | `commissie.${string}`;
 
 export interface AuditEntry {
   organizationId: string | null;

@@ -6,6 +6,8 @@
   "opzegtermijnMaanden": 1,
   "_extraDomein": "Add-on: prijs per domein boven de limiet van het pakket, per maand excl. btw (keuze Erik 27-11).",
   "extraDomeinPerMaand": 5,
+  "_partnerCommissie": "Commissie voor IT-partners (keuze Erik 1-12): de klant betaalt zelf, de partner krijgt dit percentage van wat zijn klanten betalen (excl. btw). Uitbetalen kan zodra het openstaande saldo minstens 'uitbetalenVanaf' euro is; de partner uploadt dan een factuur in zijn partneraccount.",
+  "partnerCommissie": { "procent": 20, "uitbetalenVanaf": 450 },
   "valuta": "EUR",
   "_basis": "Gratis basisaccount na de gratis check (Erik 1-12: 'basis gratis'). VOORSTEL, nog niet besloten: 1 domein, elke 30 dagen een controle, 3 hercontroles per maand, met getal en acties. controleElkeDagen 0 = alleen de eerste controle na bevestiging.",
   "basis": {

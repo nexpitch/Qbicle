@@ -20,6 +20,10 @@
     "@qbicle/poortscan": "*",
     "@qbicle/shodan": "*",
     "@qbicle/score": "*",
-    "hono": "^4.13.22"
+    "hono": "^4.13.22",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.5"
   }
 }

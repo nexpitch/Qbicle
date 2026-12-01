@@ -86,7 +86,18 @@ export interface Catalog {
   auditPackages: AuditPackage[];
   /** Gratis basisaccount; ontbreekt het in het bestand, dan STANDAARD_BASIS. */
   basis?: BasisPakket;
+  /** Commissie voor IT-partners (Erik 1-12-2026): de klant betaalt zelf, de partner krijgt commissie. */
+  partnerCommissie: PartnerCommissieRegels;
 }
+
+export interface PartnerCommissieRegels {
+  /** Percentage van wat betalende klanten betalen, excl. btw. Erik 1-12: 20%. */
+  procent: number;
+  /** Uitbetalen pas vanaf dit openstaande saldo (centen, excl. btw). Erik 1-12: €450. */
+  uitbetaalDrempelCenten: number;
+}
+
+export const STANDAARD_COMMISSIE: PartnerCommissieRegels = { procent: 20, uitbetaalDrempelCenten: 45_000 };
 
 const DEFAULT_FILE = join(dirname(fileURLToPath(import.meta.url)), '../../../config/abonnementen.json');
 
@@ -172,7 +183,14 @@ export function parseCatalog(raw: unknown): Catalog {
     : undefined;
   const extra = r.extraDomeinPerMaand ?? 5;
   if (typeof extra !== 'number' || extra < 0 || extra > 1000) fail('extraDomeinPerMaand is ongeldig');
-  return { btwPercentage: btw, proefDagen: int(r.proefDagen ?? 14, 'proefDagen'), opzegtermijnMaanden: int(r.opzegtermijnMaanden ?? 1, 'opzegtermijnMaanden'), extraDomeinCenten: Math.round(extra * 100), plans, auditPackages, ...(basis ? { basis } : {}) };
+  const pc = (r.partnerCommissie ?? {}) as Record<string, unknown>;
+  const procent = pc.procent ?? STANDAARD_COMMISSIE.procent;
+  if (typeof procent !== 'number' || procent < 0 || procent > 100) fail('partnerCommissie.procent moet tussen 0 en 100 liggen');
+  const partnerCommissie: PartnerCommissieRegels = {
+    procent,
+    uitbetaalDrempelCenten: pc.uitbetalenVanaf === undefined ? STANDAARD_COMMISSIE.uitbetaalDrempelCenten : euros(pc.uitbetalenVanaf, 'partnerCommissie.uitbetalenVanaf'),
+  };
+  return { partnerCommissie, btwPercentage: btw, proefDagen: int(r.proefDagen ?? 14, 'proefDagen'), opzegtermijnMaanden: int(r.opzegtermijnMaanden ?? 1, 'opzegtermijnMaanden'), extraDomeinCenten: Math.round(extra * 100), plans, auditPackages, ...(basis ? { basis } : {}) };
 }
 
 export function loadCatalog(file = process.env.QBICLE_ABONNEMENTEN_BESTAND || DEFAULT_FILE): Catalog {

@@ -127,6 +127,14 @@ import {
   getScan,
   revokeInvitation,
   revokePartnerAccess,
+  auditViaPartner,
+  controleerMfaCode,
+  getPartnerPortaal,
+  klantToevoegen,
+  partnerSessieNodig,
+  startMfaInstellen,
+  getPartnerCommissie,
+  dienCommissiefactuurIn,
   ROLES,
   startEmailVerification,
   verifyDomainByDns,
@@ -250,7 +258,20 @@ const schemas = {
   }),
   contact: z.object({ naam: z.string().max(200).nullish(), email: z.string().max(320).nullish(), telefoon: z.string().max(40).nullish() }),
   createClient: z.object({ name: z.string().max(200) }),
-  grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer') }),
+  grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer'), abonnement: vink.optional() }),
+  klantToevoegen: z.object({
+    naam: z.string().max(200),
+    pakket: z.string().max(40).nullish(),
+    interval: z.enum(['maand', 'jaar']).nullish(),
+    eigenaarEmail: z.string().max(254).nullish(),
+  }),
+  mfaCode: z.object({ code: z.string().max(12) }),
+  commissiefactuur: z.object({
+    factuurnummer: z.string().max(60),
+    // Base64 van een pdf van hooguit 5 MB (de controle zelf zit in het platform).
+    bestand: z.string().max(7_100_000),
+    bestandnaam: z.string().max(200).nullish(),
+  }),
   addDomain: z.object({ name: z.string().max(300) }),
   gratisCheck: z.object({ domein: z.string().max(300) }),
   emailVerify: z.object({ address: z.string().max(320), eigenAdres: z.string().max(320).optional() }),
@@ -503,6 +524,19 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
 
   const v1 = new Hono<Env>();
 
+  // Partnerportaal (vlag QBICLE_PARTNERPORTAAL): wie via een IT-partner bij een klant komt, heeft
+  // eerst een sterke sessie nodig (tweestapsverificatie). Uit: alles zoals voorheen.
+  const eisPartnerMfa: MiddlewareHandler<Env> = async (c, next) => {
+    const s = c.get('session');
+    const org = c.req.param('org');
+    if (s && org && id.safeParse(org).success && (await partnerSessieNodig(p, s, org))) {
+      throw new PlatformError('geen_toegang', 'Bevestig eerst met de code uit je authenticator-app. Ga naar het partnerportaal.');
+    }
+    await next();
+  };
+  v1.use('/organisaties/:org', eisPartnerMfa);
+  v1.use('/organisaties/:org/*', eisPartnerMfa);
+
   // Gebruiksmeting: geslaagde API-aanroepen per klant, per dag en per route (cockpit).
   // Alleen na een geslaagd antwoord, zodat niemand de teller van een andere klant kan ophogen.
   v1.use('/organisaties/:org/*', async (c, next) => {
@@ -687,6 +721,36 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     return c.json(await acceptInvitation(p, user(c), token));
   });
 
+  // Tweestapsverificatie (authenticator-app) -----------------------------------------
+  v1.post('/mfa/instellen', requireUser, async (c) => c.json(await startMfaInstellen(p, c.get('session')!)));
+  v1.post('/mfa/code', requireUser, async (c) => {
+    const { code } = await body(c, schemas.mfaCode);
+    return c.json(await controleerMfaCode(p, user(c), c.get('session')!, code));
+  });
+
+  // Partnerportaal ----------------------------------------------------------------------
+  v1.get('/partners/:partner/portaal', requireUser, async (c) => c.json(await getPartnerPortaal(p, c.get('session')!, param(c, 'partner'))));
+  v1.post('/partners/:partner/klanten', requireUser, async (c) => {
+    const input = await body(c, schemas.klantToevoegen);
+    return c.json(await klantToevoegen(p, user(c), c.get('session')!, param(c, 'partner'), input), 201);
+  });
+
+  v1.get('/partners/:partner/commissie', requireUser, async (c) => {
+    const r = await getPartnerCommissie(p, c.get('session')!, param(c, 'partner'));
+    return c.json(r);
+  });
+  v1.post('/partners/:partner/commissie/facturen', requireUser, async (c) => {
+    const input = await body(c, schemas.commissiefactuur);
+    return c.json(
+      await dienCommissiefactuurIn(p, user(c), c.get('session')!, param(c, 'partner'), {
+        factuurnummer: input.factuurnummer,
+        bestandBase64: input.bestand,
+        bestandsnaam: input.bestandnaam ?? null,
+      }),
+      201,
+    );
+  });
+
   // IT-partners en klanten ------------------------------------------------------------
   v1.get('/organisaties/:org/klanten', requireUser, async (c) => c.json(await listClients(p, user(c).userId, param(c, 'org'))));
   v1.post('/organisaties/:org/klanten', requireUser, async (c) => {
@@ -696,7 +760,10 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.get('/organisaties/:org/partners', requireUser, async (c) => c.json(await listPartners(p, user(c).userId, param(c, 'org'))));
   v1.post('/organisaties/:org/partners', requireUser, async (c) => {
     const input = await body(c, schemas.grantPartner);
-    return c.json(await grantPartnerAccess(p, user(c), param(c, 'org'), { partnerOrgId: input.partnerOrganizationId, access: input.access }), 201);
+    return c.json(
+      await grantPartnerAccess(p, user(c), param(c, 'org'), { partnerOrgId: input.partnerOrganizationId, access: input.access, abonnement: input.abonnement ?? false }),
+      201,
+    );
   });
   v1.delete('/organisaties/:org/partners/:partner', requireUser, async (c) => {
     await revokePartnerAccess(p, user(c), param(c, 'org'), param(c, 'partner'));
@@ -981,13 +1048,22 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.put('/organisaties/:org/abonnement', requireUser, async (c) => {
     const input = await body(c, schemas.subscription);
     const r = await changePlan(p, user(c), param(c, 'org'), { plan: input.pakket, interval: input.interval });
+    await auditViaPartner(p, user(c), param(c, 'org'), 'abonnement.gewijzigd', { naar: input.pakket, interval: input.interval, soort: r.preview.soort });
     return c.json({ ...r.subscription, wijziging: r.preview, betaling: r.payment ?? null, betaalpagina: r.checkoutUrl ?? null });
   });
   v1.get('/organisaties/:org/abonnement/voorbeeld', requireUser, async (c) =>
     c.json(await previewPlanChange(p, user(c).userId, param(c, 'org'), { plan: c.req.query('pakket') ?? '', interval: c.req.query('interval') ?? '' })),
   );
-  v1.delete('/organisaties/:org/abonnement/geplande-wijziging', requireUser, async (c) => c.json(await cancelScheduledChange(p, user(c), param(c, 'org'))));
-  v1.post('/organisaties/:org/abonnement/heractiveren', requireUser, async (c) => c.json(await resumeSubscription(p, user(c), param(c, 'org'))));
+  v1.delete('/organisaties/:org/abonnement/geplande-wijziging', requireUser, async (c) => {
+    const r = await cancelScheduledChange(p, user(c), param(c, 'org'));
+    await auditViaPartner(p, user(c), param(c, 'org'), 'abonnement.gewijzigd', { geplandeWijzigingVervallen: true });
+    return c.json(r);
+  });
+  v1.post('/organisaties/:org/abonnement/heractiveren', requireUser, async (c) => {
+    const r = await resumeSubscription(p, user(c), param(c, 'org'));
+    await auditViaPartner(p, user(c), param(c, 'org'), 'abonnement.gewijzigd', { opzeggingIngetrokken: true });
+    return c.json(r);
+  });
   v1.delete('/organisaties/:org/machtiging', requireUser, async (c) => {
     await revokeMandate(p, user(c), param(c, 'org'));
     return c.body(null, 204);
@@ -1013,7 +1089,9 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   });
   v1.post('/organisaties/:org/abonnement/opzeggen', requireUser, async (c) => {
     const input = await body(c, schemas.cancel);
-    return c.json(await cancelSubscription(p, user(c), param(c, 'org'), input));
+    const r = await cancelSubscription(p, user(c), param(c, 'org'), input);
+    await auditViaPartner(p, user(c), param(c, 'org'), 'abonnement.opgezegd', { reden: input.reden ?? null });
+    return c.json(r);
   });
 
   v1.get('/organisaties/:org/factuurgegevens', requireUser, async (c) => c.json(await getBillingDetails(p, user(c).userId, param(c, 'org'))));

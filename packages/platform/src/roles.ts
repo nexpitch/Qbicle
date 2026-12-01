@@ -53,6 +53,9 @@ export const PERMISSIONS = [
   'delen:aanmaken',
   'audit:lezen',
   'abonnement:lezen',
+  /** Pakket kiezen, up- en downgraden, opzeggen en een opzegging intrekken. */
+  'abonnement:wijzigen',
+  /** Betalen, betaalwijze, machtiging en factuurgegevens. */
   'abonnement:beheren',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
@@ -72,7 +75,7 @@ const BEHEERDER: Permission[] = [
   'abonnement:lezen',
 ];
 // Betalen, pakket wijzigen en opzeggen: alleen de eigenaar.
-const EIGENAAR: Permission[] = [...BEHEERDER, 'partners:beheren', 'abonnement:beheren'];
+const EIGENAAR: Permission[] = [...BEHEERDER, 'partners:beheren', 'abonnement:wijzigen', 'abonnement:beheren'];
 
 const MATRIX: Record<Role, ReadonlySet<Permission>> = {
   lezer: new Set(LEZER),
@@ -80,7 +83,10 @@ const MATRIX: Record<Role, ReadonlySet<Permission>> = {
   eigenaar: new Set(EIGENAAR),
 };
 
-/** Rechten die je nooit via een IT-partner krijgt, ook niet als beheerder. */
+/**
+ * Rechten die je nooit via een IT-partner krijgt, ook niet als beheerder.
+ * Betalen ('abonnement:beheren') hoort hier: de klant betaalt zelf, de partner krijgt commissie (Erik, 1-12-2026).
+ */
 const NEVER_VIA_PARTNER: ReadonlySet<Permission> = new Set<Permission>(['partners:beheren', 'klanten:beheren', 'abonnement:beheren']);
 
 export type AccessVia = 'lid' | 'partner';
@@ -91,10 +97,20 @@ export interface Access {
   via: AccessVia;
   /** Bij toegang via een partner: welke partnerorganisatie. */
   partnerOrgId?: string;
+  /**
+   * Bij toegang via een partner: de klant liet deze partner het abonnement beheren
+   * (partner_access.abonnement_beheren) én het partnerportaal staat aan.
+   */
+  partnerAbonnement?: boolean;
 }
 
-export function can(access: Pick<Access, 'role' | 'via'>, permission: Permission): boolean {
-  if (access.via === 'partner' && NEVER_VIA_PARTNER.has(permission)) return false;
+export function can(access: Pick<Access, 'role' | 'via' | 'partnerAbonnement'>, permission: Permission): boolean {
+  if (access.via === 'partner') {
+    if (NEVER_VIA_PARTNER.has(permission)) return false;
+    // Abonnement wijzigen via een partner: alleen met expliciete toestemming van de klant,
+    // en alleen voor beheerders (een lezer bij de partner nooit).
+    if (permission === 'abonnement:wijzigen') return access.partnerAbonnement === true && rank(access.role) >= RANK.beheerder;
+  }
   return MATRIX[access.role].has(permission);
 }
 

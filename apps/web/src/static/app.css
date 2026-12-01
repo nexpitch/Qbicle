@@ -933,3 +933,36 @@ select.pg-keuze { max-width: 13em; padding: 8px 10px; }
 .feiten dt { font-size: .78rem; color: var(--muted); }
 .feiten dd { margin: 2px 0 0; font-size: .92rem; overflow-wrap: anywhere; }
 pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; font: .82rem/1.5 var(--f-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* ── Partnerportaal ─────────────────────────────────────────────── */
+.pp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 4px 0 20px; }
+@media (max-width: 700px) { .pp-kpis { grid-template-columns: minmax(0, 1fr); } }
+.pp-lijst { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pp-klant { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 14px 18px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--line-strong); border-radius: var(--radius); }
+.pp-klant.lvl-crit { border-left-color: var(--st-crit-dot); }
+.pp-klant.lvl-warn { border-left-color: var(--st-warn-dot); }
+.pp-klant.lvl-ok { border-left-color: var(--st-ok-dot); }
+.pp-klant.lvl-unk { border-left-color: var(--st-unk-dot); border-left-style: dashed; }
+.pp-getal { font: 800 2rem/1 var(--f-display); font-variant-numeric: tabular-nums; text-align: center; }
+.pp-tekst h2 { margin: 0; font-size: 1.08rem; }
+.pp-zin { margin: 2px 0 6px; }
+.pp-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 0; }
+.pp-knop { white-space: nowrap; }
+@media (max-width: 560px) {
+  .pp-klant { grid-template-columns: 48px minmax(0, 1fr); }
+  .pp-knop { grid-column: 1 / -1; justify-self: stretch; text-align: center; }
+  .pp-getal { font-size: 1.6rem; }
+}
+.pp-onder { margin-top: 24px; }
+.pp-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pp-ingang { margin-bottom: 16px; }
+.qr { display: grid; place-items: start; margin: 8px 0; }
+.qr svg { width: 180px; height: 180px; }
+.pp-crit { color: var(--st-crit); }
+.pp-warn { color: var(--st-warn); }
+.pp-ok { color: var(--st-ok); }
+.pp-unk { color: var(--muted); }
+.pp-vraag { display: inline-grid; place-items: center; width: 40px; height: 40px; border: 2px dashed var(--line-strong); border-radius: 50%; font-size: 1.2rem; color: var(--muted); }
+.pp-trappen { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.pp-trappen li { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
+.pp-trappen li[aria-current] { border-color: var(--petrol); background: var(--surface); box-shadow: inset 0 0 0 1px var(--petrol); }
+.pp-maandtotaal td { background: var(--surface-2); }

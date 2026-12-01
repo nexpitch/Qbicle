@@ -2,6 +2,7 @@ import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { many, one, withTransaction, type Queryable } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
+import { partnerportaalAan } from './partnerportaal-vlag.ts';
 import { can, isRole, partnerRole, rank, type Access, type OrgKind, type PartnerAccessLevel, type Permission, type Role } from './roles.ts';
 
 export interface Organization {
@@ -47,9 +48,9 @@ export async function resolveAccess(q: Queryable, userId: string, organizationId
     'SELECT role FROM membership WHERE organization_id = $1 AND user_id = $2',
     [organizationId, userId],
   );
-  const viaPartner = await many<{ partner_org_id: string; access: PartnerAccessLevel; role: Role }>(
+  const viaPartner = await many<{ partner_org_id: string; access: PartnerAccessLevel; role: Role; abonnement_beheren: boolean }>(
     q,
-    `SELECT pa.partner_org_id, pa.access, m.role
+    `SELECT pa.partner_org_id, pa.access, m.role, pa.abonnement_beheren
        FROM partner_access pa
        JOIN membership m ON m.organization_id = pa.partner_org_id AND m.user_id = $2
       WHERE pa.client_org_id = $1 AND pa.revoked_at IS NULL`,
@@ -63,6 +64,7 @@ export async function resolveAccess(q: Queryable, userId: string, organizationId
     const role = partnerRole(v.role, v.access);
     if (!best || rank(role) > rank(best.role)) {
       best = { organizationId, role, via: 'partner', partnerOrgId: v.partner_org_id };
+      if (v.abonnement_beheren && partnerportaalAan(v.partner_org_id)) best.partnerAbonnement = true;
     }
   }
   return best;

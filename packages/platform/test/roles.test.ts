@@ -57,3 +57,19 @@ describe('rollen toekennen', () => {
     expect(mayAssignRole(lid('beheerder'), 'eigenaar', false)).toBe(false);
   });
 });
+
+describe('abonnement wijzigen via een IT-partner (partnerportaal)', () => {
+  it('alleen met expliciete toestemming van de klant en als beheerder; betalen nooit', () => {
+    const beheerder = { role: 'beheerder' as const, via: 'partner' as const };
+    expect(can(beheerder, 'abonnement:wijzigen')).toBe(false);
+    expect(can({ ...beheerder, partnerAbonnement: true }, 'abonnement:wijzigen')).toBe(true);
+    expect(can({ ...beheerder, partnerAbonnement: true }, 'abonnement:beheren')).toBe(false);
+    expect(can({ role: 'lezer', via: 'partner', partnerAbonnement: true }, 'abonnement:wijzigen')).toBe(false);
+  });
+  it('een eigenaar wijzigt en betaalt; een beheerder (lid) doet geen van beide', () => {
+    expect(can({ role: 'eigenaar', via: 'lid' }, 'abonnement:wijzigen')).toBe(true);
+    expect(can({ role: 'eigenaar', via: 'lid' }, 'abonnement:beheren')).toBe(true);
+    expect(can({ role: 'beheerder', via: 'lid' }, 'abonnement:wijzigen')).toBe(false);
+    expect(can({ role: 'beheerder', via: 'lid' }, 'abonnement:beheren')).toBe(false);
+  });
+});
