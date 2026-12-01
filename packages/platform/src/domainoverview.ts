@@ -63,6 +63,8 @@ export interface DomainOverview {
   /** Extra domeinen boven de limiet en hun prijs per maand (add-on). */
   extra: number;
   extraDomeinCenten: number;
+  /** Kun je extra domeinen bijkopen? Niet in Qbicle Start (vaste grens, upgrade naar MKB). */
+  extraDomeinenMogelijk: boolean;
   gebruikt: number;
   summaries: Map<string, DomainSummary>;
   /** Andere domeinen die aantoonbaar bij de klant horen en nog niet in de lijst staan. */
@@ -194,5 +196,12 @@ export async function domainOverview(p: Platform, userId: string, organizationId
   );
   // Alleen bevestigde domeinen tellen mee voor het pakket (Erik, 30-11).
   const bevestigd = domains.filter((d) => d.verifiedAt).length;
-  return { limiet: limits.domeinen, plan: limits.plan, extra: Math.max(0, bevestigd - limits.domeinen), extraDomeinCenten: p.catalog.extraDomeinCenten, gebruikt: bevestigd, summaries, suggesties, nietVanOns, gevondenDoorQbicle };
+  const pakket = limits.plan ? p.catalog.plans.find((x) => x.id === limits.plan) : undefined;
+  const extraDomeinenMogelijk = pakket ? pakket.extraDomeinen : true;
+  return {
+    limiet: limits.domeinen,
+    plan: limits.plan,
+    extra: extraDomeinenMogelijk ? Math.max(0, bevestigd - limits.domeinen) : 0,
+    extraDomeinCenten: p.catalog.extraDomeinCenten,
+    extraDomeinenMogelijk, gebruikt: bevestigd, summaries, suggesties, nietVanOns, gevondenDoorQbicle };
 }

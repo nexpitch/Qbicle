@@ -1,0 +1,92 @@
+import { GRENZEN, htmlNaarTekst, kaalAdres, OntvangstFout, type InkomendBericht } from './bericht.ts';
+
+/**
+ * Brevo Inbound Parsing: Brevo ontvangt de mail op rapport.qbicle.nl (MX naar Brevo) en
+ * stuurt per bericht een webhook met JSON `{ items: [...] }`. Bijlagen zitten er niet in:
+ * die halen we op met het DownloadToken via
+ *   GET https://api.brevo.com/v3/inbound/attachments/{downloadToken}   header api-key
+ * Veldnamen volgens de documentatie van Brevo (december 2026); nog te verifiëren met een
+ * echt bericht (zie docs/ontvangst.md). Onbekende of ontbrekende velden geven geen fout,
+ * maar een leeg veld: een bericht zonder bruikbaar adres wordt daarna genegeerd.
+ */
+
+interface BrevoAdres {
+  Name?: string | null;
+  Address?: string | null;
+}
+
+interface BrevoBijlage {
+  Name?: string;
+  ContentType?: string;
+  ContentLength?: number;
+  DownloadToken?: string;
+}
+
+export interface BrevoItem {
+  Uuid?: string[];
+  MessageId?: string;
+  From?: BrevoAdres;
+  To?: BrevoAdres[];
+  Cc?: BrevoAdres[];
+  Recipients?: string[];
+  SentAtDate?: string;
+  Subject?: string;
+  RawTextBody?: string;
+  RawHtmlBody?: string;
+  ExtractedMarkdownMessage?: string;
+  Attachments?: BrevoBijlage[];
+}
+
+export const BREVO_BIJLAGE_URL = 'https://api.brevo.com/v3/inbound/attachments/';
+
+export interface BrevoOpties {
+  apiKey?: string;
+  fetch?: typeof fetch;
+}
+
+/** Haalt een bijlage op bij Brevo, met een harde grens op de grootte. */
+export async function brevoBijlage(token: string, opts: BrevoOpties): Promise<Buffer> {
+  if (!opts.apiKey) throw new OntvangstFout('BREVO_API_KEY ontbreekt: bijlage kan niet worden opgehaald.');
+  if (!/^[A-Za-z0-9._~-]{1,500}$/.test(token)) throw new OntvangstFout('Ongeldig downloadtoken.');
+  const res = await (opts.fetch ?? fetch)(BREVO_BIJLAGE_URL + encodeURIComponent(token), {
+    headers: { 'api-key': opts.apiKey, accept: 'application/octet-stream' },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new OntvangstFout(`Brevo gaf de bijlage niet: HTTP ${res.status}`);
+  const lengte = Number(res.headers.get('content-length') ?? '0');
+  if (lengte > GRENZEN.bijlageBytes) throw new OntvangstFout('Bijlage is te groot.');
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > GRENZEN.bijlageBytes) throw new OntvangstFout('Bijlage is te groot.');
+  return buf;
+}
+
+export function leesBrevoItem(item: BrevoItem, opts: BrevoOpties = {}, ontvangen = new Date()): InkomendBericht {
+  const adressen = [...(item.Recipients ?? []), ...(item.To ?? []).map((a) => a.Address ?? ''), ...(item.Cc ?? []).map((a) => a.Address ?? '')]
+    .map(kaalAdres)
+    .filter(Boolean);
+  const datum = Date.parse(item.SentAtDate ?? '');
+  const tekst = item.RawTextBody?.trim() ? item.RawTextBody : item.RawHtmlBody ? htmlNaarTekst(item.RawHtmlBody) : (item.ExtractedMarkdownMessage ?? '');
+  const id = (item.MessageId ?? '').replace(/[<>\s]/g, '') || (item.Uuid?.[0] ? `brevo:${item.Uuid[0]}` : '');
+  if (!id) throw new OntvangstFout('Bericht zonder MessageId of Uuid.');
+  return {
+    berichtId: id.slice(0, 300),
+    van: kaalAdres(item.From?.Address ?? ''),
+    aan: [...new Set(adressen)],
+    onderwerp: (item.Subject ?? '').slice(0, 500),
+    tekst: tekst.slice(0, GRENZEN.tekstTekens),
+    datum: Number.isFinite(datum) ? new Date(datum) : ontvangen,
+    bijlagen: (item.Attachments ?? []).slice(0, GRENZEN.bijlagen).map((b) => ({
+      naam: (b.Name ?? 'bijlage').slice(0, 200),
+      type: (b.ContentType ?? '').toLowerCase(),
+      grootte: Number(b.ContentLength ?? 0),
+      ...(b.DownloadToken ? { ophalen: () => brevoBijlage(b.DownloadToken!, opts) } : {}),
+    })),
+  };
+}
+
+/** De hele webhook-body. Een ongeldige body is een fout; een leeg `items` is gewoon niets. */
+export function leesBrevoWebhook(body: unknown, opts: BrevoOpties = {}, ontvangen = new Date()): InkomendBericht[] {
+  if (!body || typeof body !== 'object' || !Array.isArray((body as { items?: unknown }).items)) throw new OntvangstFout('Geen geldige Brevo-webhook.');
+  const items = (body as { items: unknown[] }).items.slice(0, 50);
+  return items.filter((i): i is BrevoItem => Boolean(i) && typeof i === 'object').map((i) => leesBrevoItem(i, opts, ontvangen));
+}

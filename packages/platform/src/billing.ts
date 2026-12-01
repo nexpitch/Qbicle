@@ -16,12 +16,13 @@ import type { Platform, SupplierDetails } from './context.ts';
 import { many, one, withTransaction, type Queryable } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, cleanName, createOrganization, isUuid } from './organizations.ts';
-import { isNepProvider, type ProviderStatus } from './payments.ts';
+import { isNepProvider, isTestProvider, type ProviderStatus } from './payments.ts';
 import { can } from './roles.ts';
 import { normalizeDomain } from '@qbicle/scanner';
 import { addDomain } from './domains.ts';
 import { gratisCheckIdVoorRegistratie } from './gratischeck.ts';
-import { BASIS_PAKKET, basisPakket } from './catalog.ts';
+import { BASIS_PAKKET, basisPakket, FUNCTIE_KORT } from './catalog.ts';
+import { meervoudDomein } from './basis.ts';
 import { checkVatNumber, normalizeVatNumber, refreshVatCheck, validateVatFormat, vatAmount, vatStatus, vatTreatment, type VatCode, type VatStatus, type VatTreatment } from './btw.ts';
 
 /**
@@ -486,6 +487,7 @@ export async function startSubscription(
 
   return withTransaction(p.pool, async (q) => {
     await q.query('SELECT 1 FROM organization WHERE id = $1 FOR UPDATE', [organizationId]);
+    await assertPastInPakket(q, organizationId, plan);
     const cur = await currentSubscription(q, organizationId, true);
     if (cur && access.via === 'partner') {
       // Een partner wijzigt een lopend abonnement alleen via changePlan (naar rato, downgrade na de periode).
@@ -663,6 +665,24 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
 
 // Betalen ------------------------------------------------------------------------
 
+/**
+ * Soort betaling bij de provider. Abonnementsbetaling van een klant die met incasso betaalt en nog
+ * geen machtiging bij déze provider heeft: 'eerste', zodat de klant met iDEAL of kaart betaalt en
+ * daarmee meteen de machtiging voor de volgende incasso's geeft. Audit en factuurklanten: eenmalig.
+ */
+export async function paymentSequenceFor(p: Platform, q: Queryable, paymentId: string): Promise<{ organizationId: string; sequence: 'eenmalig' | 'eerste' }> {
+  const r = await one<{ organization_id: string; audit_order_id: string | null; payment_method: string; has_mandate: boolean }>(
+    q,
+    `SELECT pm.organization_id, pm.audit_order_id, o.payment_method,
+            EXISTS (SELECT 1 FROM payment_mandate m WHERE m.organization_id = pm.organization_id AND m.status = 'geldig' AND m.provider = $2) AS has_mandate
+       FROM payment pm JOIN organization o ON o.id = pm.organization_id WHERE pm.id = $1`,
+    [paymentId, p.payments.name],
+  );
+  if (!r) throw notFound('Deze betaling');
+  const eerste = !r.audit_order_id && r.payment_method === 'incasso' && !r.has_mandate;
+  return { organizationId: r.organization_id, sequence: eerste ? 'eerste' : 'eenmalig' };
+}
+
 async function createProviderPayment(p: Platform, q: Queryable, paymentId: string, amountInclCents: number, description: string) {
   const r = await p.payments.createPayment({
     paymentId,
@@ -670,6 +690,7 @@ async function createProviderPayment(p: Platform, q: Queryable, paymentId: strin
     description,
     redirectUrl: `${p.config.appOrigin}/betaling/${paymentId}`,
     webhookUrl: `${p.config.appOrigin}/api/v1/betalingen/webhook`,
+    ...(await paymentSequenceFor(p, q, paymentId)),
   });
   await q.query('UPDATE payment SET provider_payment_id = $2, checkout_url = $3 WHERE id = $1', [paymentId, r.providerPaymentId, r.checkoutUrl]);
   return r.checkoutUrl;
@@ -959,7 +980,7 @@ async function issueInvoice(p: Platform, q: Queryable, pay: PayRow, actor: Actor
   const details = await billingDetailsRow(q, pay.organization_id);
   const year = new Date().getFullYear();
   // Testbetalingen krijgen een eigen reeks (TEST-), zodat de echte reeks QB- schoon blijft.
-  const test = pay.provider === 'nep';
+  const test = isTestProvider(pay.provider);
   const seq = await one<{ n: string }>(q, `SELECT nextval('${test ? 'test_invoice_number_seq' : 'invoice_number_seq'}')::text AS n`);
   const number = `${test ? 'TEST' : 'QB'}-${year}-${seq!.n.padStart(6, '0')}`;
   const lines: InvoiceLine[] = pay.lines?.length
@@ -1240,6 +1261,43 @@ async function usageCounts(q: Queryable, organizationId: string): Promise<{ gebr
   return { gebruikers: r?.g ?? 0, domeinen: r?.d ?? 0 };
 }
 
+/** "a, b en c" */
+function opsomming(xs: string[]): string {
+  return xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} en ${xs[xs.length - 1]}`;
+}
+
+/** Wat je kwijtraakt bij de overstap naar een pakket met minder onderdelen (bijv. naar Qbicle Start). */
+export function vervallendeFuncties(van: Plan | null | undefined, naar: Plan): string[] {
+  return naar.nietInbegrepen.filter((f) => !(van?.nietInbegrepen ?? []).includes(f)).map((f) => FUNCTIE_KORT[f]);
+}
+
+/**
+ * Past de organisatie in het nieuwe pakket? Alleen waar het pakket een harde grens heeft:
+ * Qbicle Start (Erik 1-12-2026) heeft geen extra domeinen en kan IT-partners uitsluiten.
+ * Liever eerst zelf opruimen dan stil iets weggooien.
+ */
+async function assertPastInPakket(q: Queryable, organizationId: string, plan: Plan): Promise<void> {
+  if (!plan.extraDomeinen) {
+    const n = (await one<{ n: number }>(q, 'SELECT count(*)::int AS n FROM domain WHERE organization_id = $1', [organizationId]))?.n ?? 0;
+    if (n > plan.limieten.domeinen) {
+      throw new PlatformError(
+        'conflict',
+        `In ${plan.naam} zit ${meervoudDomein(plan.limieten.domeinen)} en je hebt er nu ${n}. Verwijder eerst ${meervoudDomein(n - plan.limieten.domeinen)} of kies een groter pakket.`,
+      );
+    }
+  }
+  const partnerGrens = plan.nietInbegrepen.includes('itPartner') ? 0 : plan.limieten.itPartners;
+  const partners = (await one<{ n: number }>(q, 'SELECT count(*)::int AS n FROM partner_access WHERE client_org_id = $1 AND revoked_at IS NULL', [organizationId]))?.n ?? 0;
+  if (partners > partnerGrens) {
+    throw new PlatformError(
+      'conflict',
+      partnerGrens === 0
+        ? `In ${plan.naam} kijkt geen IT-partner mee. Haal eerst de toegang van je IT-partner weg of kies een groter pakket.`
+        : `In ${plan.naam} ${partnerGrens === 1 ? 'kijkt één IT-partner' : `kijken hooguit ${partnerGrens} IT-partners`} mee en nu zijn het er ${partners}. Haal eerst een partner weg of kies een groter pakket.`,
+    );
+  }
+}
+
 function computeChange(
   p: Platform,
   sub: Subscription | undefined,
@@ -1254,7 +1312,14 @@ function computeChange(
   if (usage.gebruikers > plan.limieten.gebruikers) {
     waarschuwingen.push(`Je hebt nu ${usage.gebruikers} gebruikers. ${plan.naam} heeft ruimte voor ${plan.limieten.gebruikers}. Bestaande gebruikers blijven, maar je kunt niemand meer uitnodigen.`);
   }
-  const extra = extraDomainsFor(plan, usage.domeinen);
+  const extra = plan.extraDomeinen ? extraDomainsFor(plan, usage.domeinen) : 0;
+  if (!plan.extraDomeinen && usage.domeinen > plan.limieten.domeinen) {
+    waarschuwingen.push(`Je hebt nu ${usage.domeinen} domeinen; in ${plan.naam} zit er ${plan.limieten.domeinen} en je kunt er geen bijkopen. Verwijder eerst domeinen of kies een groter pakket.`);
+  }
+  const weg = vervallendeFuncties(sub ? findPlan(p.catalog, sub.plan) : null, plan);
+  if (sub && weg.length) {
+    waarschuwingen.push(`Niet in ${plan.naam}: ${opsomming(weg)}.`);
+  }
   if (extra > 0) {
     waarschuwingen.push(
       `Je hebt nu ${usage.domeinen} domeinen; in ${plan.naam} zitten er ${plan.limieten.domeinen}. De ${extra} extra ${extra === 1 ? 'domein kost' : 'domeinen kosten'} elk ${euroText(p.catalog.extraDomeinCenten)} per maand, en dat staat in de bedragen hieronder.`,
@@ -1353,6 +1418,7 @@ export async function changePlan(
   return withTransaction(p.pool, async (q) => {
     await q.query('SELECT 1 FROM organization WHERE id = $1 FOR UPDATE', [organizationId]);
     const sub = (await currentSubscription(q, organizationId, true))!;
+    if (sub.plan !== plan.id) await assertPastInPakket(q, organizationId, plan);
     const vt = await vatTreatment(p, q, organizationId);
     const preview = computeChange(p, sub, plan, interval, await usageCounts(q, organizationId), vt);
     await addInvoiceWarning(p, q, organizationId, sub, preview);
@@ -1604,10 +1670,16 @@ async function recordMandate(p: Platform, q: Queryable, pay: PayRow, actor: Acto
   if (!pay.provider_payment_id || !p.payments.mandateFor) return;
   const o = await one<{ payment_method: string }>(q, 'SELECT payment_method FROM organization WHERE id = $1', [pay.organization_id]);
   if (o?.payment_method !== 'incasso') return;
-  const has = await one(q, `SELECT 1 FROM payment_mandate WHERE organization_id = $1 AND status = 'geldig'`, [pay.organization_id]);
-  if (has) return;
+  const has = await one<{ id: string; provider: string }>(q, `SELECT id, provider FROM payment_mandate WHERE organization_id = $1 AND status = 'geldig'`, [pay.organization_id]);
+  if (has && has.provider === pay.provider) return;
   const m = await p.payments.mandateFor(pay.provider_payment_id);
   if (!m) return;
+  if (has) {
+    // Machtiging van een andere provider (bijv. de testbetaalpagina) telt niet bij Mollie (review I7):
+    // de nieuwe vervangt hem.
+    await q.query(`UPDATE payment_mandate SET status = 'ingetrokken', revoked_at = now() WHERE id = $1`, [has.id]);
+    await audit(q, actor, { organizationId: pay.organization_id, action: 'mandaat.vervangen', subject: has.id, detail: { was: has.provider, nu: pay.provider } });
+  }
   const last4 = m.accountLast4 && /^[0-9A-Z]{4}$/.test(m.accountLast4) ? m.accountLast4 : null;
   await q.query(
     `INSERT INTO payment_mandate (organization_id, provider, provider_mandate_id, method, account_holder, account_last4, source_payment_id)
@@ -1804,7 +1876,9 @@ export async function retryPayment(p: Platform, actor: UserActor, organizationId
 // Add-on extra domeinen ------------------------------------------------------------------
 
 /** Domeinen boven de limiet van het pakket (add-on, keuze Erik 27-11-2026). */
-export function extraDomainsFor(plan: Plan, domains: number): number {
+export function extraDomainsFor(plan: Pick<Plan, 'limieten'> & { extraDomeinen?: boolean }, domains: number): number {
+  // Qbicle Start: geen add-on, dus ook nooit een factuurregel voor extra domeinen.
+  if (plan.extraDomeinen === false) return 0;
   return Math.max(0, domains - plan.limieten.domeinen);
 }
 

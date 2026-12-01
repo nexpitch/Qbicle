@@ -287,3 +287,20 @@ export function score(input: ScoreInput): ScoreResult {
       .sort((x, y) => x.platform.localeCompare(y.platform)),
   };
 }
+
+/**
+ * Urgentie als deze ene actie is opgelost (de rest blijft open). Zelfde rekenwijze als score():
+ * per actie opgeteld, met het plafond per actie, en dan afgevlakt. Zo kan het overzicht eerlijk
+ * zeggen wat een actie met het getal doet, zoals "Lost je dit op, dan van 77 naar 62".
+ * Een band die door een actief misbruikt lek is opgetild telt hier niet mee: dit is alleen het getal.
+ */
+export function urgentieZonder(r: Pick<ScoreResult, 'contributions'>, action: string): number {
+  const perAction = new Map<string, number>();
+  for (const c of r.contributions) {
+    if (c.action === action) continue;
+    perAction.set(c.action, (perAction.get(c.action) ?? 0) + c.weight);
+  }
+  let total = 0;
+  for (const [a, w] of perAction) total += Math.min(w, ACTION_CAP[a] ?? Infinity);
+  return urgencyFromWeight(total);
+}

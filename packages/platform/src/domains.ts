@@ -7,6 +7,7 @@ import { isUniqueViolation, many, one, withTransaction, type Queryable } from '.
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { hit, LIMITS } from './ratelimit.ts';
+import { geldendPakket, upgradeKnop } from './pakketfuncties.ts';
 import { workerActive } from './scanstatus.ts';
 import { hashToken, looksLikeToken, newToken, newVerificationCode } from './tokens.ts';
 
@@ -262,6 +263,21 @@ export async function addDomain(p: Platform, actor: UserActor, organizationId: s
     const n = await one<{ n: number }>(p.pool, 'SELECT count(*)::int AS n FROM domain WHERE organization_id = $1', [organizationId]);
     if ((n?.n ?? 0) >= basis.limieten.domeinen) {
       throw new PlatformError('conflict', `In ${basis.naam} zit ${meervoudDomein(basis.limieten.domeinen)}. Kies een pakket om meer domeinen te bewaken.`);
+    }
+  }
+  // Qbicle Start (Erik 1-12-2026): vaste grens, geen extra domeinen bij te kopen. Eén zin, één knop.
+  const g = await geldendPakket(p, p.pool, organizationId);
+  if (g.soort === 'pakket' && !g.plan.extraDomeinen) {
+    const n = await one<{ n: number }>(p.pool, 'SELECT count(*)::int AS n FROM domain WHERE organization_id = $1', [organizationId]);
+    if ((n?.n ?? 0) >= g.plan.limieten.domeinen) {
+      const naar = [...p.catalog.plans]
+        .filter((x) => x.maandprijsCenten.jaar > g.plan.maandprijsCenten.jaar && (x.extraDomeinen || x.limieten.domeinen > g.plan.limieten.domeinen))
+        .sort((a, b) => a.maandprijsCenten.jaar - b.maandprijsCenten.jaar)[0];
+      throw new PlatformError(
+        'niet_in_pakket',
+        `In ${g.plan.naam} zit ${meervoudDomein(g.plan.limieten.domeinen)}${naar ? `; in ${naar.naam} bewaak je er ${naar.limieten.domeinen} en kun je er meer bijnemen` : ''}.`,
+        naar ? upgradeKnop(organizationId, naar) : undefined,
+      );
     }
   }
   await hit(p.pool, LIMITS.domeinPerOrg, organizationId);

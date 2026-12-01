@@ -11,6 +11,7 @@ import type { Kluis } from './kluis.ts';
 import type { Mailer } from './mailer.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { can } from './roles.ts';
+import { eisFunctie } from './pakketfuncties.ts';
 
 /**
  * Meldkanalen: Qbicle laat het weten in Teams, Slack, per mail aan de IT-partner
@@ -419,6 +420,8 @@ export async function addMeldkanaal(
 ): Promise<Meldkanaal & { tekensleutel?: string }> {
   await authorize(p.pool, actor.userId, organizationId, 'org:wijzigen');
   if (!KANAAL_SOORTEN.includes(input.soort)) throw new PlatformError('ongeldige_invoer', 'Kies Teams, Slack, e-mail of webhook.');
+  // Qbicle Start: meldingen per e-mail wel, Teams/Slack/webhook niet (Erik 1-12-2026).
+  if (input.soort !== 'email') await eisFunctie(p, organizationId, 'meldkanalen');
   if (!p.kluis) throw new PlatformError('conflict', 'Meldkanalen zijn nog niet ingeschakeld op deze server.');
   if (input.soort === 'webhook' && !p.webhookAan) throw new PlatformError('conflict', 'De webhook komt binnenkort beschikbaar.');
   const fout = controleerAdres(input.soort, input.adres);

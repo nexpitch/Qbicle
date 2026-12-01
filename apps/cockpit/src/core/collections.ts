@@ -1,4 +1,5 @@
 import {
+  SYSTEM_ACTOR,
   audit,
   findPlan,
   isNepProvider,
@@ -16,7 +17,7 @@ import {
   type Platform,
   type Queryable,
 } from '@qbicle/platform';
-import { createFollowupSuggestion } from './followups.ts';
+import { autoRemind, betaalherinneringAan, createFollowupSuggestion } from './followups.ts';
 
 /**
  * Incassobatches. Een agent (of geplande taak) zet de verlengingen klaar, een
@@ -147,6 +148,31 @@ function isRealDate(v: string): boolean {
  * Zet een nieuwe batch klaar met alle verlengingen die op of vóór de incassodatum
  * vervallen. Geeft undefined als er niets te incasseren is.
  */
+/** Zoveel dagen vooruit zet de dagelijkse agent een batch klaar (genoeg tijd om te controleren). */
+export const AUTO_DAYS_AHEAD = 5;
+
+/**
+ * Dagelijks automatisch klaarzetten (cockpit, elke ochtend; uit met QBICLE_INCASSO_KLAARZETTEN=uit).
+ * Zet alleen een concept klaar: valideren en indienen doet altijd een medewerker (Erik).
+ * - Niet als er al een batch wacht op controle (concept of gevalideerd): één tegelijk.
+ * - Hooguit één keer per dag (Nederlandse datum).
+ * Facturen ontstaan pas als een incasso betaald is (syncPayment), nooit bij klaarzetten.
+ */
+export async function autoPrepareRun(p: Platform, now = new Date()): Promise<{ runId: string; items: number } | 'wacht' | 'al_gedaan' | 'niets'> {
+  const open = await one(p.pool, `SELECT 1 FROM collection_run WHERE status IN ('concept', 'gevalideerd') LIMIT 1`);
+  if (open) return 'wacht';
+  const today = amsterdamDate(now);
+  const done = await one(
+    p.pool,
+    `SELECT 1 FROM collection_run WHERE source = 'agent' AND (created_at AT TIME ZONE 'Europe/Amsterdam')::date = $1::date LIMIT 1`,
+    [today],
+  );
+  if (done) return 'al_gedaan';
+  const date = amsterdamDate(new Date(now.getTime() + AUTO_DAYS_AHEAD * 86_400_000));
+  const r = await prepareRun(p, { collectionDate: date, source: 'agent' }, SYSTEM_ACTOR);
+  return r ? { runId: r.runId, items: r.items } : 'niets';
+}
+
 export async function prepareRun(
   p: Platform,
   input: { collectionDate: string; source?: 'medewerker' | 'agent' | 'systeem' },
@@ -401,24 +427,31 @@ export async function cancelRun(p: Platform, runId: string, actor: Actor): Promi
 }
 
 /**
- * Indienen: per regel een betaling aanmaken bij de provider. Kan maar één keer
- * (de batch gaat in dezelfde transactie naar 'ingediend'). In testmodus gaat er
- * geen geld over; de uitkomst zet je daarna per regel met de testknoppen.
- *
- * Bij de Mollie-koppeling (na de BV): betalingen per regel buiten de transactie
- * aanmaken met een idempotentiesleutel per regel, zodat een afgebroken indiening
- * veilig opnieuw kan zonder dubbele incasso's.
+ * Indienen in twee stappen (review I8):
+ * 1. In één transactie: laatste controle per regel, per regel een betaling in onze eigen tabel, en
+ *    de batch op 'ingediend'. Kan maar één keer.
+ * 2. Daarna, buiten de transactie, per regel de incasso bij de provider aanmaken. Elke aanroep gaat
+ *    met onze betaling-id als idempotentiesleutel: na een time-out of afgebroken indiening kun je
+ *    veilig nog eens indienen (dan alleen de regels die nog geen provider-id hebben), zonder dubbele
+ *    incasso's. Bij Mollie is dat een terugkerende betaling op de machtiging van de klant.
+ * In testmodus (nep) gaat er geen geld over; de uitkomst zet je daarna per regel met de testknoppen.
  */
-export async function submitRun(p: Platform, runId: string, actor: Actor): Promise<{ submitted: number; excluded: number }> {
-  return withTransaction(p.pool, async (q) => {
+export async function submitRun(
+  p: Platform,
+  runId: string,
+  actor: Actor,
+  opts: { hervatten?: boolean } = {},
+): Promise<{ submitted: number; excluded: number; pending: number }> {
+  const first = await withTransaction(p.pool, async (q) => {
     const run = await lockRun(q, runId);
-    if (run.status !== 'gevalideerd') throw new PlatformError('conflict', 'Valideer de batch eerst. Een batch wordt maar één keer ingediend.');
     if (run.provider !== p.payments.name) throw new PlatformError('conflict', `Deze batch is gemaakt voor ${run.provider}, maar de cockpit draait met ${p.payments.name}.`);
+    // Al ingediend maar niet alles kwam bij de provider aan: alleen stap 2 opnieuw.
+    if (opts.hervatten && run.status !== 'gevalideerd') return { excluded: 0, resumed: true };
+    if (run.status !== 'gevalideerd') throw new PlatformError('conflict', 'Valideer de batch eerst. Een batch wordt maar één keer ingediend.');
     const excluded = await recheckItems(p, q, runId, actor);
-    const items = await many<{ id: string; organization_id: string; description: string; amount_incl_cents: number }>(
+    const items = await many<{ id: string; organization_id: string }>(
       q,
-      `SELECT id, organization_id, description, amount_incl_cents
-         FROM collection_item WHERE run_id = $1 AND status = 'klaar' ORDER BY id FOR UPDATE`,
+      `SELECT id, organization_id FROM collection_item WHERE run_id = $1 AND status = 'klaar' ORDER BY id FOR UPDATE`,
       [runId],
     );
     for (const it of items) {
@@ -432,14 +465,6 @@ export async function submitRun(p: Platform, runId: string, actor: Actor): Promi
          RETURNING id`,
         [it.id, p.payments.name, actor.userId],
       );
-      const created = await p.payments.createPayment({
-        paymentId: pay!.id,
-        amountInclCents: it.amount_incl_cents,
-        description: `Qbicle ${it.description}`,
-        redirectUrl: `${p.config.appOrigin}/betaling/${pay!.id}`,
-        webhookUrl: `${p.config.appOrigin}/api/v1/betalingen/webhook`,
-      });
-      await q.query('UPDATE payment SET provider_payment_id = $2 WHERE id = $1', [pay!.id, created.providerPaymentId]);
       await q.query(`UPDATE collection_item SET status = 'ingediend', payment_id = $2 WHERE id = $1`, [it.id, pay!.id]);
       await audit(q, actor, { organizationId: it.organization_id, action: 'betaling.aangemaakt', subject: pay!.id, detail: { incassobatch: runId } });
     }
@@ -458,8 +483,84 @@ export async function submitRun(p: Platform, runId: string, actor: Actor): Promi
       [runId, actor.userId, items.length === 0 ? 'afgerond' : 'ingediend'],
     );
     await audit(q, actor, { organizationId: null, action: 'cockpit.incasso_ingediend', subject: runId, detail: { regels: items.length } });
-    return { submitted: items.length, excluded };
+    return { excluded, resumed: false };
   });
+  const r = await pushToProvider(p, runId, actor);
+  return { submitted: r.submitted, excluded: first.excluded, pending: r.pending };
+}
+
+/** Stap 2 van indienen: regels zonder provider-id alsnog bij de provider aanmaken. */
+async function pushToProvider(p: Platform, runId: string, actor: Actor): Promise<{ submitted: number; pending: number }> {
+  const todo = await many<{ payment_id: string; organization_id: string; description: string; amount_incl_cents: number; mandate_id: string | null }>(
+    p.pool,
+    `SELECT i.payment_id, i.organization_id, i.description, pm.amount_incl_cents,
+            (SELECT m.provider_mandate_id FROM payment_mandate m
+              WHERE m.organization_id = i.organization_id AND m.status = 'geldig' AND m.provider = pm.provider) AS mandate_id
+       FROM collection_item i JOIN payment pm ON pm.id = i.payment_id
+      WHERE i.run_id = $1 AND i.status = 'ingediend' AND pm.status = 'open' AND pm.provider_payment_id IS NULL
+      ORDER BY i.id`,
+    [runId],
+  );
+  let submitted = 0;
+  let pending = 0;
+  for (const it of todo) {
+    const recurring = p.payments.name !== 'nep';
+    try {
+      if (recurring && !it.mandate_id) throw new PlatformError('conflict', 'Geen geldige machtiging bij de betaaldienst.');
+      const created = await p.payments.createPayment({
+        paymentId: it.payment_id,
+        amountInclCents: it.amount_incl_cents,
+        description: `Qbicle ${it.description}`,
+        redirectUrl: `${p.config.appOrigin}/betaling/${it.payment_id}`,
+        webhookUrl: `${p.config.appOrigin}/api/v1/betalingen/webhook`,
+        organizationId: it.organization_id,
+        ...(recurring ? { sequence: 'terugkerend' as const, mandateId: it.mandate_id! } : {}),
+      });
+      await p.pool.query('UPDATE payment SET provider_payment_id = $2 WHERE id = $1 AND provider_payment_id IS NULL', [it.payment_id, created.providerPaymentId]);
+      submitted++;
+    } catch (err) {
+      if (err instanceof PlatformError && err.code === 'betaaldienst') {
+        // Tijdelijke storing: blijft staan, nog eens indienen pakt hem op (zelfde idempotentiesleutel).
+        pending++;
+        continue;
+      }
+      // Geweigerd (bijv. machtiging ongeldig): de betaling is mislukt; syncItem maakt er een vervolgactie van.
+      await p.pool.query(`UPDATE payment SET status = 'mislukt' WHERE id = $1 AND status = 'open' AND provider_payment_id IS NULL`, [it.payment_id]);
+      await audit(p.pool, actor, {
+        organizationId: it.organization_id,
+        action: 'betaling.status',
+        subject: it.payment_id,
+        detail: { status: 'mislukt', reden: err instanceof Error ? err.message.slice(0, 200) : 'onbekend' },
+      });
+    }
+  }
+  return { submitted, pending };
+}
+
+/**
+ * Alle ingediende batches van de huidige provider bijwerken. De cockpit doet dit elke 10 minuten
+ * zolang Mollie aan staat, zodat mislukte incasso's (en de betaalherinnering) niet wachten op een klik.
+ */
+export async function syncOpenRuns(p: Platform, actor: Actor): Promise<number> {
+  const runs = await many<{ id: string }>(p.pool, `SELECT id FROM collection_run WHERE status = 'ingediend' AND provider = $1`, [p.payments.name]);
+  for (const r of runs) await syncRun(p, r.id, actor);
+  return runs.length;
+}
+
+/**
+ * Bij Mollie komt de uitkomst via de webhook (of bij lokaal testen zonder webhook: hier opgehaald).
+ * Werkt alle ingediende regels van een batch bij, met de reden van de bank bij mislukken.
+ */
+export async function syncRun(p: Platform, runId: string, actor: Actor): Promise<{ betaald: number; mislukt: number; open: number }> {
+  const items = await many<{ id: string }>(p.pool, `SELECT id FROM collection_item WHERE run_id = $1 AND status = 'ingediend' ORDER BY id`, [runId]);
+  const n = { betaald: 0, mislukt: 0, open: 0 };
+  for (const it of items) {
+    const s = await syncItem(p, it.id, actor);
+    if (s === 'betaald') n.betaald++;
+    else if (s === 'mislukt') n.mislukt++;
+    else n.open++;
+  }
+  return n;
 }
 
 /**
@@ -479,6 +580,7 @@ async function recheckItems(p: Platform, q: Queryable, runId: string, actor: Act
     open_payment: boolean;
     too_early: boolean;
     plan_changed: boolean;
+    no_provider_mandate: boolean;
   }>(
     q,
     `SELECT i.id, i.organization_id,
@@ -488,6 +590,8 @@ async function recheckItems(p: Platform, q: Queryable, runId: string, actor: Act
             o.payment_method,
             coalesce((SELECT bool_or(m.status = 'ingetrokken') AND NOT bool_or(m.status = 'geldig')
                         FROM payment_mandate m WHERE m.organization_id = i.organization_id), false) AS mandate_revoked,
+            ($3 AND NOT EXISTS (SELECT 1 FROM payment_mandate m WHERE m.organization_id = i.organization_id
+                                   AND m.status = 'geldig' AND m.provider = $4)) AS no_provider_mandate,
             EXISTS (SELECT 1 FROM payment pm WHERE pm.subscription_id = i.subscription_id AND pm.status = 'betaald'
                        AND pm.plan_change IS NULL AND pm.period_end > i.period_start) AS already_paid,
             EXISTS (SELECT 1 FROM payment pm WHERE pm.subscription_id = i.subscription_id AND pm.status = 'open'
@@ -502,7 +606,7 @@ async function recheckItems(p: Platform, q: Queryable, runId: string, actor: Act
        JOIN organization o ON o.id = i.organization_id
       WHERE i.run_id = $1 AND i.status = 'klaar'
       FOR UPDATE OF i`,
-    [runId, MAX_DAYS_AHEAD],
+    [runId, MAX_DAYS_AHEAD, p.payments.name !== 'nep', p.payments.name],
   );
   let n = 0;
   for (const r of rows) {
@@ -522,7 +626,9 @@ async function recheckItems(p: Platform, q: Queryable, runId: string, actor: Act
                   ? `De periode begint pas over meer dan ${MAX_DAYS_AHEAD} dagen.`
                   : r.plan_changed
                     ? 'Pakket of betaaltermijn is gewijzigd na klaarzetten; zet een nieuwe batch klaar.'
-                    : null;
+                    : r.no_provider_mandate
+                      ? 'Nog geen machtiging bij de betaaldienst; de klant betaalt deze periode één keer zelf (iDEAL of kaart).'
+                      : null;
     if (!reason) continue;
     n++;
     await q.query(
@@ -556,6 +662,11 @@ export async function syncItem(p: Platform, itemId: string, actor: Actor, failur
   const pay = await syncPayment(p, it.payment_id, actor);
   if (pay.status === 'open') return 'ingediend';
   const status: ItemStatus = pay.status === 'betaald' ? 'betaald' : 'mislukt';
+  if (status === 'mislukt' && !failureReason && p.payments.details) {
+    // De reden van de bank (SEPA-code), als de provider die geeft.
+    const ref = await one<{ provider_payment_id: string | null }>(p.pool, 'SELECT provider_payment_id FROM payment WHERE id = $1', [it.payment_id]);
+    if (ref?.provider_payment_id) failureReason = (await p.payments.details(ref.provider_payment_id).catch(() => null))?.failure ?? undefined;
+  }
   await withTransaction(p.pool, async (q) => {
     await q.query(
       `UPDATE collection_item SET status = $2, failure_reason = $3, result_at = now() WHERE id = $1 AND status = 'ingediend'`,
@@ -580,6 +691,7 @@ export async function syncItem(p: Platform, itemId: string, actor: Actor, failur
       [it.run_id],
     );
   });
+  if (status === 'mislukt' && betaalherinneringAan()) await autoRemind(p, itemId);
   return status;
 }
 

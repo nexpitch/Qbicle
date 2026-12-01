@@ -4,6 +4,7 @@ import type { Platform } from './context.ts';
 import { many, one, withTransaction, type Queryable } from './db.ts';
 import { PlatformError } from './errors.ts';
 import { authorize } from './organizations.ts';
+import { eisFunctie, pakketgrens, type Pakketgrens } from './pakketfuncties.ts';
 
 /**
  * Datalekcheck: kwamen zakelijke mailadressen van de klant voor in een bekend datalek?
@@ -257,7 +258,10 @@ export interface DatalekOverzicht {
   bron: { tekst: string; url: string } | null;
   /** Het ene getal: adressen in een lek die nog niet afgehandeld zijn. */
   open: number;
+  /** Leeg als het pakket geen details heeft (Qbicle Start: alleen het aantal); zie grens. */
   adressen: DatalekAdres[];
+  /** Gezet als welke adressen het zijn niet in het pakket zit: zin en upgradeknop. */
+  grens: Pakketgrens | null;
   domeinen: { naam: string; bevestigd: boolean; controle: { status: string; at: Date } | null }[];
 }
 
@@ -293,11 +297,14 @@ export async function getDatalekken(p: Platform, userId: string, organizationId:
   const adressen = [...perAdres.values()].sort(
     (x, y) => Number(Boolean(x.afgehandeld)) - Number(Boolean(y.afgehandeld)) || Number(y.inlog) - Number(x.inlog) || x.adres.localeCompare(y.adres),
   );
+  // Qbicle Start (Erik 1-12-2026): wel het getal, niet welke adressen het zijn.
+  const grens = await pakketgrens(p, organizationId, 'datalekDetails');
   return {
     aan: datalekAan(env),
     bron: bron?.vermelding ?? null,
     open: adressen.filter((a) => !a.afgehandeld).length,
-    adressen,
+    adressen: grens ? [] : adressen,
+    grens,
     domeinen: domeinen.map((d) => ({ naam: d.naam, bevestigd: d.bevestigd, controle: d.status && d.at ? { status: d.status, at: d.at } : null })),
   };
 }
@@ -305,6 +312,7 @@ export async function getDatalekken(p: Platform, userId: string, organizationId:
 /** "Gedaan": de medewerker heeft het wachtwoord gewijzigd (en tweestapsverificatie aangezet). */
 export async function handelDatalekAf(p: Platform, actor: Actor & { userId: string }, organizationId: string, adres: string): Promise<{ ok: true }> {
   await authorize(p.pool, actor.userId, organizationId, 'bevindingen:accepteren');
+  await eisFunctie(p, organizationId, 'datalekDetails');
   const m = /^([^@\s]{1,200})@([^@\s]{1,253})$/.exec(adres.trim().toLowerCase());
   if (!m) throw new PlatformError('ongeldige_invoer', 'Onbekend adres.');
   const r = await p.pool.query(

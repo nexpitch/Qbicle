@@ -11,6 +11,7 @@
     "@hono/node-server": "^2.1.11",
     "@qbicle/koppelingen": "*",
     "@qbicle/ops": "*",
+    "@qbicle/ontvangst": "*",
     "@qbicle/platform": "*",
     "@qbicle/poortscan": "*",
     "@qbicle/shodan": "*",

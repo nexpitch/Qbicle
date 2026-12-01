@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { createPool, systeemIpBron } from '@qbicle/platform';
+import { BrevoMailer, createPool, kluisFromEnv, mailerFromEnv, systeemIpBron, type Mailer } from '@qbicle/platform';
+import { LoggingMailer } from '@qbicle/ops';
 import { bronIps, poortscanAan } from '@qbicle/poortscan';
 import { planPoortscans, voerVolgendePoortscanUit } from './poortscan.ts';
 
@@ -21,6 +22,15 @@ if (!url) {
 }
 const pool = createPool(url);
 const log = (m: string) => console.log(`[poortscan] ${new Date().toISOString()} ${m}`);
+// Meldingen bij een nieuw open poort: dezelfde mail en kanalen als de bewaking.
+let mailer: Mailer | undefined;
+try {
+  const m = mailerFromEnv();
+  mailer = new LoggingMailer(m, pool, m instanceof BrevoMailer ? 'brevo' : 'console');
+} catch (err) {
+  log(`Geen mail bij nieuwe open poorten: ${err instanceof Error ? err.message : err}`);
+}
+const meld = { mailer, kluis: kluisFromEnv(), appOrigin: process.env.QBICLE_APP_ORIGIN || 'http://localhost:3000' };
 let stoppen = false;
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => (stoppen = true));
 
@@ -30,7 +40,7 @@ do {
   } else {
     await planPoortscans(pool);
     for (;;) {
-      const r = await voerVolgendePoortscanUit({ pool, ipbron: systeemIpBron(), bronIp: bronIps()[0], log });
+      const r = await voerVolgendePoortscanUit({ pool, ipbron: systeemIpBron(), bronIp: bronIps()[0], log, ...meld });
       if (r.status === 'geen' || r.status === 'wacht') break;
       log(`run ${r.runId}: ${r.status}, ${r.pogingen} pogingen, ${r.open} open`);
     }

@@ -243,7 +243,8 @@ function PakketKiezen(props: Ctx & { b: BillingOverview; catalog: Catalog }) {
                   <li>{f}</li>
                 ))}
                 <li>
-                  Tot {pl.limieten.gebruikers} gebruikers en {pl.limieten.domeinen} domeinen
+                  {pl.extraDomeinen ? 'Tot ' : ''}
+                  {pl.limieten.gebruikers} {pl.limieten.gebruikers === 1 ? 'gebruiker' : 'gebruikers'} en {pl.limieten.domeinen} {pl.limieten.domeinen === 1 ? 'domein' : 'domeinen'}
                 </li>
               </ul>
               {b.magWijzigen ? (
