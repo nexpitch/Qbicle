@@ -66,6 +66,12 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect((await open()).map((f) => f.finding_key)).toContain('dmarc.missing');
     const snap = await one<{ urgency: number }>(p.pool, 'SELECT urgency FROM score_snapshot WHERE scan_id = $1', [scan!.id]);
     expect(snap!.urgency).toBeGreaterThan(0);
+    // Toegankelijkheid: rapport bij de website, en de check telt niet mee in de securitydekking.
+    const a11y = await one<{ value: { versie: number; website: string } }>(
+      p.pool,
+      `SELECT aa.value FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id WHERE a.type = 'website' AND aa.key = 'web.toegankelijkheid'`,
+    );
+    expect(a11y?.value).toMatchObject({ versie: 1, website: `https://${D}` });
     // Hartslag voor de cockpit.
     expect(await one(p.pool, `SELECT scans_klaar FROM worker_heartbeat WHERE worker_id = 'test-worker'`)).toEqual({ scans_klaar: 1 });
   });

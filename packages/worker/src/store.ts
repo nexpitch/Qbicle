@@ -262,6 +262,20 @@ export async function storeScanReport(
     if (assetId && (await platformKeuzeVan(client, assetId))) await herberekenEigenaren(client, assetId);
   }
 
+  // Toegankelijkheid van de voorpagina (eigen tabblad bij de website, telt niet mee in de score).
+  // Alleen als de check deze keer een rapport maakte; anders blijft het vorige staan.
+  for (const c of report.checks) {
+    if (c.checkKey !== 'web.toegankelijkheid' || !c.evidence.toegankelijkheid) continue;
+    const assetId = assetIds.get(assetKey('website', c.asset.value));
+    if (!assetId) continue;
+    await client.query(
+      `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+       VALUES ($1, 'web.toegankelijkheid', $2, $3, 'vastgesteld')
+       ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+      [assetId, JSON.stringify(c.evidence.toegankelijkheid), now],
+    );
+  }
+
   // Inlogpagina's per website of subdomein, voor het overzicht "Wat we voor je bewaken".
   // Alleen als de controle deze keer echt keek.
   for (const c of report.checks) {

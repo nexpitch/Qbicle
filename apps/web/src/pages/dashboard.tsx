@@ -30,6 +30,7 @@ import type { Checklist, Startgids } from '@qbicle/platform';
 import { StartgidsKaart } from './startgids.tsx';
 import { softwareSamenvatting, WebProfielSectie } from './webprofiel.tsx';
 import { AssetTabs, kiesTab, type AssetOnderdeel } from './assettabs.tsx';
+import { ToegankelijkheidSectie, toegankelijkheidTab } from './toegankelijkheid.tsx';
 import { WpSignalenSectie } from './wpsignalen.tsx';
 import { PersoonsgegevensSectie, WordPressPluginSectie, WpKoppelSectie } from './wpplugin.tsx';
 import { MailbeschermingSectie, NagemaaktKeuze } from './mailbescherming.tsx';
@@ -1468,6 +1469,16 @@ export function AssetPage(
       stand: eolNu ? 'crit' : 'info',
       status: eolNu ? `${eolNu} zonder updates` : `${a.components.length} ${a.components.length === 1 ? 'onderdeel' : 'onderdelen'} in beeld`,
       inhoud: software,
+    });
+  }
+
+  // 4b. Toegankelijkheid (alleen websites). Eigen status; telt niet mee in de urgentiescore.
+  if (a.asset.type === 'website') {
+    items.push({
+      key: 'toegankelijkheid',
+      titel: 'Toegankelijkheid',
+      ...toegankelijkheidTab(a.toegankelijkheid),
+      inhoud: <ToegankelijkheidSectie r={a.toegankelijkheid} site={a.asset.label} />,
     });
   }
 

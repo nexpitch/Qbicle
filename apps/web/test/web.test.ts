@@ -411,6 +411,22 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect((await get(`${vpn![1]!}?tab=gegevens`)).status).toBe(200);
       expect(await (await get(`${vpn![1]!}?tab=gegevens`)).text()).toMatch(/id="tab-gegevens"[^>]*aria-selected="true"/);
 
+      // Toegankelijkheid: eigen tabblad bij websites, eerlijk "niet gecontroleerd" bij een app-pagina.
+      const sites = await (await get(`/o/${org}/assets?soort=websites`)).text();
+      const siteLinks = [...sites.matchAll(/href="(\/o\/[^"]+\/assets\/[0-9a-f-]{36})"/g)].map((m) => m[1]!);
+      const paginas = await Promise.all([...new Set(siteLinks)].map(async (l) => (await get(`${l}?tab=toegankelijkheid`)).text()));
+      const a11y = paginas.map((t) => t.match(/<section class="card stack" aria-labelledby="a11y-kop".*?<\/section>/s)?.[0] ?? '');
+      expect(a11y.filter(Boolean).length).toBeGreaterThanOrEqual(3);
+      expect(paginas.every((t) => !t.includes('id="paneel-toegankelijkheid"') || /id="tab-toegankelijkheid"[^>]*aria-selected="true"/.test(t))).toBe(true);
+      const metPunten = a11y.find((x) => x.includes('Stuur de punten naar je webbouwer'))!;
+      expect(metPunten).toContain('Beschrijving bij afbeeldingen');
+      expect(metPunten).toContain('Niet gecontroleerd'); // contrast
+      expect(metPunten).toContain('geen juridisch advies');
+      expect(metPunten).toContain('Telt niet mee in je urgentiescore');
+      expect(metPunten).toMatch(/href="mailto:\?subject=Toegankelijkheid/);
+      expect(a11y.some((x) => x.includes('pas in de browser opgebouwd'))).toBe(true);
+      expect(a11y.join('')).not.toMatch(/style="/);
+
       // Kop van het overzicht: één zin met één link, geen lijst met domeinnamen of "en 1 meer".
       const kop = html.match(/<p class="kop-domeinen">.*?<\/p>/s)![0];
       expect(kop).toMatch(/domein(en)? (vraagt|vragen) aandacht|in orde|nog niet gecontroleerd/);
