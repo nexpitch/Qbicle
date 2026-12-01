@@ -301,6 +301,22 @@
     });
   });
 
+  // Filterformulieren met data-direct: een keuze in een lijst past de pagina direct aan (zonder JS: knop Toon).
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!(t instanceof HTMLSelectElement) || !t.form || !t.form.hasAttribute('data-direct')) return;
+    t.form.requestSubmit ? t.form.requestSubmit() : t.form.submit();
+  });
+  // Lege keuzes niet in de URL zetten, zodat een gedeelde link kort en leesbaar blijft.
+  document.addEventListener('submit', function (e) {
+    var f = e.target;
+    if (!(f instanceof HTMLFormElement) || !f.hasAttribute('data-direct')) return;
+    Array.prototype.forEach.call(f.elements, function (el) { if (el.name && !el.value) el.disabled = true; });
+  });
+  window.addEventListener('pageshow', function () {
+    document.querySelectorAll('form[data-direct] [disabled]').forEach(function (el) { el.disabled = false; });
+  });
+
   // Pakketkeuze: bij wisselen van product het eerste pakket van dat product kiezen.
   document.addEventListener('change', function (e) {
     var t = e.target;
