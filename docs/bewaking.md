@@ -52,6 +52,10 @@ Standaard staat het ritme op **snel** (`QBICLE_BEWAKING_RITME`, voor worker én 
   via logboeken: Cloudflare-koppeling, router en Connector, gepland voor **1.1** (maart). De
   pagina zegt dat eerlijk ("niet bewaakt"), nooit "in orde".
 
+- **Zwarte lijsten en Google-waarschuwingen** (marktdienst "Website en mail bereikbaar", vlag
+  `QBICLE_REPUTATIE`, standaard uit): mailserver of domein op een spamlijst, Google waarschuwt bezoekers,
+  mailserver niet te vinden. Zie `docs/website-en-mail-bereikbaar.md`.
+
 ### Aanzetten (stappen voor Erik)
 
 1. Na het mergen: `git pull`, klantomgeving herstarten (migratie 0089 draait vanzelf), daarna

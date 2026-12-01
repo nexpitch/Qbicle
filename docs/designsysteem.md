@@ -15,6 +15,7 @@ Basis: merkidentiteit v0.1 (Licht-variant voor het platform) en de acht ontwerpr
    De status per boog komt uit dezelfde functie als de tegel (`tegelStatus`), zodat ring en tegels nooit verschillen.
 2. **Het tegelteken.** Elke status is een kleine isometrische tegel (ruit), verwijzend naar de isometrische beeldtaal van
    het merk. Niet gecontroleerd is een lege, gestippelde ruit.
+   Het tegelteken is een statusteken, geen logo: nooit naast of bij het woordmerk (zie `docs/merk.md`).
 3. **De Nacht-kop.** Het woordmerk wit op Nacht (#0A2233), net als de website; het actieve menu-item krijgt een saliegroen streepje.
 
 ## Tokens

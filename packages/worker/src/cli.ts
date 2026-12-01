@@ -8,6 +8,7 @@ import { DEFAULT_PLANNER, planScans } from './planner.ts';
 import { drainQueue, heartbeat, newWorkerId, type WorkerContext } from './worker.ts';
 import { drainDealQueue } from './deals.ts';
 import { runBereikbaarheid } from './bereikbaarheid.ts';
+import { runReputatie } from './reputatie.ts';
 import { shodanClient, shodanDnsAan, shodanSleutel } from '@qbicle/shodan';
 import { shodanSubdomeinen, telShodanVerzoek } from '@qbicle/platform';
 
@@ -23,6 +24,8 @@ import { shodanSubdomeinen, telShodanVerzoek } from '@qbicle/platform';
  * QBICLE_WORKER_WACHTRIJ_SECONDEN (3, hoe vaak de wachtrij bekeken wordt), QBICLE_DOH_URL, QBICLE_SCANNER_INFO_URL, QBICLE_OPTOUT_FILE,
  * QBICLE_BEWAKING_RITME=dagelijks (geen uurronde, geen bereikbaarheid elke 5 minuten; standaard 'snel'),
  * QBICLE_BEREIKBAARHEID_UIT=1 (geen bereikbaarheid elke 5 minuten),
+ * QBICLE_REPUTATIE=aan + QBICLE_SPAMHAUS_DQS_KEY / QBICLE_WEBRISK_KEY (zwarte lijsten en Google-waarschuwingen;
+ *   standaard uit, zie docs/website-en-mail-bereikbaar.md),
  * QBICLE_NIEUWS_UIT=1 (geen ronde dreigingsnieuws), QBICLE_NVD_API_KEY (sneller NVD ophalen),
  * QBICLE_CT_UIT=1 (geen openbare certificaatlogboeken voor subdomeinen en bewaking),
  * QBICLE_WEEKMAIL=uit (geen weekmail "Maandag één ding"; standaard aan, maandag vanaf 07:00),
@@ -104,6 +107,11 @@ async function bereikbaarheid(): Promise<void> {
   await runBereikbaarheid(ctx);
 }
 
+/** Zwarte lijsten, Google-waarschuwingen en vindbare mailservers (vlag QBICLE_REPUTATIE, standaard uit). */
+async function reputatie(): Promise<void> {
+  await runReputatie(ctx);
+}
+
 async function nieuws(): Promise<void> {
   if (process.env.QBICLE_NIEUWS_UIT === '1' || !(await nieuwsNodig(pool))) return;
   await runDreigingsnieuws(ctx);
@@ -160,6 +168,7 @@ try {
       await safely('Plannen', plan);
       await safely('DNS-controle', checkDomains);
       await safely('Bereikbaarheid', bereikbaarheid);
+      await safely('Zwarte lijsten', reputatie);
       await safely('Dreigingsnieuws', nieuws);
       await safely('Datalekcheck', datalekken);
       await safely('Weekmail', weekmail);
