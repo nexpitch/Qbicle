@@ -142,6 +142,8 @@ export interface CloudKoppelInfo {
   toestemmingsLink?: string;
   /** Azure: is er al toestemming gegeven (tenant bekend)? */
   tenant?: string | null;
+  /** Azure/Microsoft 365: Microsoft stuurde terug zonder toestemming. */
+  toestemmingMislukt?: boolean;
 }
 
 export function AwsKoppelen(props: { orgId: string; info: CloudKoppelInfo; s: KoppelingStand }) {

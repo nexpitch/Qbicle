@@ -3,8 +3,8 @@
 Klanten kunnen een Qbicle-account maken of inloggen met hun Microsoft- of Google-account, naast
 de inloglink per e-mail. Dit is **alleen inloggen**: Qbicle krijgt naam, e-mailadres en een vaste
 account-code. Geen toegang tot mail, agenda of bestanden. Dit staat los van de alleen-lezen
-koppelingen met Microsoft 365 en Google Workspace (docs/koppelingen.md, docs/google.md); daar
-horen aparte app-registraties bij.
+koppelingen met Microsoft 365 en Google Workspace (docs/microsoft365.md, docs/google.md); daar
+horen aparte app-registraties bij. Het stappenplan voor de Microsoft 365-app staat in docs/microsoft365.md.
 
 ## Hoe het werkt
 

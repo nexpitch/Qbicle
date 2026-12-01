@@ -367,6 +367,13 @@ ul.bevindingen li { display: grid; grid-template-columns: 120px 1fr; gap: 12px; 
 ul.bevindingen li:last-child { border-bottom: 0; }
 ul.bevindingen b { display: block; }
 @media (max-width: 520px) { ul.bevindingen li { grid-template-columns: 1fr; gap: 6px; } }
+/* Microsoft 365: vijf controles */
+ul.controles-lijst { list-style: none; margin: 12px 0 0; padding: 0; display: grid; font-size: .93rem; }
+ul.controles-lijst li { display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+ul.controles-lijst li:last-child { border-bottom: 0; }
+ul.controles-lijst b { display: block; }
+ul.controles-lijst .reden { display: block; margin-top: 4px; color: var(--muted, #666); }
+@media (max-width: 520px) { ul.controles-lijst li { grid-template-columns: 1fr; gap: 6px; } }
 ul.logboek li { display: grid; grid-template-columns: 110px 1fr; gap: 10px; }
 .testbox { border: 1.5px dashed var(--st-warn-dot); border-radius: 8px; padding: 12px 14px; }
 input.mono { font-family: var(--f-mono); font-size: .85rem; }
