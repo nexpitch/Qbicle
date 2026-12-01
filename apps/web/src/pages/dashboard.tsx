@@ -18,7 +18,7 @@ import type {
   SysteemRegister,
   TrendPoint,
 } from '@qbicle/platform';
-import { PLATFORM_KEUZES, platformLabel, type PlatformKeuze, type WebsitePlatform } from '@qbicle/platform';
+import { actiesFilterUrl, PLATFORM_KEUZES, platformLabel, type PlatformKeuze, type WebsitePlatform } from '@qbicle/platform';
 import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, DEMO_DOMAIN, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
@@ -257,19 +257,8 @@ export function bandVoorStand(b: { key: string; label: string }, level: Level, u
   return { label: b.key === 'direct' ? 'Veel open punten' : b.label, level: 'warn' };
 }
 
-/**
- * Filter-URL voor de pagina Acties, met dezelfde parameters als de indeling daar
- * (onderdeel = tegelgroep, urgentie = crit|warn|info, wie = ForWho). Wordt actiesFilterUrl
- * uit @qbicle/platform zodra de categorieën op Acties gemerged zijn.
- */
-export function actiesUrl(base: string, f: { onderdeel?: string; urgentie?: 'crit' | 'warn' | 'info'; wie?: string } = {}): string {
-  const q = new URLSearchParams();
-  if (f.onderdeel) q.set('onderdeel', f.onderdeel);
-  if (f.urgentie) q.set('urgentie', f.urgentie);
-  if (f.wie) q.set('wie', f.wie);
-  const qs = q.toString();
-  return `${base}/acties${qs ? `?${qs}` : ''}`;
-}
+/** Org-id uit de basis-URL "/o/<id>", voor actiesFilterUrl uit @qbicle/platform. */
+const orgVan = (base: string) => base.replace(/^\/o\//, '');
 
 /** Open acties per urgentie, zoals ze samen het getal maken. Onbekend telt mee bij ter info. */
 export function actiesPerUrgentie(actions: Pick<DashboardAction, 'level'>[]): { crit: number; warn: number; info: number } {
@@ -355,7 +344,7 @@ function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
           <a class="btn" href={s.href}>
             {s.label}
           </a>
-          {a && a.totaal > 1 ? <a href={actiesUrl(base)}>Alle {a.totaal} acties</a> : null}
+          {a && a.totaal > 1 ? <a href={actiesFilterUrl(orgVan(base))}>Alle {a.totaal} acties</a> : null}
         </div>
       </div>
       {d.hasData ? <Kerncijfers d={d} base={base} /> : null}
@@ -621,9 +610,9 @@ function Kerncijfers(props: { d: Dashboard; base: string }) {
   const { d, base } = props;
   const n = actiesPerUrgentie(d.actions);
   const items: { getal: number; label: string; sub: string; href: string; lvl: Level | 'opgelost' }[] = [
-    { getal: n.crit, label: 'urgent', sub: n.crit ? 'eerst oppakken' : 'niets urgents', href: actiesUrl(base, { urgentie: 'crit' }), lvl: 'crit' },
-    { getal: n.warn, label: 'aandacht', sub: 'binnen een paar weken', href: actiesUrl(base, { urgentie: 'warn' }), lvl: 'warn' },
-    { getal: n.info, label: 'ter info', sub: 'als je tijd hebt', href: actiesUrl(base, { urgentie: 'info' }), lvl: 'info' },
+    { getal: n.crit, label: 'urgent', sub: n.crit ? 'eerst oppakken' : 'niets urgents', href: actiesFilterUrl(orgVan(base), { urgentie: 'crit' }), lvl: 'crit' },
+    { getal: n.warn, label: 'aandacht', sub: 'binnen een paar weken', href: actiesFilterUrl(orgVan(base), { urgentie: 'warn' }), lvl: 'warn' },
+    { getal: n.info, label: 'ter info', sub: 'als je tijd hebt', href: actiesFilterUrl(orgVan(base), { urgentie: 'info' }), lvl: 'info' },
     { getal: d.counts.resolved, label: 'opgelost', sub: 'in 30 dagen', href: '#veranderd', lvl: 'opgelost' },
   ];
   return (
@@ -631,7 +620,7 @@ function Kerncijfers(props: { d: Dashboard; base: string }) {
       <p class="stand-acties-kop">
         {d.actions.length ? (
           <>
-            Je <a href={actiesUrl(base)}>{meervoud(d.actions.length, 'open actie', 'open acties')}</a>, samen goed voor de {d.urgency}
+            Je <a href={actiesFilterUrl(orgVan(base))}>{meervoud(d.actions.length, 'open actie', 'open acties')}</a>, samen goed voor de {d.urgency}
           </>
         ) : (
           'Geen open acties'
@@ -1013,7 +1002,7 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
               level={level}
               status={status}
               aantal={leeg ? 'Nog niets in beeld' : meervoud(g.count, 'asset', 'assets')}
-              {...(leeg ? {} : { acties: { aantal: acties, href: actiesUrl(base, { onderdeel: g.key }) } })}
+              {...(leeg ? {} : { acties: { aantal: acties, href: actiesFilterUrl(orgVan(base), { onderdeel: g.key }) } })}
               dekking={o.dekking}
               toelichting={o.gekeken}
               nietGekeken={g.withIssues ? null : o.nietGekeken}
