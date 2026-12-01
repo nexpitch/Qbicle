@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { BEWAKING_CHECKS, BEWAKING_RONDE_UUR, bewakingDagelijks, many, SCAN_INTERVAL_DAYS, SCAN_MAX_FAILURES, SCAN_RETRY_HOURS, withTransaction } from '@qbicle/platform';
+import { BEWAKING_CHECKS, BEWAKING_RONDE_UUR, bewakingDagelijks, bewakingRitme, many, UUR_CHECKS, UUR_RONDE_MINUTEN, SCAN_INTERVAL_DAYS, SCAN_MAX_FAILURES, SCAN_RETRY_HOURS, withTransaction } from '@qbicle/platform';
 
 /**
  * De planner zet scans in de wachtrij:
@@ -16,6 +16,10 @@ import { BEWAKING_CHECKS, BEWAKING_RONDE_UUR, bewakingDagelijks, many, SCAN_INTE
  *   Een mislukte ronde proberen we de volgende dag weer; de klant ziet dan
  *   "niet gecontroleerd" (nooit "rustig").
  *
+ * - elk uur (ritme 'snel', standaard; QBICLE_BEWAKING_RITME=dagelijks zet het uit): een nog
+ *   kortere ronde met alleen DNS en één TLS-verbinding (UUR_CHECKS), voor dezelfde domeinen als
+ *   de dagelijkse ronde. Niet als er de laatste 55 minuten al een ronde of scan was.
+ *
  * - gratis basisaccount (organization.basis_since, geen abonnement): een volledige
  *   controle elke `basisIntervalDays` dagen (config/abonnementen.json, "basis";
  *   0 = alleen de eerste scan). Geen dagelijkse bewaking.
@@ -31,6 +35,8 @@ export interface PlannerOptions {
   dagelijks?: boolean;
   /** Gratis basisaccount: volledige controle elke zoveel dagen; 0 of weggelaten = alleen de eerste scan. */
   basisIntervalDays?: number;
+  /** Elk uur een ronde voor mail, domein en certificaten (ritme 'snel', standaard aan). */
+  uurlijks?: boolean;
 }
 
 /** Zelfde regels als wat de klant ziet (packages/platform/src/scanstatus.ts). */
@@ -39,12 +45,13 @@ export const DEFAULT_PLANNER: PlannerOptions = {
   retryHours: SCAN_RETRY_HOURS,
   maxFailures: SCAN_MAX_FAILURES,
   dagelijks: bewakingDagelijks(),
+  uurlijks: bewakingRitme() === 'snel',
 };
 
 export interface PlannedScan {
   id: string;
   domain: string;
-  reason: 'eerste' | 'periodiek' | 'na-fout' | 'dagelijks';
+  reason: 'eerste' | 'periodiek' | 'na-fout' | 'dagelijks' | 'uurlijks';
 }
 
 /** Vaste sleutel voor het slot: twee workers plannen nooit tegelijk (geen dubbele scans). */
@@ -106,6 +113,23 @@ export async function planScans(pool: pg.Pool, opts: PlannerOptions = DEFAULT_PL
        RETURNING id, (SELECT name FROM domain WHERE domain.id = scan.domain_id) AS domain, 'dagelijks' AS reason`,
       [now, [...BEWAKING_CHECKS], BEWAKING_RONDE_UUR],
     );
-    return [...volledig, ...dagelijks];
+    if (!(opts.uurlijks ?? false)) return [...volledig, ...dagelijks];
+    // Als laatste de uurrondes: alleen DNS en één TLS-verbinding, niet vlak na een andere ronde of scan.
+    const uurlijks = await many<PlannedScan>(
+      q,
+      `INSERT INTO scan (domain_id, trigger, max_level, check_keys)
+       SELECT d.id, 'bewaking', 1, $2::text[] FROM domain d
+        WHERE d.verified_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name)
+          AND NOT EXISTS (SELECT 1 FROM scan s WHERE s.domain_id = d.id AND s.status IN ('wachtrij', 'bezig'))
+          AND EXISTS (SELECT 1 FROM scan s WHERE s.domain_id = d.id AND s.status = 'klaar' AND s.check_keys IS NULL)
+          AND EXISTS (SELECT 1 FROM subscription sub WHERE sub.organization_id = d.organization_id
+                       AND sub.status IN ('proef', 'actief', 'achterstallig', 'opgezegd'))
+          AND NOT EXISTS (SELECT 1 FROM scan s WHERE s.domain_id = d.id
+                           AND s.created_at > $1::timestamptz - make_interval(mins => $3))
+       RETURNING id, (SELECT name FROM domain WHERE domain.id = scan.domain_id) AS domain, 'uurlijks' AS reason`,
+      [now, [...UUR_CHECKS], UUR_RONDE_MINUTEN],
+    );
+    return [...volledig, ...dagelijks, ...uurlijks];
   });
 }
