@@ -22,6 +22,13 @@ export const LIMITS = {
   hercontrolePerDomein: { bucket: 'hercontrole-domein', max: 30, windowSeconds: 86400 },
   wpKoppelenPerIp: { bucket: 'wp-koppelen-ip', max: 20, windowSeconds: 3600 },
   wpKoppelcodePerOrg: { bucket: 'wp-koppelcode-org', max: 30, windowSeconds: 86400 },
+  // Gratis check zonder account (openbaar): per bezoeker, per domein en in totaal.
+  gratisCheckPerIp: { bucket: 'gratischeck-ip', max: 5, windowSeconds: 3600 },
+  gratisCheckPerIpDag: { bucket: 'gratischeck-ip-dag', max: 20, windowSeconds: 86400 },
+  gratisCheckPerDomein: { bucket: 'gratischeck-domein', max: 4, windowSeconds: 86400 },
+  gratisCheckTotaal: { bucket: 'gratischeck-totaal', max: 300, windowSeconds: 3600 },
+  connectorKoppelenPerIp: { bucket: 'connector-koppelen-ip', max: 20, windowSeconds: 3600 },
+  connectorCodePerOrg: { bucket: 'connector-code-org', max: 30, windowSeconds: 86400 },
   supportVraagPerGebruiker: { bucket: 'support-gebruiker', max: 10, windowSeconds: 3600 },
 } as const satisfies Record<string, Limit>;
 

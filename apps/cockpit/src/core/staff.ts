@@ -59,6 +59,9 @@ export const COCKPIT_LIMITS = {
   linkPerIp: { bucket: 'cockpit-link-ip', max: 20, windowSeconds: 3600 },
   inloggenPerIp: { bucket: 'cockpit-inloggen-ip', max: 30, windowSeconds: 900 },
   mfaPerUser: { bucket: 'cockpit-mfa-user', max: 6, windowSeconds: 900 },
+  // Bovengrens per dag: zonder deze grens kan wie een inloglink heeft onderschept elke
+  // 15 minuten opnieuw 6 codes raden (ruim 500 pogingen per dag).
+  mfaPerUserDag: { bucket: 'cockpit-mfa-user-dag', max: 20, windowSeconds: 86400 },
 } as const satisfies Record<string, Limit>;
 
 // Tokens ------------------------------------------------------------------------------
@@ -143,12 +146,14 @@ export async function requestStaffLink(c: Cockpit, rawEmail: string, actor: Acto
 
 async function createSession(q: Queryable, c: Cockpit, userId: string, mfa: boolean, actor: Actor) {
   const { token, hash } = newCockpitToken(SESSION_PREFIX);
+  // Een sessie zonder MFA mag alleen de code-stap doen; die hoeft niet langer te leven dan een inloglink.
+  const minutes = mfa ? c.config.sessionHours * 60 : c.config.loginTokenMinutes;
   const s = await one<{ id: string; expires_at: Date }>(
     q,
     `INSERT INTO staff_session (user_id, token_hash, expires_at, mfa_at, ip, user_agent)
-     VALUES ($1, $2, now() + make_interval(hours => $3), CASE WHEN $4 THEN now() END, $5, $6)
+     VALUES ($1, $2, now() + make_interval(mins => $3), CASE WHEN $4 THEN now() END, $5, $6)
      RETURNING id, expires_at`,
-    [userId, hash, c.config.sessionHours, mfa, actor.ip ?? null, actor.userAgent?.slice(0, 400) ?? null],
+    [userId, hash, minutes, mfa, actor.ip ?? null, actor.userAgent?.slice(0, 400) ?? null],
   );
   return { token, id: s!.id, expiresAt: s!.expires_at };
 }
@@ -254,6 +259,7 @@ export async function verifyStaffMfa(
 ): Promise<{ sessionToken: string; expiresAt: Date }> {
   const a = staffActor(s, actor);
   await hit(c.p.pool, COCKPIT_LIMITS.mfaPerUser, s.user.id);
+  await hit(c.p.pool, COCKPIT_LIMITS.mfaPerUserDag, s.user.id);
   const result = await withTransaction(c.p.pool, async (q) => {
     const m = await one<{ totp_secret_sealed: string | null; totp_confirmed_at: Date | null; totp_last_step: string | null }>(
       q,

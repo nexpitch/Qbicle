@@ -2,6 +2,7 @@
 import type { Child } from 'hono/jsx';
 import { poortscanAan } from '@qbicle/poortscan';
 import { shodanAan } from '@qbicle/shodan';
+import { datalekAan } from '@qbicle/platform';
 import { STATIC_VERSION } from './static-version.ts';
 
 const euroFmt = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
@@ -44,6 +45,8 @@ export function Layout(props: {
   children: Child;
   user?: PageUser | undefined;
   org?: NavOrg | undefined;
+  /** Partnerportaal: de IT-partner waarvoor je werkt (alleen als er geen klant open staat). */
+  partner?: NavOrg | undefined;
   active?: string;
   /** Minimale kop (registreren, betalen). */
   minimal?: boolean;
@@ -87,10 +90,14 @@ export function Layout(props: {
                 {org ? link(`/o/${org.id}/acties`, 'Acties', 'acties') : null}
                 {org ? link(`/o/${org.id}/assets`, 'Assets', 'assets') : null}
                 {org ? link(`/o/${org.id}/domeinen`, 'Domeinen', 'domeinen') : null}
+                {org && process.env.QBICLE_CONNECTOR === 'aan' ? link(`/o/${org.id}/apparaten`, 'Apparaten', 'apparaten') : null}
                 {org ? link(`/o/${org.id}/systemen`, 'Systemen', 'systemen') : null}
                 {org ? link(`/o/${org.id}/koppelingen`, 'Koppelingen', 'koppelingen') : null}
                 {org && poortscanAan() ? link(`/o/${org.id}/poortscan`, 'Poorten', 'poortscan') : null}
                 {org && shodanAan() ? link(`/o/${org.id}/shodan`, 'Van buiten', 'shodan') : null}
+                {org && datalekAan() ? link(`/o/${org.id}/datalekken`, 'Datalekken', 'datalekken') : null}
+                {!org && props.partner ? <span class="org-name hide-sm">{props.partner.name}</span> : null}
+                {!org && props.partner ? link(`/p/${props.partner.id}`, 'Klanten', 'partner') : null}
               </nav>
             ) : (
               <nav aria-label="Hoofdmenu">
@@ -160,6 +167,7 @@ function TopHulp(props: { user?: PageUser | undefined; org?: NavOrg | undefined;
           <div class="profiel-menu">
             <p class="profiel-mail">{user.email}</p>
             {org ? <a href={`/o/${org.id}/account`} aria-current={props.active === 'account' ? 'page' : undefined}>Account</a> : null}
+            {org ? <a href={`/o/${org.id}/stand`} aria-current={props.active === 'stand' ? 'page' : undefined}>Mijn stand (pdf)</a> : null}
             {org ? <a href={`/o/${org.id}/meldingen#mail`}>Mail bij meldingen</a> : null}
             <a href="/overzicht">Andere organisatie</a>
             <form data-api="/api/v1/auth/uitloggen" data-next="/inloggen">

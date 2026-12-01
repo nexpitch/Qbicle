@@ -83,7 +83,7 @@ Erik, 1-12-2026: op tijd opschalen naar Small Business ($3.949/jaar, 65.536 IP's
 QBICLE_SHODAN=aan
 SHODAN_API_KEY=<sleutel van het abonnement van Nexpitch BV>
 QBICLE_SHODAN_MELDING_AAN=<mailadres voor de limietwaarschuwing>
-npm run db:migrate          # migratie 0080_shodan.sql, daarna db/rollen/app-rol.sql opnieuw
+npm run db:migrate          # migratie 0083_shodan.sql, daarna db/rollen/app-rol.sql opnieuw
 npm run shodan              # worker
 ```
 

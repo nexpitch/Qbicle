@@ -18,6 +18,7 @@ import type { Child } from 'hono/jsx';
 import type { CloudPartijenOverzicht, GeregistreerdePartij } from '@qbicle/platform';
 import { Controle, datum, FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { AwsKoppelen, AzureKoppelen, CloudAssetsKaart, CloudflareKoppelen, TokenKoppelen, type CloudKoppelInfo } from './cloud.tsx';
+import { M365ControlesKaart, M365Koppelen } from './microsoft365.tsx';
 
 /** Artikel in het helpcentrum per koppeling (de rest valt terug op 'waarom koppelen'). */
 const HELP_ARTIKEL: Partial<Record<string, string>> = { 'google-workspace': 'google-workspace-koppelen', microsoft365: 'microsoft-365-koppelen' };
@@ -586,6 +587,8 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
         <CloudflareKoppelen orgId={orgId} s={s} />
       ) : k.id === 'azure' && props.cloud ? (
         <AzureKoppelen orgId={orgId} info={props.cloud} />
+      ) : k.id === 'microsoft365' && props.cloud ? (
+        <M365Koppelen orgId={orgId} info={props.cloud} mislukt={props.cloud.toestemmingMislukt} />
       ) : k.id === 'hetzner' || k.id === 'digitalocean' ? (
         <TokenKoppelen orgId={orgId} id={k.id} s={s} />
       ) : null;
@@ -602,6 +605,7 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
           </div>
           <input id="deellink" class="mono" type="text" readonly hidden aria-label="Link voor je IT-beheerder" />
         </form>
+        {props.beta ? null : (
         <form class="testbox stack" data-api={`${base}/test-toestemming`}>
           <FormError />
           <p class="small">
@@ -619,6 +623,7 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
             </button>
           </div>
         </form>
+        )}
         {intrekken}
       </div>
     );
@@ -706,6 +711,8 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
             </dl>
             <Acties orgId={org.id} k={k} s={s} plan={props.plan} magWijzigen={props.magWijzigen} beta={beta} cloud={props.cloud} />
           </section>
+
+          {actief && s.controles ? <M365ControlesKaart s={s} /> : null}
 
           {actief ? (
             <section class="card">

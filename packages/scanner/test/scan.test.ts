@@ -18,7 +18,8 @@ describe('scanDomain', () => {
     // DKIM is ok, alles is gecontroleerd
     // De softwarecheck is n.v.t.: de website vertelt geen versies. De twee subdomeincontroles
     // zijn n.v.t.: dit domein heeft geen subdomeinen.
-    expect(r.score.coverage).toEqual({ done: CHECKS.length - 3, applicable: CHECKS.length - 3, pct: 100 });
+    // De toegankelijkheidscheck telt niet mee in de securitydekking (BUITEN_SCORE_CHECKS).
+    expect(r.score.coverage).toEqual({ done: CHECKS.length - 4, applicable: CHECKS.length - 4, pct: 100 });
     expect(r.score.coverageWarning).toBeNull();
   });
 

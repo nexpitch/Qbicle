@@ -45,6 +45,36 @@ export interface AuditPackage {
   bestelbaar: boolean;
 }
 
+/** Het pakket "basis" bij registreren: gratis, geen abonnement, geen proef. */
+export const BASIS_PAKKET = 'basis';
+
+/**
+ * Gratis basisaccount (Erik, 1-12-2026: "direct de optie om een account aan te maken, basis
+ * gratis"). Wat erin zit is een prijskeuze voor Erik; daarom staat het in
+ * config/abonnementen.json onder "basis" en niet in de code.
+ */
+export interface BasisPakket {
+  naam: string;
+  limieten: Limits;
+  /** Volledige controle elke zoveel dagen (0 = alleen de eerste scan na bevestiging). */
+  controleElkeDagen: number;
+  /** Hercontroles ("Opnieuw controleren" na een oplossing) per 30 dagen per organisatie. */
+  hercontrolesPerMaand: number;
+  functies: string[];
+}
+
+export const STANDAARD_BASIS: BasisPakket = {
+  naam: 'Qbicle Basis',
+  limieten: { domeinen: 1, gebruikers: 1, itPartners: 1 },
+  controleElkeDagen: 30,
+  hercontrolesPerMaand: 3,
+  functies: ['Eén domein', 'Urgentiescore en actielijst', 'Elke maand een controle'],
+};
+
+export function basisPakket(c: Pick<Catalog, 'basis'>): BasisPakket {
+  return c.basis ?? STANDAARD_BASIS;
+}
+
 export interface Catalog {
   btwPercentage: number;
   proefDagen: number;
@@ -54,7 +84,20 @@ export interface Catalog {
   extraDomeinCenten: number;
   plans: Plan[];
   auditPackages: AuditPackage[];
+  /** Gratis basisaccount; ontbreekt het in het bestand, dan STANDAARD_BASIS. */
+  basis?: BasisPakket;
+  /** Commissie voor IT-partners (Erik 1-12-2026): de klant betaalt zelf, de partner krijgt commissie. */
+  partnerCommissie: PartnerCommissieRegels;
 }
+
+export interface PartnerCommissieRegels {
+  /** Percentage van wat betalende klanten betalen, excl. btw. Erik 1-12: 20%. */
+  procent: number;
+  /** Uitbetalen pas vanaf dit openstaande saldo (centen, excl. btw). Erik 1-12: €450. */
+  uitbetaalDrempelCenten: number;
+}
+
+export const STANDAARD_COMMISSIE: PartnerCommissieRegels = { procent: 20, uitbetaalDrempelCenten: 45_000 };
 
 const DEFAULT_FILE = join(dirname(fileURLToPath(import.meta.url)), '../../../config/abonnementen.json');
 
@@ -123,9 +166,31 @@ export function parseCatalog(raw: unknown): Catalog {
     };
   });
   if (plans.length === 0) fail('geen abonnementen');
+  if (ids.has(BASIS_PAKKET)) fail(`id "${BASIS_PAKKET}" is gereserveerd voor het gratis basisaccount`);
+  const b = r.basis as Record<string, any> | undefined;
+  const basis: BasisPakket | undefined = b
+    ? {
+        naam: str(b.naam, 'basis.naam'),
+        limieten: {
+          domeinen: int(b.limieten?.domeinen, 'basis.limieten.domeinen'),
+          gebruikers: int(b.limieten?.gebruikers, 'basis.limieten.gebruikers'),
+          itPartners: int(b.limieten?.itPartners, 'basis.limieten.itPartners'),
+        },
+        controleElkeDagen: int(b.controleElkeDagen, 'basis.controleElkeDagen'),
+        hercontrolesPerMaand: int(b.hercontrolesPerMaand, 'basis.hercontrolesPerMaand'),
+        functies: strings(b.functies, 'basis.functies'),
+      }
+    : undefined;
   const extra = r.extraDomeinPerMaand ?? 5;
   if (typeof extra !== 'number' || extra < 0 || extra > 1000) fail('extraDomeinPerMaand is ongeldig');
-  return { btwPercentage: btw, proefDagen: int(r.proefDagen ?? 14, 'proefDagen'), opzegtermijnMaanden: int(r.opzegtermijnMaanden ?? 1, 'opzegtermijnMaanden'), extraDomeinCenten: Math.round(extra * 100), plans, auditPackages };
+  const pc = (r.partnerCommissie ?? {}) as Record<string, unknown>;
+  const procent = pc.procent ?? STANDAARD_COMMISSIE.procent;
+  if (typeof procent !== 'number' || procent < 0 || procent > 100) fail('partnerCommissie.procent moet tussen 0 en 100 liggen');
+  const partnerCommissie: PartnerCommissieRegels = {
+    procent,
+    uitbetaalDrempelCenten: pc.uitbetalenVanaf === undefined ? STANDAARD_COMMISSIE.uitbetaalDrempelCenten : euros(pc.uitbetalenVanaf, 'partnerCommissie.uitbetalenVanaf'),
+  };
+  return { partnerCommissie, btwPercentage: btw, proefDagen: int(r.proefDagen ?? 14, 'proefDagen'), opzegtermijnMaanden: int(r.opzegtermijnMaanden ?? 1, 'opzegtermijnMaanden'), extraDomeinCenten: Math.round(extra * 100), plans, auditPackages, ...(basis ? { basis } : {}) };
 }
 
 export function loadCatalog(file = process.env.QBICLE_ABONNEMENTEN_BESTAND || DEFAULT_FILE): Catalog {

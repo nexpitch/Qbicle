@@ -1,0 +1,65 @@
+# Datalekcheck
+
+Komen zakelijke mailadressen van de klant voor in een bekend datalek? Zo ja: welk adres, welk lek, wanneer, en welk soort gegevens. Dan weet de klant wie een nieuw wachtwoord en tweestapsverificatie nodig heeft.
+
+**Status: gebouwd, staat UIT** (`QBICLE_DATALEK`). Aan pas als (1) Erik een bron afneemt en (2) de jurist akkoord geeft. Er is nog niets afgenomen of betaald.
+
+Code: `packages/platform/src/datalek.ts`, pagina `/o/:org/datalekken`, worker (elk bevestigd domein eens per week), weekmail (nieuw lek kan het ene ding zijn).
+
+## Spelregels in de code
+
+- **Domeinbewijs vereist.** Alleen domeinen met `verified_at`. Onbevestigd: de bron krijgt de vraag niet eens. Vervalt het bewijs, dan tonen we ook de oude treffers niet meer.
+- **Geen wachtwoorden.** De bron levert ze niet en we slaan ze niet op. We zeggen alleen dát er wachtwoorden in het lek zaten.
+- **Minimale opslag:** het deel vóór de @, naam en datum van het lek, soort gegevens in gewone taal. Geen adressen in het audit-log.
+- **Gevoelige lekken** (bijv. datingsites), verzonnen lekken en spamlijsten slaan we over. Een werkgever hoort niet te zien dat een medewerker op zo'n site stond.
+- **Geen antwoord is niet "geen lekken".** Mislukt of niet toegestaan = "niet gecontroleerd".
+- Afhandelen ("Gedaan") mogen eigenaren en beheerders, niet lezers.
+- Bronvermelding onderaan de pagina (verplicht bij HIBP, CC BY 4.0).
+
+## Bronkeuze
+
+| Bron | Voor | Tegen |
+|---|---|---|
+| **Have I Been Pwned (aanbevolen)** | Bekendste en meest vertrouwde bron, ook bij NCSC en overheden. Levert alleen alias + lek, nooit wachtwoorden. Duidelijke regels voor gevoelige lekken. Sinds 2026 aparte MSP-abonnementen. Openbare lijst met lekdetails is gratis en mag commercieel. | Zoeken voor klanten mag alleen met een betaald plan dat dat "uitdrukkelijk toestaat" (Pro of hoger). Elk klantdomein moet óók bij HIBP geverifieerd zijn. Bronvermelding verplicht. Prijs per aantal domeinen. |
+| Enzoic / SpyCloud | Gemaakt voor bedrijven en doorverkoop, veel data (ook infostealers). | Duur, Amerikaans, vaak contract per jaar, minder transparant. Soms met wachtwoorden: dat willen we juist niet. |
+| Intelligence X, DeHashed, LeakCheck e.d. | Goedkoop. | Tonen of verkopen vaak wachtwoorden en ruwe lekdata. Juridisch en ethisch niet passend. Afraden. |
+
+**Advies: HIBP Pro** (kleinste MSP-niveau dat zoeken voor klanten toestaat). Klein beginnen met de bètaklanten; opschalen als het aantal domeinen groeit.
+
+### Hoe HIBP verifieert, en hoe dat bij Qbicle past
+
+HIBP wil per klantdomein een eigen bewijs, los van het Qbicle-bewijs. Met Pro kan dat via de API:
+
+1. `POST /domainVerification/generateDnsToken` geeft een TXT-waarde `hibp-verify=dweb_...`.
+2. De klant zet die naast zijn Qbicle-record (zelfde scherm als de domeinbevestiging, één extra regel).
+3. `POST /domainVerification/verifyDnsToken`.
+
+Alternatief: HIBP mailt een link naar admin@, hostmaster@, info@, security@ of webmaster@ van het domein.
+
+Dit stuk (stap 1 tot 3 in de domeinbevestiging) is nog **niet** gebouwd: eerst moet het abonnement er zijn. Zonder HIBP-verificatie geeft de bron 403 en tonen we "niet gecontroleerd".
+
+## Aanzetten (later)
+
+```
+QBICLE_DATALEK=aan
+QBICLE_HIBP_API_KEY=...      # nooit in code of chat
+```
+
+Lokaal proberen met verzonnen lekken: `QBICLE_DATALEK=aan QBICLE_DATALEK_BRON=test` (weigert in productie).
+
+## Vragen voor Erik
+
+1. HIBP Pro afnemen? Eerst prijs voor ons aantal domeinen bekijken op haveibeenpwned.com/Subscription. Wij betalen of nemen niets af zonder jouw akkoord.
+2. HIBP vragen of een SaaS die per klant het domein laat verifiëren (via hun API) onder "zoeken voor klanten" valt, en of de tekst "Bron: Have I Been Pwned" onderaan de pagina genoeg is als bronvermelding.
+
+## Vragen voor de jurist
+
+1. **Grondslag (AVG):** mag de werkgever (verwerkingsverantwoordelijke) zakelijke mailadressen van medewerkers laten controleren op datalekken? Gerechtvaardigd belang plus informatieplicht aan medewerkers?
+2. **Wat tonen we?** Ook adressen van oud-medewerkers en persoonlijke aliassen (jan@), of alleen functieadressen (info@, boekhouding@) tenzij de klant kiest voor alles?
+3. **Gevoelige lekken:** volstaat weglaten, of moet het in de privacyverklaring?
+4. **Bewaartermijn** van treffers (voorstel: zolang het domein bevestigd is, afgehandelde treffers na 12 maanden weg).
+5. **Verwerkersovereenkomst** met de klant: nieuwe verwerking opnemen; HIBP als subverwerker (Australië, doorgifte buiten de EER)?
+6. **Licentie HIBP:** clausules 2.1.2(b) (zoeken voor derden alleen met plan dat dat toestaat), 2.1.3 (niet doorverkopen als product op zich) en 2.1.4 (bronvermelding). Past ons gebruik (onderdeel van een breder product, niet los verkocht)?
+7. **Tekst voor de klant** op de pagina en in de weekmail.
+
+Bronnen: HIBP API v3 (haveibeenpwned.com/API/v3), Terms of Use (haveibeenpwned.com/TermsOfUse), MSP-uitleg (support.haveibeenpwned.com, artikel "We're an MSP..."), aankondiging bulk domain verification API (troyhunt.com).

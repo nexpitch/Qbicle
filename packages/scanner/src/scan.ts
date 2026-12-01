@@ -1,5 +1,5 @@
 import type { Asset, Finding } from '@qbicle/score';
-import { score, type ScoreResult } from '@qbicle/score';
+import { BUITEN_SCORE_CHECKS, score, type ScoreResult } from '@qbicle/score';
 import { caaCheck, dnssecCheck } from './checks/dns.ts';
 import { dkimCheck } from './checks/dkim.ts';
 import { dmarcCheck } from './checks/dmarc.ts';
@@ -9,6 +9,7 @@ import { subdomeinOvernameCheck, subdomeinWebsiteCheck, webInlogCheck } from './
 import { spfCheck } from './checks/spf.ts';
 import { softwareCheck } from './checks/software.ts';
 import { certificateCheck, tlsVersionsCheck } from './checks/tls.ts';
+import { toegankelijkheidCheck } from './checks/toegankelijkheid.ts';
 import {
   cookiesCheck,
   fetchChain,
@@ -43,6 +44,7 @@ export const CHECKS: Check[] = [
   softwareCheck,
   securityTxtCheck,
   webInlogCheck,
+  toegankelijkheidCheck,
   lookalikeCheck,
   subdomeinOvernameCheck,
   subdomeinWebsiteCheck,
@@ -63,6 +65,8 @@ export interface ScanOptions {
    * functie gebruiken we alleen de vaste lijst; null = het logboek antwoordde niet.
    */
   ct?: (domein: string) => Promise<{ namen: string[] } | null>;
+  /** false: geen andere domeinen van de klant zoeken (de gratis check doet alleen het opgegeven domein). */
+  verwant?: boolean;
 }
 
 export interface WebsiteNote {
@@ -291,7 +295,7 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
   const results = done.map((r) => ({ ...r, findings: assignOwners(r.findings, hosting) }));
   const findings = results.flatMap((r) => r.findings);
   const mailAssets = mailserverAssets(domain, results);
-  const verwanteDomeinen = maxLevel >= 1 && webAssets.length > 0 && !bogus
+  const verwanteDomeinen = opts.verwant !== false && maxLevel >= 1 && webAssets.length > 0 && !bogus
     ? await vindVerwanteDomeinen(opts.net, domain, results).catch(() => undefined)
     : undefined;
 
@@ -305,7 +309,7 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     websites,
     checks: results,
     findings,
-    score: score({ findings, outcomes: results.map((r) => r.outcome) }),
+    score: score({ findings, outcomes: results.filter((r) => !BUITEN_SCORE_CHECKS.has(r.checkKey)).map((r) => r.outcome) }),
     ...(verwanteDomeinen ? { verwanteDomeinen } : {}),
     ...(subdomeinen ? { subdomeinen } : {}),
     ...(webAssets.length > 0 && !bogus ? { websiteAliassen: aliassen } : {}),

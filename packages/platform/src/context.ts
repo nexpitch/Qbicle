@@ -7,6 +7,8 @@ import type { ViesClient } from './btw.ts';
 import type { AanmeldConfig } from './oidc.ts';
 import type { Kluis } from './kluis.ts';
 import type { IpBron } from './poortscan.ts';
+import type { AansluitingBron } from './aansluiting.ts';
+import type { Prober } from '@qbicle/aansluiting';
 
 export interface PlatformConfig {
   /** Basisadres van de web-app, bijv. https://app.qbicle.nl (voor links in e-mails). */
@@ -86,4 +88,8 @@ export interface Platform {
   webhookAan?: boolean;
   /** RIPE/RDAP, reverse DNS en webbestand voor de poortscan. Zonder: de echte bronnen. */
   ipbron?: IpBron;
+  /** Openbare bronnen voor het herkennen van de kantooraansluiting (RDAP, PTR, ASN); in tests vervangen. */
+  aansluitingBron?: AansluitingBron;
+  /** Alleen voor tests: vervangt de TCP-handdruk van de bereikbaarheidscheck. */
+  aansluitingProber?: Prober;
 }

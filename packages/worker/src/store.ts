@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { bewaakScan, many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan, type BewaakResultaat, type Feiten, type VerifyResult } from '@qbicle/platform';
+import { bewaakScan, herberekenEigenaren, many, one, pasNagemaaktOordelenToe, platformKeuzeVan, verifyChecklistAfterScan, type BewaakResultaat, type Feiten, type VerifyResult } from '@qbicle/platform';
 import { buildWebProfiles, fingerprint, mailAssetGroepen, type NagemaaktDomein, type ScanReport, type VerwantDomein } from '@qbicle/scanner';
 import { herinneringVoor, type Finding } from '@qbicle/score';
 
@@ -252,6 +252,27 @@ export async function storeScanReport(
        VALUES ($1, 'web.profiel', $2, $3, 'vastgesteld')
        ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
       [assetId, JSON.stringify(prof), now],
+    );
+  }
+
+  // Heeft de klant het platform zelf bevestigd of verbeterd, dan gaat dat voor op de herkenning:
+  // de eigenaar van de open bevindingen volgt die keuze.
+  for (const a of report.assets.filter((x) => x.type === 'website')) {
+    const assetId = assetIds.get(assetKey('website', a.value));
+    if (assetId && (await platformKeuzeVan(client, assetId))) await herberekenEigenaren(client, assetId);
+  }
+
+  // Toegankelijkheid van de voorpagina (eigen tabblad bij de website, telt niet mee in de score).
+  // Alleen als de check deze keer een rapport maakte; anders blijft het vorige staan.
+  for (const c of report.checks) {
+    if (c.checkKey !== 'web.toegankelijkheid' || !c.evidence.toegankelijkheid) continue;
+    const assetId = assetIds.get(assetKey('website', c.asset.value));
+    if (!assetId) continue;
+    await client.query(
+      `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+       VALUES ($1, 'web.toegankelijkheid', $2, $3, 'vastgesteld')
+       ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+      [assetId, JSON.stringify(c.evidence.toegankelijkheid), now],
     );
   }
 

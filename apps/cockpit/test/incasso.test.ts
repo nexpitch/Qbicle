@@ -83,6 +83,8 @@ describe.skipIf(!hasDb)('cockpit: incassobatch', () => {
     expect((await h.post(`/api/incasso/${runId}/regels/${b.id}/uitsluiten`, { reden: 'Klant belt eerst' }, fin)).status).toBe(200);
     expect((await h.post(`/api/incasso/${runId}/regels/${b.id}/terugzetten`, {}, fin)).status).toBe(200);
     expect((await h.post(`/api/incasso/${runId}/regels/${a.id}/bedrag`, { bedrag: 'veel', reden: 'x' }, fin)).status).toBe(400);
+    // Nooit hoger dan het bedrag van het abonnement (59,00): dat geeft terugboekingen.
+    expect((await h.post(`/api/incasso/${runId}/regels/${a.id}/bedrag`, { bedrag: '590', reden: 'typfout' }, fin)).status).toBe(400);
     expect((await h.post(`/api/incasso/${runId}/regels/${a.id}/bedrag`, { bedrag: '29,50', reden: '50% korting deze maand' }, fin)).status).toBe(200);
     const row = (await h.p.pool.query('SELECT amount_excl_cents, vat_cents, amount_incl_cents, original_excl_cents FROM collection_item WHERE id = $1', [a.id])).rows[0];
     expect(row).toEqual({ amount_excl_cents: 2950, vat_cents: 620, amount_incl_cents: 3570, original_excl_cents: 5900 });

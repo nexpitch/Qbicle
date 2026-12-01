@@ -9,4 +9,4 @@ if [[ ! -f .env ]]; then
   exit 1
 fi
 docker compose run --rm --build --no-deps -e QBICLE_MAIL_CONSOLE= \
-  --entrypoint npx web --no-install tsx packages/platform/src/mail-test-cli.ts "$@"
+  --entrypoint node_modules/.bin/tsx web packages/platform/src/mail-test-cli.ts "$@"

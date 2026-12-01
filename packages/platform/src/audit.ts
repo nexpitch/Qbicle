@@ -17,6 +17,13 @@ export type AuditAction =
   | 'wordpress.koppelcode_gemaakt'
   | 'wordpress.gekoppeld'
   | 'wordpress.ingetrokken'
+  | 'wordpress.bewaartermijnen_gewijzigd'
+  | 'connector.netwerk_toegevoegd'
+  | 'connector.koppelcode_gemaakt'
+  | 'connector.gekoppeld'
+  | 'connector.verwijderd'
+  | 'connector.scanopdracht_gegeven'
+  | 'connector.scanopdracht_ingetrokken'
   | 'auth.inloglink_aangevraagd'
   | 'auth.ingelogd'
   | 'auth.account_gekoppeld'
@@ -35,6 +42,8 @@ export type AuditAction =
   | 'partner.klant_aangemaakt'
   | 'partner.toegang_verleend'
   | 'partner.toegang_ingetrokken'
+  | 'mfa.ingesteld'
+  | 'mfa.gecontroleerd'
   | 'domein.toegevoegd'
   | 'domein.geverifieerd'
   | 'domein.verificatie_mislukt'
@@ -46,10 +55,13 @@ export type AuditAction =
   | 'domein.suggestie_afgewezen'
   | 'domein.nagemaakt_beoordeeld'
   | 'domein.nagemaakt_herzien'
+  | 'website.platform_opgegeven'
   | 'scan.aangevraagd'
   | 'scan.hercontrole'
   | 'registratie.aangevraagd'
   | 'registratie.afgerond'
+  | 'gratis_check.uitgevoerd'
+  | 'gratis_check.bewaard'
   | 'registratie.bestaande_organisatie'
   | 'abonnement.gestart'
   | 'abonnement.gewijzigd'
@@ -81,6 +93,9 @@ export type AuditAction =
   | 'koppeling.beta_toestemming'
   | 'koppeling.beta_ingetrokken'
   | 'bewaking.beoordeeld'
+  | 'datalek.afgehandeld'
+  | 'stand.opgegeven'
+  | 'stand.gedownload'
   | 'meldkanaal.toegevoegd'
   | 'meldkanaal.verwijderd'
   | 'meldkanaal.gewijzigd'
@@ -94,9 +109,12 @@ export type AuditAction =
   // Poortscan met scanopdracht (achter feature-vlag).
   | `poortscan.${string}`
   | `shodan.${string}`
+  | `aansluiting.${string}`
   | `cockpit.${string}`
   | `ops.${string}`
-  | `deal.${string}`;
+  | `deal.${string}`
+  // Partnercommissie: factuur ingediend, goedgekeurd, afgewezen, betaald.
+  | `commissie.${string}`;
 
 export interface AuditEntry {
   organizationId: string | null;

@@ -6,7 +6,7 @@
 # Eens per week bijwerken is genoeg; in productie wordt dit een vaste taak.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-docker compose run --build --rm --entrypoint npx scanner tsx packages/scanner/src/kennis/wordpress-bijwerken.ts /data/wordpress-org-snapshot.json
+docker compose run --build --rm --entrypoint node_modules/.bin/tsx scanner packages/scanner/src/kennis/wordpress-bijwerken.ts /data/wordpress-org-snapshot.json
 cp testset/wordpress-org-snapshot.json packages/scanner/src/kennis/wordpress-org-snapshot.json
 rm -f testset/wordpress-org-snapshot.json
 echo "Klaar: packages/scanner/src/kennis/wordpress-org-snapshot.json is bijgewerkt."

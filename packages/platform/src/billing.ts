@@ -19,6 +19,9 @@ import { authorize, cleanName, createOrganization, isUuid } from './organization
 import { isNepProvider, type ProviderStatus } from './payments.ts';
 import { can } from './roles.ts';
 import { normalizeDomain } from '@qbicle/scanner';
+import { addDomain } from './domains.ts';
+import { gratisCheckIdVoorRegistratie } from './gratischeck.ts';
+import { BASIS_PAKKET, basisPakket } from './catalog.ts';
 import { checkVatNumber, normalizeVatNumber, refreshVatCheck, validateVatFormat, vatAmount, vatStatus, vatTreatment, type VatCode, type VatStatus, type VatTreatment } from './btw.ts';
 
 /**
@@ -265,7 +268,7 @@ async function currentSubscription(q: Queryable, organizationId: string, lock = 
 export async function planLimits(p: Platform, organizationId: string): Promise<Limits & { plan: string | null }> {
   const sub = await currentSubscription(p.pool, organizationId);
   const plan = sub && accessState(sub) !== 'geen_abonnement' ? findPlan(p.catalog, sub.plan) : undefined;
-  if (!plan) return { plan: null, domeinen: 1, gebruikers: 1, itPartners: 1 };
+  if (!plan) return { plan: null, ...basisPakket(p.catalog).limieten };
   return { plan: plan.id, ...plan.limieten };
 }
 
@@ -289,6 +292,10 @@ export async function registerSignup(
     methode?: AanmeldMethode;
     /** Aangevraagd via Microsoft/Google met een nog niet bevestigd adres: koppelen na de inloglink. */
     identity?: PendingIdentity;
+    /** Token van een gratis check ("Bewaar je stand"): het domein komt dan meteen in het account. */
+    check?: unknown;
+    /** Al opgezochte gratis check (via Microsoft/Google). */
+    gratisCheckId?: string | undefined;
   },
   actor: Actor,
 ): Promise<void> {
@@ -299,20 +306,30 @@ export async function registerSignup(
   const interval = checkSignupChoice(p, input.plan, input.interval);
   // Eerst de inloglink (met de limieten per adres en IP), daarna pas opslaan.
   await requestLoginLink(p, email, actor, { identity: input.identity });
-  await insertSignup(p, { email, orgName, plan: input.plan, interval, land, btw, methode: input.methode ?? 'email' }, actor);
+  const gratisCheckId = input.gratisCheckId ?? (await gratisCheckIdVoorRegistratie(p, input.check));
+  await insertSignup(p, { email, orgName, plan: input.plan, interval, land, btw, methode: input.methode ?? 'email', gratisCheckId }, actor);
 }
 
 /** Bewaart een registratie met het akkoord (versie + tijdstip). Het vinkje is dan al gecontroleerd. */
 export async function insertSignup(
   p: Platform,
-  s: { email: string; orgName: string; plan: string; interval: BillingInterval; land?: string | null; btw?: string | null; methode: AanmeldMethode },
+  s: {
+    email: string;
+    orgName: string;
+    plan: string;
+    interval: BillingInterval;
+    land?: string | null;
+    btw?: string | null;
+    methode: AanmeldMethode;
+    gratisCheckId?: string | undefined;
+  },
   actor: Actor,
 ): Promise<void> {
   await p.pool.query(
     `INSERT INTO signup (email, org_name, plan, billing_interval, expires_at, country, vat_number,
-                         terms_version, privacy_version, terms_accepted_at, signup_method, ip)
-     VALUES ($1, $2, $3, $4, now() + make_interval(hours => $5), $6, $7, $8, $9, now(), $10, $11)`,
-    [s.email, s.orgName, s.plan, s.interval, p.config.signupHours, s.land ?? null, s.btw ?? null, VOORWAARDEN_VERSIE, PRIVACY_VERSIE, s.methode, actor.ip ?? null],
+                         terms_version, privacy_version, terms_accepted_at, signup_method, ip, gratis_check_id)
+     VALUES ($1, $2, $3, $4, now() + make_interval(hours => $5), $6, $7, $8, $9, now(), $10, $11, $12)`,
+    [s.email, s.orgName, s.plan, s.interval, p.config.signupHours, s.land ?? null, s.btw ?? null, VOORWAARDEN_VERSIE, PRIVACY_VERSIE, s.methode, actor.ip ?? null, s.gratisCheckId ?? null],
   );
   await audit(p.pool, actor, {
     organizationId: null,
@@ -324,6 +341,8 @@ export async function insertSignup(
 
 /** Controleert pakket en termijn van een registratie (ook voor Microsoft/Google, vóór het doorsturen). */
 export function checkSignupChoice(p: Platform, plan: string, interval?: string): BillingInterval {
+  // Gratis basisaccount (Erik, 1-12-2026): een organisatie zonder abonnement en zonder proef.
+  if (plan === BASIS_PAKKET) return 'jaar';
   // Qbicle Audit is een apart product (Erik, 30-11-2026): niet te kiezen bij de gewone aanmelding.
   planOrFail(p, plan);
   return parseInterval(interval ?? 'jaar');
@@ -337,7 +356,7 @@ export function checkSignupChoice(p: Platform, plan: string, interval?: string):
 export async function completeSignup(
   p: Platform,
   actor: UserActor & { email: string },
-): Promise<{ organizationId: string; plan: string; product: 'mkb' | 'corporate' | 'audit'; bestaand?: true } | undefined> {
+): Promise<{ organizationId: string; plan: string; product: 'mkb' | 'corporate' | 'audit'; bestaand?: true; basis?: true } | undefined> {
   const s = await one<{
     id: string;
     org_name: string;
@@ -350,13 +369,14 @@ export async function completeSignup(
     terms_accepted_at: Date | null;
     signup_method: AanmeldMethode;
     ip: string | null;
+    gratis_check_id: string | null;
   }>(
     p.pool,
     `UPDATE signup SET completed_at = now()
       WHERE id = (SELECT id FROM signup WHERE email = $1 AND completed_at IS NULL AND expires_at > now()
                    ORDER BY created_at DESC LIMIT 1)
       RETURNING id, org_name, plan, billing_interval, country, vat_number,
-                terms_version, privacy_version, terms_accepted_at, signup_method, host(ip) AS ip`,
+                terms_version, privacy_version, terms_accepted_at, signup_method, host(ip) AS ip, gratis_check_id`,
     [actor.email],
   );
   if (!s) return undefined;
@@ -379,9 +399,12 @@ export async function completeSignup(
   // inlog een extra organisatie (Erik, 30-11-2026: "ik zie nexpitch nu 3 keer").
   await p.pool.query(`UPDATE signup SET completed_at = now() WHERE email = $1 AND completed_at IS NULL`, [actor.email]);
   const plan = findPlan(p.catalog, s.plan);
-  const product = plan ? plan.product : 'audit';
+  // Gratis basisaccount: een gewone klantorganisatie, zonder abonnement en zonder proef.
+  const basis = s.plan === BASIS_PAKKET;
+  const product = plan ? plan.product : basis ? 'mkb' : 'audit';
   // Qbicle Audit (apart product): een organisatie van soort 'audit', zonder abonnement.
-  const soort = plan ? 'klant' : 'audit';
+  const soort = plan || basis ? 'klant' : 'audit';
+  const extra = basis ? { basis: true as const } : {};
 
   // Heeft deze gebruiker al een organisatie met dezelfde naam (hoofdletters en spaties
   // maken niet uit)? Dan geen tweede aanmaken, maar die gebruiken.
@@ -405,8 +428,10 @@ export async function completeSignup(
     if (plan && !bestaand.has_sub && !bestaand.ever_sub) {
       await startSubscription(p, actor, bestaand.id, { plan: plan.id, interval: s.billing_interval });
     }
+    if (basis && !bestaand.has_sub) await p.pool.query('UPDATE organization SET basis_since = coalesce(basis_since, now()) WHERE id = $1', [bestaand.id]);
+    if (s.gratis_check_id) await bewaarGratisCheck(p, actor, bestaand.id, s.gratis_check_id);
     await audit(p.pool, actor, { organizationId: bestaand.id, action: 'registratie.bestaande_organisatie', subject: bestaand.id, detail: { pakket: s.plan } });
-    return { organizationId: bestaand.id, plan: s.plan, product, bestaand: true };
+    return { organizationId: bestaand.id, plan: s.plan, product, bestaand: true, ...extra };
   }
 
   const org = await createOrganization(p, actor, { name: s.org_name, kind: soort });
@@ -417,8 +442,29 @@ export async function completeSignup(
     if (s.vat_number) await checkVatNumber(p, org.id, 'registratie', actor);
   }
   if (plan) await startSubscription(p, actor, org.id, { plan: plan.id, interval: s.billing_interval });
+  if (basis) await p.pool.query('UPDATE organization SET basis_since = now() WHERE id = $1', [org.id]);
+  if (s.gratis_check_id) await bewaarGratisCheck(p, actor, org.id, s.gratis_check_id);
   await audit(p.pool, actor, { organizationId: org.id, action: 'registratie.afgerond', subject: org.id, detail: { pakket: s.plan } });
-  return { organizationId: org.id, plan: s.plan, product };
+  return { organizationId: org.id, plan: s.plan, product, ...extra };
+}
+
+/**
+ * "Bewaar je stand": de gratis check hoort nu bij de organisatie en het domein staat
+ * erin, nog niet bevestigd. Na bevestiging volgt de gewone scan met alle details.
+ * Lukt het domein toevoegen niet (staat al ergens anders, limiet), dan blijft het account
+ * gewoon bestaan; de klant voegt het dan zelf toe.
+ */
+async function bewaarGratisCheck(p: Platform, actor: UserActor, organizationId: string, checkId: string): Promise<void> {
+  const r = await one<{ domain: string }>(
+    p.pool,
+    `UPDATE gratis_check SET organization_id = $2, claimed_at = now()
+      WHERE id = $1 AND organization_id IS NULL AND expires_at > now() RETURNING domain::text`,
+    [checkId, organizationId],
+  );
+  if (!r) return;
+  const al = await one(p.pool, 'SELECT 1 FROM domain WHERE organization_id = $1 AND name = $2', [organizationId, r.domain]);
+  if (!al) await addDomain(p, actor, organizationId, { name: r.domain }).catch(() => undefined);
+  await audit(p.pool, actor, { organizationId, action: 'gratis_check.bewaard', subject: checkId, detail: { domein: r.domain } });
 }
 
 // Abonnement ------------------------------------------------------------------------
@@ -433,7 +479,7 @@ export async function startSubscription(
   organizationId: string,
   input: { plan: string; interval: string },
 ): Promise<Subscription> {
-  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  const access = await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const plan = planOrFail(p, input.plan);
   const interval = parseInterval(input.interval);
   const price = plan.maandprijsCenten[interval];
@@ -441,6 +487,10 @@ export async function startSubscription(
   return withTransaction(p.pool, async (q) => {
     await q.query('SELECT 1 FROM organization WHERE id = $1 FOR UPDATE', [organizationId]);
     const cur = await currentSubscription(q, organizationId, true);
+    if (cur && access.via === 'partner') {
+      // Een partner wijzigt een lopend abonnement alleen via changePlan (naar rato, downgrade na de periode).
+      throw new PlatformError('geen_toegang', 'Er loopt al een abonnement. Kies "Pakket wijzigen".');
+    }
     if (cur) {
       // Pakket of interval wijzigen. De nieuwe prijs geldt vanaf de volgende betaling.
       const r = await one<SubRow>(
@@ -482,7 +532,7 @@ export async function cancelSubscription(
   organizationId: string,
   input: { reden?: string | null; toelichting?: string | null } = {},
 ): Promise<Subscription> {
-  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const reason = input.reden && (CANCEL_REASONS as readonly string[]).includes(input.reden) ? input.reden : null;
   const feedback = input.toelichting?.replace(/\s+/g, ' ').trim().slice(0, 1000) || null;
   return withTransaction(p.pool, async (q) => {
@@ -522,7 +572,12 @@ export interface BillingOverview {
   dagenOver: number | null;
   openBetaling: Payment | null;
   betalingen: Payment[];
+  /** Betalen, betaalwijze en factuurgegevens (alleen de eigenaar). */
   magBeheren: boolean;
+  /** Pakket kiezen, up-/downgraden en opzeggen: de eigenaar, of een IT-partner met toestemming. */
+  magWijzigen: boolean;
+  /** De gebruiker kijkt mee via een IT-partner. */
+  viaPartner: boolean;
   /** Geplande wijziging bij de volgende periode. */
   gepland: { pakket: Plan | null; interval: BillingInterval; per: Date | null } | null;
   /** Eerstvolgende gewone betaling (verlenging), als die er komt. */
@@ -601,6 +656,8 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
     openBetaling: open ? toPay(open) : null,
     betalingen: pays.map(toPay),
     magBeheren: can(access, 'abonnement:beheren'),
+    magWijzigen: can(access, 'abonnement:wijzigen'),
+    viaPartner: access.via === 'partner',
   };
 }
 
@@ -1282,7 +1339,7 @@ export async function changePlan(
   organizationId: string,
   input: { plan: string; interval: string },
 ): Promise<{ preview: PlanChangePreview; subscription: Subscription; payment?: Payment; checkoutUrl?: string }> {
-  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  const access = await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const plan = planOrFail(p, input.plan);
   const interval = parseInterval(input.interval);
   const first = await currentSubscription(p.pool, organizationId);
@@ -1327,6 +1384,15 @@ export async function changePlan(
       return { preview, subscription: toSub(r!) };
     }
 
+    if (preview.soort === 'upgrade' && access.via === 'partner') {
+      // De klant betaalt zelf, de partner krijgt commissie (Erik, 1-12-2026). Een bijbetaling
+      // rondt dus de eigenaar van de klant af; een partner betaalt nooit namens de klant.
+      throw new PlatformError(
+        'geen_toegang',
+        `Deze upgrade vraagt nu een bijbetaling van ${(preview.bijbetalingExclCents / 100).toFixed(2).replace('.', ',')} euro excl. btw. Die rondt de eigenaar van de klant af.`,
+      );
+    }
+
     if (preview.soort === 'upgrade') {
       const target: PlanChangeTarget = { plan: plan.id, interval: sub.interval, ...(interval !== sub.interval ? { pendingInterval: interval } : {}) };
       const excl = preview.bijbetalingExclCents;
@@ -1367,7 +1433,7 @@ export async function changePlan(
 
 /** Een geplande wijziging (downgrade of andere termijn) weer laten vallen. */
 export async function cancelScheduledChange(p: Platform, actor: UserActor, organizationId: string): Promise<Subscription> {
-  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const r = await one<SubRow>(
     p.pool,
     `UPDATE subscription SET pending_plan = NULL, pending_interval = NULL
@@ -1410,7 +1476,7 @@ export async function applyScheduledChange(p: Platform, q: Queryable, subscripti
 
 /** Opzegging intrekken zolang de betaalde periode nog loopt. */
 export async function resumeSubscription(p: Platform, actor: UserActor, organizationId: string): Promise<Subscription> {
-  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const r = await one<SubRow>(
     p.pool,
     `UPDATE subscription SET status = 'actief', cancel_at_period_end = false, ends_at = NULL, canceled_at = NULL, cancel_reason = NULL, cancel_feedback = NULL

@@ -11,6 +11,8 @@ import { beoordeelHetzner, testRuwHetzner } from './cloud/hetzner.ts';
 import { beoordeelDigitalOcean, testRuwDigitalOcean } from './cloud/digitalocean.ts';
 import type { CloudAsset, CloudUitkomst } from './cloud/types.ts';
 import type { Dekking } from './google/client.ts';
+import { beoordeelM365, type M365Controle } from './microsoft365/controles.ts';
+import { M365_TEST_NU, testRuwM365 } from './microsoft365/testmodus.ts';
 
 /**
  * Testmodus voor koppelingen. Er wordt niets met een echte dienst verbonden:
@@ -54,13 +56,17 @@ export interface KoppelingStand {
   dekking?: Dekking[];
   /** Cloud: wat de klant invulde. Nooit een token of sleutel: alleen de laatste 4 tekens. */
   cloud?: CloudGegevens;
+  /** Microsoft 365: de vijf controles, elk in orde, aandacht of niet gecontroleerd. */
+  controles?: M365Controle[];
+  /** Microsoft 365: Secure Score in procenten, ter informatie. */
+  secureScore?: number | null;
 }
 
 export interface CloudGegevens {
   /** AWS: één account of de hele organisatie. */
   soort?: 'account' | 'organisatie';
   rolArn?: string;
-  /** Azure: tenant (komt terug van Microsoft na toestemming). */
+  /** Azure en Microsoft 365: tenant (komt terug van Microsoft na toestemming, nooit ingetypt). */
   tenant?: string;
   /** Cloudflare, Hetzner, DigitalOcean: laatste 4 tekens van het token, ter herkenning. */
   tokenEinde?: string;
@@ -89,6 +95,7 @@ interface Gedeeld {
 /** Nagebootst "te veel" recht per koppeling, in de taal van die dienst. */
 const TE_VEEL_TEST: Partial<Record<KoppelingId, string>> = {
   'google-workspace': 'drive.readonly',
+  microsoft365: 'Mail.Read',
   'google-cloud': 'roles/storage.objectViewer',
   aws: 'ReadOnlyAccess',
   azure: 'Contributor (Bijdrager)',
@@ -128,6 +135,7 @@ function testCloud(k: Koppeling, s: KoppelingStand): CloudUitkomst | null {
   if (k.id === 'cloudflare') return beoordeelCloudflare(testRuwCloudflare());
   if (k.id === 'hetzner') return beoordeelHetzner(testRuwHetzner());
   if (k.id === 'digitalocean') return beoordeelDigitalOcean(testRuwDigitalOcean());
+  if (k.id === 'microsoft365') return beoordeelM365(testRuwM365(), M365_TEST_NU);
   if (k.id === 'google-cloud') {
     const u = beoordeelCloud(testRuwCloud());
     return { ...u, assets: u.assets.map((a) => ({ ...a, soort: a.soort === 'url' ? 'api' : a.soort === 'domein' ? 'dns-zone' : a.soort, scannen: a.openbaar && a.soort !== 'bucket' })) };
@@ -199,6 +207,8 @@ export class KoppelingenTeststand {
     delete s.assets;
     delete s.dekking;
     delete s.cloud;
+    delete s.controles;
+    delete s.secureScore;
     s.status = 'wacht_op_it';
     s.gestartOp = this.now();
     this.log(s, `Koppeling gestart door ${door}. Wacht op toestemming van IT.`);
@@ -255,6 +265,12 @@ export class KoppelingenTeststand {
       s.assets = cloud.assets;
       s.dekking = cloud.dekking;
     }
+    if (k.id === 'microsoft365') {
+      const m = beoordeelM365(testRuwM365(), M365_TEST_NU);
+      s.controles = m.controles;
+      s.secureScore = m.secureScore;
+      delete s.assets;
+    }
     if (k.id === 'google-workspace') s.mailbescherming = beoordeelWorkspace(testRuwWorkspace(), TEST_NU).mailbescherming;
     this.log(s, 'Toestemming gevonden. Rechten gecontroleerd.');
     this.log(s, `Eerste ronde: instellingen gelezen, ${s.bevindingen.length} bevindingen.`);
@@ -271,6 +287,8 @@ export class KoppelingenTeststand {
     s.verleendeRechten = [];
     s.bevindingen = [];
     delete s.mailbescherming;
+    delete s.controles;
+    delete s.secureScore;
     delete s.assets;
     delete s.dekking;
     delete s.cloud;
@@ -298,19 +316,24 @@ export class KoppelingenTeststand {
    * Echte controle gelukt (vlag aan). Zolang de dagelijkse uitlezing nog niet gebouwd is, staan
    * alle onderdelen eerlijk op "niet gecontroleerd" tenzij er een uitkomst is meegegeven.
    */
-  echtGecontroleerd(org: string, id: string, r: { teVeel: string[]; uitkomst?: CloudUitkomst; notitie: string }): KoppelingStand {
+  echtGecontroleerd(org: string, id: string, r: { teVeel: string[]; uitkomst?: CloudUitkomst & { controles?: M365Controle[]; secureScore?: number | null }; notitie: string; ontbrekend?: string[] }): KoppelingStand {
     const k = this.koppeling(id);
     const s = this.stand(org, k.id);
     if (s.status !== 'wacht_op_it' && s.status !== 'fout') throw new KoppelingFout('verkeerde_stap', 'Start eerst de koppeling.');
     const nu = this.now();
     s.status = r.teVeel.length ? 'let_op' : 'actief';
     s.melding = r.teVeel.length ? 'Er zijn meer rechten gegeven dan Qbicle nodig heeft. We gebruiken ze niet, maar haal ze voor de zekerheid weg.' : null;
-    s.verleendeRechten = [...k.rechten.map((x) => x.naam), ...r.teVeel];
+    s.verleendeRechten = [...k.rechten.map((x) => x.naam).filter((x) => !r.ontbrekend?.includes(x)), ...r.teVeel];
     s.gekoppeldOp = nu;
     s.laatsteRonde = r.uitkomst ? nu : null;
     s.bevindingen = r.uitkomst ? r.uitkomst.bevindingen.map(({ urgentie, titel, actie }) => ({ urgentie, titel, actie })) : [];
     s.assets = r.uitkomst?.assets ?? [];
     s.dekking = r.uitkomst?.dekking ?? [{ onderdeel: 'alles', status: 'niet_gecontroleerd', reden: 'De koppeling werkt. De dagelijkse uitlezing wordt nog gebouwd.' }];
+    if (r.uitkomst?.controles) {
+      s.controles = r.uitkomst.controles;
+      s.secureScore = r.uitkomst.secureScore ?? null;
+      delete s.assets; // Microsoft 365 levert geen internetgerichte onderdelen op
+    }
     this.log(s, r.notitie);
     return structuredClone(s);
   }

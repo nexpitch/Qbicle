@@ -16,6 +16,7 @@
     "@qbicle/shodan": "*",
     "hono": "^4.13.22",
     "zod": "^4.6.7",
-    "@qbicle/assistent": "*"
+    "@qbicle/assistent": "*",
+    "@qbicle/scanner": "*"
   }
 }

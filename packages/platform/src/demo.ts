@@ -1,4 +1,4 @@
-import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, detectHosting, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
+import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, beoordeelToegankelijkheid, detectHosting, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
 import type { Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { withTransaction } from './db.ts';
@@ -180,22 +180,41 @@ const YOAST_NIEUWSTE = wpSnapshot()?.plugins['wordpress-seo']?.versie ?? '26.4';
  * Wat de Qbicle-plug-in voor WordPress zou doorgeven voor de voorbeeldwebsite (de plug-in is nog in ontwikkeling).
  * "Voorbeeld Galerij" en het lek daarin zijn verzonnen, zodat het scherm laat zien hoe een bekend lek eruitziet.
  */
-/** Voorbeeld: aantallen per jaar, met "ouder dan" grof afgeleid (jaren helemaal vóór de grens). */
-function demoBron(bron: PgBronKey, perJaarTerug: number[], opschonen?: number | null): PgBronIn {
-  const nu = new Date().getUTCFullYear();
-  const perJaar: Record<string, number> = {};
+/** Voorbeeld: aantallen per jaar terug (index 0 = dit jaar), gelijk verdeeld over de maanden tot nu. */
+function demoMaanden(perJaarTerug: number[]): Record<string, number> {
+  const nu = new Date();
+  const uit: Record<string, number> = {};
   perJaarTerug.forEach((n, i) => {
-    if (n) perJaar[String(nu - i)] = n;
+    const jaar = nu.getUTCFullYear() - i;
+    const maanden = i === 0 ? nu.getUTCMonth() + 1 : 12;
+    for (let m = 1; m <= maanden; m++) {
+      const v = Math.floor(n / maanden) + (m <= n % maanden ? 1 : 0);
+      if (v) uit[`${jaar}-${String(m).padStart(2, '0')}`] = v;
+    }
   });
-  const ouder = (jaren: number) => perJaarTerug.reduce((s, n, i) => s + (i >= jaren ? n : 0), 0);
-  const eerste = Math.max(...perJaarTerug.map((n, i) => (n ? i : 0)));
-  return {
-    bron,
-    perJaar,
-    oudste: `${nu - eerste}-03-14`,
-    ouderDan: { '6': ouder(1) + Math.round(perJaarTerug[0]! / 3), '12': ouder(1), '24': ouder(2), '84': ouder(7) },
-    ...(opschonen !== undefined ? { opschonen } : {}),
-  };
+  return uit;
+}
+
+const somPerJaar = (perMaand: Record<string, number>) => {
+  const uit: Record<string, number> = {};
+  for (const [m, n] of Object.entries(perMaand)) uit[m.slice(0, 4)] = (uit[m.slice(0, 4)] ?? 0) + n;
+  return uit;
+};
+const eersteDag = (perMaand: Record<string, number>) => `${Object.keys(perMaand).sort()[0]}-03`;
+
+function demoBron(bron: PgBronKey, perJaarTerug: number[], extra: Partial<PgBronIn> = {}): PgBronIn {
+  const perMaand = demoMaanden(perJaarTerug);
+  return { bron, perJaar: somPerJaar(perMaand), perMaand, oudste: eersteDag(perMaand), ...extra };
+}
+
+function demoFormulieren(bron: PgBronKey, forms: { id: string; naam: string; pagina?: string; perJaarTerug: number[] }[]): PgBronIn {
+  const formulieren = forms.map((f) => {
+    const perMaand = demoMaanden(f.perJaarTerug);
+    return { id: f.id, naam: f.naam, ...(f.pagina ? { pagina: f.pagina } : {}), perMaand, oudste: eersteDag(perMaand) };
+  });
+  const alles: Record<string, number> = {};
+  for (const f of formulieren) for (const [m, n] of Object.entries(f.perMaand)) alles[m] = (alles[m] ?? 0) + n;
+  return { bron, perJaar: somPerJaar(alles), perMaand: alles, oudste: eersteDag(alles), formulieren };
 }
 
 export function demoWpInventaris(site: string, now = new Date()): WpInventaris {
@@ -203,9 +222,16 @@ export function demoWpInventaris(site: string, now = new Date()): WpInventaris {
   return {
     persoonsgegevens: {
       bronnen: [
-        demoBron('flamingo', [64, 131, 118, 97, 88, 71, 40, 22]),
-        demoBron('elementor', [210, 186, 95]),
-        demoBron('woocommerce', [412, 530, 488, 301, 260, 199, 140, 96, 41], null),
+        demoFormulieren('elementor', [
+          { id: '3f9a2c1', naam: 'Contactformulier', pagina: 'Contact', perJaarTerug: [120, 140, 95] },
+          { id: '7b21e04', naam: 'Sollicitatie', pagina: 'Werken bij', perJaarTerug: [40, 26, 0] },
+          { id: 'c04d9aa', naam: 'Offerte aanvragen', pagina: 'Offerte', perJaarTerug: [50, 20, 0] },
+        ]),
+        demoFormulieren('flamingo', [{ id: '12', naam: 'Contact (oud)', perJaarTerug: [0, 0, 0, 97, 88, 71, 40, 22] }]),
+        demoFormulieren('eigen', [{ id: 'offertes_oud', naam: 'wp_offertes_oud', pagina: 'gevonden in de database · kolommen: e-mail, naam, telefoon', perJaarTerug: [0, 0, 0, 60, 45] }]),
+        demoBron('wpmailsmtp', [900, 300]),
+        demoBron('mailpoet', [140, 210, 180, 90], { perMaand: demoMaanden([4, 22, 31, 18]) }),
+        demoBron('woocommerce', [412, 530, 488, 301, 260, 199, 140, 96, 41], { opschonen: null }),
         demoBron('gebruikers', [88, 120, 104, 77, 60, 31]),
         demoBron('reacties', [3, 12, 25, 48, 30, 16, 9]),
       ],
@@ -298,6 +324,35 @@ const DEMO_SITES: { asset: string; ptr: string; headers: Record<string, string>;
     ok: { https: true, hsts: true, csp: false, framing: true, xcto: true, referrer: true, versies: true, cookies: true, securitytxt: false },
   },
 ];
+
+/**
+ * Voorbeeldpagina's voor de toegankelijkheidscheck: www heeft een paar punten, shop veel,
+ * nieuws (Wix) wordt pas in de browser opgebouwd en is dus eerlijk "niet gecontroleerd".
+ */
+const DEMO_A11Y_HTML: Record<string, string> = {
+  www: `<!doctype html><html lang="nl"><head><title>Voorbeeldbedrijf | Installatietechniek</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+<header><a href="/"><img src="/wp-content/uploads/logo.png" alt="Voorbeeldbedrijf"></a>
+<nav><a href="/diensten">Diensten</a> <a href="/over-ons">Over ons</a> <a href="/contact">Contact</a></nav>
+<a href="https://www.linkedin.com/company/voorbeeldbedrijf"><i class="fab fa-linkedin"></i></a></header>
+<main><h1>Duurzame installaties voor je bedrijf</h1><p>Wij ontwerpen, plaatsen en onderhouden warmtepompen en zonnepanelen voor bedrijven in de regio.</p>
+<img src="/wp-content/uploads/2026/05/team-op-dak.jpg"><img src="/wp-content/uploads/2026/04/warmtepomp.jpg">
+<h2>Onze diensten</h2><p>Advies, installatie en onderhoud.</p><h2>Contact</h2>
+<form><label for="naam">Naam</label><input id="naam" name="naam"><input type="email" name="email" placeholder="Je e-mailadres"><button type="submit">Verstuur</button></form>
+</main><footer><a href="/privacy">Privacyverklaring</a></footer></body></html>`,
+  shop: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"></head><body>
+<div class="logo"><img src="/img/logo.png"></div><button><span class="icon-cart"></span></button>
+<h3>Aanbiedingen</h3><p>Bekijk onze nieuwste producten met hoge kortingen deze week in de webwinkel.</p>
+<img src="/img/product-1.jpg"><img src="/img/product-2.jpg"><img src="/img/product-3.jpg">
+<form><input type="search" name="q" placeholder="Zoeken"></form>
+<iframe src="https://www.google.com/maps/embed?pb=x"></iframe></body></html>`,
+  nieuws: '<!doctype html><html lang="nl"><head><title>Nieuws</title></head><body><div id="SITE_CONTAINER"></div><script src="https://static.parastorage.com/x.js"></script></body></html>',
+};
+
+export function demoToegankelijkheid(asset: string, value: string) {
+  const html = DEMO_A11Y_HTML[asset];
+  return html ? beoordeelToegankelijkheid(html, { website: value, pagina: `${value}/` }) : null;
+}
 
 const MAATREGEL_LABELS: Record<string, { label: string; uitleg: string }> = {
   ...MAATREGEL_TEKST,
@@ -402,6 +457,13 @@ export async function seedDemoData(p: Platform, actor: Actor & { userId: string 
         `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'web.profiel', $2, $3, 'vastgesteld')`,
         [ids.get(site.asset)!, JSON.stringify(profiel), ago(1)],
       );
+      const a11y = demoToegankelijkheid(site.asset, a.value);
+      if (a11y) {
+        await q.query(
+          `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'web.toegankelijkheid', $2, $3, 'vastgesteld')`,
+          [ids.get(site.asset)!, JSON.stringify(a11y), ago(1)],
+        );
+      }
       if (site.asset === 'www') {
         await q.query(
           `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'wp.inventaris', $2, $3, 'vastgesteld')`,

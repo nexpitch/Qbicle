@@ -37,7 +37,7 @@ export function orgLabel(o: OrgKeuze, bovenaan: boolean): Label {
   return { kind: 'ok', tekst: 'In gebruik' };
 }
 
-export function KiesOrganisatiePage(props: { user: PageUser; orgs: OrgKeuze[]; verwijderd?: string | undefined }) {
+export function KiesOrganisatiePage(props: { user: PageUser; orgs: OrgKeuze[]; verwijderd?: string | undefined; portalen?: NavOrg[] }) {
   const dubbel = props.orgs.some((o) => o.zelfdeNaam);
   return (
     <Layout title="Kies een organisatie" user={props.user}>
@@ -45,6 +45,17 @@ export function KiesOrganisatiePage(props: { user: PageUser; orgs: OrgKeuze[]; v
         <h1>Kies een organisatie</h1>
         <p class="lead">De organisatie die je het laatst gebruikte, staat bovenaan.</p>
       </div>
+      {(props.portalen ?? []).map((pt) => (
+        <section class="card row between pp-ingang">
+          <span>
+            <b>Partnerportaal {pt.name}</b>
+            <span class="small muted"> · al je klanten op één scherm, zwaarste eerst</span>
+          </span>
+          <a class="btn" href={`/p/${pt.id}`}>
+            Naar je klanten
+          </a>
+        </section>
+      ))}
       {props.verwijderd ? (
         <p class="melding ok orgkeuze-melding" role="status">
           De lege organisatie <b class="break">{props.verwijderd}</b> is verwijderd. Je andere organisaties en hun gegevens zijn niet veranderd.

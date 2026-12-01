@@ -1,0 +1,151 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  controleerDatalekken,
+  getDatalekken,
+  getMeldingen,
+  handelDatalekAf,
+  one,
+  TestDatalekBron,
+  verstuurWeekmails,
+  weekmailAfmelden,
+  type DatalekBron,
+} from '@qbicle/platform';
+import { createTestPlatform, hasDb, type TestPlatform } from '../../platform/test/support/db.ts';
+import { fakeNet, healthyConfig, type FakeNetConfig } from '../../scanner/test/fake-net.ts';
+import { drainQueue, type WorkerContext } from '../src/index.ts';
+
+const D = 'bakkerij-jan.nl';
+/** Maandag 7 december 2026, 08:30 Nederlandse tijd. */
+const MAANDAG = new Date('2026-12-07T07:30:00Z');
+const VOLGENDE_MAANDAG = new Date('2026-12-14T07:30:00Z');
+const DINSDAG = new Date('2026-12-08T07:30:00Z');
+
+describe.skipIf(!hasDb)('weekmail "Maandag één ding" en datalekcheck', () => {
+  let p: TestPlatform;
+  let org: string;
+  let user: string;
+  let domain: string;
+  let cfg: FakeNetConfig;
+
+  const scan = async () => {
+    await p.pool.query(`INSERT INTO scan (domain_id, trigger) VALUES ($1, 'handmatig')`, [domain]);
+    const ctx: WorkerContext = { pool: p.pool, net: fakeNet(cfg), workerId: 'test-worker', timeoutMinutes: 1 };
+    expect(await drainQueue(ctx)).toEqual({ klaar: 1, mislukt: 0 });
+  };
+
+  beforeAll(async () => {
+    p = await createTestPlatform();
+  });
+  afterAll(async () => {
+    await p?.close();
+  });
+  beforeEach(async () => {
+    await p.pool.query('TRUNCATE organization, app_user, scan_opt_out, system_error, worker_heartbeat CASCADE');
+    p.mailer.sent.length = 0;
+    org = (await one<{ id: string }>(p.pool, `INSERT INTO organization (name, kind) VALUES ('Bakkerij Jan', 'klant') RETURNING id`))!.id;
+    user = (await one<{ id: string }>(p.pool, `INSERT INTO app_user (email) VALUES ('jan@bakkerij-jan.nl') RETURNING id`))!.id;
+    await p.pool.query(`INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')`, [org, user]);
+    domain = (await one<{ id: string }>(
+      p.pool,
+      `INSERT INTO domain (organization_id, name, verified_at, verification_method, verification_token) VALUES ($1, $2, now(), 'dns-txt', 'qbicle-test') RETURNING id`,
+      [org, D],
+    ))!.id;
+    cfg = healthyConfig(D);
+    // Geen DMARC: één duidelijke actie.
+    delete cfg.txt![`_dmarc.${D}`];
+  });
+
+  it('één mail per week, met het ene ding, afmeldheader en daarna niet nog een keer', async () => {
+    await scan();
+    expect(await verstuurWeekmails(p, { now: MAANDAG, env: {} })).toEqual({ verstuurd: 1, mislukt: 0, stil: 0 });
+    const m = p.mailer.last('jan@bakkerij-jan.nl')!;
+    expect(m.subject).toMatch(/^Maandag één ding: /);
+    expect(m.subject.toLowerCase()).toContain('dmarc');
+    expect(m.text).toMatch(/Bakkerij Jan · Urgentie \d+ van 100/);
+    expect(m.html).toContain('Bekijk wat je moet doen');
+    expect(m.tag).toBe('qbicle-weekmail');
+    expect(m.headers?.['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+    // Nog een keer dezelfde week (tweede worker, herstart): niets.
+    expect(await verstuurWeekmails(p, { now: new Date(MAANDAG.getTime() + 3600_000), env: {} })).toEqual({ verstuurd: 0, mislukt: 0, stil: 0 });
+    expect(p.mailer.sent).toHaveLength(1);
+    // Niet op dinsdag, en uit te zetten met QBICLE_WEEKMAIL=uit.
+    expect((await verstuurWeekmails(p, { now: DINSDAG, env: {} })).overgeslagen).toBe('geen-moment');
+    expect((await verstuurWeekmails(p, { now: VOLGENDE_MAANDAG, env: { QBICLE_WEEKMAIL: 'uit' } })).overgeslagen).toBe('uit');
+  });
+
+  it('afmelden met de link uit de mail, zonder inloggen', async () => {
+    await scan();
+    await verstuurWeekmails(p, { now: MAANDAG, env: {} });
+    const token = p.mailer.last()!.text.match(/qbw_[A-Za-z0-9_-]{43}/)![0];
+    expect(await weekmailAfmelden(p, token)).toEqual({ adres: 'j***@bakkerij-jan.nl' });
+    expect((await getMeldingen(p, user, org)).weekmail).toBe(false);
+    expect(await weekmailAfmelden(p, 'qbw_' + 'x'.repeat(43))).toBeNull();
+    expect(await weekmailAfmelden(p, 'onzin')).toBeNull();
+    expect(await verstuurWeekmails(p, { now: VOLGENDE_MAANDAG, env: {} })).toEqual({ verstuurd: 0, mislukt: 0, stil: 0 });
+  });
+
+  it('onbevestigd domein: het ene ding is bevestigen, zonder getal', async () => {
+    await p.pool.query('UPDATE domain SET verified_at = NULL, verification_method = NULL WHERE id = $1', [domain]);
+    await verstuurWeekmails(p, { now: MAANDAG, env: {} });
+    const m = p.mailer.last()!;
+    expect(m.subject).toBe(`Maandag één ding: Bevestig ${D}`);
+    expect(m.text).toContain(`Bevestig dat ${D} van jullie is`);
+    expect(m.text).toContain('Nog niet gecontroleerd');
+  });
+
+  it('alles in orde: alleen de eerste maandag van de maand een mail', async () => {
+    cfg = healthyConfig(D);
+    await scan();
+    expect(await verstuurWeekmails(p, { now: VOLGENDE_MAANDAG, env: {} })).toEqual({ verstuurd: 0, mislukt: 0, stil: 1 });
+    await p.pool.query('DELETE FROM weekmail_verzonden');
+    expect(await verstuurWeekmails(p, { now: MAANDAG, env: {} })).toEqual({ verstuurd: 1, mislukt: 0, stil: 0 });
+    expect(p.mailer.last()!.subject).toBe('Maandag één ding: niets te doen voor Bakkerij Jan');
+  });
+
+  it('lezers en IT-partnerorganisaties krijgen geen weekmail', async () => {
+    await p.pool.query(`UPDATE membership SET role = 'lezer' WHERE user_id = $1`, [user]);
+    expect(await verstuurWeekmails(p, { now: MAANDAG, env: {} })).toEqual({ verstuurd: 0, mislukt: 0, stil: 0 });
+  });
+
+  it('datalekcheck: alleen bevestigde domeinen, nooit wachtwoorden, en in de weekmail', async () => {
+    let gevraagd = 0;
+    const testbron = new TestDatalekBron();
+    const bron: DatalekBron = { ...testbron, naam: testbron.naam, vermelding: testbron.vermelding, zoekDomein: (d) => (gevraagd++, testbron.zoekDomein(d)) };
+
+    // Onbevestigd: de bron krijgt de vraag niet eens.
+    await p.pool.query('UPDATE domain SET verified_at = NULL, verification_method = NULL WHERE id = $1', [domain]);
+    expect(await controleerDatalekken(p.pool, bron, domain)).toEqual({ status: 'onbevestigd', nieuw: 0, totaal: 0 });
+    expect(gevraagd).toBe(0);
+
+    await p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'dns-txt' WHERE id = $1", [domain]);
+    expect(await controleerDatalekken(p.pool, bron, domain)).toEqual({ status: 'ok', nieuw: 3, totaal: 3 });
+    expect(await controleerDatalekken(p.pool, bron, domain)).toEqual({ status: 'ok', nieuw: 0, totaal: 3 });
+
+    const o = await getDatalekken(p, user, org, bron, { QBICLE_DATALEK: 'aan' });
+    expect(o.open).toBe(2);
+    expect(o.adressen.map((a) => [a.adres, a.inlog, a.lekken.length])).toEqual([
+      [`boekhouding@${D}`, true, 1],
+      [`info@${D}`, true, 2],
+    ]);
+    expect(JSON.stringify(o)).not.toMatch(/hash|wachtwoord":/i);
+
+    // Weekmail: datalek gaat voor de gewone DMARC-actie.
+    await scan();
+    await verstuurWeekmails(p, { now: MAANDAG, env: { QBICLE_DATALEK: 'aan' } });
+    const m = p.mailer.last()!;
+    expect(m.subject).toBe('Maandag één ding: 2 mailadressen in een nieuw datalek');
+    expect(m.text).toContain('laat die wachtwoorden wijzigen');
+    expect(m.text).not.toContain(`info@${D}`);
+
+    // Afhandelen per adres; een lezer mag dat niet.
+    await handelDatalekAf(p, { userId: user }, org, `info@${D}`);
+    expect((await getDatalekken(p, user, org, bron, {})).open).toBe(1);
+    const lezer = (await one<{ id: string }>(p.pool, `INSERT INTO app_user (email) VALUES ('lezer@bakkerij-jan.nl') RETURNING id`))!.id;
+    await p.pool.query(`INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'lezer')`, [org, lezer]);
+    await expect(handelDatalekAf(p, { userId: lezer }, org, `boekhouding@${D}`)).rejects.toThrow();
+
+    // Vervalt het domeinbewijs, dan tonen we niets meer.
+    await p.pool.query('UPDATE domain SET verified_at = NULL, verification_method = NULL WHERE id = $1', [domain]);
+    expect((await getDatalekken(p, user, org, bron, {})).adressen).toEqual([]);
+  });
+});

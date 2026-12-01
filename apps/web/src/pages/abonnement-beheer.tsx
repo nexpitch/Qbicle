@@ -107,7 +107,7 @@ function MijnPakket(props: Ctx & { b: BillingOverview; extraDomeinCenten: number
               ? ` Je zegde op binnen de opzegtermijn, daarom loopt het contract nog een ${b.volgendeBetaling.interval === 'jaar' ? 'jaar' : 'maand'} door en volgt op ${datum(b.volgendeBetaling.datum)} nog één laatste betaling.`
               : ' Er komt geen nieuwe betaling of incasso meer.'}
           </span>
-          {b.magBeheren ? (
+          {b.magWijzigen ? (
             <form data-api={`/api/v1/organisaties/${org.id}/abonnement/heractiveren`}>
               <FormError />
               <button class="btn secondary small-btn" type="submit">
@@ -127,7 +127,7 @@ function MijnPakket(props: Ctx & { b: BillingOverview; extraDomeinCenten: number
             Gepland: vanaf {datum(b.gepland.per)} wordt je pakket <b>{b.gepland.pakket?.naam ?? 'onbekend'}</b>, {termijn(b.gepland.interval)} betaald. Tot die tijd houd je wat je
             nu hebt.
           </span>
-          {b.magBeheren ? (
+          {b.magWijzigen ? (
             <form data-api={`/api/v1/organisaties/${org.id}/abonnement/geplande-wijziging`} data-method="DELETE">
               <FormError />
               <button class="linkbtn" type="submit">
@@ -211,7 +211,8 @@ function MijnPakket(props: Ctx & { b: BillingOverview; extraDomeinCenten: number
           {b.toegang === 'actief' && b.volgendeBetaling && !b.openBetaling ? <PayButton orgId={org.id} label="Volgende periode vooruitbetalen" secondary /> : null}
         </div>
       ) : null}
-      {!b.magBeheren ? <p class="small">Alleen de eigenaar van het account kan betalen of het pakket wijzigen.</p> : null}
+      {!b.magBeheren && b.magWijzigen ? <p class="small">Je beheert dit abonnement als IT-partner. Betalen en de betaalwijze regelt de eigenaar van de klant.</p> : null}
+      {!b.magBeheren && !b.magWijzigen ? <p class="small">Alleen de eigenaar van het account kan betalen of het pakket wijzigen.</p> : null}
     </section>
   );
 }
@@ -245,7 +246,7 @@ function PakketKiezen(props: Ctx & { b: BillingOverview; catalog: Catalog }) {
                   Tot {pl.limieten.gebruikers} gebruikers en {pl.limieten.domeinen} domeinen
                 </li>
               </ul>
-              {b.magBeheren ? (
+              {b.magWijzigen ? (
                 <div class="stack tight">
                   {(['jaar', 'maand'] as BillingInterval[]).map((iv) => {
                     const isNow = huidig && sub?.interval === iv;
@@ -414,7 +415,7 @@ export function AbonnementPage(props: Ctx & { b: BillingOverview; catalog: Catal
       <PakketKiezen {...props} />
       {b.magBeheren || b.betaalwijze.mandaat ? <Betaalwijze {...props} /> : null}
       <LaatsteFacturen org={org} user={props.user} invoices={props.invoices} />
-      {b.magBeheren && sub && sub.status !== 'opgezegd' && b.toegang !== 'geen_abonnement' ? (
+      {b.magWijzigen && sub && sub.status !== 'opgezegd' && b.toegang !== 'geen_abonnement' ? (
         <p class="small">
           Wil je stoppen? <a href={`/o/${org.id}/abonnement/opzeggen`}>Abonnement opzeggen</a>
         </p>
@@ -577,9 +578,9 @@ export function OpzeggenPage(props: Ctx & { b: BillingOverview; catalog: Catalog
       <a href={`/o/${org.id}/abonnement`}>← Terug naar abonnement</a>
       <section class="card narrow-wide">
         <h1>Abonnement opzeggen</h1>
-        {!sub || !b.magBeheren || sub.status === 'opgezegd' ? (
+        {!sub || !b.magWijzigen || sub.status === 'opgezegd' ? (
           <p class="melding">
-            {!b.magBeheren
+            {!b.magWijzigen
               ? 'Alleen de eigenaar kan het abonnement opzeggen.'
               : sub?.status === 'opgezegd'
                 ? `Je abonnement is al opgezegd en eindigt op ${totEnMet(b.eindigtOp)}.`

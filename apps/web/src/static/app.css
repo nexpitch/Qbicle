@@ -367,6 +367,13 @@ ul.bevindingen li { display: grid; grid-template-columns: 120px 1fr; gap: 12px; 
 ul.bevindingen li:last-child { border-bottom: 0; }
 ul.bevindingen b { display: block; }
 @media (max-width: 520px) { ul.bevindingen li { grid-template-columns: 1fr; gap: 6px; } }
+/* Microsoft 365: vijf controles */
+ul.controles-lijst { list-style: none; margin: 12px 0 0; padding: 0; display: grid; font-size: .93rem; }
+ul.controles-lijst li { display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+ul.controles-lijst li:last-child { border-bottom: 0; }
+ul.controles-lijst b { display: block; }
+ul.controles-lijst .reden { display: block; margin-top: 4px; color: var(--muted, #666); }
+@media (max-width: 520px) { ul.controles-lijst li { grid-template-columns: 1fr; gap: 6px; } }
 ul.logboek li { display: grid; grid-template-columns: 110px 1fr; gap: 10px; }
 .testbox { border: 1.5px dashed var(--st-warn-dot); border-radius: 8px; padding: 12px 14px; }
 input.mono { font-family: var(--f-mono); font-size: .85rem; }
@@ -729,6 +736,7 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .asset-status-getal span { display: block; font: var(--t-label); color: var(--muted); margin-top: 6px; }
 .asset-status-getal.lvl-crit { color: var(--st-crit); }
 .asset-status-getal.lvl-warn { color: var(--st-warn); }
+.asset-status-getal.lvl-unk { color: var(--st-unk); }
 .asset-status h2 { font-size: 1.2rem; line-height: 1.35; margin: 0; }
 .asset-status .btn { margin-top: 2px; }
 @media (max-width: 600px) { .asset-status { grid-template-columns: minmax(0, 1fr); gap: 12px; } .asset-status-getal { text-align: left; } }
@@ -866,8 +874,95 @@ fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
   .bw-stand { grid-template-columns: auto minmax(0, 1fr); }
   .bw-stand > .btn { grid-column: 1 / -1; justify-self: stretch; text-align: center; }
 }
+/* "Deze site draait op Wix. Klopt dat?" */
+.platform-vraag { margin-top: 8px; }
+.platform-vraag form.row { align-items: center; gap: 8px; flex-wrap: wrap; }
+.platform-vraag > details > summary { cursor: pointer; width: max-content; }
+.platform-vraag select { max-width: 100%; }
+.platform-vraag select { width: auto; min-width: 14rem; }
+.platform-vraag > details > summary::-webkit-details-marker { display: none; }
+.platform-vraag > details[open] > form { margin-top: 8px; }
+
+/* Bewaartermijnen per onderdeel en per formulier (persoonsgegevens WordPress) */
+.pg-termijn { border: 0; padding: 0; margin: 0; min-width: 0; }
+.pg-termijn select, .pg-termijn input[type="number"], select.pg-keuze { width: auto; }
+.pg-termijn input[type="number"] { width: 6em; border: 1px solid var(--line-strong); border-radius: 8px; padding: 11px 12px; font: 400 1rem var(--f-ui); background: #fff; color: var(--fg); }
+select.pg-keuze { max-width: 13em; padding: 8px 10px; }
 
 /* Shodan: bronvermelding onder elk blok met Shodan-gegevens (voorwaarde van Shodan). */
 .bron-shodan { margin: 0; }
 .foot-bron { margin-top: 6px; }
 .bron-shodan a { color: inherit; text-decoration: underline; }
+
+/* Internetaansluiting: lagen met status rechts */
+.aansluiting-lagen { list-style: none; margin: 0; padding: 0; }
+.aansluiting-lagen li { padding: 10px 0; border-top: 1px solid var(--line); align-items: flex-start; flex-wrap: nowrap; }
+.aansluiting-lagen li:first-child { border-top: 0; }
+.aansluiting-lagen li > div { min-width: 0; }
+.aansluiting-lagen .status { flex: none; }
+
+/* Gratis check (pages/gratischeck.tsx): één getal, één zin, één knop. */
+.gc { max-width: 680px; margin: 0 auto; display: grid; gap: 18px; }
+.gc .center { text-align: center; }
+.gc-form input[name="domein"] { font-size: 1.1rem; }
+.gc-uitkomst { text-align: center; display: grid; gap: 10px; justify-items: center; padding: 28px 22px; }
+.gc-getal { display: grid; justify-items: center; gap: 2px; }
+.gc-getal b { font: var(--t-getal, 800 3rem/1 var(--f-display)); color: var(--fg); }
+.gc-getal span { font-size: .85rem; color: var(--muted); }
+.gc-band { font-size: 1.35rem; margin: 0; }
+.gc-uitkomst .lead { max-width: 52ch; margin: 0; }
+.gc-koppen { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.gc-kop { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-tegel, 10px); padding: 14px 16px; display: grid; gap: 6px; align-content: start; }
+.gc-kop h3 { font-size: 1rem; margin: 0; }
+.gc-kop .row { gap: 8px; flex-wrap: wrap; }
+.gc-kop p { margin: 0; }
+.gc-niet_gecontroleerd, .gc-deels { background: repeating-linear-gradient(135deg, var(--surface), var(--surface) 10px, var(--surface-2) 10px, var(--surface-2) 20px); }
+.gc-uitleg p { margin: 0 0 6px; }
+.gc-functies { margin: 0; padding-left: 18px; }
+/* Datalekken: adres, lekken en de knop "Gedaan" op één regel (op mobiel eronder). */
+.datalek-item { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
+.datalek-item p { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .datalek-item { grid-template-columns: 16px minmax(0, 1fr); } .datalek-item form { grid-column: 2; } }
+/* Mijn stand: de drie vragen "Opgegeven door jou" zonder standaardkader van de browser. */
+.zelfopgave fieldset { border: 0; margin: 0; padding: 16px 0 0; border-top: 1px solid var(--line); min-width: 0; }
+.zelfopgave legend { padding: 0; }
+.zelfopgave .radio { display: inline-flex; gap: 6px; align-items: center; }
+
+/* Apparaten (Qbicle Connector, bèta) */
+.feiten { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 18px; margin: 0; }
+.feiten dt { font-size: .78rem; color: var(--muted); }
+.feiten dd { margin: 2px 0 0; font-size: .92rem; overflow-wrap: anywhere; }
+pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; font: .82rem/1.5 var(--f-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* ── Partnerportaal ─────────────────────────────────────────────── */
+.pp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 4px 0 20px; }
+@media (max-width: 700px) { .pp-kpis { grid-template-columns: minmax(0, 1fr); } }
+.pp-lijst { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pp-klant { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 14px 18px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--line-strong); border-radius: var(--radius); }
+.pp-klant.lvl-crit { border-left-color: var(--st-crit-dot); }
+.pp-klant.lvl-warn { border-left-color: var(--st-warn-dot); }
+.pp-klant.lvl-ok { border-left-color: var(--st-ok-dot); }
+.pp-klant.lvl-unk { border-left-color: var(--st-unk-dot); border-left-style: dashed; }
+.pp-getal { font: 800 2rem/1 var(--f-display); font-variant-numeric: tabular-nums; text-align: center; }
+.pp-tekst h2 { margin: 0; font-size: 1.08rem; }
+.pp-zin { margin: 2px 0 6px; }
+.pp-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 0; }
+.pp-knop { white-space: nowrap; }
+@media (max-width: 560px) {
+  .pp-klant { grid-template-columns: 48px minmax(0, 1fr); }
+  .pp-knop { grid-column: 1 / -1; justify-self: stretch; text-align: center; }
+  .pp-getal { font-size: 1.6rem; }
+}
+.pp-onder { margin-top: 24px; }
+.pp-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pp-ingang { margin-bottom: 16px; }
+.qr { display: grid; place-items: start; margin: 8px 0; }
+.qr svg { width: 180px; height: 180px; }
+.pp-crit { color: var(--st-crit); }
+.pp-warn { color: var(--st-warn); }
+.pp-ok { color: var(--st-ok); }
+.pp-unk { color: var(--muted); }
+.pp-vraag { display: inline-grid; place-items: center; width: 40px; height: 40px; border: 2px dashed var(--line-strong); border-radius: 50%; font-size: 1.2rem; color: var(--muted); }
+.pp-trappen { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.pp-trappen li { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
+.pp-trappen li[aria-current] { border-color: var(--petrol); background: var(--surface); box-shadow: inset 0 0 0 1px var(--petrol); }
+.pp-maandtotaal td { background: var(--surface-2); }

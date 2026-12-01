@@ -343,6 +343,12 @@ export async function adjustItem(p: Platform, runId: string, itemId: string, exc
     const rate = await one<{ vat_rate: string | null }>(q, 'SELECT vat_rate FROM collection_item WHERE id = $1', [itemId]);
     const vat = Math.round((exclCents * (rate?.vat_rate != null ? Number(rate.vat_rate) : p.catalog.btwPercentage)) / 100);
     if (item.status !== 'klaar') throw new PlatformError('conflict', 'Pas alleen regels aan die meedoen.');
+    // Alleen omlaag (korting): de klant is vooraf geïnformeerd over het abonnementsbedrag, en een
+    // hogere incasso dan afgesproken leidt tot terugboekingen. Iets extra's gaat via een losse factuur.
+    const max = item.original_excl_cents ?? item.amount_excl_cents;
+    if (exclCents > max) {
+      throw new PlatformError('ongeldige_invoer', `Het bedrag mag niet hoger zijn dan het oorspronkelijke bedrag (€ ${(max / 100).toFixed(2).replace('.', ',')} excl. btw). Stuur voor iets extra's een losse factuur.`);
+    }
     await q.query(
       `UPDATE collection_item SET amount_excl_cents = $2, vat_cents = $3, amount_incl_cents = $4,
               original_excl_cents = coalesce(original_excl_cents, amount_excl_cents), adjust_reason = $5,

@@ -19,6 +19,7 @@ Deze repository bevat de code voor het platform. Het technisch ontwerp is leiden
 | Apparaatherkenning via routers (providermodems via UPnP, UniFi, Meraki, FRITZ!Box, MikroTik, generieke ARP/DHCP/mDNS-route, SNMP achter akkoord), categorieën, CVE/KEV/NCSC, end-of-life, scoremodel | Werkt met fixtures, zie [docs/apparaatherkenning.md](docs/apparaatherkenning.md) |
 | Scan-worker en planner: eerste scan na bevestigen, wekelijks opnieuw, resultaten per asset met geschiedenis voor het dashboard | Werkt, zie [docs/scan-worker.md](docs/scan-worker.md) |
 | Google Workspace en Google Cloud (alleen-lezen): tweestapsverificatie, beheerders, Gmail- en Drive-instellingen, apps met toegang; openbare opslag, open poorten, servers, Cloud Run en databases | Werkt in testmodus en met een eigen test-serviceaccount, zie [docs/google.md](docs/google.md) |
+| Microsoft 365 (alleen-lezen, bèta per organisatie): vijf controles (MFA voor iedereen, beheerders, doorsturen naar buiten, oude inlogmethoden, gasten en vergeten accounts), tenantverificatie op domein | Werkt tegen een nagemaakte Microsoft Graph; nog niet in een echte tenant getest, zie [docs/microsoft365.md](docs/microsoft365.md) |
 | Web-app (Next.js) | Volgende fase |
 | CT-logs, RDAP, subdomeinen | Volgende fase |
 | Kwetsbaarheidsbronnen (CVE, NVD, KEV, EPSS, EUVD, NCSC, DTC) | Fase 4 |

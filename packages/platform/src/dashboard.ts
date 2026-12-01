@@ -16,14 +16,15 @@ import {
   WEIGHTS,
   metNamen,
   naamLijst,
+  BUITEN_SCORE_CHECKS,
 } from '@qbicle/score';
-import type { InlogSoort, WebProfiel, WpOverzicht } from '@qbicle/scanner';
-import { beoordeelInventaris, inlogOmschrijving, mailAssetDeel, wpInventarisUit } from '@qbicle/scanner';
+import type { InlogSoort, ToegankelijkheidRapport, WebProfiel, WpOverzicht } from '@qbicle/scanner';
+import { beoordeelInventaris, inlogOmschrijving, mailAssetDeel, schoonTermijnen, wpInventarisUit } from '@qbicle/scanner';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { notFound } from './errors.ts';
-import { websitePlatform, type WebsitePlatform } from './websiteplatform.ts';
+import { platformKeuzeUit, websitePlatform, type PlatformKeuze, type WebsitePlatform } from './websiteplatform.ts';
 import { authorize, isUuid } from './organizations.ts';
 
 /**
@@ -415,7 +416,7 @@ interface Loaded {
   vulns: Map<string, VulnRow[]>;
 }
 
-async function load(p: Platform, organizationId: string, historySince: Date): Promise<Loaded> {
+async function load(p: Pick<Platform, 'pool'>, organizationId: string, historySince: Date): Promise<Loaded> {
   const assets = await many<AssetRow>(
     p.pool,
     `SELECT id, type, value, visibility, exposure, managed, status, domain_id, first_seen, last_seen
@@ -509,7 +510,7 @@ const ACTIVITY_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   'bevinding.geaccepteerd': () => 'Een bevinding is geaccepteerd',
 };
 
-export async function getDashboard(p: Platform, userId: string, organizationId: string, now = new Date()): Promise<Dashboard> {
+export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, organizationId: string, now = new Date()): Promise<Dashboard> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   const base = `/o/${organizationId}`;
   const trendStart = new Date(now.getTime() - TREND_WEEKS * 7 * DAY);
@@ -536,7 +537,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   const runs = scans.length
     ? await many<{ outcome: Outcome; check_key: string }>(p.pool, 'SELECT outcome, check_key FROM check_run WHERE scan_id = ANY($1::uuid[])', [scans.map((s) => s.id)])
     : [];
-  const outcomes = runs.map((r) => r.outcome);
+  const outcomes = runs.filter((r) => !BUITEN_SCORE_CHECKS.has(r.check_key)).map((r) => r.outcome);
   const mailMx = mailMxUit(runs.filter((r) => r.check_key === 'mail.mx').map((r) => r.outcome));
   const lastScanAt = scans.reduce<Date | null>((m, s) => (!m || s.finished_at > m ? s.finished_at : m), null);
 
@@ -591,10 +592,12 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   const profielRows = await many<{ asset_id: string; key: string; value: unknown; observed_at: Date }>(
     p.pool,
     `SELECT aa.asset_id, aa.key, aa.value, aa.observed_at FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id
-      WHERE a.organization_id = $1 AND aa.key = 'web.profiel' AND a.status = 'actief' AND a.type = 'website'`,
+      WHERE a.organization_id = $1 AND aa.key IN ('web.profiel', 'web.platform_klant') AND a.status = 'actief' AND a.type = 'website'`,
     [organizationId],
   );
-  const profielVan = new Map(profielRows.map((r) => [r.asset_id, webProfielUit([r])]));
+  const profielVan = new Map(profielRows.filter((r) => r.key === 'web.profiel').map((r) => [r.asset_id, webProfielUit([r])]));
+  // Wat de klant zelf over het platform opgaf, gaat voor op de herkenning.
+  const keuzeVan = new Map(profielRows.filter((r) => r.key === 'web.platform_klant').map((r) => [r.asset_id, platformKeuzeUit(r.value)]));
   // Inlogpagina's en waar we subdomeinen vonden (de scanner legt dat vast).
   const extraRows = await many<{ asset_id: string; key: string; value: Record<string, unknown> | null }>(
     p.pool,
@@ -619,7 +622,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     .map((a) => ({
       ...(ookAls.has(a.id) ? { ookAls: ookAls.get(a.id)!.sort() } : {}),
       ...(mxVan.get(a.id) ? { mx: mxVan.get(a.id)! } : {}),
-      ...(a.type === 'website' ? { platform: websitePlatform(profielVan.get(a.id)) } : {}),
+      ...(a.type === 'website' ? { platform: websitePlatform(profielVan.get(a.id), keuzeVan.get(a.id)) } : {}),
       ...(inlogVan.get(a.id) ? { inlog: inlogVan.get(a.id)! } : {}),
       ...(viaVan.get(a.id) ? { gevondenVia: viaVan.get(a.id)! } : {}),
       id: a.id,
@@ -927,7 +930,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   };
 }
 
-async function scanPlanFor(p: Platform, organizationId: string, domains: { total: number; verified: number }): Promise<ScanPlan> {
+async function scanPlanFor(p: Pick<Platform, 'pool'>, organizationId: string, domains: { total: number; verified: number }): Promise<ScanPlan> {
   if (!domains.total) return { status: 'geen_domein', volgende: null };
   if (!domains.verified) return { status: 'niet_bevestigd', volgende: null };
   const r = (await one<{ bezig: boolean; nooit: boolean; oudste: Date | null }>(
@@ -954,15 +957,21 @@ export function webProfielUit(attrs: { key: string; value: unknown; observed_at:
   return { ...(v as WebProfiel), gezienOp: a.observed_at };
 }
 
-/** Het overzicht van de WordPress-plug-in, beoordeeld met de kennis van nu. */
-/** Termijnen die de klant kan kiezen voor formulierinzendingen (maanden). */
-export const PG_KEUZE_TERMIJNEN = [6, 12, 24] as const;
+/** Het opgeslagen toegankelijkheidsrapport van een website, als het er is en de vorm klopt. */
+export function toegankelijkheidUit(attrs: { key: string; value: unknown; observed_at: Date }[]): (ToegankelijkheidRapport & { gezienOp: Date }) | null {
+  const a = attrs.find((x) => x.key === 'web.toegankelijkheid');
+  const v = a?.value as Partial<ToegankelijkheidRapport> | undefined;
+  if (!a || !v || v.versie !== 1 || !Array.isArray(v.punten) || typeof v.beoordeeld !== 'boolean') return null;
+  return { ...(v as ToegankelijkheidRapport), gezienOp: a.observed_at };
+}
 
-export function wordpressUit(attrs: { key: string; value: unknown; observed_at: Date }[], now: Date, pgTermijn = 12): (WpOverzicht & { ontvangenOp: Date }) | null {
+/** Het overzicht van de WordPress-plug-in, beoordeeld met de kennis van nu. */
+export function wordpressUit(attrs: { key: string; value: unknown; observed_at: Date }[], now: Date): (WpOverzicht & { ontvangenOp: Date }) | null {
   const a = attrs.find((x) => x.key === 'wp.inventaris');
   const inv = a ? wpInventarisUit(a.value) : null;
-  const termijn = (PG_KEUZE_TERMIJNEN as readonly number[]).includes(pgTermijn) ? pgTermijn : 12;
-  return a && inv ? { ...beoordeelInventaris(inv, now, undefined, termijn), ontvangenOp: a.observed_at } : null;
+  const t = attrs.find((x) => x.key === 'wp.bewaartermijnen');
+  const termijnen = (t && schoonTermijnen((t.value as { termijnen?: unknown } | null)?.termijnen)) || {};
+  return a && inv ? { ...beoordeelInventaris(inv, now, undefined, termijnen), ontvangenOp: a.observed_at } : null;
 }
 
 // Detail per asset ------------------------------------------------------------------------
@@ -992,11 +1001,15 @@ export interface AssetDetail {
   webProfiel: (WebProfiel & { gezienOp: Date }) | null;
   /** Wat de Qbicle-plug-in voor WordPress doorgeeft, beoordeeld (null als de plug-in niet gekoppeld is). */
   wordpress: (WpOverzicht & { ontvangenOp: Date }) | null;
+  /** Website: wat de klant zelf over het platform opgaf ("Klopt dat?"), of null. */
+  platformKeuze: PlatformKeuze | null;
+  /** Toegankelijkheid van de voorpagina (alleen websites; telt niet mee in de score). */
+  toegankelijkheid: (ToegankelijkheidRapport & { gezienOp: Date }) | null;
   open: AssetFindingDetail[];
   closed: AssetFindingDetail[];
 }
 
-export async function getAssetDetail(p: Platform, userId: string, organizationId: string, assetId: string, opts: { pgTermijn?: number } = {}): Promise<AssetDetail> {
+export async function getAssetDetail(p: Platform, userId: string, organizationId: string, assetId: string): Promise<AssetDetail> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   if (!isUuid(assetId)) throw notFound('Dit asset');
   const a = await one<AssetRow & { source: string }>(
@@ -1083,12 +1096,16 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       managed: a.managed,
       status: a.status,
       ...(mxUit(attributes.find((r) => r.key === 'mail.mx')?.value) ? { mx: mxUit(attributes.find((r) => r.key === 'mail.mx')?.value)! } : {}),
-      ...(a.type === 'website' ? { platform: websitePlatform(webProfielUit(attributes)) } : {}),
+      ...(a.type === 'website'
+        ? { platform: websitePlatform(webProfielUit(attributes), platformKeuzeUit(attributes.find((r) => r.key === 'web.platform_klant')?.value)) }
+        : {}),
     },
-    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
+    platformKeuze: a.type === 'website' ? platformKeuzeUit(attributes.find((r) => r.key === 'web.platform_klant')?.value) : null,
+    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris' && r.key !== 'wp.bewaartermijnen' && r.key !== 'web.platform_klant' && r.key !== 'web.toegankelijkheid').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
     components: components.map((c) => ({ kind: c.kind, vendor: c.vendor, product: c.product, version: c.version, eolDate: c.eol_date })),
     webProfiel: webProfielUit(attributes),
-    wordpress: wordpressUit(attributes, new Date(), opts.pgTermijn),
+    wordpress: wordpressUit(attributes, new Date()),
+    toegankelijkheid: a.type === 'website' ? toegankelijkheidUit(attributes) : null,
     open,
     closed: findings.filter((f) => f.resolved_at || f.accepted_at).map(detail),
   };

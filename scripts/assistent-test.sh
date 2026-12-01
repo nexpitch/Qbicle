@@ -30,4 +30,4 @@ docker compose up -d --wait db >/dev/null
 docker compose --profile web run --rm --no-deps \
   -v "$(pwd)/db:/app/db:ro" \
   -v "$(pwd)/rapporten:/app/rapporten" \
-  --entrypoint npx web --no-install tsx packages/assistent/testset/testset.ts "$@"
+  --entrypoint node_modules/.bin/tsx web packages/assistent/testset/testset.ts "$@"

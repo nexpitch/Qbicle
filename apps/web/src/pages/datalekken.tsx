@@ -1,0 +1,178 @@
+/** @jsxImportSource hono/jsx */
+import type { DatalekOverzicht } from '@qbicle/platform';
+import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+
+/**
+ * Datalekken: kwamen zakelijke mailadressen voor in een bekend datalek?
+ * Eén getal (open adressen), één zin, één knop. Nooit wachtwoorden: die hebben we niet.
+ * Bron alleen onderaan (ontwerpregel), maar wel zichtbaar: dat vraagt de licentie (CC BY 4.0).
+ */
+export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekOverzicht; magAfhandelen: boolean }) {
+  const { o, org } = props;
+  const base = `/o/${org.id}`;
+  const bevestigd = o.domeinen.filter((d) => d.bevestigd);
+  const gecontroleerd = bevestigd.filter((d) => d.controle?.status === 'ok');
+  const open = o.adressen.filter((a) => !a.afgehandeld);
+  const klaar = o.adressen.filter((a) => a.afgehandeld);
+
+  let stand: { kind: 'crit' | 'warn' | 'ok' | 'unk'; getal: string; eenheid: string; label: string; zin: string; knop?: { tekst: string; href: string } };
+  if (!bevestigd.length) {
+    stand = { kind: 'unk', getal: '–', eenheid: 'niet gecontroleerd', label: 'Niet gecontroleerd', zin: 'We zoeken alleen naar adressen van domeinen die bewezen van jullie zijn.', knop: { tekst: 'Domein bevestigen', href: `${base}/domeinen` } };
+  } else if (!gecontroleerd.length) {
+    stand = { kind: 'unk', getal: '–', eenheid: 'niet gecontroleerd', label: 'Nog niet gecontroleerd', zin: 'De eerste controle staat ingepland. Niet gecontroleerd is niet hetzelfde als geen lekken.' };
+  } else if (open.length) {
+    const inlog = open.some((a) => a.inlog);
+    stand = {
+      kind: inlog ? 'crit' : 'warn',
+      getal: String(open.length),
+      eenheid: open.length === 1 ? 'adres in een datalek' : 'adressen in een datalek',
+      label: inlog ? 'Wachtwoorden wijzigen' : 'Let op phishing',
+      zin: inlog
+        ? 'Laat deze collega’s hun wachtwoord wijzigen en zet tweestapsverificatie aan voor de mail.'
+        : 'Er lekten geen wachtwoorden, maar verwacht meer phishing op deze adressen.',
+      knop: { tekst: 'Bekijk de adressen', href: '#adressen' },
+    };
+  } else {
+    stand = { kind: 'ok', getal: '0', eenheid: 'open adressen', label: 'Niets open', zin: 'We vonden geen adressen in bekende datalekken die nog actie vragen. We kijken elke week opnieuw.' };
+  }
+  const nietGecontroleerd = bevestigd.length - gecontroleerd.length;
+
+  return (
+    <Layout title="Datalekken" user={props.user} org={org} active="datalekken">
+      <section class="stack">
+        <h1>Datalekken</h1>
+        <div class={`bw-stand bw-${stand.kind}`}>
+          <p class="bw-getal" aria-label={`${stand.getal} ${stand.eenheid}`}>
+            <b>{stand.getal}</b>
+            <span>{stand.eenheid}</span>
+          </p>
+          <div class="bw-tekst">
+            <Status kind={stand.kind}>{stand.label}</Status>
+            <p>{stand.zin}</p>
+          </div>
+          {stand.knop ? (
+            <a class={`btn ${stand.kind === 'crit' ? '' : 'secondary'}`} href={stand.knop.href}>
+              {stand.knop.tekst}
+            </a>
+          ) : null}
+        </div>
+        {nietGecontroleerd > 0 && gecontroleerd.length > 0 ? (
+          <p class="small muted">
+            {nietGecontroleerd === 1 ? 'Eén bevestigd domein' : `${nietGecontroleerd} bevestigde domeinen`} konden we nog niet controleren. Dat telt niet als “geen lekken”.
+          </p>
+        ) : null}
+      </section>
+
+      {open.length ? (
+        <section class="card stack" id="adressen" aria-labelledby="adressen-kop">
+          <h2 id="adressen-kop">Wat moet je doen?</h2>
+          <ol class="small">
+            <li>Laat de collega het wachtwoord wijzigen van de dienst die lekte, en overal waar hetzelfde wachtwoord gebruikt werd.</li>
+            <li>Zet tweestapsverificatie aan voor de mail van dit adres.</li>
+            <li>Klik daarna op “Gedaan”. Wij laten het adres dan los, tot het in een nieuw lek opduikt.</li>
+          </ol>
+          <ul class="list">
+            {open.map((a) => (
+              <li class="list-item datalek-item" data-datalek-adres={a.adres}>
+                <span class={`dot lvl-${a.inlog ? 'crit' : 'warn'}`} aria-hidden="true"></span>
+                <div class="stack-xs">
+                  <p>
+                    <b>{a.adres}</b>
+                  </p>
+                  {a.lekken.map((l) => (
+                    <p class="small">
+                      {l.titel}
+                      {l.datum ? ` (${l.datum.slice(0, 4)})` : ''}: {l.gegevens.join(', ')}
+                    </p>
+                  ))}
+                </div>
+                {props.magAfhandelen ? (
+                  <form data-api={`/api/v1/organisaties/${org.id}/datalekken/afgehandeld`} data-next={`${base}/datalekken`}>
+                    <input type="hidden" name="adres" value={a.adres} />
+                    <button class="btn secondary" type="submit" aria-label={`Gedaan: ${a.adres}`}>
+                      Gedaan
+                    </button>
+                    <FormError />
+                  </form>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {klaar.length ? (
+        <details class="card more">
+          <summary>Afgehandeld ({klaar.length})</summary>
+          <ul class="list">
+            {klaar.map((a) => (
+              <li class="list-item">
+                <span class="dot lvl-ok" aria-hidden="true"></span>
+                <p class="small">{a.adres}</p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
+      <p class="small muted">
+        We tonen nooit wachtwoorden: die krijgen we niet. Lekken van gevoelige sites en spamlijsten laten we weg. We zoeken alleen op domeinen die
+        bewezen van jullie zijn.
+        {o.bron ? (
+          <>
+            {' '}
+            Bron:{' '}
+            <a href={o.bron.url} rel="noopener noreferrer">
+              {o.bron.tekst}
+            </a>
+            .
+          </>
+        ) : null}
+      </p>
+    </Layout>
+  );
+}
+
+export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg }) {
+  return (
+    <Layout title="Datalekken" user={props.user} org={props.org} active="datalekken">
+      <section class="card narrow stack">
+        <h1>Datalekken: binnenkort</h1>
+        <p>We gaan controleren of zakelijke mailadressen voorkomen in bekende datalekken. Deze controle staat nog niet aan.</p>
+      </section>
+    </Layout>
+  );
+}
+
+/** Afmelden voor de weekmail: eerst een knop, zodat linkscanners in mailprogramma's niet per ongeluk afmelden. */
+export function WeekmailAfmeldPage(props: { token: string; klaar?: string | null; mislukt?: boolean }) {
+  return (
+    <Layout title="Weekmail afmelden" minimal>
+      <section class="card narrow stack">
+        {props.mislukt ? (
+          <>
+            <h1>Deze link werkt niet meer</h1>
+            <p>Je bent al afgemeld, of de link is ouder dan 90 dagen. Je kunt de weekmail ook uitzetten bij Meldingen (het belletje).</p>
+          </>
+        ) : props.klaar ? (
+          <>
+            <h1>Je bent afgemeld</h1>
+            <p>{`We sturen geen weekmail meer naar ${props.klaar}. Belangrijke meldingen, zoals een certificaat dat verloopt, krijg je nog wel. Weer aanzetten kan bij Meldingen.`}</p>
+          </>
+        ) : (
+          <>
+            <h1>Geen weekmail meer?</h1>
+            <p>Dan sturen we je op maandag niet meer het ene ding om op te pakken. Belangrijke meldingen krijg je nog wel.</p>
+            <form data-api="/api/v1/weekmail/afmelden" data-next={`/weekmail/afmelden/${props.token}?klaar={adres}`}>
+              <FormError />
+              <input type="hidden" name="token" value={props.token} />
+              <button class="btn" type="submit">
+                Afmelden
+              </button>
+            </form>
+          </>
+        )}
+      </section>
+    </Layout>
+  );
+}

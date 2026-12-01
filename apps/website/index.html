@@ -1,0 +1,1212 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>[hidden]{display:none!important}body{margin:0}img{max-width:100%}</style>
+</head>
+<body>
+<title>Qbicle website</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Qbicle laat in één overzicht zien wat er van je bedrijf aan het internet hangt, wat er mis is en wat je eerst doet. Gratis check in een minuut.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout v0.4: één scherm = één boodschap. Hero met één zin, één getal (voorbeeldresultaat) en één knop;
+   daarna "wat we bewaken" (Nacht-band met isometrische kaart), "zo helpen we", pakketten, partners.
+   Bewust één thema (Nacht-merkstijl, zie merkidentiteit v0.1): alle kleuren expliciet, ook body. */
+:root{
+  color-scheme: light;
+  --nacht:#0A2233; --diep:#0F3550; --petrol:#034D6C; --salie:#A9D6A0; --salie-hover:#C2E5BA; --aqua:#48BFB8; --mist:#EEF4F3;
+  --canvas:#F5F8F8; --paper:#FFFFFF; --text:#14303F; --muted:#4F6876; --border:#DCE6E8;
+  --on-dark:#E8F1F3; --on-dark-2:#AFC6D1; --line-dark:rgba(255,255,255,.10);
+  --ok:#1E7A55; --ok-soft:#E1F2EA; --warn:#8A5512; --warn-soft:#FBEFDC; --crit:#9A3540; --crit-soft:#FBE6E8;
+  --unk:#4C5F6A; --unk-soft:#EDF1F3; --info:#2F6890; --info-soft:#E3EEF6;
+  --beta:#5B4FB8; --beta-soft:#ECEAFB;
+  --f-display:"Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-ui:"Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono:"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --r-card:18px; --r-ctl:12px; --wrap:1140px;
+  --shadow:0 1px 2px rgba(10,34,51,.06), 0 14px 34px -14px rgba(10,34,51,.22);
+  --ink:var(--nacht);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto} *{animation:none!important;transition:none!important}}
+body{background:var(--paper);color:var(--text);font-family:var(--f-ui);font-size:17px;line-height:1.6;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:60;background:var(--nacht)}
+.wrap{max-width:var(--wrap);margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1,h2,h3{margin:0;font-family:var(--f-display);color:inherit;text-wrap:balance;letter-spacing:-.02em}
+h1{font-size:clamp(34px,5vw,56px);line-height:1.06;font-weight:800}
+h2{font-size:clamp(27px,3.3vw,38px);line-height:1.14;font-weight:700}
+h3{font-size:18.5px;line-height:1.3;font-weight:700;letter-spacing:-.01em}
+p{margin:0}
+a{color:var(--petrol)}
+button{font:inherit;cursor:pointer;color:inherit}
+:focus-visible{outline:3px solid var(--petrol);outline-offset:2px;border-radius:6px}
+.dark :focus-visible,.on-dark :focus-visible{outline-color:var(--salie)}
+.mono{font-family:var(--f-mono);font-size:.9em}
+.eyebrow{font-family:var(--f-ui);font-size:12.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--petrol)}
+.lead{font-size:clamp(17px,1.5vw,19px);color:var(--muted);max-width:58ch}
+.skip{position:absolute;left:-999px;top:8px;z-index:100;background:#fff;color:var(--nacht);padding:8px 14px;border-radius:8px;font-weight:600}
+.skip:focus{left:max(16px,env(safe-area-inset-left,0px))}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* Knoppen */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 20px;border-radius:var(--r-ctl);font-family:var(--f-display);font-weight:700;font-size:15.5px;border:1.5px solid var(--petrol);text-decoration:none;transition:background .15s,transform .15s;white-space:nowrap}
+.btn-primary{background:var(--petrol);color:#fff}
+.btn-primary:hover{background:var(--nacht);border-color:var(--nacht)}
+.btn-ghost{background:var(--paper);color:var(--petrol)}
+.btn-ghost:hover{background:#E3EFF3}
+.btn-salie{background:var(--salie);border-color:var(--salie);color:var(--nacht)}
+.btn-salie:hover{background:var(--salie-hover);border-color:var(--salie-hover)}
+.btn-line-light{background:transparent;color:#fff;border-color:rgba(255,255,255,.45)}
+.btn-line-light:hover{border-color:#fff;background:rgba(255,255,255,.06)}
+.arrow{transition:transform .15s}
+.btn:hover .arrow{transform:translateX(3px)}
+.textlink{background:none;border:0;padding:0;color:var(--petrol);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+
+/* Statuslabels */
+.pill{display:inline-flex;align-items:center;gap:6px;font-family:var(--f-ui);font-size:12px;font-weight:600;border-radius:999px;padding:3px 9px;white-space:nowrap}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.p-att{color:var(--crit);background:var(--crit-soft)}
+.p-risk{color:var(--warn);background:var(--warn-soft)}
+.p-ok{color:var(--ok);background:var(--ok-soft)}
+.p-unk{color:var(--unk);background:var(--unk-soft)}
+.p-unk::before{background:repeating-linear-gradient(135deg,currentColor 0 2px,transparent 2px 4px)}
+.p-reg{color:var(--info);background:var(--info-soft)}
+.when{font-family:var(--f-ui);font-size:11.5px;font-weight:600;letter-spacing:.02em;border-radius:6px;padding:2px 8px;white-space:nowrap}
+.w-nu{color:#1F5A2B;background:#DDF0D8}
+.w-beta{color:var(--beta);background:var(--beta-soft)}
+.w-later{color:#41525C;background:#E6ECEE;border:1px dashed #9FB0B8}
+
+/* Ontwerpbalk */
+.demo-strip{background:#05131D;color:#CFE3EA;font-size:12.5px}
+.demo-strip .wrap{display:flex;gap:10px;align-items:center;justify-content:space-between;padding-block:7px;flex-wrap:wrap}
+.demo-strip nav{display:flex;gap:4px;flex-wrap:wrap}
+.demo-strip button{background:transparent;border:1px solid rgba(255,255,255,.2);color:#CFE3EA;border-radius:999px;padding:3px 11px;font-size:12px}
+.demo-strip button[aria-current="page"]{background:var(--aqua);border-color:var(--aqua);color:var(--nacht);font-weight:600}
+
+/* Kop */
+header.site{position:sticky;top:env(safe-area-inset-top,0px);z-index:50;background:rgba(10,34,51,.96);backdrop-filter:saturate(1.4) blur(10px);border-bottom:1px solid var(--line-dark);color:var(--on-dark)}
+header.site .wrap{display:flex;align-items:center;gap:20px;height:68px}
+.logo{display:block;background:none;border:0;padding:0;flex:none}
+.logo img{height:32px;width:auto;display:block;filter:brightness(0) invert(1)}
+.mainnav{display:flex;gap:2px;margin-left:auto;align-items:center}
+.mainnav button,.mainnav a{background:none;border:0;color:#CFE0E7;font-weight:600;font-size:15px;padding:8px 11px;border-radius:8px;text-decoration:none;font-family:var(--f-ui)}
+.mainnav button:hover,.mainnav a:hover{background:rgba(255,255,255,.08);color:#fff}
+.mainnav .login{margin-left:6px;color:#fff}
+header.site .btn{padding:10px 16px;font-size:14.5px}
+.menu-btn{display:none;margin-left:auto;background:none;border:1px solid rgba(255,255,255,.28);border-radius:10px;padding:8px 12px;font-weight:600;color:#fff}
+@media (max-width:960px){
+  .mainnav{display:none;position:absolute;top:100%;left:0;right:0;flex-direction:column;align-items:stretch;background:var(--nacht);border-bottom:1px solid var(--line-dark);padding:8px max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px))}
+  .mainnav.open{display:flex}
+  .mainnav button,.mainnav a{text-align:left;padding:12px}
+  .mainnav .login{margin-left:0}
+  .menu-btn{display:block}
+  header.site .hdr-cta{margin-left:0;padding:9px 13px}
+}
+@media (max-width:420px){header.site .hdr-cta{display:none}}
+header.lp .wrap{height:62px}
+header.lp .lp-note{margin-left:auto;font-size:14px;color:var(--on-dark-2)}
+
+/* Secties */
+section{padding-block:96px}
+@media (max-width:700px){section{padding-block:64px}}
+.sec-head{display:flex;flex-direction:column;gap:14px;max-width:720px;margin-bottom:44px}
+.bg-canvas{background:var(--canvas)}
+.dark{background:var(--nacht);color:var(--on-dark)}
+.dark .lead{color:var(--on-dark-2)}
+.dark .eyebrow{color:var(--salie)}
+
+/* Hero */
+.hero{position:relative;overflow:hidden;background:var(--nacht);color:var(--on-dark);padding-block:0}
+.hero::after{content:"";position:absolute;inset:0;opacity:.6;pointer-events:none;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='104' height='60' viewBox='0 0 104 60'%3E%3Cpath d='M0 30 52 0l52 30-52 30z' fill='none' stroke='%23163E59' stroke-width='1'/%3E%3C/svg%3E") repeat;
+  -webkit-mask-image:linear-gradient(100deg,transparent 35%,#000 80%);mask-image:linear-gradient(100deg,transparent 35%,#000 80%)}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);gap:56px;align-items:center;padding-block:76px 92px;position:relative;z-index:1}
+.hero-copy{display:flex;flex-direction:column;gap:24px;min-width:0}
+.hero h1{color:#fff}
+.hero h1 em{font-style:normal;color:var(--salie)}
+.hero .lead{color:var(--on-dark-2)}
+.launch{align-self:flex-start;display:inline-flex;align-items:center;gap:10px;font-size:13.5px;color:var(--on-dark);border:1px solid var(--line-dark);background:rgba(255,255,255,.04);border-radius:999px;padding:5px 14px 5px 6px}
+.launch b{white-space:nowrap;background:var(--salie);color:var(--nacht);font-weight:700;border-radius:999px;padding:2px 9px;font-size:12px}
+@media (max-width:960px){.hero .wrap{grid-template-columns:1fr;gap:44px;padding-block:52px 68px}}
+
+/* Adresbalk */
+.addr{display:flex;align-items:stretch;background:#fff;border:1.5px solid transparent;border-radius:14px;padding:6px;max-width:560px;box-shadow:0 20px 40px -20px rgba(0,0,0,.5);transition:box-shadow .15s,border-color .15s}
+.addr:focus-within{border-color:var(--aqua);box-shadow:0 0 0 4px rgba(72,191,184,.28)}
+.addr .pre{display:flex;align-items:center;padding:0 2px 0 12px;color:var(--muted);font-family:var(--f-mono);font-size:16px;user-select:none}
+.addr input{flex:1;min-width:0;border:0;outline:0;font-family:var(--f-mono);font-size:16px;color:var(--text);background:transparent;padding:10px 6px}
+.addr input::placeholder{color:#8EA3AD}
+.addr .btn{padding:12px 18px}
+.light-form .addr{border-color:var(--border);box-shadow:var(--shadow)}
+.addr-hint{font-size:14px;color:var(--on-dark-2)}
+.addr-err{color:#FFC9CF;font-size:14px;margin-top:-12px}
+.light-form .addr-err{color:var(--crit)}
+@media (max-width:520px){.addr{flex-wrap:wrap}.addr input{padding:10px 8px}.addr .btn{width:100%}}
+
+/* Voorbeeldresultaat */
+.result{background:#fff;color:var(--text);border-radius:22px;box-shadow:0 30px 70px -24px rgba(0,0,0,.6);overflow:hidden;min-width:0;position:relative}
+.result-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:15px 20px;border-bottom:1px solid var(--border);background:var(--canvas)}
+.result-head .dom{font-family:var(--f-mono);font-size:13.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag-demo{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);border:1px dashed #A9BAC2;border-radius:999px;padding:3px 9px;white-space:nowrap}
+.bignum{display:flex;align-items:flex-end;gap:16px;padding:22px 22px 6px}
+.bignum b{font-family:var(--f-display);font-size:76px;line-height:.9;font-weight:800;letter-spacing:-.04em;color:var(--nacht);font-variant-numeric:tabular-nums}
+.bignum span{font-family:var(--f-display);font-weight:700;font-size:17px;line-height:1.3;padding-bottom:6px}
+.result .sentence{padding:4px 22px 16px;color:var(--muted);font-size:15px}
+.result .sentence strong{color:var(--crit)}
+.rlist{list-style:none;margin:0;padding:0 10px 8px}
+.rlist li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:11px 12px;border-top:1px solid var(--border);font-size:14px}
+.rlist b{display:block;font-weight:600}
+.rlist small{display:block;font-family:var(--f-mono);font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.result-foot{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 20px;border-top:1px solid var(--border);background:var(--canvas);font-size:12.5px;color:var(--muted)}
+.beam{position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,transparent,var(--aqua),transparent);animation:beam 4s ease-in-out infinite;opacity:.8}
+@keyframes beam{0%,100%{transform:translateY(60px)}50%{transform:translateY(400px)}}
+
+/* Drie antwoorden */
+.answers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:40px}
+.answer{display:flex;flex-direction:column;gap:10px;border-top:2px solid var(--nacht);padding-top:20px}
+.answer .q{font-family:var(--f-mono);font-size:13px;color:var(--petrol)}
+.answer p{color:var(--muted);font-size:16px}
+@media (max-width:860px){.answers{grid-template-columns:1fr;gap:28px}}
+
+/* Wat we bewaken */
+.watch-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:40px;align-items:center;margin-bottom:44px}
+.watch-top .sec-head{margin-bottom:0}
+.watch-top svg{width:100%;height:auto;display:block}
+@media (max-width:960px){.watch-top{grid-template-columns:1fr;gap:20px}}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13.5px;color:var(--on-dark-2);align-items:center;margin-bottom:18px}
+.legend span{display:inline-flex;gap:8px;align-items:center}
+.assets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.asset{background:var(--diep);border:1px solid rgba(255,255,255,.07);border-radius:var(--r-card);padding:22px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.asset .top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:4px}
+.asset .ic{width:40px;height:40px;border-radius:11px;background:rgba(169,214,160,.14);display:flex;align-items:center;justify-content:center;color:var(--salie);flex:none}
+.asset h3{color:#fff;font-size:17.5px}
+.asset p{color:var(--on-dark-2);font-size:15px}
+.asset .ex{margin-top:auto;padding-top:10px;font-family:var(--f-mono);font-size:12px;color:#8FB3C4;overflow-wrap:anywhere}
+.asset.later{background:transparent;border:1px dashed rgba(255,255,255,.22)}
+@media (max-width:960px){.assets{grid-template-columns:1fr 1fr}}
+@media (max-width:600px){.assets{grid-template-columns:1fr}}
+.note-dark{margin-top:20px;font-size:14px;color:var(--on-dark-2)}
+
+/* Zo helpt Qbicle */
+.help-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:56px;align-items:start}
+.help-list{display:grid;grid-template-columns:1fr 1fr;gap:28px 32px}
+.hl{display:flex;flex-direction:column;gap:8px}
+.hl .ic{width:42px;height:42px;border-radius:12px;background:var(--mist);color:var(--petrol);display:flex;align-items:center;justify-content:center;margin-bottom:4px}
+.hl h3{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hl p{color:var(--muted);font-size:15.5px}
+@media (max-width:960px){.help-grid{grid-template-columns:1fr;gap:44px}}
+@media (max-width:560px){.help-list{grid-template-columns:1fr}}
+.feed{background:var(--nacht);border-radius:24px;padding:22px;display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow)}
+.feed-h{display:flex;justify-content:space-between;align-items:center;color:var(--on-dark-2);font-size:13px;padding:2px 4px 6px}
+.msg{background:#fff;border-radius:14px;padding:14px 16px;display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px;font-size:14px}
+.msg .src{width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-family:var(--f-display);font-weight:800;font-size:13px;color:#fff;background:var(--petrol)}
+.msg .meta{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:12px;margin-bottom:2px}
+.msg b{display:block;font-weight:600;color:var(--text)}
+.msg p{color:var(--muted);font-size:13.5px;margin-top:2px}
+.msg .dom{font-family:var(--f-mono);font-size:12.5px;color:var(--text);overflow-wrap:anywhere}
+.ask{background:rgba(255,255,255,.06);border:1px solid var(--line-dark);border-radius:14px;padding:14px 16px;color:var(--on-dark);font-size:14px}
+.ask .q{color:#fff;font-weight:600;margin-bottom:6px}
+.ask .a{color:var(--on-dark-2)}
+.ask .a cite{font-style:normal;font-family:var(--f-mono);font-size:12px;color:var(--salie)}
+
+/* Eerlijk */
+.honest{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:56px;align-items:start}
+.never-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:18px}
+.never-list li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:12px}
+.never-list svg{color:var(--petrol);margin-top:3px}
+.never-list b{display:block;font-family:var(--f-display)}
+.never-list span{color:var(--muted);font-size:15.5px}
+.labels{background:#fff;border:1px solid var(--border);border-radius:var(--r-card);padding:26px;box-shadow:var(--shadow)}
+.labels h3{margin-bottom:4px}
+.labels > p{color:var(--muted);font-size:14.5px;margin-bottom:12px}
+.lrow{display:grid;grid-template-columns:150px minmax(0,1fr);gap:14px;align-items:start;padding:12px 0;border-top:1px solid var(--border);font-size:14.5px}
+.lrow small{display:block;color:var(--muted);font-size:13px}
+@media (max-width:900px){.honest{grid-template-columns:1fr;gap:40px}}
+@media (max-width:480px){.lrow{grid-template-columns:1fr;gap:6px}}
+
+/* Pakketten */
+.bill{display:inline-flex;border:1px solid var(--border);background:#fff;border-radius:999px;padding:3px;margin-bottom:26px}
+.bill button{background:none;border:0;padding:7px 16px;border-radius:999px;font-weight:600;font-size:14px;color:var(--muted)}
+.bill button[aria-pressed="true"]{background:var(--nacht);color:#fff}
+.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;align-items:stretch}
+.plan{background:#fff;border:1px solid var(--border);border-radius:var(--r-card);padding:28px;display:flex;flex-direction:column;gap:16px;position:relative}
+.plan.feat{border:2px solid var(--nacht);box-shadow:var(--shadow)}
+.plan .badge{position:absolute;top:-13px;left:24px;background:var(--salie);color:var(--nacht);font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px}
+.plan .for{font-size:14.5px;color:var(--muted)}
+.price{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.price b{font-family:var(--f-display);font-size:38px;font-weight:800;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.price span{font-size:14px;color:var(--muted)}
+.plan ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;font-size:15px}
+.plan li{display:grid;grid-template-columns:18px minmax(0,1fr);gap:10px}
+.plan li svg{color:var(--ok);margin-top:5px}
+.plan li .when{margin-left:4px}
+.plan .btn{margin-top:auto}
+.fine{font-size:13px;color:var(--muted)}
+.groups-line{margin-top:26px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:18px 22px;border-radius:14px;background:#fff;border:1px solid var(--border)}
+.groups-line p{flex:1;min-width:240px}
+@media (max-width:960px){.plans{grid-template-columns:1fr}}
+
+/* Partners */
+.partner{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:48px;align-items:center;background:var(--mist);border-radius:26px;padding:48px}
+.partner ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:12px}
+.partner li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;font-size:15.5px}
+.partner li svg{color:var(--petrol);margin-top:4px}
+@media (max-width:900px){.partner{grid-template-columns:1fr;padding:32px 22px;gap:28px}}
+
+/* FAQ */
+.faq{max-width:820px}
+.faq details{border-top:1px solid var(--border)}
+.faq details:last-child{border-bottom:1px solid var(--border)}
+.faq summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;gap:16px;align-items:center;padding:18px 0;font-family:var(--f-display);font-weight:700;font-size:17.5px}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";font-size:24px;color:var(--petrol);font-weight:500;line-height:1;transition:transform .2s;flex:none}
+.faq details[open] summary::after{transform:rotate(45deg)}
+.faq details p{padding:0 0 20px;color:var(--muted);max-width:68ch}
+
+/* Slot-CTA */
+.final{background:linear-gradient(160deg,var(--diep),var(--nacht));color:var(--on-dark);border-radius:28px;padding:56px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px;align-items:center}
+.final h2{color:#fff}
+.final p{color:var(--on-dark-2)}
+@media (max-width:900px){.final{grid-template-columns:1fr;padding:36px 22px}}
+
+/* Footer */
+footer{background:var(--nacht);color:var(--on-dark-2);font-size:14px;margin-top:96px}
+footer .wrap{padding-block:52px 32px;display:grid;grid-template-columns:1.4fr repeat(3,1fr);gap:32px}
+footer .brand{display:flex;flex-direction:column;gap:14px}
+footer .brand img{width:44px;height:44px;border-radius:10px}
+footer h4{color:#fff;font-size:14px;margin:0 0 10px;font-family:var(--f-display)}
+footer ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+footer button,footer a{background:none;border:0;color:var(--on-dark-2);padding:0;text-align:left;text-decoration:none;font-size:14px}
+footer button:hover,footer a:hover{color:#fff;text-decoration:underline}
+footer .discreet{margin-top:6px;font-size:13px;opacity:.85}
+footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-top:20px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12.5px}
+@media (max-width:800px){footer .wrap{grid-template-columns:1fr 1fr}}
+@media (max-width:420px){footer .wrap{grid-template-columns:1fr}}
+
+/* Check-flow */
+.check{background:var(--canvas);min-height:70vh}
+.check .wrap{padding-block:44px 80px;max-width:820px}
+.progress{display:flex;gap:8px;margin-bottom:24px;font-size:13px;color:var(--muted);flex-wrap:wrap;list-style:none;padding:0}
+.progress li{padding:5px 12px;border-radius:999px;background:#fff;border:1px solid var(--border)}
+.progress li.on{background:var(--nacht);color:#fff;border-color:var(--nacht)}
+.progress li.done{color:var(--ok);border-color:#BFE0D1}
+.panel{background:#fff;border:1px solid var(--border);border-radius:22px;padding:36px;box-shadow:var(--shadow)}
+@media (max-width:560px){.panel{padding:24px 18px}}
+.panel h2{font-size:clamp(24px,3vw,30px);margin-bottom:8px}
+.panel > p{color:var(--muted)}
+.q{margin-top:24px}
+.q fieldset{border:0;margin:0;padding:0}
+.q legend{font-family:var(--f-display);font-weight:700;font-size:16.5px;margin-bottom:10px;padding:0}
+.opts{display:flex;gap:10px;flex-wrap:wrap}
+.opts label{position:relative}
+.opts input{position:absolute;opacity:0;inset:0;cursor:pointer}
+.opts span{display:block;padding:11px 16px;border:1.5px solid var(--border);border-radius:var(--r-ctl);font-weight:600;font-size:15px;background:#fff}
+.opts input:checked + span{border-color:var(--petrol);background:#E3EFF3;color:var(--petrol)}
+.opts input:focus-visible + span{outline:3px solid var(--petrol);outline-offset:2px}
+.panel-actions{display:flex;gap:12px;margin-top:28px;flex-wrap:wrap;align-items:center}
+.reassure{display:flex;gap:10px;margin-top:22px;padding:14px 16px;border-radius:12px;background:var(--mist);font-size:14px}
+.reassure svg{flex:none;color:var(--petrol);margin-top:2px}
+.scanlog{list-style:none;margin:22px 0 0;padding:0;font-size:15px}
+.scanlog li{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--border);color:var(--muted)}
+.scanlog li.active,.scanlog li.done{color:var(--text)}
+.scanlog .st{width:20px;height:20px;border-radius:50%;border:2px solid var(--border);display:flex;align-items:center;justify-content:center}
+.scanlog li.active .st{border-color:var(--aqua);border-top-color:transparent;animation:spin .8s linear infinite}
+.scanlog li.done .st{background:var(--ok);border-color:var(--ok);color:#fff}
+.scanlog .src{font-family:var(--f-mono);font-size:12px;color:var(--muted)}
+@media (max-width:520px){.scanlog .src{display:none}.scanlog li{grid-template-columns:24px minmax(0,1fr)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.res-top{display:flex;gap:22px;align-items:flex-end;flex-wrap:wrap;padding-bottom:20px;border-bottom:1px solid var(--border)}
+.res-top .bignum{padding:0}
+.actions{list-style:none;margin:16px 0 0;padding:0;display:flex;flex-direction:column;gap:12px}
+.actions li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:14px;padding:16px;border:1px solid var(--border);border-radius:14px}
+.actions .rank{width:32px;height:32px;border-radius:9px;background:var(--nacht);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;font-family:var(--f-display)}
+.actions b{display:block;font-size:15.5px}
+.actions p{font-size:14px;color:var(--muted);margin-top:3px}
+.actions .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center;font-size:12.5px;color:var(--muted)}
+.found-more{margin-top:18px;padding:16px;border-radius:14px;background:var(--canvas);font-size:14.5px;display:flex;flex-direction:column;gap:8px}
+.found-more ul{margin:0;padding-left:18px;color:var(--muted)}
+.lead-box{margin-top:22px;padding:24px;border-radius:16px;background:var(--canvas);border:1px solid var(--border)}
+.lead-box > p{color:var(--muted);font-size:15px;margin-top:4px}
+.field-row{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+.field-row input{flex:1;min-width:200px;padding:12px 14px;border:1.5px solid var(--border);border-radius:var(--r-ctl);font:inherit;font-size:16px;background:#fff;color:var(--text)}
+.field-row input:focus{outline:0;border-color:var(--aqua);box-shadow:0 0 0 4px rgba(72,191,184,.25)}
+.chk{display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-size:14px}
+.chk input{margin-top:4px;accent-color:var(--petrol)}
+.ok-msg{margin-top:14px;padding:14px 16px;border-radius:12px;background:var(--ok-soft);color:var(--ok);font-size:14.5px}
+.err{color:var(--crit);font-size:14px;margin-top:10px}
+.demo-note{font-size:13px;color:var(--muted);margin-top:16px}
+
+/* Voor groepen */
+.grp{list-style:none;margin:0;padding:6px 8px 8px}
+.grp li{display:grid;grid-template-columns:minmax(0,1fr) 110px auto;gap:14px;align-items:center;padding:12px;border-top:1px solid var(--border);font-size:14px}
+.grp li:first-child{border-top:0}
+.grp b{display:block;font-weight:600}
+.grp small{display:block;color:var(--muted);font-size:12px}
+.bar{height:6px;border-radius:99px;background:var(--unk-soft);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--aqua);border-radius:99px}
+.bar-l{font-size:11.5px;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
+@media (max-width:480px){.grp li{grid-template-columns:minmax(0,1fr) auto}.grp li .cov{grid-column:1/-1;grid-row:2}}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px}
+.step{display:flex;flex-direction:column;gap:10px}
+.step .n{width:40px;height:40px;border-radius:11px;background:var(--nacht);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-family:var(--f-display)}
+.step p{font-size:15.5px;color:var(--muted)}
+.step .t{font-size:12.5px;color:var(--petrol);font-weight:600}
+@media (max-width:900px){.steps{grid-template-columns:1fr 1fr}}
+@media (max-width:520px){.steps{grid-template-columns:1fr}}
+.cform{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.cform label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--on-dark-2)}
+.cform input,.cform select{padding:12px 14px;border-radius:var(--r-ctl);border:1.5px solid transparent;font:inherit;font-size:15.5px;background:#fff;color:var(--text);min-width:0}
+.cform input:focus,.cform select:focus{outline:0;border-color:var(--aqua);box-shadow:0 0 0 4px rgba(72,191,184,.3)}
+.cform .full{grid-column:1/-1}
+.cform .btn{justify-self:start}
+.cform .err{color:#FFC9CF;margin:0}
+.final .ok-msg{background:rgba(255,255,255,.12);color:#fff}
+@media (max-width:560px){.cform{grid-template-columns:1fr}}
+
+/* Help en status */
+.help-hero{background:var(--nacht);color:var(--on-dark);padding-block:56px}
+.help-hero h1{color:#fff;font-size:clamp(30px,4vw,44px)}
+.search{display:flex;align-items:center;gap:10px;background:#fff;border-radius:14px;padding:6px 6px 6px 14px;max-width:620px;margin-top:22px}
+.search svg{color:var(--muted);flex:none}
+.search input{flex:1;min-width:0;border:0;outline:0;font:inherit;font-size:16px;color:var(--text);padding:10px 4px;background:transparent}
+.help-cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:40px;align-items:start}
+.arts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.arts li{border-top:1px solid var(--border)}
+.arts li:last-child{border-bottom:1px solid var(--border)}
+.arts button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;width:100%;text-align:left;background:none;border:0;padding:15px 4px}
+.arts button:hover b{color:var(--petrol)}
+.arts b{font-family:var(--f-display);font-weight:700;display:block}
+.arts small{color:var(--muted);font-size:13.5px}
+.arts .cat{font-size:12px;color:var(--petrol);font-weight:600;align-self:center}
+.arts-empty{padding:16px 4px;color:var(--muted)}
+.status{background:#fff;border:1px solid var(--border);border-radius:var(--r-card);padding:24px;box-shadow:var(--shadow)}
+.status-top{display:flex;gap:12px;align-items:center;margin-bottom:6px}
+.status-top i{width:12px;height:12px;border-radius:50%;background:var(--ok);flex:none}
+.srow{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid var(--border);font-size:14.5px;flex-wrap:wrap}
+.srow .pill{font-size:11.5px}
+@media (max-width:860px){.help-cols{grid-template-columns:1fr}}
+
+/* Kwetsbaarheden-puls (overgenomen uit v0.3) */
+</style>
+<style>
+.vpulse{background:var(--nacht);color:var(--on-dark);border-top:1px solid rgba(255,255,255,.06);padding-block:0}
+.vpulse .btn-primary{background:var(--salie);border-color:var(--salie);color:var(--nacht)}
+.vpulse .btn-primary:hover{background:#C2E5BA;box-shadow:none}
+.vpulse .wrap{padding-block:40px 36px;display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.6fr);gap:40px;align-items:center}
+.pulse-copy{display:flex;flex-direction:column;gap:10px;min-width:0}
+.pulse-live{display:inline-flex;align-items:center;gap:8px;font-family:var(--f-ui);font-size:12.5px;color:var(--on-dark-2)}
+.pulse-live i{width:8px;height:8px;border-radius:50%;background:var(--salie);box-shadow:0 0 0 0 rgba(169,214,160,.6);animation:ping 2.4s ease-out infinite}
+@keyframes ping{0%{box-shadow:0 0 0 0 rgba(169,214,160,.55)}70%{box-shadow:0 0 0 9px rgba(169,214,160,0)}100%{box-shadow:0 0 0 0 rgba(169,214,160,0)}}
+.pulse-num{font-family:var(--f-display);font-weight:800;font-size:clamp(40px,5vw,56px);line-height:1;color:#fff;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.pulse-copy h2{font-size:clamp(19px,1.8vw,22px);color:#fff;line-height:1.3;font-weight:700}
+.pulse-copy p{color:var(--on-dark-2);font-size:15px}
+.pulse-facts{display:flex;gap:18px;flex-wrap:wrap;font-family:var(--f-ui);font-size:13.5px;color:var(--on-dark-2);margin-top:2px}
+.pulse-facts b{color:#fff;font-weight:600;font-variant-numeric:tabular-nums}
+.pulse-facts span{display:inline-flex;align-items:center;gap:7px}
+.k-sw{width:10px;height:10px;border-radius:3px;display:inline-block}
+.k-crit{background:#E8838D}.k-hoog{background:#E9B872}.k-ov{background:#5C8BA3}.k-none{background:repeating-linear-gradient(135deg,#2E5568 0 3px,#3C6A80 3px 6px)}
+.pulse-cta{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.pulse-cta .btn{padding:11px 16px;font-size:14.5px}
+.pulse-chart{min-width:0;display:flex;flex-direction:column;gap:10px}
+.pc-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font-family:var(--f-ui);font-size:13px;color:var(--on-dark-2)}
+.pc-range{display:inline-flex;border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:2px}
+.pc-range button{background:none;border:0;color:var(--on-dark-2);font-size:12.5px;font-weight:600;padding:4px 11px;border-radius:999px}
+.pc-range button[aria-pressed="true"]{background:rgba(255,255,255,.12);color:#fff}
+.pc-bars{position:relative;height:150px;display:flex;align-items:flex-end;gap:3px;padding-top:16px;border-bottom:1px solid rgba(255,255,255,.14);background:repeating-linear-gradient(to top,rgba(255,255,255,.05) 0 1px,transparent 1px 50px)}
+.pc-bar{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;position:relative;cursor:default;border-radius:3px 3px 0 0;outline-offset:1px}
+.pc-bar .all{width:100%;border-radius:3px 3px 0 0;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;transition:background .15s}
+.pc-bar .all>i{display:block;width:100%}
+.pc-bar .s-crit{background:#E8838D}.pc-bar .s-hoog{background:#E9B872}.pc-bar .s-ov{background:#5C8BA3}.pc-bar .s-none{background:repeating-linear-gradient(135deg,#2E5568 0 3px,#3C6A80 3px 6px)}
+.pc-bar.lopend .all{opacity:.55;outline:1px dashed rgba(255,255,255,.5);outline-offset:-1px}
+.pc-legend{display:flex;gap:14px;flex-wrap:wrap;font-family:var(--f-ui);font-size:12px;color:var(--on-dark-2)}
+.pc-legend span{display:inline-flex;align-items:center;gap:6px}
+.pc-bar:hover .all,.pc-bar:focus-visible .all,.pc-bar.sel .all{filter:brightness(1.25)}
+.pc-axis{display:flex;justify-content:space-between;font-family:var(--f-mono);font-size:11px;color:var(--on-dark-2)}
+.pc-tip{position:absolute;bottom:calc(100% + 6px);left:0;transform:translateX(-50%);background:#fff;color:var(--text);font-family:var(--f-ui);font-size:12.5px;line-height:1.45;padding:9px 11px;border-radius:10px;box-shadow:0 10px 30px -10px rgba(0,0,0,.5);white-space:nowrap;pointer-events:none;z-index:3}
+.pc-tip b{display:block;font-weight:600}
+.pc-tip[hidden]{display:none}
+.pc-detail{font-family:var(--f-ui);font-size:13.5px;color:var(--on-dark);min-height:20px}
+.pc-detail b{font-variant-numeric:tabular-nums}
+.pulse-src{grid-column:1/-1;display:flex;justify-content:space-between;gap:10px 20px;flex-wrap:wrap;font-family:var(--f-ui);font-size:12px;color:var(--on-dark-2);border-top:1px solid rgba(255,255,255,.08);padding-top:14px}
+.pulse-src a{color:var(--on-dark)}
+@media (max-width:900px){.vpulse .wrap{grid-template-columns:1fr;gap:24px}.pc-bars{height:120px;gap:2px}}
+/* compacte versie (landingspagina) */
+.vpulse.compact .wrap{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);padding-block:28px}
+.vpulse.compact .pc-bars{height:90px}
+@media (max-width:900px){.vpulse.compact .wrap{grid-template-columns:1fr}}
+
+.vpulse .btn-primary{background:var(--salie);border-color:var(--salie);color:var(--nacht)}
+</style>
+
+<a class="skip" href="#inhoud">Naar de inhoud</a>
+
+<div class="demo-strip">
+  <div class="wrap">
+    <span>Websiteconcept v0.4 · klikbaar ontwerp met voorbeelddata, nog niet gepubliceerd</span>
+    <nav aria-label="Ontwerpweergaven">
+      <button data-go="home">Website</button>
+      <button data-go="check">Gratis check</button>
+      <button data-go="groepen">Voor groepen</button>
+      <button data-go="help">Help en status</button>
+    </nav>
+  </div>
+</div>
+
+<header class="site" id="siteHeader">
+  <div class="wrap">
+    <button class="logo" data-go="home" aria-label="Qbicle, naar de startpagina"><img src="data:image/png;base64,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" alt="Qbicle"></button>
+    <button class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="mainnav">Menu</button>
+    <nav class="mainnav" id="mainnav" aria-label="Hoofdmenu">
+      <button data-go="home" data-then="bewaken">Wat we bewaken</button>
+      <button data-go="home" data-then="hulp">Zo werkt het</button>
+      <button data-go="home" data-then="pakketten">Pakketten</button>
+      <button data-go="groepen">Voor groepen</button>
+      <button data-go="home" data-then="partners">IT-partners</button>
+      <button data-go="help">Help</button>
+      <a class="login" href="#home" data-login>Inloggen</a>
+    </nav>
+    <button class="btn btn-salie hdr-cta" data-go="check">Gratis check</button>
+  </div>
+</header>
+
+<main id="inhoud">
+<!-- ===================== HOME ===================== -->
+<div class="view" id="v-home" hidden>
+
+<section class="hero">
+  <div class="wrap">
+    <div class="hero-copy">
+      <span class="launch"><b>Januari 2027</b>Qbicle start. Doe nu al de gratis check.</span>
+      <h1>Zie wat er van je bedrijf <em>aan het internet hangt</em>, en wat je eerst moet doen.</h1>
+      <p class="lead">Domeinen, e-mail, websites, servers en clouddiensten. Qbicle zoekt het op, houdt het in de gaten en zegt in gewone taal wat er moet gebeuren.</p>
+      <form class="addr" data-check-form novalidate>
+        <span class="pre" aria-hidden="true">@</span>
+        <label class="sr" for="dom-home">Domeinnaam van je bedrijf</label>
+        <input id="dom-home" name="domein" type="text" inputmode="url" autocomplete="url" placeholder="jouwbedrijf.nl">
+        <button class="btn btn-salie" type="submit">Doe de gratis check <span class="arrow" aria-hidden="true">→</span></button>
+      </form>
+      <p class="addr-err" role="alert" hidden></p>
+      <p class="addr-hint">Gratis, binnen een minuut en zonder wachtwoorden. We kijken alleen naar wat openbaar is.</p>
+    </div>
+
+    <figure class="result" style="margin:0" aria-label="Voorbeeld van een uitkomst">
+      <div class="beam" aria-hidden="true"></div>
+      <div class="result-head"><span class="dom">vandijk-techniek.example</span><span class="tag-demo">Voorbeeld</span></div>
+      <div class="bignum"><b>14</b><span>onderdelen van dit bedrijf zijn bereikbaar vanaf internet</span></div>
+      <p class="sentence"><strong>3 daarvan</strong> moeten deze week worden opgepakt. Dit zijn ze:</p>
+      <ul class="rlist">
+        <li><div><b>VPN-inlogpagina met een bekend lek</b><small>vpn.vandijk-techniek.example</small></div><span class="pill p-att">Aandacht nodig</span></li>
+        <li><div><b>Iedereen kan mailen uit jullie naam</b><small>vandijk-techniek.example · DMARC ontbreekt</small></div><span class="pill p-att">Aandacht nodig</span></li>
+        <li><div><b>Vergeten testsite op oude WordPress</b><small>test.vandijk-techniek.example</small></div><span class="pill p-risk">Mogelijk risico</span></li>
+        <li><div><b>Microsoft 365-instellingen</b><small>Te zien na koppeling, alleen lezen</small></div><span class="pill p-unk">Niet gecontroleerd</span></li>
+      </ul>
+      <figcaption class="result-foot"><span>Niet gecontroleerd telt nooit als in orde.</span><span>Gecontroleerd 30 nov 2026, 13:20</span></figcaption>
+    </figure>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="sec-head"><span class="eyebrow">Wat je na één minuut weet</span><h2>Drie antwoorden die je IT-partner ook begrijpt.</h2></div>
+    <div class="answers">
+      <div class="answer"><span class="q">Wat staat er van ons online?</span><h3>Al je onderdelen op een rij</h3><p>Ook de subdomeinen, testsites en inlogpagina's waar niemand meer aan dacht.</p></div>
+      <div class="answer"><span class="q">Hoe erg is het?</span><h3>Eén urgentie in gewone taal</h3><p>Vandaag, deze week of bij het volgende onderhoud. Met de bron en datum bij elke bevinding.</p></div>
+      <div class="answer"><span class="q">Wat doe ik eerst?</span><h3>Hooguit drie acties</h3><p>Met wie het oplost. Stuur ze met één klik door naar je IT-partner of webbouwer.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="dark" id="bewaken" style="border-top:1px solid var(--line-dark)">
+  <div class="wrap">
+    <div class="watch-top">
+      <div class="sec-head">
+        <span class="eyebrow">Wat we bewaken</span>
+        <h2>Een hack begint zelden bij de website.</h2>
+        <p class="lead">Meestal is het een vergeten testsite, een VPN zonder update of een domein waarmee iemand jouw mail namaakt. Qbicle kijkt naar alles van je bedrijf dat aan het internet hangt.</p>
+      </div>
+      <svg data-isomap viewBox="-250 -112 500 330" role="img" aria-label="Kaart met server, router, mail, domein, camera, cloud en laptop, verbonden met Qbicle in het midden"></svg>
+    </div>
+    <div class="legend" aria-label="Uitleg labels">
+      <span><span class="when w-nu">Bij de start</span>vanaf januari 2027</span>
+      <span><span class="when w-beta">Bèta</span>werkt al, we verbeteren het met de eerste klanten</span>
+      <span><span class="when w-later">Vanaf maart</span>staat op de planning</span>
+    </div>
+    <div class="assets">
+      <div class="asset"><div class="top"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18"/></svg></span><span class="when w-nu">Bij de start</span></div><h3>Domeinen en subdomeinen</h3><p>We vinden zelf je subdomeinen en vergeten inlogpagina's, en waarschuwen als iemand een domein registreert dat op het jouwe lijkt.</p><span class="ex">shop.jouwbedrijf.nl · jouwbedrljf.nl</span></div>
+      <div class="asset"><div class="top"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg></span><span class="when w-nu">Bij de start</span></div><h3>E-mailbescherming</h3><p>Kan iemand mailen uit jouw naam? We controleren je mailinstellingen en of de bescherming in Gmail goed aanstaat.</p><span class="ex">SPF · DKIM · DMARC</span></div>
+      <div class="asset"><div class="top"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 8h18"/></svg></span><span class="when w-nu">Bij de start</span></div><h3>Websites en webwinkels</h3><p>We herkennen het platform, zoals WordPress of Wix, zien verouderde software en controleren cookies en toegankelijkheid.</p><span class="ex">WordPress 6.4 · 4 plug-ins achter</span></div>
+      <div class="asset"><div class="top"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/><path d="M8 6.5h.01M8 17.5h.01"/></svg></span><span class="when w-nu">Bij de start</span></div><h3>Servers en software</h3><p>Welke software draait er, in welke versie, en zit er een bekend lek in? Elke dag vergeleken met lekken die nu actief worden misbruikt.</p><span class="ex">bron: NVD · CISA · NCSC</span></div>
+      <div class="asset"><div class="top"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M9 12h6"/></svg></span><span class="when w-nu">Bij de start</span></div><h3>Toegang op afstand</h3><p>VPN- en beheerpagina's die vanaf internet te vinden zijn, en of daar een bekend lek in zit.</p><span class="ex">vpn.jouwbedrijf.nl</span></div>
+      <div class="asset"><div class="top"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="18" cy="17" r="2.5"/></svg></span><span class="when w-beta">Bèta</span></div><h3>WordPress van binnen</h3><p>Met onze plug-in zie je updates, back-ups, tweestapsverificatie en hoeveel persoonsgegevens je per jaar bewaart. Kies een bewaartermijn en stuur het verzoek naar je webbouwer.</p><span class="ex">Alleen lezen · nooit inhoud of wachtwoorden</span></div>
+      <div class="asset"><div class="top"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 17.5 18z"/></svg></span><span class="when w-beta">Bèta</span></div><h3>Clouddiensten</h3><p>Koppel je cloud en zie welke servers, opslag en adressen daar openstaan. Zonder dat je ons een wachtwoord geeft.</p><span class="ex">AWS · Azure · Cloudflare · Google Cloud · Hetzner · DigitalOcean</span></div>
+      <div class="asset"><div class="top"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg></span><span class="when w-beta">Bèta</span></div><h3>Microsoft 365 en Google Workspace</h3><p>Log in met Microsoft of Google en koppel je omgeving. We lezen mee hoe hij is ingesteld en veranderen niets.</p><span class="ex">Alleen lezen · los te koppelen</span></div>
+      <div class="asset later"><div class="top"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h.01M11 16.5h.01M8 9a6 6 0 0 1 8 0M5.5 6.5a10 10 0 0 1 13 0"/></svg></span><span class="when w-later">Vanaf maart</span></div><h3>Routers, netwerk en apparaten</h3><p>Met de Qbicle Connector zie je ook wat er binnen aan je netwerk hangt, zoals camera's, NAS en printers.</p><span class="ex">Qbicle Connector · routers</span></div>
+    </div>
+    <p class="note-dark">Wat we niet kunnen zien, tonen we als niet gecontroleerd. Nooit als in orde.</p>
+  </div>
+</section>
+
+<section class="vpulse" id="pulse-home" aria-labelledby="pulse-home-num">
+  <div class="wrap">
+    <div class="pulse-copy">
+      <span class="pulse-live"><i aria-hidden="true"></i>Elk uur bijgewerkt</span>
+      <div class="pulse-num" id="pulse-home-num">–</div>
+      <h2>nieuwe kwetsbaarheden wereldwijd gepubliceerd in de afgelopen 24 uur.</h2>
+      <p>Dat zegt nog niets over jouw systemen. Qbicle vergelijkt dit nieuws elke dag met wat er bij jou draait, en meldt het alleen als het jou raakt.</p>
+      <div class="pulse-facts">
+        <span><b data-f="crit">–</b> kritiek</span>
+        <span><b data-f="hoog">–</b> hoog</span>
+        <span><b data-f="nl">–</b> NCSC-adviezen</span>
+        <span><b data-f="kev">–</b> actief misbruikt deze week</span>
+      </div>
+      <div class="pulse-cta"><button class="btn btn-primary" data-go="check">Check of het jou raakt <span class="arrow" aria-hidden="true">→</span></button></div>
+    </div>
+    <div class="pulse-chart">
+      <div class="pc-head">
+        <span>Gepubliceerd per uur</span>
+        <span class="pc-range" role="group" aria-label="Periode"><button data-r="24" aria-pressed="false">24 uur</button><button data-r="48" aria-pressed="true">48 uur</button></span>
+      </div>
+      <div class="pc-bars" role="list" aria-label="Aantal gepubliceerde kwetsbaarheden per uur"><div class="pc-tip" hidden></div></div>
+      <div class="pc-axis"><span data-ax="0"></span><span data-ax="1"></span><span data-ax="2">nu</span></div>
+      <div class="pc-legend"><span><i class="k-sw k-crit"></i>Kritiek</span><span><i class="k-sw k-hoog"></i>Hoog</span><span><i class="k-sw k-ov"></i>Overig</span><span><i class="k-sw k-none"></i>Nog geen ernst bekend</span></div>
+      <div class="pc-detail" aria-live="polite">Wijs een uur aan voor de aantallen.</div>
+    </div>
+    <div class="pulse-src">
+      <span>Bron: <a href="https://vulnerabilities.ncsc.nl/" target="_blank" rel="noopener">NCSC-NL</a> (aantallen), NVD (ernst), CISA (actief misbruikt) · ontdubbeld per CVE-nummer · bijgewerkt <span data-f="upd">–</span>. Ernst is een ondergrens: NVD beoordeelt veel kwetsbaarheden pas later.</span>
+      <span>This product uses the NVD API but is not endorsed or certified by the NVD.</span>
+      <span><span data-demo>Voorbeelddata in dit ontwerp. </span>Gepubliceerd betekent niet dat het bij jou is gevonden.</span>
+    </div>
+  </div>
+</section>
+
+<section id="hulp">
+  <div class="wrap help-grid">
+    <div>
+      <div class="sec-head"><span class="eyebrow">Zo werkt het daarna</span><h2>Wij blijven kijken. Jij hoort het alleen als het ertoe doet.</h2></div>
+      <div class="help-list">
+        <div class="hl"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></span><h3>Bewaking</h3><p>Elke week een volledige controle en elke dag het nieuws over lekken. Je hoort het als er iets nieuws online komt of een certificaat bijna verloopt.</p></div>
+        <div class="hl"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></span><h3>Meldingen waar je al werkt</h3><p>Per e-mail, in Microsoft Teams of in Slack. Jij kiest wat je wilt horen.</p></div>
+        <div class="hl"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></span><h3>Eén korte actielijst</h3><p>Wat eerst moet en wie het oplost. Doorsturen naar je IT-partner of webbouwer kan met één klik.</p></div>
+        <div class="hl"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg></span><h3>Vraag Qbicle <span class="when w-beta">Bèta</span></h3><p>Stel je vraag in gewone taal. De assistent antwoordt uit jouw eigen gegevens, met bron, en voert niets uit zonder jou.</p></div>
+        <div class="hl"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg></span><h3>Maandrapport</h3><p>Eén pagina met wat er is veranderd en wat er is opgelost. Handig voor je verzekeraar of een grote klant.</p></div>
+        <div class="hl"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7M12 17h.01"/></svg></span><h3>Helpcentrum en status</h3><p>Uitleg bij elke bevinding, en een openbare pagina die laat zien of Qbicle zelf goed werkt. <button class="textlink" data-go="help">Bekijk</button></p></div>
+      </div>
+    </div>
+    <div class="feed" aria-label="Voorbeeld van meldingen">
+      <div class="feed-h"><span>Meldingen van deze week</span><span class="tag-demo" style="color:var(--on-dark-2);border-color:rgba(255,255,255,.3)">Voorbeeld</span></div>
+      <div class="msg"><span class="src" aria-hidden="true">q</span><div><div class="meta"><span>Qbicle in Teams</span><span>ma 09:12</span></div><b>Nieuw subdomein gevonden</b><span class="dom">shop.vandijk-techniek.example</span><p>Is dit van jullie? Bevestig het met één klik, dan houden we het in de gaten.</p></div></div>
+      <div class="msg"><span class="src" aria-hidden="true" style="background:var(--crit)">!</span><div><div class="meta"><span>Qbicle per e-mail</span><span>wo 07:40</span></div><b>Nieuw lek raakt jouw VPN</b><span class="dom">vpn.vandijk-techniek.example</span><p>Wordt actief misbruikt. Installeer de update vandaag. Doorsturen naar je IT-partner?</p></div></div>
+      <div class="ask"><p class="q">Waarom is DMARC belangrijk voor ons?</p><p class="a">Zonder DMARC kan iemand mail sturen die van vandijk-techniek.example lijkt te komen. Je IT-partner kan het in ongeveer een uur instellen. <cite>bron: jouw scan van 30 nov · helpartikel DMARC</cite></p></div>
+    </div>
+  </div>
+</section>
+
+<section class="bg-canvas">
+  <div class="wrap honest">
+    <div>
+      <div class="sec-head" style="margin-bottom:28px"><span class="eyebrow">Veilig en eerlijk</span><h2>We kijken mee. We breken nergens in.</h2></div>
+      <ul class="never-list">
+        <li><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><div><b>Geen hack en geen pentest</b><span>Bij de check kijken we alleen naar wat openbaar is, zoals een voorbijganger dat ook kan.</span></div></li>
+        <li><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><div><b>Koppelingen zijn alleen lezen</b><span>Cloud, Microsoft 365, Google en WordPress: we zien instellingen en aantallen, nooit inhoud, mail of wachtwoorden.</span></div></li>
+        <li><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><div><b>Je gegevens blijven in Europa</b><span>We gebruiken ze alleen voor jouw overzicht en verkopen niets door.</span></div></li>
+      </ul>
+    </div>
+    <div class="labels">
+      <h3>Elke bevinding krijgt een label</h3>
+      <p>Met een bron en een datum, zodat je weet waar je op kunt bouwen.</p>
+      <div class="lrow"><span class="pill p-att">Aandacht nodig</span><span>Aangetoond probleem.<small>Bijvoorbeeld: iedereen kan mailen uit jouw naam.</small></span></div>
+      <div class="lrow"><span class="pill p-risk">Mogelijk risico</span><span>Het controleren waard.<small>Bijvoorbeeld: software lijkt verouderd.</small></span></div>
+      <div class="lrow"><span class="pill p-ok">In orde</span><span>Zelf vastgesteld.<small>Bijvoorbeeld: certificaat geldig tot 14 maart 2027.</small></span></div>
+      <div class="lrow"><span class="pill p-unk">Niet gecontroleerd</span><span>Van buitenaf niet te zien.<small>Bijvoorbeeld: Microsoft 365 zonder koppeling.</small></span></div>
+    </div>
+  </div>
+</section>
+
+<section class="bg-canvas" id="pakketten" style="padding-top:0">
+  <div class="wrap">
+    <div class="sec-head"><span class="eyebrow">Pakketten</span><h2>Begin gratis. Blijf op de hoogte als je wilt.</h2><p class="lead">Vaste prijs per maand voor je bevestigde domeinen. Subdomeinen en gevonden onderdelen tellen niet extra.</p></div>
+    <div class="bill" role="group" aria-label="Betaalperiode"><button data-bill="jaar" aria-pressed="true">Per jaar betalen</button><button data-bill="maand" aria-pressed="false">Per maand betalen</button></div>
+    <div class="plans">
+      <div class="plan">
+        <h3>Gratis check</h3>
+        <p class="for">Voor iedereen die wil weten hoe het er nu voor staat.</p>
+        <div class="price"><b>€0</b><span>eenmalig</span></div>
+        <ul>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Eén domein</span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Wat we vonden, de urgentie en je top 3 acties</span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Samenvatting per e-mail</span></li>
+        </ul>
+        <button class="btn btn-ghost" data-go="check">Doe de gratis check</button>
+      </div>
+      <div class="plan feat">
+        <span class="badge">Voor de meeste bedrijven</span>
+        <h3>Qbicle MKB</h3>
+        <p class="for">Voor bedrijven zonder eigen IT-afdeling, 10 tot 50 medewerkers.</p>
+        <div class="price"><b data-price="49|59">€49</b><span data-per>per maand bij jaarbetaling, excl. btw</span></div>
+        <ul>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Alles wat van buiten te zien is: domeinen, subdomeinen, e-mail, websites, servers</span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Bewaking met meldingen per e-mail, Teams of Slack</span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>E-mailbescherming en nagemaakte domeinen</span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Cookie- en toegankelijkheidscheck</span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>WordPress-plug-in met persoonsgegevens en bewaartermijnen <span class="when w-beta">Bèta</span></span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Vraag Qbicle, de assistent <span class="when w-beta">Bèta</span></span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Tot 3 domeinen, 5 gebruikers, je IT-partner kijkt gratis mee</span></li>
+        </ul>
+        <button class="btn btn-primary" data-go="check">Probeer 14 dagen gratis <span class="arrow" aria-hidden="true">→</span></button>
+      </div>
+      <div class="plan">
+        <h3>Qbicle Business</h3>
+        <p class="for">Voor groeiende bedrijven met meer systemen, 50 tot 250 medewerkers.</p>
+        <div class="price"><b data-price="149|179">€149</b><span data-per>per maand bij jaarbetaling, excl. btw</span></div>
+        <ul>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Alles uit MKB</span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Microsoft 365 en Google Workspace koppelen <span class="when w-beta">Bèta</span></span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Cloud koppelen: AWS, Azure, Cloudflare, Google Cloud, Hetzner, DigitalOcean <span class="when w-beta">Bèta</span></span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Overzicht voor de Cyberbeveiligingswet (NIS2)</span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Routers en apparaten binnen <span class="when w-later">Vanaf maart</span></span></li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Tot 10 domeinen, 25 gebruikers, kwartaalrapport voor de directie</span></li>
+        </ul>
+        <button class="btn btn-ghost" data-go="check">Probeer 14 dagen gratis</button>
+      </div>
+    </div>
+    <p class="fine" style="margin-top:16px">Prijzen excl. btw en nog indicatief. Extra domein €5 per maand. Opzeggen kan met een maand opzegtermijn.</p>
+    <div class="groups-line"><p><b>Meerdere werkmaatschappijen, merken of vestigingen?</b> Dan maken we een overzicht voor de hele groep.</p><button class="btn btn-ghost" data-go="groepen">Voor groepen <span class="arrow" aria-hidden="true">→</span></button></div>
+  </div>
+</section>
+
+<section id="partners">
+  <div class="wrap">
+    <div class="partner">
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <span class="eyebrow">Voor IT-partners en webbouwers</span>
+        <h2>Jouw klanten zien wat er speelt. Jij lost het op.</h2>
+        <p class="lead" style="color:var(--text)">Qbicle vervangt geen IT-bedrijf. Klanten sturen hun acties direct naar jou door, met alle technische details erbij.</p>
+        <div><button class="btn btn-primary" data-partner>Word partner</button></div>
+        <p class="fine" id="partnerNote" hidden>In dit ontwerp opent hier later het partnerformulier.</p>
+      </div>
+      <ul>
+        <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>Al je klanten in één overzicht</li>
+        <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>Technische details en bron bij elke bevinding</li>
+        <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>Webbouwers krijgen WordPress-verzoeken van hun klant op één plek</li>
+        <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>Marge op elk abonnement dat via jou loopt</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="wrap">
+    <div class="sec-head"><span class="eyebrow">Vragen</span><h2>Goed om te weten</h2></div>
+    <div class="faq">
+      <details><summary>Wanneer kan ik beginnen?</summary><p>Qbicle start in januari 2027. De gratis check kun je straks direct doen. Wil je eerder meedoen? Vanaf 17 december testen we met een kleine groep bedrijven op uitnodiging.</p></details>
+      <details><summary>Doen jullie een hack of pentest?</summary><p>Nee. We kijken naar wat openbaar is: DNS-gegevens, certificaatlogboeken en wat je systemen zelf laten zien. We proberen niet in te loggen en testen geen systemen.</p></details>
+      <details><summary>Moet ik iets installeren of een wachtwoord geven?</summary><p>Nee. Voor de check is alleen je domeinnaam nodig. Koppelingen met je cloud, Microsoft 365, Google of WordPress zijn een extra keuze, altijd alleen lezen en zonder dat je ons een wachtwoord geeft.</p></details>
+      <details><summary>Wat betekent bèta?</summary><p>Het werkt, en we verbeteren het samen met de eerste klanten. Je ziet het label bij alles wat nog in bèta is.</p></details>
+      <details><summary>Wat doet de assistent met mijn gegevens?</summary><p>Vraag Qbicle antwoordt alleen uit jouw eigen overzicht en ons helpcentrum, met bron. Hij voert niets uit zonder jouw bevestiging. Je gegevens worden niet gebruikt om AI-modellen te trainen.</p></details>
+      <details><summary>Ik heb geen IT-partner. Wat dan?</summary><p>Elke actie staat in gewone taal, met wie het kan oplossen. Sommige dingen regel je zelf bij je webhoster. Voor de rest brengen we je in contact met een IT-partner bij jou in de buurt.</p></details>
+    </div>
+  </div>
+</section>
+
+<section style="padding-block:0">
+  <div class="wrap">
+    <div class="final">
+      <div style="display:flex;flex-direction:column;gap:12px"><h2>Over een minuut weet je meer.</h2><p>Gratis, zonder installatie en zonder wachtwoorden.</p></div>
+      <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+        <form class="addr" data-check-form novalidate>
+          <span class="pre" aria-hidden="true">@</span>
+          <label class="sr" for="dom-final">Domeinnaam van je bedrijf</label>
+          <input id="dom-final" name="domein" type="text" inputmode="url" placeholder="jouwbedrijf.nl">
+          <button class="btn btn-salie" type="submit">Doe de gratis check <span class="arrow" aria-hidden="true">→</span></button>
+        </form>
+        <p class="addr-err" role="alert" hidden></p>
+      </div>
+    </div>
+  </div>
+</section>
+</div>
+
+<!-- ===================== GRATIS CHECK ===================== -->
+<div class="view" id="v-check" hidden>
+<div class="check">
+  <div class="wrap">
+    <ol class="progress" aria-label="Voortgang">
+      <li data-p="1">1 · Domeinnaam</li><li data-p="2">2 · Twee vragen</li><li data-p="3">3 · Controle</li><li data-p="4">4 · Uitkomst</li>
+    </ol>
+
+    <div class="panel" data-step="1">
+      <h2>Wat is de domeinnaam van je bedrijf?</h2>
+      <p>Wat achter de @ in je e-mail staat. Vanaf daar zoeken we alles wat erbij hoort.</p>
+      <form class="light-form" id="checkForm1" style="margin-top:22px" novalidate>
+        <div class="addr" style="max-width:none">
+          <span class="pre" aria-hidden="true">@</span>
+          <label class="sr" for="dom-check">Domeinnaam van je bedrijf</label>
+          <input id="dom-check" type="text" inputmode="url" placeholder="jouwbedrijf.nl">
+          <button class="btn btn-primary" type="submit">Volgende <span class="arrow" aria-hidden="true">→</span></button>
+        </div>
+        <p class="err" id="err1" role="alert" hidden></p>
+      </form>
+      <div class="reassure"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/></svg><span>We kijken alleen naar openbare informatie. We testen niets en hebben geen wachtwoorden nodig.</span></div>
+    </div>
+
+    <div class="panel" data-step="2" hidden>
+      <h2>Nog twee korte vragen</h2>
+      <p>Daarmee maken we de actielijst passend: wie het oplost en wat voor jou belangrijk is.</p>
+      <div class="q"><fieldset><legend>Wie regelt de IT bij jullie?</legend>
+        <div class="opts">
+          <label><input type="radio" name="wie" id="wie-1" value="it" checked><span>Een IT-bedrijf</span></label>
+          <label><input type="radio" name="wie" id="wie-2" value="zelf"><span>Ik of een collega</span></label>
+          <label><input type="radio" name="wie" id="wie-3" value="niemand"><span>Eigenlijk niemand</span></label>
+        </div></fieldset></div>
+      <div class="q"><fieldset><legend>Wie heeft je website gebouwd?</legend>
+        <div class="opts">
+          <label><input type="radio" name="web" id="web-1" value="bouwer" checked><span>Een webbouwer</span></label>
+          <label><input type="radio" name="web" id="web-2" value="zelf"><span>Zelf gemaakt</span></label>
+          <label><input type="radio" name="web" id="web-3" value="weetniet"><span>Weet ik niet</span></label>
+        </div></fieldset></div>
+      <div class="panel-actions">
+        <button class="btn btn-primary" id="startScan">Start de check <span class="arrow" aria-hidden="true">→</span></button>
+        <button class="btn btn-ghost" data-step-go="1">Terug</button>
+      </div>
+    </div>
+
+    <div class="panel" data-step="3" hidden>
+      <h2>We kijken nu naar <span class="mono" id="domShow3">jouwbedrijf.nl</span></h2>
+      <p>Dit duurt ongeveer een minuut. In dit ontwerp gaat het sneller en is het nagespeeld.</p>
+      <ul class="scanlog" id="scanlog" aria-live="polite">
+        <li><span class="st"></span><span>Subdomeinen en inlogpagina's zoeken</span><span class="src">DNS · certificaatlogboeken</span></li>
+        <li><span class="st"></span><span>Websites en platform herkennen, zoals WordPress of Wix</span><span class="src">headers · paden</span></li>
+        <li><span class="st"></span><span>E-mailbescherming controleren</span><span class="src">SPF · DKIM · DMARC</span></li>
+        <li><span class="st"></span><span>Nagemaakte domeinen zoeken</span><span class="src">DNS-varianten</span></li>
+        <li><span class="st"></span><span>Software en bekende lekken vergelijken</span><span class="src">NVD · CISA · NCSC</span></li>
+        <li><span class="st"></span><span>Urgentie en acties bepalen</span><span class="src">Qbicle</span></li>
+      </ul>
+      <div class="panel-actions"><button class="btn btn-ghost" id="skipScan">Direct naar de uitkomst</button></div>
+    </div>
+
+    <div class="panel" data-step="4" hidden>
+      <div class="res-top">
+        <div class="bignum"><b>14</b><span>onderdelen gevonden die bereikbaar zijn vanaf internet</span></div>
+        <span class="pill p-att" style="margin-bottom:8px">3 acties deze week</span>
+      </div>
+      <p class="demo-note">Voorbeeldbedrijf <span class="mono">vandijk-techniek.example</span> · gecontroleerd 30 nov 2026</p>
+      <h3 style="margin-top:18px">Doe dit eerst</h3>
+      <ul class="actions" id="resActions"></ul>
+      <div class="found-more">
+        <b>Ook gevonden</b>
+        <ul>
+          <li>Website op WordPress, 4 plug-ins lopen achter</li>
+          <li>Een domein dat op het jouwe lijkt: <span class="mono">vandijk-techn1ek.example</span></li>
+          <li>Microsoft 365: niet gecontroleerd zonder koppeling</li>
+        </ul>
+      </div>
+      <p class="demo-note" id="demoNote">Je vulde <b class="mono" id="domShow4"></b> in. In dit ontwerp tonen we altijd het verzonnen voorbeeldbedrijf. Er wordt niets gemeten.</p>
+      <div class="lead-box">
+        <h3>Ontvang de volledige uitkomst</h3>
+        <p>Met alles wat we vonden, wat we niet konden zien en een bericht om door te sturen naar je IT-partner.</p>
+        <form id="leadForm" novalidate>
+          <div class="field-row">
+            <label class="sr" for="lead-email">Zakelijk e-mailadres</label>
+            <input type="email" id="lead-email" placeholder="naam@jouwbedrijf.nl" autocomplete="email">
+            <button class="btn btn-primary" type="submit">Stuur mij de uitkomst</button>
+          </div>
+          <label class="chk"><input type="checkbox" id="lead-watch" checked> Houd mijn domein 14 dagen gratis in de gaten met Qbicle MKB</label>
+          <p class="err" id="leadErr" role="alert" hidden></p>
+        </form>
+        <div class="ok-msg" id="leadOk" hidden>Gelukt. In het echte product staat de uitkomst nu in je mailbox. In dit ontwerp wordt er niets verstuurd.</div>
+      </div>
+      <div class="panel-actions"><button class="btn btn-ghost" data-step-go="1">Nieuwe check</button><button class="btn btn-ghost" data-go="home" data-then="pakketten">Bekijk de pakketten</button></div>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ===================== VOOR GROEPEN ===================== -->
+<div class="view" id="v-groepen" hidden>
+<section class="hero">
+  <div class="wrap">
+    <div class="hero-copy">
+      <span class="eyebrow" style="color:#8DB8E6">Voor groepen en MKB+</span>
+      <h1>Eén overzicht van alles wat jullie groep <em style="color:#8DB8E6">online</em> heeft staan.</h1>
+      <p class="lead">Werkmaatschappijen, merken en vestigingen. Per onderdeel zie je wat aandacht vraagt en wie eigenaar is. De directie leest het in gewone taal, IT krijgt alle details.</p>
+      <div><button class="btn btn-salie" data-scroll="groep-contact">Plan een demo <span class="arrow" aria-hidden="true">→</span></button></div>
+    </div>
+    <figure class="result" style="margin:0" aria-label="Voorbeeld van een groepsoverzicht">
+      <div class="result-head"><span class="dom">Groepsoverzicht · Van Dijk Groep</span><span class="tag-demo">Voorbeeld</span></div>
+      <ul class="grp">
+        <li><div><b>vandijkgroep.example</b><small>Holding · 11 onderdelen</small></div><div class="cov"><div class="bar"><i style="width:92%"></i></div><div class="bar-l">92% gecontroleerd</div></div><span class="pill p-ok">In orde</span></li>
+        <li><div><b>vandijk-techniek.example</b><small>Installatie · 14 onderdelen</small></div><div class="cov"><div class="bar"><i style="width:78%"></i></div><div class="bar-l">78% gecontroleerd</div></div><span class="pill p-att">3 acties</span></li>
+        <li><div><b>klimaatwerk-noord.example</b><small>Overgenomen 2025 · 23 onderdelen</small></div><div class="cov"><div class="bar"><i style="width:41%"></i></div><div class="bar-l">41% gecontroleerd</div></div><span class="pill p-att">6 acties</span></li>
+        <li><div><b>installatieshop.example</b><small>Webwinkel · 6 onderdelen</small></div><div class="cov"><div class="bar"><i style="width:85%"></i></div><div class="bar-l">85% gecontroleerd</div></div><span class="pill p-risk">1 signaal</span></li>
+      </ul>
+      <figcaption class="result-foot"><span>Niet gecontroleerd telt nooit als in orde.</span><span>Bijgewerkt 30 nov 2026</span></figcaption>
+    </figure>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="sec-head"><span class="eyebrow">Wat je krijgt</span><h2>Grip op de hele groep, zonder eigen securityteam.</h2></div>
+    <div class="help-list" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+      <div class="hl"><h3>Per onderdeel en voor de groep</h3><p>Elke werkmaatschappij een eigen overzicht en actielijst, plus één groepsbeeld voor de directie.</p></div>
+      <div class="hl"><h3>Een eigenaar bij elke actie</h3><p>Je ziet wie wat oplost, intern of bij de IT-partner, en of het ook gebeurt.</p></div>
+      <div class="hl"><h3>Aantoonbaar voor klanten en verzekeraar</h3><p>Rapporten met bron en datum, en een overzicht voor de Cyberbeveiligingswet (NIS2). Qbicle is geen certificering.</p></div>
+      <div class="hl"><h3>Koppelingen <span class="when w-beta">Bèta</span></h3><p>Microsoft 365, Google Workspace en je clouds (AWS, Azure, Cloudflare, Google Cloud, Hetzner, DigitalOcean), alleen lezen. Netwerk en apparaten binnen volgen vanaf maart 2027 met de Qbicle Connector.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="bg-canvas">
+  <div class="wrap">
+    <div class="sec-head"><span class="eyebrow">Aanpak</span><h2>Binnen een week een nulmeting van de hele groep.</h2></div>
+    <div class="steps">
+      <div class="step"><span class="n">1</span><h3>Intake</h3><p>Samen bepalen we welke onderdelen, merken en domeinen erbij horen.</p><span class="t">30 minuten</span></div>
+      <div class="step"><span class="n">2</span><h3>Nulmeting</h3><p>We zoeken van buitenaf alles van de groep op en leggen vast wat bereikbaar is.</p><span class="t">Binnen een week</span></div>
+      <div class="step"><span class="n">3</span><h3>Eigenaren en koppelingen</h3><p>Per onderdeel een verantwoordelijke en, waar het kan, een koppeling.</p><span class="t">Samen met je IT-partners</span></div>
+      <div class="step"><span class="n">4</span><h3>Bewaken en rapporteren</h3><p>Doorlopend bewaken, elk kwartaal een rapport voor de directie.</p><span class="t">Doorlopend</span></div>
+    </div>
+  </div>
+</section>
+
+<section style="padding-block:0" id="groep-contact">
+  <div class="wrap">
+    <div class="final">
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <h2>Plan een demo van 30 minuten</h2>
+        <p>We laten het groepsoverzicht zien met jullie eigen domeinen als voorbeeld.</p>
+        <p style="font-size:15px">Vanaf €149 per maand (Qbicle Business). Voor groepen met meerdere werkmaatschappijen maken we een prijs op maat.</p>
+      </div>
+      <div style="min-width:0">
+        <form class="cform" data-contact-form novalidate>
+          <label for="c-naam">Naam<input id="c-naam" type="text" autocomplete="name"></label>
+          <label for="c-mail">Zakelijk e-mailadres<input id="c-mail" type="email" autocomplete="email" data-req></label>
+          <label for="c-org">Organisatie<input id="c-org" type="text" autocomplete="organization"></label>
+          <label for="c-size">Aantal medewerkers<select id="c-size"><option>50 tot 250</option><option>250 tot 1.000</option><option>Meer dan 1.000</option><option>Minder dan 50</option></select></label>
+          <p class="err full" role="alert" hidden></p>
+          <button class="btn btn-salie full" type="submit">Plan een demo <span class="arrow" aria-hidden="true">→</span></button>
+        </form>
+        <div class="ok-msg" hidden>Dank je. In het echte product nemen we binnen één werkdag contact op. In dit ontwerp wordt er niets verstuurd.</div>
+      </div>
+    </div>
+  </div>
+</section>
+</div>
+
+<!-- ===================== HELP EN STATUS ===================== -->
+<div class="view" id="v-help" hidden>
+<section class="help-hero">
+  <div class="wrap">
+    <span class="eyebrow" style="color:var(--salie)">Helpcentrum</span>
+    <h1 style="margin-top:10px">Waar kunnen we je mee helpen?</h1>
+    <div class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><label class="sr" for="help-q">Zoek in het helpcentrum</label><input id="help-q" type="search" placeholder="Bijvoorbeeld: DMARC, WordPress, koppelen"></div>
+  </div>
+</section>
+<section style="padding-top:56px">
+  <div class="wrap help-cols">
+    <div>
+      <h2 style="font-size:24px;margin-bottom:14px">Veelgelezen</h2>
+      <ul class="arts" id="arts"></ul>
+      <p class="arts-empty" id="artsEmpty" hidden>Niets gevonden. Ingelogd? Stel je vraag aan Vraag Qbicle of aan ons supportteam in de klantomgeving.</p>
+      <p class="fine" style="margin-top:14px">Voorbeeldartikelen. In het echte helpcentrum opent hier het artikel.</p>
+    </div>
+    <aside class="status" aria-labelledby="status-h">
+      <div class="status-top"><i aria-hidden="true"></i><h2 id="status-h" style="font-size:20px">Alles werkt</h2></div>
+      <p class="fine">Openbare systeemstatus van Qbicle. Laatst gemeten 30 nov 2026, 13:20.</p>
+      <div style="margin-top:12px">
+        <div class="srow"><span>Website en gratis check</span><span class="pill p-ok">Werkt</span></div>
+        <div class="srow"><span>Klantomgeving</span><span class="pill p-ok">Werkt</span></div>
+        <div class="srow"><span>Scans en bewaking</span><span class="pill p-ok">Werkt</span></div>
+        <div class="srow"><span>Meldingen per e-mail</span><span class="pill p-ok">Werkt</span></div>
+        <div class="srow"><span>Teams en Slack</span><span class="pill p-unk">Niet gemeten</span></div>
+      </div>
+      <p class="fine" style="margin-top:12px">Wat we niet meten, tonen we nooit als werkend. Voorbeelddata in dit ontwerp.</p>
+    </aside>
+  </div>
+</section>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="brand">
+      <img src="data:image/png;base64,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" alt="">
+      <p>Zie wat er van je bedrijf aan het internet hangt, en wat je eerst moet doen.</p>
+    </div>
+    <div><h4>Qbicle</h4><ul>
+      <li><button data-go="home" data-then="bewaken">Wat we bewaken</button></li>
+      <li><button data-go="home" data-then="pakketten">Pakketten</button></li>
+      <li><button data-go="groepen">Voor groepen</button></li>
+      <li><button data-go="check">Gratis check</button></li>
+    </ul></div>
+    <div><h4>Hulp</h4><ul>
+      <li><button data-go="help">Helpcentrum</button></li>
+      <li><button data-go="help">Systeemstatus</button></li>
+      <li><a href="#home" data-login>Inloggen</a></li>
+    </ul></div>
+    <div><h4>Samenwerken</h4><ul>
+      <li><button data-go="home" data-then="partners">IT-partners</button></li>
+      <li><button data-go="home" data-then="partners">Webbouwers</button></li>
+      <li class="discreet"><a href="https://audit.qbicle.nl" target="_blank" rel="noopener">M&amp;A-adviseurs: Qbicle Audit ↗</a></li>
+    </ul></div>
+    <div class="bottom"><span>© 2026 Qbicle is een handelsnaam van Nexpitch BV · Websiteconcept v0.4</span><span>Alle bedrijfsgegevens en bevindingen op deze pagina zijn verzonnen.</span></div>
+  </div>
+</footer>
+
+<script>
+(function(){
+  const views=['home','check','groepen','help'];
+  let domain='';
+  const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
+  const nav=$('#mainnav'), menuBtn=$('#menuBtn');
+  function closeMenu(){nav.classList.remove('open');menuBtn.setAttribute('aria-expanded','false')}
+  function show(v,then){
+    if(!views.includes(v)) v='home';
+    views.forEach(n=>{document.getElementById('v-'+n).hidden=(n!==v)});
+    $$('.demo-strip button').forEach(b=>b.setAttribute('aria-current',b.dataset.go===v?'page':'false'));
+    if(location.hash.slice(1)!==v){ try{history.replaceState(null,'','#'+v)}catch(e){} }
+    closeMenu();
+    if(then) requestAnimationFrame(()=>scrollToId(then)); else window.scrollTo({top:0,behavior:'auto'});
+    if(v==='check' && !then) step(domain?2:1);
+  }
+  function scrollToId(id){const el=document.getElementById(id); if(!el) return; window.scrollTo({top:el.getBoundingClientRect().top+window.scrollY-70,behavior:'smooth'})}
+  function clean(d){d=(d||'').trim().toLowerCase().replace(/^https?:\/\//,'').replace(/^www\./,'').split(/[\/?#\s]/)[0]; if(d.includes('@')) d=d.split('@').pop(); return d}
+  function valid(d){return /^([a-z0-9-]+\.)+[a-z]{2,}$/.test(d)}
+  const MSG='Vul je domeinnaam in met extensie, zoals jouwbedrijf.nl.';
+
+  document.addEventListener('click',e=>{
+    const g=e.target.closest('[data-go]'); if(g){e.preventDefault();show(g.dataset.go,g.dataset.then);return}
+    const s=e.target.closest('[data-scroll]'); if(s){e.preventDefault();closeMenu();scrollToId(s.dataset.scroll);return}
+    const sg=e.target.closest('[data-step-go]'); if(sg){step(+sg.dataset.stepGo);return}
+    if(e.target.closest('[data-partner]')) $('#partnerNote').hidden=false;
+    if(e.target.closest('[data-login]')){e.preventDefault();}
+  });
+  menuBtn.addEventListener('click',()=>{const o=nav.classList.toggle('open');menuBtn.setAttribute('aria-expanded',o)});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape') closeMenu()});
+
+  // Prijs per jaar of per maand
+  $$('[data-bill]').forEach(b=>b.addEventListener('click',()=>{
+    const m=b.dataset.bill==='maand';
+    $$('[data-bill]').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));
+    $$('[data-price]').forEach(p=>{const [j,mm]=p.dataset.price.split('|');p.textContent='€'+(m?mm:j)});
+    $$('[data-per]').forEach(p=>p.textContent=m?'per maand, maandelijks betaald, excl. btw':'per maand bij jaarbetaling, excl. btw');
+  }));
+
+  $$('[data-contact-form]').forEach(f=>f.addEventListener('submit',e=>{
+    e.preventDefault(); const m=f.querySelector('[data-req]'), err=f.querySelector('.err');
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m.value.trim())){err.textContent='Vul een geldig zakelijk e-mailadres in, zoals naam@jouwbedrijf.nl.';err.hidden=false;m.focus();return}
+    err.hidden=true; f.hidden=true; f.nextElementSibling.hidden=false;
+  }));
+  $$('[data-check-form]').forEach(f=>f.addEventListener('submit',e=>{
+    e.preventDefault(); const inp=f.querySelector('input'), err=f.nextElementSibling, d=clean(inp.value);
+    if(!valid(d)){err.textContent=MSG;err.hidden=false;inp.focus();return}
+    err.hidden=true; domain=d; $('#dom-check').value=d; show('check'); step(2);
+  }));
+
+  // Check-flow
+  let timer=null;
+  function step(n){
+    clearTimeout(timer);
+    $$('.panel[data-step]').forEach(p=>p.hidden=(+p.dataset.step!==n));
+    $$('.progress li').forEach(s=>{const p=+s.dataset.p; s.className=p<n?'done':(p===n?'on':''); if(p===n) s.setAttribute('aria-current','step'); else s.removeAttribute('aria-current')});
+    if(n===3) runScan(); if(n===4) renderResult();
+    if(n===1) setTimeout(()=>$('#dom-check').focus(),50);
+  }
+  $('#checkForm1').addEventListener('submit',e=>{
+    e.preventDefault(); const d=clean($('#dom-check').value);
+    if(!valid(d)){$('#err1').textContent=MSG;$('#err1').hidden=false;return}
+    $('#err1').hidden=true; domain=d; step(2);
+  });
+  $('#startScan').addEventListener('click',()=>step(3));
+  $('#skipScan').addEventListener('click',()=>step(4));
+  function runScan(){
+    $('#domShow3').textContent=domain||'jouwbedrijf.nl';
+    const items=$$('#scanlog li'); items.forEach(li=>{li.className='';li.querySelector('.st').innerHTML=''});
+    let i=0;
+    const tick=()=>{
+      if(i>0){items[i-1].className='done';items[i-1].querySelector('.st').innerHTML='<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>'}
+      if(i<items.length){items[i].className='active';i++;timer=setTimeout(tick,800)} else timer=setTimeout(()=>step(4),450);
+    }; tick();
+  }
+  function renderResult(){
+    $('#domShow4').textContent=domain||'(geen)';
+    const wie=(document.querySelector('input[name=wie]:checked')||{}).value||'it';
+    const web=(document.querySelector('input[name=web]:checked')||{}).value||'bouwer';
+    const it={it:'je IT-bedrijf',zelf:'jij of je collega, met onze uitleg stap voor stap',niemand:'een IT-partner (wij brengen je in contact)'}[wie];
+    const site={bouwer:'je webbouwer',zelf:'jij, met onze uitleg stap voor stap',weetniet:'wie je website beheert (wij helpen je dat uitzoeken)'}[web];
+    const acts=[
+      {t:'Installeer de update op je VPN',p:'Voor de versie op vpn.vandijk-techniek.example is een lek bekend dat nu actief wordt misbruikt.',s:['p-att','Aandacht nodig'],w:it},
+      {t:'Zorg dat niemand jouw e-mail kan namaken',p:'Er is geen DMARC-instelling. Instellen kost meestal ongeveer een uur.',s:['p-att','Aandacht nodig'],w:it},
+      {t:'Ruim de oude testsite op',p:'test.vandijk-techniek.example draait op een oude WordPress-versie en staat open voor iedereen.',s:['p-risk','Mogelijk risico'],w:site}
+    ];
+    $('#resActions').innerHTML=acts.map((a,i)=>`<li><span class="rank">${i+1}</span><div><b>${a.t}</b><p>${a.p}</p><div class="meta"><span class="pill ${a.s[0]}">${a.s[1]}</span>Wie: ${a.w}</div></div></li>`).join('');
+  }
+  $('#leadForm').addEventListener('submit',e=>{
+    e.preventDefault(); const v=$('#lead-email').value.trim();
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)){$('#leadErr').textContent='Vul een geldig e-mailadres in, zoals naam@jouwbedrijf.nl.';$('#leadErr').hidden=false;return}
+    $('#leadErr').hidden=true; $('#leadForm').hidden=true; $('#leadOk').hidden=false;
+  });
+
+  // Helpcentrum (voorbeeld)
+  const ARTS=[
+    ['Wat betekent "niet gecontroleerd"?','Waarom we iets nooit in orde noemen als we het niet kunnen zien','Uitleg'],
+    ['DMARC instellen in vier stappen','Zo voorkom je dat iemand mailt uit jouw naam','E-mail'],
+    ['De WordPress-plug-in koppelen','Koppelcode invullen of het verzoek naar je webbouwer sturen','WordPress'],
+    ['Bewaartermijnen voor persoonsgegevens kiezen','Formulieren, bestellingen en maillogs per jaar opschonen','WordPress'],
+    ['Je cloud koppelen, alleen lezen','AWS, Azure, Cloudflare, Google Cloud, Hetzner en DigitalOcean','Koppelingen'],
+    ['Microsoft 365 of Google Workspace koppelen','Inloggen met je beheeraccount en toestemming geven','Koppelingen'],
+    ['Meldingen in Teams of Slack ontvangen','Kies een kanaal en wat je wilt horen','Meldingen'],
+    ['Hoe werkt Vraag Qbicle?','Wat de assistent wel en niet doet met je gegevens','Assistent'],
+    ['Een nagemaakt domein gevonden. Wat nu?','Van ons, of niet van ons en blijven kijken','Domeinen']
+  ];
+  const arts=$('#arts');
+  function renderArts(q){
+    q=(q||'').trim().toLowerCase();
+    const list=ARTS.filter(a=>!q||(a.join(' ').toLowerCase().includes(q)));
+    arts.innerHTML=list.map(a=>`<li><button type="button"><span><b>${a[0]}</b><small>${a[1]}</small></span><span class="cat">${a[2]}</span></button></li>`).join('');
+    $('#artsEmpty').hidden=list.length>0;
+  }
+  $('#help-q').addEventListener('input',e=>renderArts(e.target.value)); renderArts('');
+
+  window.addEventListener('hashchange',()=>{const h=location.hash.slice(1); if(views.includes(h)) show(h)});
+  show(location.hash.slice(1)||'home');
+})();
+</script>
+<script>
+(function(){
+const NS="http://www.w3.org/2000/svg";
+const el=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e};
+const C=Math.cos(Math.PI/6),U=21;
+const P=(x,y,z)=>[(x-y)*C*U,(x+y)*.5*U-z*U-60];
+const pp=a=>a.map(p=>P(...p).map(n=>n.toFixed(1)).join(",")).join(" ");
+const c={tile:"#0E2C42",tileS:"#163E59",t:"#BFE3B6",l:"#8CC48A",r:"#5E9C6C",s:"#0A2233",ic:"#0F3550",line:"#48BFB8",hub:"#48BFB8",tagBg:"#0F3550",tagFg:"#E8F1F3"};
+function box(g,x,y,z,w,d,h,k,sw){
+  const o={stroke:k.s,"stroke-width":sw||.8,"stroke-linejoin":"round"};
+  el("polygon",Object.assign({points:pp([[x,y+d,z],[x+w,y+d,z],[x+w,y+d,z+h],[x,y+d,z+h]]),fill:k.l},o),g);
+  el("polygon",Object.assign({points:pp([[x+w,y,z],[x+w,y+d,z],[x+w,y+d,z+h],[x+w,y,z+h]]),fill:k.r},o),g);
+  el("polygon",Object.assign({points:pp([[x,y,z+h],[x+w,y,z+h],[x+w,y+d,z+h],[x,y+d,z+h]]),fill:k.t},o),g);
+}
+function topIcon(g,x,y,z,w,d,draw){
+  const [ox,oy]=P(x,y,z),sx=w/100,sy=d/100;
+  draw(el("g",{transform:`matrix(${C*U*sx} ${.5*U*sx} ${-C*U*sy} ${.5*U*sy} ${ox} ${oy})`,fill:"none",stroke:c.ic,"stroke-width":6,"stroke-linecap":"round","stroke-linejoin":"round"},g));
+}
+const ICON={
+  mail:t=>{el("rect",{x:18,y:28,width:64,height:44,rx:4},t);el("path",{d:"M20 31 L50 54 L80 31"},t)},
+  globe:t=>{el("circle",{cx:50,cy:50,r:30},t);el("ellipse",{cx:50,cy:50,rx:13,ry:30},t);el("path",{d:"M21 50 H79"},t)},
+  cam:t=>{el("circle",{cx:50,cy:50,r:26},t);el("circle",{cx:50,cy:50,r:11},t)},
+  cloud:t=>{el("path",{d:"M28 66 H72 a14 14 0 0 0 -4 -27 a20 20 0 0 0 -38 4 a12 12 0 0 0 -2 23 Z"},t)},
+  srv:t=>{el("path",{d:"M24 40 H60 M24 60 H60"},t);el("circle",{cx:74,cy:40,r:3},t);el("circle",{cx:74,cy:60,r:3},t)},
+  wifi:t=>{el("path",{d:"M30 56 a28 28 0 0 1 40 0 M38 66 a16 16 0 0 1 24 0"},t);el("circle",{cx:50,cy:76,r:3},t)}
+};
+function scene(svg){
+  const fl=el("g",{},svg);
+  for(let i=0;i<12;i++)for(let j=0;j<12;j++) if((i*7+j*3)%5===0) el("polygon",{points:pp([[i,j,0],[i+1,j,0],[i+1,j+1,0],[i,j+1,0]]),fill:c.tile,stroke:c.tileS,"stroke-width":.6},fl);
+  el("polygon",{points:pp([[0,0,0],[12,0,0],[12,12,0],[0,12,0]]),fill:"none",stroke:c.tileS,"stroke-width":1,"stroke-dasharray":"3 4"},fl);
+  const A=[{x:1,y:1.6,w:1.7,d:1.7,k:"srv"},{x:7.6,y:.6,w:1.7,d:1.7,h:.7,k:"mail"},{x:4.4,y:.2,w:1.6,d:1.6,h:.5,k:"cloud"},{x:9.6,y:4.8,w:1.7,d:1.7,h:.7,k:"globe"},{x:1.2,y:7.4,w:2,d:1.3,h:.45,k:"router"},{x:6,y:9.8,w:1.3,d:1.3,h:.6,k:"cam"},{x:9.4,y:9.2,w:1.9,d:1.4,k:"laptop"}];
+  const cx=5,cy=5,cs=2.2,mx=cx+cs/2,my=cy+cs/2;
+  const ln=el("g",{fill:"none",stroke:c.line,"stroke-width":1.1,opacity:.75},svg);
+  A.forEach(a=>{const ax=a.x+a.w/2,ay=a.y+a.d/2;el("polyline",{points:pp([[ax,ay,0],[ax,my,0],[mx,my,0]])},ln);const [dx,dy]=P(ax,ay,0);el("circle",{cx:dx,cy:dy,r:2.4,fill:c.line,stroke:"none"},ln)});
+  const items=A.map(a=>({...a,dp:a.x+a.y+a.w+a.d})).concat([{k:"hub",dp:cx+cy+2*cs}]).sort((a,b)=>a.dp-b.dp);
+  const g=el("g",{},svg);
+  items.forEach(a=>{
+    if(a.k==="hub"){
+      box(g,cx-.3,cy-.3,0,cs+.6,cs+.6,.35,{t:"#123A55",l:"#0D3049",r:"#0A2840",s:c.s});
+      const [hx,hy]=P(mx,my,.35);
+      [1.5,1.0,.55].forEach((r,i)=>el("ellipse",{cx:hx,cy:hy,rx:r*C*U*1.41,ry:r*.5*U*1.41,fill:i===2?c.hub:"none",stroke:c.line,"stroke-width":i===0?1:1.6,opacity:i===0?.5:1,class:i===0?"pulse":""},g));
+      const t=el("text",{x:hx,y:hy+4,"text-anchor":"middle","font-family":"Manrope, sans-serif","font-weight":800,"font-size":12,fill:"#0A2233"},g);t.textContent="q";return;}
+    if(a.k==="srv"){for(let i=0;i<3;i++)box(g,a.x,a.y,i*.62,a.w,a.d,.48,c);topIcon(g,a.x,a.y,1.72,a.w,a.d,ICON.srv);return;}
+    if(a.k==="router"){box(g,a.x,a.y,0,a.w,a.d,a.h,c);topIcon(g,a.x,a.y,a.h,a.w,a.d,ICON.wifi);
+      [[a.x+.3,a.y+.15],[a.x+a.w-.3,a.y+.15]].forEach(([x,y])=>{const p1=P(x,y,a.h),p2=P(x,y,a.h+1);el("line",{x1:p1[0],y1:p1[1],x2:p2[0],y2:p2[1],stroke:c.t,"stroke-width":2.2,"stroke-linecap":"round"},g)});return;}
+    if(a.k==="laptop"){box(g,a.x,a.y,0,a.w,a.d,.12,c);box(g,a.x,a.y-.02,.12,a.w,.1,1.25,{t:c.t,l:"#0F3550",r:c.r,s:c.s});
+      for(let i=0;i<3;i++){const y=a.y+.08,z=.5+i*.25,p1=P(a.x+.3,y,z),p2=P(a.x+.3+(i===1?.9:1.3),y,z);el("line",{x1:p1[0],y1:p1[1],x2:p2[0],y2:p2[1],stroke:i===0?"#A9D6A0":"#48BFB8","stroke-width":1.6,"stroke-linecap":"round"},g)}return;}
+    box(g,a.x,a.y,0,a.w,a.d,a.h,c);topIcon(g,a.x,a.y,a.h,a.w,a.d,ICON[a.k]);
+  });
+  const tags=[{at:[1.8,2.4,2.4],txt:"vpn · lek bekend",st:"#CB4654",dx:-8},{at:[8.4,1.4,1.2],txt:"mail · DMARC ontbreekt",st:"#B8741A",dx:22},{at:[2.2,8,1.6],txt:"router · vanaf maart",st:"#6B7F8B",dx:-20},{at:[10.4,5.6,1.2],txt:"vandijk-techniek.example",st:"#228560",dx:44}];
+  const tg=el("g",{"font-family":"JetBrains Mono, monospace","font-size":9.5},svg);
+  tags.forEach((t,i)=>{const [x,y]=P(...t.at),w=t.txt.length*5.9+22,bx=x+t.dx-w/2,by=y-34;
+    el("line",{x1:x,y1:y,x2:x,y2:by+18,stroke:c.line,"stroke-width":.8,opacity:.8},tg);
+    el("rect",{x:bx,y:by,width:w,height:18,rx:4,fill:c.tagBg,stroke:c.tileS,"stroke-width":.8},tg);
+    el("circle",{cx:bx+9,cy:by+9,r:3,fill:t.st,class:i===0?"pulse":""},tg);
+    el("text",{x:bx+16,y:by+12.5,fill:c.tagFg},tg).textContent=t.txt;});
+}
+document.querySelectorAll("[data-isomap]").forEach(scene);
+})();
+
+</script>
+
+<script>
+/* Kwetsbaarheden-puls. In productie: ENDPOINT = '/api/v1/publiek/kwetsbaarheden-per-uur' (publiek, CORS *, cache 5 min).
+   Formaat: {bijgewerkt, venster_uren, bron_totaal, uren:[{start,totaal,kritiek,hoog,overig,zonder_score,nl_advies,lopend}],
+             som_24u:{totaal,kritiek,hoog,nl_advies}, actief_misbruikt:{laatste_7_dagen, per_dag:[{datum,aantal}]}, bronnen:[...], vermelding} */
+(function(){
+  const ENDPOINT=null;
+  function sample(){
+    // Orde van grootte NCSC-NL: ~400 nieuwe per dag, ~15-20 per uur; veel nog zonder NVD-ernst.
+    const now=new Date(); const cur=new Date(now); cur.setMinutes(0,0,0);
+    let seed=Math.floor(cur.getTime()/3600000)%9973+7;
+    const rnd=()=>{seed=(seed*16807)%2147483647;return (seed%10000)/10000};
+    const uren=[];
+    for(let i=47;i>=0;i--){
+      const t=new Date(cur.getTime()-i*3600000); const h=t.getUTCHours(); const wd=t.getUTCDay();
+      let base=(h>=13&&h<=22?24:h>=7&&h<13?16:8)*(wd===0||wd===6?.6:1);
+      if(i===0) base*=now.getMinutes()/60;
+      const totaal=Math.max(0,Math.round(base*(.6+rnd()*.8)));
+      const kritiek=Math.round(totaal*(.02+rnd()*.06)), hoog=Math.round(totaal*(.1+rnd()*.1));
+      const zonder=Math.round((totaal-kritiek-hoog)*(.4+rnd()*.3)); const overig=Math.max(0,totaal-kritiek-hoog-zonder);
+      uren.push({start:t.toISOString(),totaal:kritiek+hoog+overig+zonder,kritiek,hoog,overig,zonder_score:zonder,nl_advies:rnd()<.12?1:0,lopend:i===0});
+    }
+    const last=uren.slice(-24); const som=k=>last.reduce((a,u)=>a+u[k],0);
+    return {bijgewerkt:now.toISOString(),venster_uren:48,bron_totaal:'NCSC-NL',uren,
+      som_24u:{totaal:som('totaal'),kritiek:som('kritiek'),hoog:som('hoog'),nl_advies:som('nl_advies')},
+      actief_misbruikt:{laatste_7_dagen:5,per_dag:[]}};
+  }
+  const hhmm=d=>d.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'});
+  const dayLbl=d=>{const t=new Date();const y=new Date(t);y.setDate(t.getDate()-1);return d.toDateString()===t.toDateString()?'vandaag':d.toDateString()===y.toDateString()?'gisteren':d.toLocaleDateString('nl-NL',{weekday:'long'})};
+  function render(root,data,range){
+    const uren=data.uren.slice(-range); const max=Math.max(10,...uren.map(u=>u.totaal));
+    root.querySelector('#'+root.id+'-num').textContent=data.som_24u.totaal.toLocaleString('nl-NL');
+    root.querySelector('[data-f=crit]').textContent=data.som_24u.kritiek;
+    root.querySelector('[data-f=kev]').textContent=data.actief_misbruikt?data.actief_misbruikt.laatste_7_dagen:'–';
+    root.querySelector('[data-f=hoog]').textContent=data.som_24u.hoog;
+    root.querySelector('[data-f=nl]').textContent=data.som_24u.nl_advies;
+    root.querySelector('[data-f=upd]').textContent=hhmm(new Date(data.bijgewerkt));
+    const bars=root.querySelector('.pc-bars'); const tip=bars.querySelector('.pc-tip');
+    bars.querySelectorAll('.pc-bar').forEach(b=>b.remove());
+    const detail=root.querySelector('.pc-detail');
+    uren.forEach((u,i)=>{
+      const d=new Date(u.start), e=new Date(d.getTime()+3600000);
+      const lbl=u.lopend?`${dayLbl(d)} vanaf ${hhmm(d)} (loopt nog)`:`${dayLbl(d)} ${hhmm(d)} tot ${hhmm(e)}`;
+      const txt=`${u.totaal} gepubliceerd${u.lopend?' tot nu toe':''}: ${u.kritiek} kritiek, ${u.hoog} hoog, ${u.overig} overig, ${u.zonder_score} nog zonder ernst`;
+      const b=document.createElement('div'); b.className='pc-bar'+(u.lopend?' lopend':''); b.tabIndex=0; b.setAttribute('role','listitem'); b.setAttribute('aria-label',lbl+': '+txt);
+      const pct=u.totaal/max*100;
+      const seg=(k,c)=>u.totaal&&u[k]?`<i class="${c}" style="height:${u[k]/u.totaal*100}%"></i>`:'';
+      b.innerHTML=`<div class="all" style="height:${Math.max(pct,u.totaal?3:1)}%">${seg('zonder_score','s-none')}${seg('overig','s-ov')}${seg('hoog','s-hoog')}${seg('kritiek','s-crit')}</div>`;
+      const show=()=>{bars.querySelectorAll('.sel').forEach(x=>x.classList.remove('sel'));b.classList.add('sel');
+        tip.innerHTML=`<b>${lbl}</b>${txt.replace(': ','<br>')}${u.nl_advies?'<br>Nieuw NCSC-advies verschenen':''}`;tip.hidden=false;
+        const bx=b.offsetLeft+b.offsetWidth/2, w=tip.offsetWidth, W=bars.clientWidth;
+        tip.style.left=Math.min(Math.max(bx,w/2),W-w/2)+'px';
+        detail.innerHTML=`<b>${lbl}</b>: ${txt}.`;};
+      b.addEventListener('mouseenter',show); b.addEventListener('focus',show); b.addEventListener('click',show);
+      b.addEventListener('mouseleave',()=>{tip.hidden=true}); b.addEventListener('blur',()=>{tip.hidden=true});
+      bars.appendChild(b);
+    });
+    const ax=root.querySelectorAll('[data-ax]'); const first=new Date(uren[0].start), mid=new Date(uren[Math.floor(uren.length/2)].start);
+    ax[0].textContent=`${dayLbl(first)} ${hhmm(first)}`; ax[1].textContent=`${dayLbl(mid)} ${hhmm(mid)}`;
+    root.querySelectorAll('.pc-range button').forEach(x=>x.setAttribute('aria-pressed',+x.dataset.r===range?'true':'false'));
+  }
+  async function load(){ if(ENDPOINT){ try{ const r=await fetch(ENDPOINT); if(r.ok){ const d=await r.json(); d._echt=true; return d; } }catch(e){} } return sample(); }
+  load().then(data=>{
+    document.querySelectorAll('.vpulse').forEach(root=>{
+      let range=root.classList.contains('compact')?24:48; render(root,data,range);
+      root.querySelectorAll('[data-demo]').forEach(x=>x.hidden=!!data._echt);
+      root.querySelectorAll('.pc-range button').forEach(btn=>btn.addEventListener('click',()=>{range=+btn.dataset.r;render(root,data,range)}));
+    });
+  });
+})();
+</script>
+
+
+</body>
+</html>

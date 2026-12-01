@@ -62,3 +62,11 @@ export function portRange(v: string | undefined): number[] {
   if (b < a || a < 1 || b > 65535) return [];
   return Array.from({ length: Math.min(b - a + 1, MAX_RANGE) }, (_, i) => a + i);
 }
+
+/** 10/8, 172.16/12 en 192.168/16: adressen binnen een eigen netwerk. */
+export function isPrivateIpv4(ip: string): boolean {
+  const m = ip.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!m || m.slice(1).some((p) => Number(p) > 255)) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}

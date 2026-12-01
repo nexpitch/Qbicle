@@ -47,7 +47,7 @@ Alle routes onder `/api/v1/organisaties/:org/assistent`: `GET` (status, cap, sta
 
 ## Kennisbank
 
-`packages/assistent/kennisbank/*.md`: kop met `titel`, `acties` (sleutels uit het scoremodel) en `trefwoorden`. Een test controleert dat elke actie bestaat. Doel: 30 artikelen vóór de bèta (17 december).
+Eén kennisbank met het helpcentrum: `packages/help/artikelen/*.md` (via `kennisbankArtikelen()` uit `@qbicle/help`, ook verborgen artikelen). Kop met `titel`, `acties` (sleutels uit het scoremodel) en `trefwoorden`. Een test controleert dat elke actie een artikel heeft. Doel: 30 artikelen vóór de bèta (17 december).
 
 ## Testen
 

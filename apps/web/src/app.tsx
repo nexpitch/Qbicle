@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { createApi, SESSION_COOKIE, type ApiOptions } from '@qbicle/api/src/app.ts';
+import { clientIp, createApi, SESSION_COOKIE, type ApiOptions } from '@qbicle/api/src/app.ts';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
   awsSnelleLink,
@@ -25,6 +25,7 @@ import {
   getScanopdracht,
   listScanopdrachten,
   sterkBevestigdeDomeinen,
+  getKantooraansluiting,
   listSystemen,
   listCloudPartijen,
   getBilling,
@@ -51,6 +52,11 @@ import {
   type Session,
   getLogboek,
   logboekCsv,
+  BASIS_PAKKET,
+  basisGrens,
+  basisPakket,
+  getGratisCheck,
+  gratisCheckVanOrganisatie,
 } from '@qbicle/platform';
 import { Hono, type Context } from 'hono';
 import { getCookie } from 'hono/cookie';
@@ -77,6 +83,7 @@ import {
   resolveAccess,
 } from '@qbicle/platform';
 import { Layout, euro } from './layout.tsx';
+import { BasisAanmeldenPage, GratisCheckPage, GratisCheckResultaatPage } from './pages/gratischeck.tsx';
 import { WP_PLUGIN_DOWNLOAD } from './pages/wpplugin.tsx';
 import { zipMap } from './zip.ts';
 import { wpKoppeling, type WpKoppeling } from '@qbicle/platform';
@@ -132,14 +139,25 @@ import { shodanAan } from '@qbicle/shodan';
 import { ShodanPage, ShodanUitPage } from './pages/shodan.tsx';
 import { shodanPdf } from './shodanpdf.ts';
 import { shodanOverzicht, shodanRapport, shodanSuggesties } from '@qbicle/platform';
+import { aansluitingAan, bereikbaarheidAan, normaalIp, weergave } from '@qbicle/aansluiting';
+import { AansluitingKaart, AansluitingPage, AansluitingUitPage } from './pages/aansluiting.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
+import { ApparatenPage } from './pages/apparaten.tsx';
+import { connectorAan, listNetwerken } from '@qbicle/platform';
 import { MeldingenPage } from './pages/meldingen.tsx';
+import { DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
+import { audit as auditLog, datalekAan, datalekBronFromEnv, getDatalekken, getStand, weekmailAfmelden } from '@qbicle/platform';
+import { StandPage } from './pages/stand.tsx';
+import { standPdf } from './standpdf.ts';
 import { StatusPage } from './pages/status.tsx';
 import { HelpArtikelPage, HelpContactPage, HelpPage } from './pages/help.tsx';
 import { artikel as helpArtikel, zoek as helpZoek } from '@qbicle/help';
 import { loadUsageConfig, statusJson, systeemStatus, type SysteemStatus, type UsageConfig } from '@qbicle/ops';
 import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
 import { KOPPELINGEN } from '@qbicle/koppelingen';
+import QRCode from 'qrcode';
+import { getCommissiefactuurBestand, getPartnerCommissie, getPartnerPortaal, openstaandeMfaSleutel, partnerportaalAan, partnerSessieNodig, portaalToegang } from '@qbicle/platform';
+import { CommissiePage, KlantToevoegenPage, PartnerMfaPage, PartnerPortaalPage } from './pages/partnerportaal.tsx';
 import { CloudAssetsSectie, CloudKiezenPage, type CloudKoppelInfo } from './pages/cloud.tsx';
 import { MeldingenKaart, MeldkanalenPage, OntvangerPage } from './pages/meldkanalen.tsx';
 
@@ -187,6 +205,13 @@ const CSP = [
 export const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()';
 
 type Vars = { session: Session | undefined };
+
+/** Toegang via een IT-partner met het partnerportaal aan, maar de sessie deed nog geen tweede stap. */
+class PartnerMfaNodig extends Error {
+  constructor(readonly partnerId: string) {
+    super('Tweestapsverificatie nodig');
+  }
+}
 
 export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars }> {
   const api = createApi(p, opts);
@@ -261,6 +286,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   }
 
   app.onError((err, c) => {
+    if (err instanceof PartnerMfaNodig) {
+      const terug = new URL(c.req.url).pathname;
+      return c.redirect(`/p/${err.partnerId}/beveiliging?terug=${encodeURIComponent(terug)}`);
+    }
     if (err instanceof PlatformError && (err.code === 'niet_gevonden' || err.code === 'geen_toegang')) {
       return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
     }
@@ -283,8 +312,33 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   // Openbaar ----------------------------------------------------------------------
   app.get('/', (c) => c.redirect(c.get('session') ? '/overzicht' : '/aanmelden'));
 
+  // Gratis check zonder account (de API doet het werk, met limieten).
+  app.get('/check', (c) => c.html(<GratisCheckPage user={c.get('session')?.user} domein={c.req.query('domein')?.slice(0, 253)} />));
+  app.get('/check/:token', async (c) => {
+    const token = c.req.param('token');
+    try {
+      const s = await getGratisCheck(p, token);
+      return c.html(<GratisCheckResultaatPage user={c.get('session')?.user} s={s} token={token} basis={basisPakket(p.catalog)} />);
+    } catch (err) {
+      if (err instanceof PlatformError && (err.code === 'niet_gevonden' || err.code === 'verlopen')) return c.redirect('/check', 302);
+      throw err;
+    }
+  });
+
   app.get('/aanmelden', async (c) => {
     const q = c.req.query();
+    if (q.pakket === BASIS_PAKKET) {
+      const check = q.check ? await getGratisCheck(p, q.check).catch(() => undefined) : undefined;
+      return c.html(
+        <BasisAanmeldenPage
+          user={c.get('session')?.user}
+          basis={basisPakket(p.catalog)}
+          check={check && !check.bewaard ? { token: q.check!, domein: check.domein, urgentie: check.urgentie } : undefined}
+          accounts={accounts()}
+          melding={q.fout ?? q.melding}
+        />,
+      );
+    }
     const product = q.product === 'corporate' ? 'corporate' : 'mkb';
     return c.html(
       <AanmeldenPage
@@ -323,8 +377,68 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!s) return c.redirect('/inloggen');
     const orgs = await listOrganizationChoices(p, s.user.id);
     const verwijderd = c.req.query('verwijderd')?.slice(0, 120);
-    if (orgs.length === 1 && !verwijderd) return c.redirect(`/o/${orgs[0]!.id}/overzicht`);
-    return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} />);
+    const portalen = orgs.filter((o) => o.via === 'lid' && (o.kind === 'it-partner' || o.kind === 'adviseur') && partnerportaalAan(o.id));
+    if (orgs.length === 1 && !verwijderd && !portalen.length) return c.redirect(`/o/${orgs[0]!.id}/overzicht`);
+    return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} portalen={portalen.map((o) => ({ id: o.id, name: o.name }))} />);
+  });
+
+  // Partnerportaal (vlag QBICLE_PARTNERPORTAAL) ------------------------------------------
+  /** Alleen een pad binnen de app als terugadres (geen open redirect). */
+  const veiligTerug = (x: string | undefined, standaard: string) => (x && /^\/[a-zA-Z0-9/_-]*$/.test(x) && !x.startsWith('//') ? x : standaard);
+
+  app.get('/p/:partner', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const t = await portaalToegang(p, s, c.req.param('partner'));
+    if (!t.mfa.sessieSterk) return c.redirect(`/p/${t.partner.id}/beveiliging`);
+    const pp = await getPartnerPortaal(p, s, t.partner.id);
+    // Commissie alleen voor beheerders en de eigenaar (lezers zien geen bedragen).
+    const cm = t.rol === 'lezer' ? null : await getPartnerCommissie(p, s, t.partner.id);
+    const commissie = cm ? { openstaandCenten: cm.openstaandCenten, drempelCenten: cm.drempelCenten, procent: cm.procent } : undefined;
+    return c.html(<PartnerPortaalPage user={s.user} pp={pp} commissie={commissie} />);
+  });
+
+  app.get('/p/:partner/commissie', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const t = await portaalToegang(p, s, c.req.param('partner'));
+    if (!t.mfa.sessieSterk) return c.redirect(`/p/${t.partner.id}/beveiliging?terug=${encodeURIComponent(`/p/${t.partner.id}/commissie`)}`);
+    if (t.rol === 'lezer') return c.redirect(`/p/${t.partner.id}`);
+    return c.html(<CommissiePage user={s.user} c={await getPartnerCommissie(p, s, t.partner.id)} />);
+  });
+
+  app.get('/p/:partner/commissie/facturen/:file', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const id = c.req.param('file').replace(/\.pdf$/, '');
+    const f = await getCommissiefactuurBestand(p, s, c.req.param('partner'), id);
+    return c.body(new Uint8Array(f.bestand) as Uint8Array<ArrayBuffer>, 200, {
+      'content-type': 'application/pdf',
+      'content-disposition': `attachment; filename="${f.bestandsnaam.replace(/["\\]/g, '_')}"`,
+      'x-content-type-options': 'nosniff',
+    });
+  });
+
+  app.get('/p/:partner/klant-toevoegen', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const t = await portaalToegang(p, s, c.req.param('partner'));
+    if (!t.mfa.sessieSterk) return c.redirect(`/p/${t.partner.id}/beveiliging?terug=${encodeURIComponent(`/p/${t.partner.id}/klant-toevoegen`)}`);
+    if (t.rol === 'lezer') return c.redirect(`/p/${t.partner.id}`);
+    return c.html(<KlantToevoegenPage user={s.user} partner={t.partner} catalog={p.catalog} />);
+  });
+
+  app.get('/p/:partner/beveiliging', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const t = await portaalToegang(p, s, c.req.param('partner'));
+    const terug = veiligTerug(c.req.query('terug'), `/p/${t.partner.id}`);
+    if (t.mfa.sessieSterk) return c.redirect(terug);
+    const open = t.mfa.ingesteld ? null : await openstaandeMfaSleutel(p, s);
+    const instellen = open
+      ? { sleutel: open.sleutel, qrSvg: await QRCode.toString(open.uri, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#0B2A3B', light: '#FFFFFF' } }) }
+      : null;
+    return c.html(<PartnerMfaPage user={s.user} partner={t.partner} ingesteld={t.mfa.ingesteld} instellen={instellen} terug={terug} />);
   });
 
   const withOrg = async (c: Context<{ Variables: Vars }>, arg: string | { telAlsGebruik?: boolean; orgId?: string } = {}) => {
@@ -334,6 +448,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const org = await getOrganization(p, s.user.id, opts.orgId ?? c.req.param('org') ?? '');
     // Een Audit-account (koperbedrijf) hoort niet in de gewone klantomgeving.
     if (org.kind === 'audit') throw new PlatformError('niet_gevonden', 'Deze organisatie bestaat niet.');
+    if (org.access.via === 'partner') {
+      const partnerId = await partnerSessieNodig(p, s, org.id);
+      if (partnerId) throw new PartnerMfaNodig(partnerId);
+    }
     // Voor "Kies een organisatie": de laatst geopende staat bovenaan. De verwijderpagina telt
     // niet mee, anders lijkt een lege organisatie ineens de actieve.
     if (opts.telAlsGebruik !== false) await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
@@ -475,7 +593,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     const [a, opl] = await Promise.all([
-      getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset'), { pgTermijn: Number(c.req.query('pg')) || undefined }),
+      getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
       getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
     ]);
     if (!can(ctx.access, 'scans:starten')) for (const o of opl.perBevinding.values()) o.kanHercontrole = false;
@@ -605,8 +723,12 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/welkom', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    const b = await getBilling(p, ctx.s.user.id, ctx.org.id);
-    return c.html(<WelkomPage user={ctx.user} org={ctx.org} b={b} catalog={p.catalog} />);
+    const [b, check, basis] = await Promise.all([
+      getBilling(p, ctx.s.user.id, ctx.org.id),
+      gratisCheckVanOrganisatie(p, ctx.org.id),
+      basisGrens(p, p.pool, ctx.org.id),
+    ]);
+    return c.html(<WelkomPage user={ctx.user} org={ctx.org} b={b} catalog={p.catalog} check={check} basis={basis} />);
   });
 
   app.get('/o/:org/abonnement', async (c) => {
@@ -630,7 +752,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       throw err;
     }
     const proefTot = b.toegang === 'proef' ? (b.abonnement?.trialEndsAt ?? null) : null;
-    return c.html(<WijzigenPage user={ctx.user} org={ctx.org} w={w} magBeheren={b.magBeheren} proefTot={proefTot} />);
+    return c.html(<WijzigenPage user={ctx.user} org={ctx.org} w={w} magBeheren={b.magWijzigen} proefTot={proefTot} />);
   });
 
   app.get('/o/:org/abonnement/afrekenen', async (c) => {
@@ -685,6 +807,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<FactuurPage user={ctx.user} org={ctx.org} inv={inv} />);
   });
 
+  // Apparaten via de Qbicle Connector (bèta, alleen met QBICLE_CONNECTOR=aan) ---------
+  app.get('/o/:org/apparaten', async (c) => {
+    if (!connectorAan()) return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    return c.html(<ApparatenPage user={ctx.user} org={ctx.org} o={await listNetwerken(p, ctx.s.user.id, ctx.org.id)} />);
+  });
   // Register bedrijfskritische systemen ----------------------------------------------
   app.get('/o/:org/systemen', async (c) => {
     const ctx = await withOrg(c);
@@ -741,6 +870,35 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const o = await getScanopdracht(p, ctx.s.user.id, ctx.org.id, c.req.param('id'));
     return c.html(<ScanopdrachtPage user={ctx.user} org={ctx.org} o={o} domeinVoorbeeld={await domeinVoorbeeld(ctx.org.id)} />);
   });
+  // Internetaansluiting herkennen (feature-vlag QBICLE_AANSLUITING) --------------------
+  app.get('/o/:org/aansluiting', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!aansluitingAan()) return c.html(<AansluitingUitPage user={ctx.user} org={ctx.org} />);
+    const k = await getKantooraansluiting(p, ctx.s.user.id, ctx.org.id);
+    const ip = clientIp(c, opts.trustProxy);
+    const w = weergave({
+      bevestiging: k ? { herkenning: k.herkenning, bevestigdAt: k.bevestigdAt, geldig: k.geldig } : null,
+      // "Van buiten" (Shodan, PR 109) en "van binnen" (routerkoppeling/Connector) worden hier
+      // aangesloten zodra die er zijn; tot dan eerlijk "niet gecontroleerd".
+      buiten: null,
+      binnen: null,
+      bereikbaar: k?.bereikbaar ?? null,
+      modemKeuze: k?.modemKeuze ?? null,
+      links: { buiten: null, binnen: `/o/${ctx.org.id}/koppelingen` },
+    });
+    return c.html(
+      <AansluitingPage
+        user={ctx.user}
+        org={ctx.org}
+        w={w}
+        k={k}
+        magBeheren={ctx.access.via === 'lid' && (await magBeheren(ctx.s.user.id, ctx.org.id))}
+        verbonden={ip ? normaalIp(ip) : null}
+        bereikbaarAan={bereikbaarheidAan()}
+      />,
+    );
+  });
   // Link uit de mail aan het RIPE-contact: geen inlog nodig.
   app.get('/scanadres-bevestigen', (c) => {
     c.header('Referrer-Policy', 'no-referrer');
@@ -792,7 +950,12 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         standen={standen}
         plan={await huidigPakket(ctx.org.id)}
         partijen={partijen}
-        meldingen={<MeldingenKaart orgId={ctx.org.id} info={info} />}
+        meldingen={
+          <>
+            {aansluitingAan() ? <AansluitingKaart orgId={ctx.org.id} /> : null}
+            <MeldingenKaart orgId={ctx.org.id} info={info} />
+          </>
+        }
       />,
     );
   });
@@ -828,10 +991,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
 
   // Azure: Microsoft stuurt de beheerder na toestemming hierheen terug, met de tenant-ID.
   // state = organisatie + HMAC, zodat niemand een tenant aan een andere organisatie kan hangen.
-  const azureState = (org: string) => `${org}.${createHmac('sha256', koppelGeheim()).update(`azure-state:${org}`).digest('base64url').slice(0, 32)}`;
-  const azureStateOk = (state: string) => {
+  const azureState = (org: string, doel: 'azure' | 'microsoft365' = 'azure') =>
+    `${org}.${createHmac('sha256', koppelGeheim()).update(`${doel === 'azure' ? 'azure' : 'm365'}-state:${org}`).digest('base64url').slice(0, 32)}`;
+  const azureStateOk = (state: string, doel: 'azure' | 'microsoft365' = 'azure') => {
     const org = state.split('.')[0] ?? '';
-    const a = Buffer.from(azureState(org));
+    const a = Buffer.from(azureState(org, doel));
     const b = Buffer.from(state);
     return a.length === b.length && timingSafeEqual(a, b) ? org : null;
   };
@@ -859,6 +1023,31 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.redirect(`/o/${ctx.org.id}/koppelingen/azure`);
   });
 
+  // Microsoft 365: zelfde patroon als Azure, eigen app (QBICLE_M365_CLIENT_ID) en eigen state.
+  // De tenant-ID komt alleen via deze terugkeer binnen, nooit ingetypt (tenantverificatie, deel 1).
+  app.get('/koppelingen/microsoft365/terug', async (c) => {
+    const org = azureStateOk(c.req.query('state') ?? '', 'microsoft365');
+    const ctx = org ? await withOrg(c, org) : null;
+    if (!ctx) return c.redirect('/inloggen');
+    const echt = echteKoppelingAan('microsoft365', ctx.org.id);
+    const tenant = c.req.query('tenant') ?? '';
+    if ((echt && c.req.query('test')) || c.req.query('admin_consent') !== 'True' || !/^[0-9a-f-]{36}$/i.test(tenant)) {
+      return c.redirect(`/o/${ctx.org.id}/koppelingen/microsoft365?toestemming=mislukt`);
+    }
+    const magWijzigen = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'domeinen:beheren').then(
+      () => true,
+      () => false,
+    );
+    if (magWijzigen) {
+      try {
+        koppelingen.cloudGegevens(ctx.org.id, 'microsoft365', { tenant }, ctx.user.email);
+      } catch (err) {
+        if (!(err instanceof KoppelingFout)) throw err;
+      }
+    }
+    return c.redirect(`/o/${ctx.org.id}/koppelingen/microsoft365`);
+  });
+
   /** Wat de koppelpagina van een cloud extra nodig heeft (code, links). Geen geheimen. */
   const cloudInfo = (k: string, org: string, soort: string | undefined): CloudKoppelInfo | undefined => {
     if (k === 'aws') {
@@ -878,6 +1067,15 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       return {
         toestemmingsLink: link ?? `/koppelingen/azure/terug?test=1&admin_consent=True&tenant=00000000-0000-4000-8000-000000000000&state=${encodeURIComponent(state)}`,
         tenant: koppelingen.get(org, 'azure').cloud?.tenant ?? null,
+      };
+    }
+    if (k === 'microsoft365') {
+      const state = azureState(org, 'microsoft365');
+      const echt = echteKoppelingAan('microsoft365', org);
+      const link = echt ? azureToestemmingsLink(process.env.QBICLE_M365_CLIENT_ID, `${p.config.appOrigin}/koppelingen/microsoft365/terug`, state) : null;
+      return {
+        toestemmingsLink: link ?? `/koppelingen/microsoft365/terug?test=1&admin_consent=True&tenant=11111111-2222-4333-8444-555555555555&state=${encodeURIComponent(state)}`,
+        tenant: koppelingen.get(org, 'microsoft365').cloud?.tenant ?? null,
       };
     }
     return undefined;
@@ -904,7 +1102,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         magWijzigen={magWijzigen}
         domeinen={domeinen}
         beta={echteKoppelingAan(k.id, ctx.org.id)}
-        cloud={cloudInfo(k.id, ctx.org.id, c.req.query('soort'))}
+        cloud={(() => {
+          const info = cloudInfo(k.id, ctx.org.id, c.req.query('soort'));
+          return info && c.req.query('toestemming') === 'mislukt' ? { ...info, toestemmingMislukt: true } : info;
+        })()}
       />,
     );
   });
@@ -942,6 +1143,50 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const m = await getMeldingen(p, ctx.s.user.id, ctx.org.id, koppelingMeldingen(ctx.org.id));
     return c.html(<MeldingenPage user={ctx.user} org={ctx.org} m={m} />);
+  });
+
+  // Datalekken (vlag QBICLE_DATALEK, standaard uit) -----------------------------------------
+  app.get('/o/:org/datalekken', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!datalekAan()) return c.html(<DatalekkenUitPage user={ctx.user} org={ctx.org} />);
+    const o = await getDatalekken(p, ctx.s.user.id, ctx.org.id, datalekBronFromEnv());
+    const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
+    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} />);
+  });
+
+  // Mijn stand: pagina met één knop, en de pdf zelf (kleine versie van het deelbare bewijs) -------
+  app.get('/o/:org/stand', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const s = await getStand(p, ctx.s.user.id, ctx.org.id);
+    const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
+    return c.html(<StandPage user={ctx.user} org={ctx.org} s={s} magOpgeven={mag} />);
+  });
+  app.get('/o/:org/stand.pdf', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const s = await getStand(p, ctx.s.user.id, ctx.org.id);
+    await auditLog(p.pool, { userId: ctx.s.user.id, email: ctx.s.user.email }, { organizationId: ctx.org.id, action: 'stand.gedownload', subject: ctx.org.id });
+    const naam = s.organisatie.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'organisatie';
+    const dag = new Date().toISOString().slice(0, 10);
+    return c.body(standPdf(s) as Uint8Array<ArrayBuffer>, 200, {
+      'content-type': 'application/pdf',
+      'content-disposition': `attachment; filename="Qbicle-stand-${naam}-${dag}.pdf"`,
+      'cache-control': 'no-store',
+    });
+  });
+
+  // Weekmail afmelden: GET toont een knop (linkscanners klikken niet); POST is afmelden met één klik
+  // vanuit het mailprogramma (RFC 8058, List-Unsubscribe-Post). De code in de link is de toegang.
+  app.get('/weekmail/afmelden/:token', (c) => {
+    c.header('X-Robots-Tag', 'noindex');
+    c.header('Referrer-Policy', 'no-referrer');
+    return c.html(<WeekmailAfmeldPage token={c.req.param('token')} klaar={c.req.query('klaar') ?? null} />);
+  });
+  app.post('/weekmail/afmelden/:token', async (c) => {
+    const r = await weekmailAfmelden(p, c.req.param('token'));
+    return c.text(r ? 'Afgemeld.' : 'Link niet (meer) geldig.', r ? 200 : 404);
   });
 
   // Systeemstatus (openbaar, zonder klantgegevens) ----------------------------------------

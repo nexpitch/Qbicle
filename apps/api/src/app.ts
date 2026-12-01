@@ -1,4 +1,18 @@
 import {
+  bevestigKantooradres,
+  controleerKantoorBereikbaarheid,
+  getKantooraansluiting,
+  kiesModem,
+  trekKantooradresIn,
+  listNetwerken,
+  maakNetwerk,
+  getNetwerk,
+  nieuweNetwerkCode,
+  verwijderNetwerk,
+  geefScanopdracht,
+  trekNetwerkScanopdrachtIn,
+  koppelConnector,
+  ontvangConnectorOverzicht,
   finishOidc,
   isOidcProvider,
   oidcMode,
@@ -13,6 +27,7 @@ import {
   cancelSubscription,
   checkoutSubscription,
   completeSignup,
+  runGratisCheck,
   getBilling,
   getBillingDetails,
   getInvoice,
@@ -112,6 +127,14 @@ import {
   getScan,
   revokeInvitation,
   revokePartnerAccess,
+  auditViaPartner,
+  controleerMfaCode,
+  getPartnerPortaal,
+  klantToevoegen,
+  partnerSessieNodig,
+  startMfaInstellen,
+  getPartnerCommissie,
+  dienCommissiefactuurIn,
   ROLES,
   startEmailVerification,
   verifyDomainByDns,
@@ -129,8 +152,10 @@ import {
   getDealVoortgang,
   DEAL_ROLLEN,
 } from '@qbicle/platform';
-import { setStartgidsStap } from '@qbicle/platform';
-import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
+import { createNodeNet, type Net } from '@qbicle/scanner';
+import { setStartgidsStap, setWebsitePlatform } from '@qbicle/platform';
+import { datalekAan, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
+import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
 import {
@@ -142,6 +167,9 @@ import {
   CloudflareFout,
   controleerAwsRol,
   controleerAzure,
+  GraphClient,
+  GraphFout,
+  leesM365VoorOrganisatie,
   controleerKlantArn,
   echteKoppelingAan,
   externeIdVoor,
@@ -191,6 +219,8 @@ export interface ApiOptions {
    * ophaalt (uit met QBICLE_TELLER_UIT=1). false: endpoint geeft 503.
    */
   teller?: KwetsbaarhedenTeller | false;
+  /** Netwerk voor de gratis check (tests geven een nep-netwerk). Weggelaten: het echte netwerk. */
+  gratisCheckNet?: Net;
 }
 
 type Vars = { session: Session | undefined; actor: Actor };
@@ -228,8 +258,22 @@ const schemas = {
   }),
   contact: z.object({ naam: z.string().max(200).nullish(), email: z.string().max(320).nullish(), telefoon: z.string().max(40).nullish() }),
   createClient: z.object({ name: z.string().max(200) }),
-  grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer') }),
+  grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer'), abonnement: vink.optional() }),
+  klantToevoegen: z.object({
+    naam: z.string().max(200),
+    pakket: z.string().max(40).nullish(),
+    interval: z.enum(['maand', 'jaar']).nullish(),
+    eigenaarEmail: z.string().max(254).nullish(),
+  }),
+  mfaCode: z.object({ code: z.string().max(12) }),
+  commissiefactuur: z.object({
+    factuurnummer: z.string().max(60),
+    // Base64 van een pdf van hooguit 5 MB (de controle zelf zit in het platform).
+    bestand: z.string().max(7_100_000),
+    bestandnaam: z.string().max(200).nullish(),
+  }),
   addDomain: z.object({ name: z.string().max(300) }),
+  gratisCheck: z.object({ domein: z.string().max(300) }),
   emailVerify: z.object({ address: z.string().max(320), eigenAdres: z.string().max(320).optional() }),
   scan: z.object({ maxLevel: z.union([z.literal(0), z.literal(1)]).optional() }),
   signup: z.object({
@@ -240,6 +284,8 @@ const schemas = {
     provider: z.enum(['microsoft', 'google', 'email', '']).optional(),
     pakket: z.string().max(40),
     interval: z.enum(BILLING_INTERVALS).default('jaar'),
+    // Token van een gratis check ("Bewaar je stand"); ongeldig of verlopen = gewoon zonder.
+    check: z.string().max(80).optional(),
     // Land en btw-nummer vragen we niet meer bij registreren, maar pas bij het afrekenen.
   }),
   checkout: z.object({ land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
@@ -297,6 +343,8 @@ const schemas = {
     drempel: z.enum(['crit', 'warn']).optional(),
   }),
   ontvangerToken: z.object({ token: z.string().trim().min(20).max(64) }),
+  datalekAdres: z.object({ adres: z.string().trim().min(3).max(320) }),
+  zelfopgave: z.object({ vraag: z.string().max(20), antwoord: z.string().max(10), toelichting: z.string().max(300).optional() }),
   meldkanaalWijzig: z.object({
     gepauzeerd: z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]).optional(),
     drempel: z.enum(['crit', 'warn']).optional(),
@@ -316,6 +364,8 @@ const schemas = {
   eigenServer: z.object({ bevestigd: vink }),
   shodanToevoegen: z.object({ adressen: z.string().trim().min(1).max(4000), bevestigd: vink }),
   shodanBewijs: z.object({ methode: z.enum(SHODAN_METHODES) }),
+  kantooradres: z.object({ vastAlleenWij: vink.optional() }),
+  modemKeuze: z.object({ keuze: z.string().min(1).max(40) }),
   scanTekenen: z.object({
     naam: z.string().max(200),
     functie: z.string().max(200),
@@ -346,7 +396,7 @@ const schemas = {
   tokenControleren: z.object({ token: z.string().max(200) }),
 };
 
-function clientIp(c: Context, trustProxy: boolean): string | null {
+export function clientIp(c: Context, trustProxy: boolean): string | null {
   if (trustProxy) {
     // Alleen het laatste adres komt van onze eigen proxy; de rest stuurt de bezoeker zelf mee.
     const last = c.req.header('x-forwarded-for')?.split(',').pop()?.trim();
@@ -395,7 +445,8 @@ function param(c: Context, name: string): string {
 }
 
 /** Paden die de WordPress-plug-in aanroept: zonder Origin-header en zonder cookie. */
-const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht']);
+/** Ook de Qbicle Connector (server naar server, geen cookie; bewijs is de koppelcode of de sleutel). */
+const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht', '/api/v1/connector/koppelen', '/api/v1/connector/overzicht']);
 
 export function createApi(p: Platform & { assistent?: Assistent | null }, opts: ApiOptions): Hono<Env> {
   const app = new Hono<Env>();
@@ -472,6 +523,19 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   app.notFound((c) => c.json({ fout: 'niet_gevonden', bericht: 'Onbekend adres.' }, 404));
 
   const v1 = new Hono<Env>();
+
+  // Partnerportaal (vlag QBICLE_PARTNERPORTAAL): wie via een IT-partner bij een klant komt, heeft
+  // eerst een sterke sessie nodig (tweestapsverificatie). Uit: alles zoals voorheen.
+  const eisPartnerMfa: MiddlewareHandler<Env> = async (c, next) => {
+    const s = c.get('session');
+    const org = c.req.param('org');
+    if (s && org && id.safeParse(org).success && (await partnerSessieNodig(p, s, org))) {
+      throw new PlatformError('geen_toegang', 'Bevestig eerst met de code uit je authenticator-app. Ga naar het partnerportaal.');
+    }
+    await next();
+  };
+  v1.use('/organisaties/:org', eisPartnerMfa);
+  v1.use('/organisaties/:org/*', eisPartnerMfa);
 
   // Gebruiksmeting: geslaagde API-aanroepen per klant, per dag en per route (cockpit).
   // Alleen na een geslaagd antwoord, zodat niemand de teller van een andere klant kan ophogen.
@@ -657,6 +721,36 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     return c.json(await acceptInvitation(p, user(c), token));
   });
 
+  // Tweestapsverificatie (authenticator-app) -----------------------------------------
+  v1.post('/mfa/instellen', requireUser, async (c) => c.json(await startMfaInstellen(p, c.get('session')!)));
+  v1.post('/mfa/code', requireUser, async (c) => {
+    const { code } = await body(c, schemas.mfaCode);
+    return c.json(await controleerMfaCode(p, user(c), c.get('session')!, code));
+  });
+
+  // Partnerportaal ----------------------------------------------------------------------
+  v1.get('/partners/:partner/portaal', requireUser, async (c) => c.json(await getPartnerPortaal(p, c.get('session')!, param(c, 'partner'))));
+  v1.post('/partners/:partner/klanten', requireUser, async (c) => {
+    const input = await body(c, schemas.klantToevoegen);
+    return c.json(await klantToevoegen(p, user(c), c.get('session')!, param(c, 'partner'), input), 201);
+  });
+
+  v1.get('/partners/:partner/commissie', requireUser, async (c) => {
+    const r = await getPartnerCommissie(p, c.get('session')!, param(c, 'partner'));
+    return c.json(r);
+  });
+  v1.post('/partners/:partner/commissie/facturen', requireUser, async (c) => {
+    const input = await body(c, schemas.commissiefactuur);
+    return c.json(
+      await dienCommissiefactuurIn(p, user(c), c.get('session')!, param(c, 'partner'), {
+        factuurnummer: input.factuurnummer,
+        bestandBase64: input.bestand,
+        bestandsnaam: input.bestandnaam ?? null,
+      }),
+      201,
+    );
+  });
+
   // IT-partners en klanten ------------------------------------------------------------
   v1.get('/organisaties/:org/klanten', requireUser, async (c) => c.json(await listClients(p, user(c).userId, param(c, 'org'))));
   v1.post('/organisaties/:org/klanten', requireUser, async (c) => {
@@ -666,7 +760,10 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.get('/organisaties/:org/partners', requireUser, async (c) => c.json(await listPartners(p, user(c).userId, param(c, 'org'))));
   v1.post('/organisaties/:org/partners', requireUser, async (c) => {
     const input = await body(c, schemas.grantPartner);
-    return c.json(await grantPartnerAccess(p, user(c), param(c, 'org'), { partnerOrgId: input.partnerOrganizationId, access: input.access }), 201);
+    return c.json(
+      await grantPartnerAccess(p, user(c), param(c, 'org'), { partnerOrgId: input.partnerOrganizationId, access: input.access, abonnement: input.abonnement ?? false }),
+      201,
+    );
   });
   v1.delete('/organisaties/:org/partners/:partner', requireUser, async (c) => {
     await revokePartnerAccess(p, user(c), param(c, 'org'), param(c, 'partner'));
@@ -777,12 +874,21 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.get('/organisaties/:org/assets/:asset', requireUser, async (c) =>
     c.json(await getAssetDetail(p, user(c).userId, param(c, 'org'), param(c, 'asset'))),
   );
+  // "Deze site draait op Wix. Klopt dat?" De keuze van de klant gaat voor op de herkenning.
+  v1.post('/organisaties/:org/assets/:asset/platform', requireUser, async (c) => {
+    const input = await body(c, z.object({ actie: z.enum(['klopt', 'keuze']), keuze: z.string().max(40).optional() }));
+    const k = input.actie === 'klopt' ? { klopt: true as const } : input.keuze === 'herkennen' ? { herkennen: true as const } : { keuze: input.keuze ?? '' };
+    return c.json(await setWebsitePlatform(p, user(c), param(c, 'org'), param(c, 'asset'), k));
+  });
   // WordPress-plug-in ---------------------------------------------------------------
   v1.get('/organisaties/:org/assets/:asset/wordpress', requireUser, async (c) =>
     c.json(await wpKoppeling(p, user(c).userId, param(c, 'org'), param(c, 'asset'))),
   );
   v1.post('/organisaties/:org/assets/:asset/wordpress/koppelcode', requireUser, async (c) =>
     c.json(await maakWpKoppelcode(p, user(c), param(c, 'org'), param(c, 'asset')), 201),
+  );
+  v1.put('/organisaties/:org/assets/:asset/wordpress/bewaartermijnen', requireUser, async (c) =>
+    c.json(await zetWpBewaartermijnen(p, user(c), param(c, 'org'), param(c, 'asset'), await body(c, z.record(z.string(), z.unknown())))),
   );
   v1.delete('/organisaties/:org/assets/:asset/wordpress', requireUser, async (c) => {
     await trekWpKoppelingIn(p, user(c), param(c, 'org'), param(c, 'asset'));
@@ -795,6 +901,38 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/wp/overzicht', async (c) => {
     const sleutel = c.req.header('authorization')?.replace(/^Bearer\s+/i, '');
     return c.json(await ontvangWpOverzicht(p, sleutel, await wpJson(c)));
+  });
+
+  // Qbicle Connector (bèta, achter de vlag QBICLE_CONNECTOR=aan) -----------------------
+  v1.get('/organisaties/:org/netwerken', requireUser, async (c) => c.json(await listNetwerken(p, user(c).userId, param(c, 'org'))));
+  v1.post('/organisaties/:org/netwerken', requireUser, async (c) =>
+    c.json(await maakNetwerk(p, user(c), param(c, 'org'), await body(c, z.object({ naam: z.string().max(200) }))), 201),
+  );
+  v1.get('/organisaties/:org/netwerken/:net', requireUser, async (c) => c.json(await getNetwerk(p, user(c).userId, param(c, 'org'), param(c, 'net'))));
+  v1.post('/organisaties/:org/netwerken/:net/koppelcode', requireUser, async (c) =>
+    c.json(await nieuweNetwerkCode(p, user(c), param(c, 'org'), param(c, 'net')), 201),
+  );
+  v1.delete('/organisaties/:org/netwerken/:net', requireUser, async (c) => {
+    await verwijderNetwerk(p, user(c), param(c, 'org'), param(c, 'net'));
+    return c.json({ ok: true });
+  });
+  v1.post('/organisaties/:org/netwerken/:net/scanopdracht', requireUser, async (c) =>
+    c.json(await geefScanopdracht(p, user(c), param(c, 'org'), param(c, 'net'), await body(c, z.object({ akkoord: z.union([z.boolean(), z.literal('on')]) })).then((b) => ({ akkoord: b.akkoord === true || b.akkoord === 'on' })))),
+  );
+  v1.delete('/organisaties/:org/netwerken/:net/scanopdracht', requireUser, async (c) => {
+    await trekNetwerkScanopdrachtIn(p, user(c), param(c, 'org'), param(c, 'net'));
+    return c.json({ ok: true });
+  });
+  v1.post('/connector/koppelen', async (c) => {
+    const raw = await wpJson(c);
+    return c.json(
+      await koppelConnector(p, { code: raw.code, subnet: raw.subnet, gateway: raw.gateway, connectorVersie: raw.connectorVersie }, c.get('actor').ip ?? null),
+      201,
+    );
+  });
+  v1.post('/connector/overzicht', async (c) => {
+    const sleutel = c.req.header('authorization')?.replace(/^Bearer\s+/i, '');
+    return c.json(await ontvangConnectorOverzicht(p, sleutel, await wpJson(c)));
   });
 
   v1.post('/organisaties/:org/demodata', requireUser, async (c) => {
@@ -815,7 +953,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     if (input.provider === 'microsoft' || input.provider === 'google') {
       const r = await startOidc(
         p,
-        { provider: input.provider, mode: 'registreren', signup: { organizationName: input.organisatie, plan: input.pakket, interval: input.interval, akkoord: input.akkoord } },
+        {
+          provider: input.provider,
+          mode: 'registreren',
+          signup: { organizationName: input.organisatie, plan: input.pakket, interval: input.interval, akkoord: input.akkoord, check: input.check },
+        },
         c.get('actor'),
       );
       setOidcCookie(c, r.state);
@@ -829,10 +971,20 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
         plan: input.pakket,
         interval: input.interval,
         akkoord: input.akkoord,
+        check: input.check,
       },
       c.get('actor'),
     );
     return c.json({ bericht: 'Check je mail: daar staat een link om je account te bevestigen en in te loggen.' }, 202);
+  });
+
+  // Gratis check zonder account (openbaar, met limieten; zie platform/gratischeck.ts) -----------
+  let gratisNet = opts.gratisCheckNet;
+  v1.post('/gratis-check', async (c) => {
+    const { domein } = await body(c, schemas.gratisCheck);
+    gratisNet ??= createNodeNet({ timeoutMs: 8000, infoUrl: process.env.QBICLE_SCANNER_INFO_URL || undefined });
+    const r = await runGratisCheck(p, { domein }, c.get('actor'), { net: gratisNet });
+    return c.json({ resultaat: `/check/${r.token}`, domein: r.samenvatting.domein, hergebruikt: r.hergebruikt });
   });
 
   // Qbicle Audit (apart M&A-product) ---------------------------------------------------
@@ -896,13 +1048,22 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.put('/organisaties/:org/abonnement', requireUser, async (c) => {
     const input = await body(c, schemas.subscription);
     const r = await changePlan(p, user(c), param(c, 'org'), { plan: input.pakket, interval: input.interval });
+    await auditViaPartner(p, user(c), param(c, 'org'), 'abonnement.gewijzigd', { naar: input.pakket, interval: input.interval, soort: r.preview.soort });
     return c.json({ ...r.subscription, wijziging: r.preview, betaling: r.payment ?? null, betaalpagina: r.checkoutUrl ?? null });
   });
   v1.get('/organisaties/:org/abonnement/voorbeeld', requireUser, async (c) =>
     c.json(await previewPlanChange(p, user(c).userId, param(c, 'org'), { plan: c.req.query('pakket') ?? '', interval: c.req.query('interval') ?? '' })),
   );
-  v1.delete('/organisaties/:org/abonnement/geplande-wijziging', requireUser, async (c) => c.json(await cancelScheduledChange(p, user(c), param(c, 'org'))));
-  v1.post('/organisaties/:org/abonnement/heractiveren', requireUser, async (c) => c.json(await resumeSubscription(p, user(c), param(c, 'org'))));
+  v1.delete('/organisaties/:org/abonnement/geplande-wijziging', requireUser, async (c) => {
+    const r = await cancelScheduledChange(p, user(c), param(c, 'org'));
+    await auditViaPartner(p, user(c), param(c, 'org'), 'abonnement.gewijzigd', { geplandeWijzigingVervallen: true });
+    return c.json(r);
+  });
+  v1.post('/organisaties/:org/abonnement/heractiveren', requireUser, async (c) => {
+    const r = await resumeSubscription(p, user(c), param(c, 'org'));
+    await auditViaPartner(p, user(c), param(c, 'org'), 'abonnement.gewijzigd', { opzeggingIngetrokken: true });
+    return c.json(r);
+  });
   v1.delete('/organisaties/:org/machtiging', requireUser, async (c) => {
     await revokeMandate(p, user(c), param(c, 'org'));
     return c.body(null, 204);
@@ -928,7 +1089,9 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   });
   v1.post('/organisaties/:org/abonnement/opzeggen', requireUser, async (c) => {
     const input = await body(c, schemas.cancel);
-    return c.json(await cancelSubscription(p, user(c), param(c, 'org'), input));
+    const r = await cancelSubscription(p, user(c), param(c, 'org'), input);
+    await auditViaPartner(p, user(c), param(c, 'org'), 'abonnement.opgezegd', { reden: input.reden ?? null });
+    return c.json(r);
   });
 
   v1.get('/organisaties/:org/factuurgegevens', requireUser, async (c) => c.json(await getBillingDetails(p, user(c).userId, param(c, 'org'))));
@@ -1089,6 +1252,24 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     return c.body(null, 204);
   });
 
+  // Internetaansluiting herkennen (achter feature-vlag QBICLE_AANSLUITING) ------------
+  // Het adres komt altijd van de verbinding zelf (actor.ip), nooit uit de invoer.
+  v1.get('/organisaties/:org/aansluiting', requireUser, async (c) => c.json(await getKantooraansluiting(p, user(c).userId, param(c, 'org'))));
+  v1.post('/organisaties/:org/aansluiting/bevestigen', requireUser, async (c) => {
+    const input = await body(c, schemas.kantooradres);
+    return c.json(await bevestigKantooradres(p, user(c), param(c, 'org'), { vastAlleenWij: Boolean(input.vastAlleenWij) }));
+  });
+  v1.post('/organisaties/:org/aansluiting/modem', requireUser, async (c) => {
+    const { keuze } = await body(c, schemas.modemKeuze);
+    await kiesModem(p, user(c), param(c, 'org'), keuze);
+    return c.body(null, 204);
+  });
+  v1.post('/organisaties/:org/aansluiting/bereikbaarheid', requireUser, async (c) => c.json(await controleerKantoorBereikbaarheid(p, user(c), param(c, 'org'))));
+  v1.post('/organisaties/:org/aansluiting/intrekken', requireUser, async (c) => {
+    await trekKantooradresIn(p, user(c), param(c, 'org'));
+    return c.body(null, 204);
+  });
+
   // Koppelingen (testmodus) ---------------------------------------------------------
   // Alleen-lezen koppelingen met systemen van de klant. In deze versie wordt niets
   // echt verbonden: de stand staat in het geheugen (zie @qbicle/koppelingen).
@@ -1154,6 +1335,8 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const org = param(c, 'org');
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    // Met de vlag aan telt alleen de echte controle: anders kan een klant een nagebootste "actief" zetten.
+    if (echteKoppelingAan(k as KoppelingId, org)) throw new PlatformError('conflict', 'Deze koppeling werkt echt (bèta). Gebruik de knop Controleren.');
     const { uitkomst } = await body(c, schemas.testKoppeling);
     return c.json(viaKoppeling(() => koppelingen.testToestemming(org, k, uitkomst)));
   });
@@ -1251,6 +1434,36 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     } catch (e) {
       if (!(e instanceof AzureFout)) throw e;
       return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'azure', e.message)));
+    }
+  });
+  // Microsoft 365: tenant komt alleen via de terugkeer van Microsoft (state gebonden aan de organisatie).
+  // Daarna tenantverificatie op domein, te-veel-rechtencheck op het token en de vijf controles.
+  v1.post('/organisaties/:org/koppelingen/microsoft365/controleren', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const tenant = koppelingen.get(org, 'microsoft365').cloud?.tenant;
+    if (!tenant) throw new PlatformError('conflict', 'Geef eerst toestemming bij Microsoft.');
+    if (!echteKoppelingAan('microsoft365', org)) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, 'microsoft365', 'gelukt')));
+    const clientId = process.env.QBICLE_M365_CLIENT_ID;
+    const clientSecret = process.env.QBICLE_M365_CLIENT_SECRET;
+    if (!clientId || !clientSecret) return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'microsoft365', 'Qbicle heeft de Microsoft-app nog niet ingesteld. Dit ligt aan ons, niet aan jullie.')));
+    const domeinen = (await listDomains(p, user(c).userId, org)).filter((d) => d.verified).map((d) => d.name);
+    try {
+      const r = await leesM365VoorOrganisatie(new GraphClient({ tenantId: tenant, clientId, clientSecret }), domeinen);
+      const ontbreekt = r.ruw.ontbrekendeRechten.length ? ` Ontbrekende rechten: ${r.ruw.ontbrekendeRechten.join(', ')}.` : '';
+      return c.json(
+        viaKoppeling(() =>
+          koppelingen.echtGecontroleerd(org, 'microsoft365', {
+            teVeel: r.uitkomst.teVeelRechten,
+            ontbrekend: r.ruw.ontbrekendeRechten,
+            uitkomst: r.uitkomst,
+            notitie: `Tenant ${r.tenantNaam || tenant} hoort bij ${r.gedeeldeDomeinen.join(', ')}. Vijf controles gelezen.${ontbreekt}`,
+          }),
+        ),
+      );
+    } catch (e) {
+      if (!(e instanceof GraphFout)) throw e;
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'microsoft365', e.message)));
     }
   });
   v1.post('/organisaties/:org/koppelingen/:koppeling/interesse', requireUser, async (c) => {
@@ -1369,6 +1582,35 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const { aan } = await body(c, schemas.meldingenMail);
     await setMeldingenMail(p, user(c).userId, aan === true || aan === 'ja');
     return c.body(null, 204);
+  });
+  // Weekmail "Maandag één ding": schakelaar per gebruiker, en afmelden zonder inloggen (code uit de mail).
+  v1.put('/ik/weekmail', requireUser, async (c) => {
+    const { aan } = await body(c, schemas.meldingenMail);
+    await setWeekmail(p, user(c).userId, aan === true || aan === 'ja');
+    return c.body(null, 204);
+  });
+  v1.post('/weekmail/afmelden', async (c) => {
+    const { token } = await body(c, schemas.ontvangerToken);
+    const r = await weekmailAfmelden(p, token);
+    if (!r) throw new PlatformError('niet_gevonden', 'Je bent al afgemeld, of de link is niet geldig.');
+    return c.json(r);
+  });
+
+  // Mijn stand: wat de klant zelf opgeeft (back-up, virusscanner, training) voor de pdf.
+  v1.put('/organisaties/:org/zelfopgave', requireUser, async (c) => {
+    await setZelfopgave(p, user(c), param(c, 'org'), await body(c, schemas.zelfopgave));
+    return c.json({ ok: true, bericht: 'Opgeslagen. Dit staat nu in je pdf onder "Opgegeven door jou".' });
+  });
+
+  // Datalekcheck (achter vlag QBICLE_DATALEK, standaard uit; zie docs/datalekcheck.md).
+  v1.get('/organisaties/:org/datalekken', requireUser, async (c) => {
+    if (!datalekAan()) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    return c.json(await getDatalekken(p, user(c).userId, param(c, 'org'), datalekBronFromEnv()));
+  });
+  v1.post('/organisaties/:org/datalekken/afgehandeld', requireUser, async (c) => {
+    if (!datalekAan()) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    const { adres } = await body(c, schemas.datalekAdres);
+    return c.json(await handelDatalekAf(p, user(c), param(c, 'org'), adres));
   });
 
   // Support: een vraag vanuit het helpcentrum wordt een ticket in de cockpit. ----------------

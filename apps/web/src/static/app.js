@@ -52,6 +52,28 @@
     return data;
   }
 
+  // Bestanden (input type=file met data-base64) gaan als base64 mee in de JSON, met de naam in <naam>naam.
+  // Zo blijft de API alleen-JSON (CSRF-controle) en is er geen aparte uploadroute nodig.
+  function leesBase64(file) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(String(r.result).replace(/^data:[^,]*,/, '')); };
+      r.onerror = function () { reject(r.error); };
+      r.readAsDataURL(file);
+    });
+  }
+  async function bestandenErbij(form, data) {
+    var velden = form.querySelectorAll('input[type="file"][data-base64]');
+    for (var i = 0; i < velden.length; i++) {
+      var el = velden[i];
+      var f = el.files && el.files[0];
+      if (!f) { delete data[el.name]; continue; }
+      data[el.name] = await leesBase64(f);
+      data[el.name + 'naam'] = f.name;
+    }
+    return data;
+  }
+
   async function send(url, method, body) {
     var res = await fetch(url, {
       method: method,
@@ -195,7 +217,7 @@
     var bezigIn = form.dataset.bezig && document.getElementById(form.dataset.toonIn || '');
     if (bezigIn && !('value' in bezigIn)) { bezigIn.textContent = form.dataset.bezig; bezigIn.hidden = false; }
     try {
-      var r = await send(form.dataset.api, form.dataset.method || 'POST', formToJson(form, e.submitter));
+      var r = await send(form.dataset.api, form.dataset.method || 'POST', await bestandenErbij(form, formToJson(form, e.submitter)));
       if (box && Date.now() - begin < MIN_BEZIG_MS) await wacht(MIN_BEZIG_MS - (Date.now() - begin));
       if (!r.ok) {
         if (r.status === 401) { blijft = true; location.href = inlogPad(); return; }
@@ -232,6 +254,7 @@
           blok.querySelectorAll('[data-met-code]').forEach(function (el) { el.hidden = false; });
           blok.querySelectorAll('[data-kopieer-sjabloon]').forEach(function (el) { el.setAttribute('data-kopieer', vul(el.getAttribute('data-kopieer-sjabloon'), false)); });
           blok.querySelectorAll('[data-href-sjabloon]').forEach(function (el) { el.setAttribute('href', vul(el.getAttribute('data-href-sjabloon'), true)); });
+          blok.querySelectorAll('[data-sjabloon-tekst]').forEach(function (el) { el.textContent = vul(el.getAttribute('data-sjabloon-tekst'), false); });
         }
         if (out && 'value' in out) { out.focus(); out.select(); }
         return;
@@ -239,6 +262,12 @@
       blijft = true;
       if (form.dataset.nextVeld) {
         var dest = pick(r.json, form.dataset.nextVeld);
+        if (dest && String(dest).indexOf('mailto:') === 0) {
+          // E-mailprogramma openen en daarna de pagina bijwerken met wat er net is opgeslagen.
+          location.href = dest;
+          setTimeout(function () { location.reload(); }, 800);
+          return;
+        }
         if (dest && safeDest(dest)) { location.href = dest; return; }
       }
       if (form.dataset.next) { location.href = nextUrl(form.dataset.next, r.json); return; }

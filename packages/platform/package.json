@@ -8,8 +8,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@qbicle/devices": "*",
     "@qbicle/inventory": "*",
     "@qbicle/koppelingen": "*",
+    "@qbicle/aansluiting": "*",
     "@qbicle/poortscan": "*",
     "@qbicle/shodan": "*",
     "@qbicle/scanner": "*",

@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { DomainInputError, isSameOrSubdomain, normalizeDomain } from '@qbicle/scanner';
 import { audit, SYSTEM_ACTOR, type Actor } from './audit.ts';
+import { basisGrens, meervoudDomein } from './basis.ts';
 import type { Platform } from './context.ts';
 import { isUniqueViolation, many, one, withTransaction, type Queryable } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
@@ -254,6 +255,15 @@ export async function addDomain(p: Platform, actor: UserActor, organizationId: s
   await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
   const name = withoutWww(parseDomain(input.name));
   await assertDomeinVrij(p.pool, name, organizationId, actor.userId);
+  // Gratis basisaccount: een vaste grens (config/abonnementen.json, "basis"). Betaalde pakketten
+  // blokkeren niet (extra domein = add-on), dus alleen hier.
+  const basis = await basisGrens(p, p.pool, organizationId);
+  if (basis) {
+    const n = await one<{ n: number }>(p.pool, 'SELECT count(*)::int AS n FROM domain WHERE organization_id = $1', [organizationId]);
+    if ((n?.n ?? 0) >= basis.limieten.domeinen) {
+      throw new PlatformError('conflict', `In ${basis.naam} zit ${meervoudDomein(basis.limieten.domeinen)}. Kies een pakket om meer domeinen te bewaken.`);
+    }
+  }
   await hit(p.pool, LIMITS.domeinPerOrg, organizationId);
   try {
     const row = await one<DomainRow>(
