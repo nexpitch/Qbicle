@@ -1,5 +1,5 @@
 import type { ShodanOverzicht } from '@qbicle/platform';
-import { NIET_GEZIEN_IS_NIET_IN_ORDE, SHODAN_BRON } from '@qbicle/shodan';
+import { eersteKeerGezien, NIET_GEZIEN_IS_NIET_IN_ORDE, SHODAN_BRON } from '@qbicle/shodan';
 import { pdfText } from './pdf.ts';
 
 /**
@@ -105,6 +105,8 @@ export function shodanPdf(o: ShodanOverzicht & { organisatie: string; opgesteldO
       tekst(`${URG[d.urgentie]} · ${d.dienst} · poort ${d.poort}${d.transport === 'udp' ? '/udp' : ''}`, { x: M + 14, bold: true });
       tekst(d.betekenis, { x: M + 14, size: 9 });
       tekst(`Wat te doen: ${d.actie}`, { x: M + 14, size: 9 });
+      const sinds = eersteKeerGezien(a.sindsWanneer, d.poort, d.transport);
+      if (sinds) tekst(`Voor het eerst van buiten gezien op ${datum(sinds)}.`, { x: M + 14, size: 8, kleur: GRIJS });
       const tech = [d.product, d.versie].filter(Boolean).join(' ');
       if (tech || d.gezienOp) tekst(`${tech}${d.gezienOp ? `${tech ? ' · ' : ''}gezien op ${datum(d.gezienOp)}` : ''}`, { x: M + 14, size: 8, kleur: GRIJS });
       if (d.cves.length) tekst(`Vermoed op basis van de versie, niet door ons bevestigd: ${d.cves.slice(0, 12).join(', ')}${d.cves.length > 12 ? ' ...' : ''}`, { x: M + 14, size: 8, kleur: GRIJS });

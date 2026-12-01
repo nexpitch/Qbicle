@@ -7,6 +7,8 @@ import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
 import { DEFAULT_PLANNER, planScans } from './planner.ts';
 import { drainQueue, heartbeat, newWorkerId, type WorkerContext } from './worker.ts';
 import { drainDealQueue } from './deals.ts';
+import { shodanClient, shodanDnsAan, shodanSleutel } from '@qbicle/shodan';
+import { shodanSubdomeinen, telShodanVerzoek } from '@qbicle/platform';
 
 /**
  * Scan-worker met planner.
@@ -46,6 +48,7 @@ try {
 } catch (err) {
   console.warn(`[worker] Geen mail na de eerste scan: ${err instanceof Error ? err.message : err}`);
 }
+const shodanDnsClient = shodanClient({ geteld: (soort, ok) => telShodanVerzoek(pool, soort, ok).catch(() => undefined) });
 const ctx: WorkerContext = {
   pool,
   net: createNodeNet({ dohUrl: process.env.QBICLE_DOH_URL || undefined, infoUrl: process.env.QBICLE_SCANNER_INFO_URL || undefined }),
@@ -56,6 +59,10 @@ const ctx: WorkerContext = {
   appOrigin: process.env.QBICLE_APP_ORIGIN || 'http://localhost:3000',
   kluis: kluisFromEnv(),
   ct: process.env.QBICLE_CT_UIT === '1' ? undefined : (d) => ctVoorDomein(d),
+  // Subdomeinen uit Shodan DNS: alleen met QBICLE_SHODAN=aan, QBICLE_SHODAN_DNS=aan en een sleutel.
+  ...(shodanDnsAan() && shodanSleutel()
+    ? { extraSubdomeinen: (d: string) => shodanSubdomeinen(pool, shodanDnsClient, d, { log: (m) => console.log(`[worker] ${m}`) }) }
+    : {}),
   log: (m) => console.log(`[worker] ${new Date().toISOString()} ${m}`),
 };
 const domainDeps = { pool, dns: systemTxtResolver(process.env.QBICLE_DNS_SERVERS?.split(',').filter(Boolean)), config: DEFAULT_CONFIG };

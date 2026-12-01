@@ -1,12 +1,15 @@
 import { isOpenbaar } from '@qbicle/poortscan';
 import { MIN_MS_TUSSEN_VERZOEKEN, shodanSleutel } from './vlag.ts';
 import { geenGegevens, vanInternetDb, vanShodanHost, type Waarneming } from './waarneming.ts';
+import { geldigDomein, vanShodanDns, vanShodanHistorie, type HostHistorie } from './historie.ts';
 
 /**
  * Client voor de Shodan-API (https://developer.shodan.io/api). We gebruiken alleen:
  *   GET https://api.shodan.io/shodan/host/{ip}   wat Shodan over één adres weet
  *   GET https://api.shodan.io/api-info            stand van het abonnement (credits, limieten)
  *   GET https://internetdb.shodan.io/{ip}          optioneel, alleen live via de API
+ *   GET https://api.shodan.io/dns/domain/{domein}  subdomeinen van een bevestigd domein (1 querycredit, alleen pagina 1)
+ *   GET https://api.shodan.io/shodan/host/{ip}?history=true  eenmalig de historie van een gevolgd adres
  *
  * Bewust NIET: zoeken (/shodan/host/search), scans aanvragen (/shodan/scan), of een
  * lokale kopie van InternetDB. Er is geen algemene zoekfunctie: de client vraagt alleen
@@ -29,7 +32,13 @@ export interface ShodanBron {
   host(ip: string): Promise<Waarneming>;
   internetDb(ip: string): Promise<Waarneming>;
   apiInfo(): Promise<ApiInfo>;
+  /** Subdomeinen uit Shodan DNS. Kost 1 querycredit. Alleen pagina 1 (hooguit 100 regels). */
+  dnsDomein?(domein: string): Promise<{ namen: string[]; meer: boolean }>;
+  /** Historie van één adres. Alleen voor adressen waarvan de klant beheer heeft aangetoond. */
+  hostHistorie?(ip: string): Promise<HostHistorie | null>;
 }
+
+export type ShodanVerzoekSoort = 'host' | 'internetdb' | 'api-info' | 'dns' | 'historie';
 
 export type ShodanFoutCode = 'geen_sleutel' | 'sleutel_geweigerd' | 'te_snel' | 'storing' | 'ongeldig_adres';
 
@@ -79,7 +88,7 @@ export interface ShodanClientOpties {
   fetch?: typeof fetch;
   tempo?: Tempo;
   /** Wordt na elk verzoek aangeroepen, voor de teller per dag. */
-  geteld?: (soort: 'host' | 'internetdb' | 'api-info', ok: boolean) => void | Promise<void>;
+  geteld?: (soort: ShodanVerzoekSoort, ok: boolean) => void | Promise<void>;
 }
 
 export function shodanClient(opties: ShodanClientOpties = {}): ShodanBron {
@@ -87,7 +96,7 @@ export function shodanClient(opties: ShodanClientOpties = {}): ShodanBron {
   const f = opties.fetch ?? fetch;
   const tempo = opties.tempo ?? gedeeldTempo;
 
-  async function haal(soort: 'host' | 'internetdb' | 'api-info', url: string): Promise<{ status: number; json: unknown }> {
+  async function haal(soort: ShodanVerzoekSoort, url: string): Promise<{ status: number; json: unknown }> {
     await tempo.wacht();
     let res: Response;
     try {
@@ -127,6 +136,25 @@ export function shodanClient(opties: ShodanClientOpties = {}): ShodanBron {
       if (r.status === 404) return geenGegevens('internetdb');
       if (r.status !== 200) throw fout(r.status);
       return vanInternetDb(r.json);
+    },
+    async dnsDomein(domein) {
+      const d = domein.trim().toLowerCase().replace(/\.$/, '');
+      if (!geldigDomein(d)) throw new ShodanFout('ongeldig_adres', `${domein} is geen geldige domeinnaam.`);
+      if (!sleutel) throw new ShodanFout('geen_sleutel', 'Er is geen Shodan-sleutel ingesteld (SHODAN_API_KEY).');
+      const r = await haal('dns', `https://api.shodan.io/dns/domain/${encodeURIComponent(d)}?key=${encodeURIComponent(sleutel)}`);
+      if (r.status === 404) return { namen: [], meer: false };
+      if (r.status !== 200) throw fout(r.status);
+      return vanShodanDns(d, r.json);
+    },
+    async hostHistorie(ip) {
+      controleer(ip);
+      if (!sleutel) throw new ShodanFout('geen_sleutel', 'Er is geen Shodan-sleutel ingesteld (SHODAN_API_KEY).');
+      // Niet minify: dan laat Shodan de banners weg, en juist die (poort, tijd, software) hebben we nodig.
+      // Het antwoord kan groot zijn; we bewaren er alleen een samenvatting van.
+      const r = await haal('historie', `https://api.shodan.io/shodan/host/${encodeURIComponent(ip)}?key=${encodeURIComponent(sleutel)}&history=true`);
+      if (r.status === 404) return null;
+      if (r.status !== 200) throw fout(r.status);
+      return vanShodanHistorie(r.json);
     },
     async apiInfo() {
       if (!sleutel) throw new ShodanFout('geen_sleutel', 'Er is geen Shodan-sleutel ingesteld (SHODAN_API_KEY).');

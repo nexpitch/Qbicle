@@ -6,6 +6,10 @@ Sinds 30-11-2026. Code: `packages/scanner/src/subdomeinen.ts`, `ct.ts`, `inlog.t
 
 - **Openbare certificaatlogboeken** (crt.sh, gratis): elke naam met een nog geldig certificaat.
   Worker en scanner-CLI gebruiken dit standaard; `QBICLE_CT_UIT=1` zet het uit.
+- **Openbare DNS-gegevens van Shodan** (tweede bron, achter `QBICLE_SHODAN_DNS=aan`, zie `docs/shodan.md`):
+  alleen voor bevestigde domeinen, hooguit één querycredit per domein per week. Elke naam gaat daarna door
+  dezelfde DNS-controle. In de interface heet de bron neutraal "openbare DNS-gegevens"; "Bron: Shodan" staat in
+  de voettekst van Assets en van de assetpagina.
 - **Korte vaste lijst** (`VASTE_NAMEN`: mail, vpn, portal, test, ...): één DNS-vraag per naam. Bij een
   wildcard-record (elke naam antwoordt) slaan we de lijst over.
 - Hooguit 40 subdomeinen per scan. Geen woordenlijsten, geen zone transfer.
