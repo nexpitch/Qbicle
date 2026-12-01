@@ -157,6 +157,7 @@ function TopHulp(props: { user?: PageUser | undefined; org?: NavOrg | undefined;
           <div class="profiel-menu">
             <p class="profiel-mail">{user.email}</p>
             {org ? <a href={`/o/${org.id}/account`} aria-current={props.active === 'account' ? 'page' : undefined}>Account</a> : null}
+            {org ? <a href={`/o/${org.id}/stand`} aria-current={props.active === 'stand' ? 'page' : undefined}>Mijn stand (pdf)</a> : null}
             {org ? <a href={`/o/${org.id}/meldingen#mail`}>Mail bij meldingen</a> : null}
             <a href="/overzicht">Andere organisatie</a>
             <form data-api="/api/v1/auth/uitloggen" data-next="/inloggen">

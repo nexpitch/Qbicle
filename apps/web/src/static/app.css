@@ -870,3 +870,7 @@ fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
 .datalek-item { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
 .datalek-item p { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .datalek-item { grid-template-columns: 16px minmax(0, 1fr); } .datalek-item form { grid-column: 2; } }
+/* Mijn stand: de drie vragen "Opgegeven door jou" zonder standaardkader van de browser. */
+.zelfopgave fieldset { border: 0; margin: 0; padding: 16px 0 0; border-top: 1px solid var(--line); min-width: 0; }
+.zelfopgave legend { padding: 0; }
+.zelfopgave .radio { display: inline-flex; gap: 6px; align-items: center; }

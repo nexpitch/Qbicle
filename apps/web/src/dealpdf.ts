@@ -1,5 +1,5 @@
 import type { Deal, DealRapport, Kleur } from '@qbicle/platform';
-import { pdfText } from './pdf.ts';
+import { pdfDocument, pdfText, wrap } from './pdf.ts';
 
 /**
  * Het Audit-rapport als pdf voor de dataroom, zonder externe bibliotheek (zoals de
@@ -16,27 +16,6 @@ const KLEUR_LABEL: Record<Kleur, string> = { rood: 'Rood', oranje: 'Oranje', gro
 const euroHeel = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const eur = (e: number) => euroHeel.format(e).replace(/ /g, ' ');
 const datum = (d: Date | string) => new Date(d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Amsterdam' });
-
-/** Breekt tekst af op woordgrenzen; Helvetica is gemiddeld zo'n 0,5 em per teken. */
-function wrap(s: string, size: number, width: number): string[] {
-  const max = Math.max(10, Math.floor(width / (size * 0.5)));
-  const out: string[] = [];
-  let line = '';
-  for (const w of s.replace(/\s+/g, ' ').trim().split(' ')) {
-    if (!line) line = w;
-    else if ((line + ' ' + w).length <= max) line += ' ' + w;
-    else {
-      out.push(line);
-      line = w;
-    }
-    while (line.length > max) {
-      out.push(line.slice(0, max));
-      line = line.slice(max);
-    }
-  }
-  if (line) out.push(line);
-  return out;
-}
 
 export function dealPdf(deal: Deal, r: DealRapport): Uint8Array {
   const pages: string[][] = [];
@@ -129,29 +108,5 @@ export function dealPdf(deal: Deal, r: DealRapport): Uint8Array {
   tekst(`Rapportversie ${r.versie}, scoremodel ${r.modelVersie}. Nagekeken door een Qbicle-expert vóór oplevering.`, { size: 8, kleur: '0.31 0.41 0.46' });
   pages.push(ops);
 
-  // PDF opbouwen: catalogus, pagina's, twee lettertypen, inhoud per pagina.
-  const n = pages.length;
-  const objs: string[] = [];
-  objs.push('<< /Type /Catalog /Pages 2 0 R >>');
-  const kids = pages.map((_, i) => `${5 + i * 2} 0 R`).join(' ');
-  objs.push(`<< /Type /Pages /Kids [${kids}] /Count ${n} >>`);
-  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
-  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
-  pages.forEach((p, i) => {
-    const content = p.join('\n');
-    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + i * 2} 0 R >>`);
-    objs.push(`<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`);
-  });
-  objs.push(`<< /Title ${pdfText(`Qbicle Audit ${deal.codenaam}`)} /Producer (Qbicle) >>`);
-  let pdf = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n';
-  const offsets: number[] = [];
-  objs.forEach((o, i) => {
-    offsets.push(Buffer.byteLength(pdf, 'latin1'));
-    pdf += `${i + 1} 0 obj\n${o}\nendobj\n`;
-  });
-  const xref = Buffer.byteLength(pdf, 'latin1');
-  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
-  for (const off of offsets) pdf += `${String(off).padStart(10, '0')} 00000 n \n`;
-  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info ${objs.length} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return new Uint8Array(Buffer.from(pdf, 'latin1'));
+  return pdfDocument(pages, `Qbicle Audit ${deal.codenaam}`);
 }

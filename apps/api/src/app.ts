@@ -130,7 +130,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { setStartgidsStap } from '@qbicle/platform';
-import { datalekAan, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, weekmailAfmelden } from '@qbicle/platform';
+import { datalekAan, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
@@ -297,6 +297,7 @@ const schemas = {
   }),
   ontvangerToken: z.object({ token: z.string().trim().min(20).max(64) }),
   datalekAdres: z.object({ adres: z.string().trim().min(3).max(320) }),
+  zelfopgave: z.object({ vraag: z.string().max(20), antwoord: z.string().max(10), toelichting: z.string().max(300).optional() }),
   meldkanaalWijzig: z.object({
     gepauzeerd: z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]).optional(),
     drempel: z.enum(['crit', 'warn']).optional(),
@@ -1356,6 +1357,12 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const r = await weekmailAfmelden(p, token);
     if (!r) throw new PlatformError('niet_gevonden', 'Je bent al afgemeld, of de link is niet geldig.');
     return c.json(r);
+  });
+
+  // Mijn stand: wat de klant zelf opgeeft (back-up, virusscanner, training) voor de pdf.
+  v1.put('/organisaties/:org/zelfopgave', requireUser, async (c) => {
+    await setZelfopgave(p, user(c), param(c, 'org'), await body(c, schemas.zelfopgave));
+    return c.json({ ok: true, bericht: 'Opgeslagen. Dit staat nu in je pdf onder "Opgegeven door jou".' });
   });
 
   // Datalekcheck (achter vlag QBICLE_DATALEK, standaard uit; zie docs/datalekcheck.md).

@@ -130,7 +130,9 @@ import { poortscanAan } from '@qbicle/poortscan';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
 import { MeldingenPage } from './pages/meldingen.tsx';
 import { DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
-import { datalekAan, datalekBronFromEnv, getDatalekken, weekmailAfmelden } from '@qbicle/platform';
+import { audit as auditLog, datalekAan, datalekBronFromEnv, getDatalekken, getStand, weekmailAfmelden } from '@qbicle/platform';
+import { StandPage } from './pages/stand.tsx';
+import { standPdf } from './standpdf.ts';
 import { StatusPage } from './pages/status.tsx';
 import { HelpArtikelPage, HelpContactPage, HelpPage } from './pages/help.tsx';
 import { artikel as helpArtikel, zoek as helpZoek } from '@qbicle/help';
@@ -927,6 +929,28 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const o = await getDatalekken(p, ctx.s.user.id, ctx.org.id, datalekBronFromEnv());
     const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
     return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} />);
+  });
+
+  // Mijn stand: pagina met één knop, en de pdf zelf (kleine versie van het deelbare bewijs) -------
+  app.get('/o/:org/stand', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const s = await getStand(p, ctx.s.user.id, ctx.org.id);
+    const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
+    return c.html(<StandPage user={ctx.user} org={ctx.org} s={s} magOpgeven={mag} />);
+  });
+  app.get('/o/:org/stand.pdf', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const s = await getStand(p, ctx.s.user.id, ctx.org.id);
+    await auditLog(p.pool, { userId: ctx.s.user.id, email: ctx.s.user.email }, { organizationId: ctx.org.id, action: 'stand.gedownload', subject: ctx.org.id });
+    const naam = s.organisatie.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'organisatie';
+    const dag = new Date().toISOString().slice(0, 10);
+    return c.body(standPdf(s) as Uint8Array<ArrayBuffer>, 200, {
+      'content-type': 'application/pdf',
+      'content-disposition': `attachment; filename="Qbicle-stand-${naam}-${dag}.pdf"`,
+      'cache-control': 'no-store',
+    });
   });
 
   // Weekmail afmelden: GET toont een knop (linkscanners klikken niet); POST is afmelden met één klik

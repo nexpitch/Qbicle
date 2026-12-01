@@ -49,3 +49,4 @@ export * from './kwetsbaarheden-teller.ts';
 export * from './poortscan.ts';
 export * from './datalek.ts';
 export * from './weekmail.ts';
+export * from './stand.ts';
