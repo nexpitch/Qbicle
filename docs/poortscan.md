@@ -76,6 +76,20 @@ Intrekken door de klant werkt altijd, ook met de vlag uit.
 - **Kleine hosters en providers**: niet nagekeken per partij; voorwaarden verschillen. Daarom in deze versie een expliciete
   bevestiging van de klant en een vraag aan de jurist.
 
+## In de bewaking
+
+Na elke volledige run (status `klaar`) zet `bewaakPoortscan` (`packages/platform/src/poort-bewaking.ts`) de uitkomst in de bewaking. Ook hier melden we alleen wat afwijkt:
+
+- **Eerste scan van een adres**: alleen poorten met urgentie `crit` (bijv. RDP of SMB) worden een signaal. De rest is "normaal" en staat al op de resultatenpagina.
+- **Volgende scans**: een poort die bij de vorige geslaagde run dicht was en nu open staat, wordt een signaal (`crit` of `warn`). Poorten met urgentie `info` (zoals 443) worden nooit een signaal.
+- **Weer dicht**: het open signaal sluit vanzelf.
+- Een gestopte of overgeslagen run telt niet mee als vergelijking. Dan weten we niet wat er dicht is.
+- Elke poort krijgt een eigen signaal (feit `poort.<nummer>`) op het asset van het IP-adres (type `ip-adres`). Bestaat dat asset nog niet, dan maken we het aan.
+- Per run gaat er één melding uit: mail aan eigenaren en beheerders, plus de meldkanalen (Teams, Slack). De runner leest de mail- en kluisinstellingen uit dezelfde omgeving als de worker.
+- De agent "Apparaten en open poorten" staat op `deels` zodra er een geslaagde run is. "Deels", omdat apparaten op het netwerk pas met de Qbicle Connector komen.
+
+Dit alles werkt alleen als `QBICLE_POORTSCAN` aan staat. Zonder vlag draait er geen run, en ontstaat er dus ook geen signaal.
+
 ## Juridisch (geen advies, ter voorbereiding van de jurist)
 
 - Art. 138ab Sr (computervredebreuk) gaat over *opzettelijk en wederrechtelijk binnendringen*. Een poortscan dringt
