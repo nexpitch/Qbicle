@@ -202,6 +202,8 @@
       return;
     }
     if (form.dataset.bevestig && !window.confirm(form.dataset.bevestig)) return;
+    // Een vraag op de knop zelf (bijv. alleen bij "Nee, stop de toegang").
+    if (e.submitter instanceof HTMLButtonElement && e.submitter.dataset.bevestig && !window.confirm(e.submitter.dataset.bevestig)) return;
     if (form.dataset.bezigMet) return; // al bezig: niet twee keer versturen
     form.dataset.bezigMet = '1';
     var buttons = form.querySelectorAll('button');

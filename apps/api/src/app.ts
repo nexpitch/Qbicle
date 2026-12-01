@@ -157,6 +157,8 @@ import {
 } from '@qbicle/platform';
 import { createNodeNet, type Net } from '@qbicle/scanner';
 import { setStartgidsStap, setWebsitePlatform } from '@qbicle/platform';
+import { blokkeerLid, deblokkeerLid, listGeblokkeerd, verwijderGeblokkeerdLid } from '@qbicle/platform';
+import { accepteerPartnervoorwaarden, bevestigItPartner, getJeItPartners, getPartnerAccount, getTeDoen, slaPartnerProfielOp } from '@qbicle/platform';
 import { datalekAan, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
@@ -269,6 +271,21 @@ const schemas = {
     eigenaarEmail: z.string().max(254).nullish(),
   }),
   mfaCode: z.object({ code: z.string().max(12) }),
+  partnerProfiel: z.object({
+    kvk: z.string().max(20).nullish(),
+    btwNummer: z.string().max(30).nullish(),
+    adres: z.string().max(200).nullish(),
+    postcode: z.string().max(10).nullish(),
+    plaats: z.string().max(100).nullish(),
+    website: z.string().max(200).nullish(),
+    contactNaam: z.string().max(120).nullish(),
+    contactEmail: z.string().max(254).nullish(),
+    contactTelefoon: z.string().max(30).nullish(),
+    iban: z.string().max(42).nullish(),
+    ibanNaam: z.string().max(120).nullish(),
+    factuurEmail: z.string().max(254).nullish(),
+  }),
+  partnerBevestigen: z.object({ ja: z.enum(['ja', 'nee']) }),
   commissiefactuur: z.object({
     factuurnummer: z.string().max(60),
     // Base64 van een pdf van hooguit 5 MB (de controle zelf zit in het platform).
@@ -720,6 +737,20 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     return c.body(null, 204);
   });
 
+  // Blokkeren in plaats van verwijderen: direct geen toegang, wel terug te zetten.
+  v1.get('/organisaties/:org/geblokkeerd', requireUser, async (c) => c.json(await listGeblokkeerd(p, user(c).userId, param(c, 'org'))));
+  v1.post('/organisaties/:org/leden/:user/blokkeren', requireUser, async (c) => {
+    await blokkeerLid(p, user(c), param(c, 'org'), param(c, 'user'));
+    return c.json({ ok: true });
+  });
+  v1.post('/organisaties/:org/geblokkeerd/:user/terugzetten', requireUser, async (c) => {
+    await deblokkeerLid(p, user(c), param(c, 'org'), param(c, 'user'));
+    return c.json({ ok: true });
+  });
+  v1.delete('/organisaties/:org/geblokkeerd/:user', requireUser, async (c) => {
+    await verwijderGeblokkeerdLid(p, user(c), param(c, 'org'), param(c, 'user'));
+    return c.body(null, 204);
+  });
   v1.get('/organisaties/:org/uitnodigingen', requireUser, async (c) => c.json(await listInvitations(p, user(c).userId, param(c, 'org'))));
   v1.post('/organisaties/:org/uitnodigingen', requireUser, async (c) => {
     const input = await body(c, schemas.invite);
@@ -747,6 +778,17 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const input = await body(c, schemas.klantToevoegen);
     return c.json(await klantToevoegen(p, user(c), c.get('session')!, param(c, 'partner'), input), 201);
   });
+
+  // Partneromgeving: account (alleen eigenaar), te doen, voorwaarden.
+  v1.get('/partners/:partner/account', requireUser, async (c) => c.json(await getPartnerAccount(p, c.get('session')!, param(c, 'partner'))));
+  v1.put('/partners/:partner/account', requireUser, async (c) => {
+    const input = await body(c, schemas.partnerProfiel);
+    return c.json(await slaPartnerProfielOp(p, user(c), c.get('session')!, param(c, 'partner'), input));
+  });
+  v1.post('/partners/:partner/voorwaarden', requireUser, async (c) =>
+    c.json(await accepteerPartnervoorwaarden(p, user(c), c.get('session')!, param(c, 'partner'))),
+  );
+  v1.get('/partners/:partner/te-doen', requireUser, async (c) => c.json(await getTeDoen(p, c.get('session')!, param(c, 'partner'))));
 
   v1.get('/partners/:partner/commissie', requireUser, async (c) => {
     const r = await getPartnerCommissie(p, c.get('session')!, param(c, 'partner'));
@@ -777,6 +819,13 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       await grantPartnerAccess(p, user(c), param(c, 'org'), { partnerOrgId: input.partnerOrganizationId, access: input.access, abonnement: input.abonnement ?? false }),
       201,
     );
+  });
+  // Je IT-partner: de klant ziet wie zijn IT-partner is en bevestigt de koppeling (alleen eigenaar).
+  v1.get('/organisaties/:org/it-partner', requireUser, async (c) => c.json(await getJeItPartners(p, user(c).userId, param(c, 'org'))));
+  v1.post('/organisaties/:org/partners/:partner/bevestigen', requireUser, async (c) => {
+    const { ja } = await body(c, schemas.partnerBevestigen);
+    await bevestigItPartner(p, user(c), param(c, 'org'), param(c, 'partner'), ja === 'ja');
+    return c.json({ ok: true });
   });
   v1.delete('/organisaties/:org/partners/:partner', requireUser, async (c) => {
     await revokePartnerAccess(p, user(c), param(c, 'org'), param(c, 'partner'));

@@ -1,6 +1,20 @@
 /** @jsxImportSource hono/jsx */
-import { BASIS_PAKKET, basisPakket, type Catalog, type PartnerCommissie, type PartnerPortaal, type PortaalKlant, type UitbetalingStatus } from '@qbicle/platform';
+import {
+  BASIS_PAKKET,
+  basisPakket,
+  PARTNER_ROL_NAAM,
+  type Catalog,
+  type PartnerAccount,
+  type PartnerCommissie,
+  type PartnerPortaal,
+  type PortaalKlant,
+  type Role,
+  type TeDoen,
+  type TeDoenActie,
+  type UitbetalingStatus,
+} from '@qbicle/platform';
 import { raw } from 'hono/html';
+import { GeblokkeerdLijst } from './account.tsx';
 import { controleTijd, datum, datumTijd, euroKort, FormError, Layout, Status, type PageUser } from '../layout.tsx';
 
 /**
@@ -9,7 +23,42 @@ import { controleTijd, datum, datumTijd, euroKort, FormError, Layout, Status, ty
  * Nu nog Qbicle-branded; white-label is een latere keuze (docs/partnerportaal.md).
  */
 
-type Partner = { id: string; naam: string };
+type Partner = { id: string; naam: string; rol?: Role };
+
+/** Voor de kop: Commissie en Account staan alleen in het menu van de eigenaar. */
+const nav = (p: Partner) => ({ id: p.id, name: p.naam, eigenaar: p.rol === 'eigenaar' });
+
+/** Klanten: Stand, Te doen en Abonnementen (Erik 1-12-2026: klantenbeheer los van geld en account). */
+function KlantenNav(props: { base: string; actief: 'stand' | 'te-doen' | 'abonnementen'; teDoen?: number }) {
+  const item = (key: typeof props.actief, href: string, label: string) => (
+    <a href={href} aria-current={props.actief === key ? 'page' : undefined}>
+      {label}
+    </a>
+  );
+  return (
+    <nav class="subnav pp-subnav" aria-label="Klanten">
+      {item('stand', props.base, 'Stand')}
+      {item('te-doen', `${props.base}/te-doen`, props.teDoen ? `Te doen (${props.teDoen})` : 'Te doen')}
+      {item('abonnementen', `${props.base}/abonnementen`, 'Abonnementen')}
+    </nav>
+  );
+}
+
+/** Account: Bedrijf, Gebruikers en rollen, Overeenkomst en logboek. Alleen de eigenaar. */
+function PartnerAccountNav(props: { base: string; actief: 'bedrijf' | 'gebruikers' | 'overeenkomst' }) {
+  const item = (key: typeof props.actief, href: string, label: string) => (
+    <a href={href} aria-current={props.actief === key ? 'page' : undefined}>
+      {label}
+    </a>
+  );
+  return (
+    <nav class="subnav pp-subnav" aria-label="Account">
+      {item('bedrijf', `${props.base}/account`, 'Bedrijf')}
+      {item('gebruikers', `${props.base}/account/gebruikers`, 'Gebruikers en rollen')}
+      {item('overeenkomst', `${props.base}/account/overeenkomst`, 'Overeenkomst en logboek')}
+    </nav>
+  );
+}
 
 const STAND: Record<PortaalKlant['stand'], { kind: 'crit' | 'warn' | 'ok' | 'unk'; tekst: string }> = {
   urgent: { kind: 'crit', tekst: 'Urgent' },
@@ -29,8 +78,19 @@ const ACTIE: Record<string, string> = {
   'uitnodiging.geaccepteerd': 'Uitnodiging geaccepteerd',
   'lid.rol_gewijzigd': 'Rol gewijzigd',
   'lid.verwijderd': 'Collega verwijderd',
+  'lid.geblokkeerd': 'Collega geblokkeerd',
+  'lid.gedeblokkeerd': 'Blokkade opgeheven',
   'org.aangemaakt': 'Partneraccount aangemaakt',
+  'partner.bevestigd': 'Klant bevestigde jullie als IT-partner',
+  'partner.gegevens_gewijzigd': 'Bedrijfsgegevens gewijzigd',
+  'partner.iban_gewijzigd': 'Rekeningnummer gewijzigd',
+  'partner.voorwaarden_geaccepteerd': 'Partnervoorwaarden geaccepteerd',
+  'partner.actie_bijgewerkt': 'Actie bijgewerkt',
+  'mfa.ingesteld': 'Tweestapsverificatie aangezet',
+  'commissie.factuur_ingediend': 'Factuur ingediend',
 };
+
+const ACTIE_STATUS: Record<string, string> = { open: 'weer open', bezig: 'opgepakt', gedaan: 'afgevinkt', bevestigd: 'bevestigd', genegeerd: 'uitgesteld' };
 
 function abonnementTekst(k: PortaalKlant): string {
   if (k.gratisBasis) return 'Basis, gratis';
@@ -46,7 +106,7 @@ function abonnementTekst(k: PortaalKlant): string {
 function PartnerKop(props: { partner: Partner; titel: string; terug?: boolean }) {
   return (
     <div class="intro">
-      {props.terug ? <a href={`/p/${props.partner.id}`}>← Terug naar je klanten</a> : <p class="eyebrow">Partnerportaal · {props.partner.naam}</p>}
+      {props.terug ? <a href={`/p/${props.partner.id}`}>← Terug naar je klanten</a> : <p class="eyebrow">{props.partner.naam}</p>}
       <h1>{props.titel}</h1>
     </div>
   );
@@ -57,15 +117,16 @@ function standaardPakket(c: { plans: { id: string; nietInbegrepen: unknown[] }[]
   return (c.plans.find((x) => x.nietInbegrepen.length === 0) ?? c.plans[0])?.id;
 }
 
-export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; now?: Date; commissie?: { openstaandCenten: number; drempelCenten: number; procent: number } | undefined }) {
+export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; now?: Date }) {
   const { pp } = props;
   const t = pp.totalen;
   const base = `/p/${pp.partner.id}`;
+  const onbevestigd = pp.klanten.filter((k) => !k.bevestigd).length;
   return (
-    <Layout title="Partnerportaal" user={props.user} partner={{ id: pp.partner.id, name: pp.partner.naam }} active="partner">
+    <Layout title="Klanten" user={props.user} partner={nav({ ...pp.partner, rol: pp.rol })} active="partner">
       <div class="intro row between">
         <div>
-          <p class="eyebrow">Partnerportaal · {pp.partner.naam}</p>
+          <p class="eyebrow">{pp.partner.naam}</p>
           <h1>Je klanten</h1>
           <p class="lead">
             {t.urgent > 0
@@ -83,6 +144,7 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
           </a>
         ) : null}
       </div>
+      <KlantenNav base={base} actief="stand" teDoen={t.openActies} />
 
       <div class="kpis pp-kpis">
         <div class={`kpi kpi-main${t.urgent > 0 ? ' lvl-crit' : ''}`}>
@@ -101,10 +163,17 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
           <span class="kpi-label">Klanten</span>
           <span class="kpi-value">{t.klanten}</span>
           <span class="small muted">
-            {t.metAbonnement} met abonnement · {props.pp.gratisBasis.gebruikt} gratis
+            {t.metAbonnement} met abonnement · {pp.gratisBasis.gebruikt} gratis
           </span>
         </div>
       </div>
+
+      {onbevestigd ? (
+        <p class="melding small">
+          {onbevestigd === 1 ? '1 klant moet' : `${onbevestigd} klanten moeten`} nog bevestigen dat jullie hun IT-partner zijn. Dat vraagt Qbicle de eigenaar van de klant bij het
+          inloggen. Tot die tijd werk je gewoon door.
+        </p>
+      ) : null}
 
       {pp.klanten.length === 0 ? (
         <section class="card empty-state">
@@ -129,9 +198,8 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
                   <p class="small muted pp-meta">
                     <Status kind={st.kind}>{st.tekst}</Status>
                     <span>{k.laatsteControle ? `Gecontroleerd ${controleTijd(k.laatsteControle, props.now)}` : 'Nog geen controle'}</span>
-                    <span>
-                      {k.abonnementBeheren ? <a href={`/o/${k.id}/abonnement`}>{abonnementTekst(k)}</a> : abonnementTekst(k)}
-                    </span>
+                    {k.openActies ? <span>{k.openActies === 1 ? '1 open actie' : `${k.openActies} open acties`}</span> : null}
+                    {k.bevestigd ? null : <span>Klant moet nog bevestigen</span>}
                   </p>
                 </div>
                 <a class="btn secondary pp-knop" href={`/o/${k.id}/overzicht`}>
@@ -144,54 +212,226 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
       )}
       {pp.meerDanScherm ? <p class="small muted">Je ziet de eerste {pp.klanten.length} klanten. Zoeken en bladeren komen in een volgende versie.</p> : null}
 
-      <div class="grid pp-onder">
-        {props.commissie ? (
-          <section class="card">
-            <h2>Je commissie</h2>
-            <p class="groot-getal">
-              {euroKort(props.commissie.openstaandCenten)}
-              <span class="kpi-unit"> openstaand</span>
-            </p>
-            <p class="small">
-              {props.commissie.procent}% van wat je klanten betalen, excl. btw.{' '}
-              {props.commissie.openstaandCenten >= props.commissie.drempelCenten
-                ? 'Je kunt een factuur indienen.'
-                : `Uitbetalen kan vanaf ${euroKort(props.commissie.drempelCenten)}; nog ${euroKort(props.commissie.drempelCenten - props.commissie.openstaandCenten)} te gaan.`}
-            </p>
-            <a class="btn secondary" href={`${base}/commissie`}>
-              Commissie bekijken
-            </a>
-          </section>
+      <section class="card pp-onder">
+        <h2>Laatst gedaan</h2>
+        {pp.logboek.length === 0 ? (
+          <p class="small muted">Nog niets.</p>
         ) : (
-          <section class="card">
-            <h2>Abonnementen</h2>
-            <p class="small">{t.metAbonnement} van je klanten hebben een abonnement. De klant betaalt zelf aan Qbicle.</p>
-          </section>
+          <ul class="kort-lijst pp-log">
+            {pp.logboek.map((l) => (
+              <li>
+                <b>{ACTIE[l.actie] ?? l.actie}</b>
+                {l.klant ? <span> · {l.klant}</span> : null}
+                <span class="small muted">
+                  {' '}
+                  · {datumTijd(l.at)}
+                  {l.door ? ` · ${l.door}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
-        <section class="card">
-          <h2>Laatst gedaan</h2>
-          {pp.logboek.length === 0 ? (
-            <p class="small muted">Nog niets.</p>
-          ) : (
-            <ul class="kort-lijst pp-log">
-              {pp.logboek.map((l) => (
-                <li>
-                  <b>{ACTIE[l.actie] ?? l.actie}</b>
-                  {l.klant ? <span> · {l.klant}</span> : null}
-                  <span class="small muted">
-                    {' '}
-                    · {datumTijd(l.at)}
-                    {l.door ? ` · ${l.door}` : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+      </section>
       <p class="small muted">
         Je partner-ID voor bestaande klanten: <code class="mono-wrap">{pp.partner.id}</code>. Een klant kan je toegang altijd zelf stoppen.
       </p>
+    </Layout>
+  );
+}
+
+const NIVEAU: Record<string, { kind: 'crit' | 'warn' | 'ok' | 'unk' | 'info'; tekst: string }> = {
+  crit: { kind: 'crit', tekst: 'Urgent' },
+  warn: { kind: 'warn', tekst: 'Aandacht' },
+  info: { kind: 'info', tekst: 'Ter info' },
+  ok: { kind: 'ok', tekst: 'Opgelost' },
+  unk: { kind: 'unk', tekst: 'Onbekend' },
+};
+
+/** Wie deed wat, in één zin, zoals de klant het ook ziet. */
+function wieTekst(a: TeDoenActie['actie']): string | null {
+  if (a.nogNietOpgelost) return `Afgevinkt${a.doneBy ? ` door ${a.doneBy}` : ''}, maar de scan ziet het nog. Kijk het na.`;
+  if (a.status === 'gedaan') return `Afgevinkt${a.doneBy ? ` door ${a.doneBy}` : ''}${a.doneAt ? ` op ${datumTijd(a.doneAt)}` : ''}. De volgende scan controleert het.`;
+  if (a.status === 'bezig') return `Opgepakt${a.updatedBy ? ` door ${a.updatedBy}` : ''}${a.updatedVia ? '' : ' (bij de klant zelf)'}${a.updatedAt ? `, sinds ${datumTijd(a.updatedAt)}` : ''}.`;
+  return null;
+}
+
+function TeDoenRegel(props: { r: TeDoenActie }) {
+  const { r } = props;
+  const a = r.actie;
+  const nv = a.nogNietOpgelost ? { kind: 'crit' as const, tekst: 'Nog niet opgelost' } : (NIVEAU[a.level] ?? NIVEAU.unk!);
+  const wie = wieTekst(a);
+  const assets = a.assets.slice(0, 3).map((x) => x.label);
+  return (
+    <li class={`pp-actie lvl-${nv.kind}`} data-klant={r.klant.id} data-actie={a.key}>
+      <div class="pp-tekst">
+        <p class="small muted pp-meta">
+          <b class="break">{r.klant.naam}</b>
+          <Status kind={nv.kind}>{nv.tekst}</Status>
+          {assets.length ? (
+            <span class="break">
+              {assets.join(', ')}
+              {a.assets.length > 3 ? ` en ${a.assets.length - 3} meer` : ''}
+            </span>
+          ) : null}
+        </p>
+        <h2>{a.title}</h2>
+        {wie ? <p class="small">{wie}</p> : <p class="small muted">{a.why}</p>}
+      </div>
+      <div class="pp-knoppen">
+        {r.magWerken && a.status !== 'gedaan' ? (
+          <form class="row nowrap" data-api={`/api/v1/organisaties/${r.klant.id}/acties/${a.key}`}>
+            <FormError />
+            <input type="hidden" name="assignedTo" value="it-partner" />
+            {a.status === 'open' ? (
+              <button class="btn secondary" type="submit" name="status" value="bezig">
+                Oppakken
+              </button>
+            ) : null}
+            <button class={a.status === 'open' ? 'btn secondary' : 'btn'} type="submit" name="status" value="gedaan">
+              Afvinken
+            </button>
+          </form>
+        ) : null}
+        <a class="small" href={`/o/${r.klant.id}/acties`}>
+          Bekijk bij klant
+        </a>
+      </div>
+    </li>
+  );
+}
+
+/**
+ * Te doen: alle acties van alle klanten op één lijst, zwaarste eerst. Oppakken en afvinken
+ * gaan via de gewone actie-API van de klant, dus de klant ziet het meteen bij Acties, met de
+ * naam van de partner erbij. Afvinken is een melding: alleen de volgende scan zet Bevestigd.
+ */
+export function TeDoenPage(props: { user: PageUser; td: TeDoen }) {
+  const { td } = props;
+  const base = `/p/${td.partner.id}`;
+  const magWerken = td.rol !== 'lezer';
+  return (
+    <Layout title="Te doen" user={props.user} partner={nav({ ...td.partner, rol: td.rol })} active="partner">
+      <div class="intro">
+        <p class="eyebrow">{td.partner.naam}</p>
+        <h1>Te doen</h1>
+        <p class="lead">
+          {td.open.length
+            ? `${td.open.length} ${td.open.length === 1 ? 'actie wacht' : 'acties wachten'} bij je klanten. De zwaarste staat bovenaan.`
+            : 'Er wacht nu niets bij je klanten.'}
+        </p>
+      </div>
+      <KlantenNav base={base} actief="te-doen" teDoen={td.open.length} />
+      {magWerken ? (
+        <p class="small muted">
+          Oppakken laat de klant zien dat jullie ermee bezig zijn. Afvinken betekent: volgens jullie is het opgelost. De volgende scan controleert dat; pas dan staat het op
+          Bevestigd. Uitstellen beslist de klant zelf.
+        </p>
+      ) : (
+        <p class="melding small">Je kijkt mee. Oppakken en afvinken doet een IT-beheerder of de eigenaar van je partneraccount.</p>
+      )}
+
+      {td.open.length ? (
+        <ol class="pp-lijst" aria-label="Open acties, zwaarste eerst">
+          {td.open.map((r) => (
+            <TeDoenRegel r={r} />
+          ))}
+        </ol>
+      ) : (
+        <section class="card empty-state">
+          <h2>Niets te doen</h2>
+          <p>Zodra een scan bij een klant iets vindt, staat het hier.</p>
+        </section>
+      )}
+
+      {td.wachtOpScan.length ? (
+        <section class="pp-onder">
+          <h2>Afgevinkt, wacht op de scan</h2>
+          <ol class="pp-lijst" aria-label="Afgevinkt, wacht op de scan">
+            {td.wachtOpScan.map((r) => (
+              <TeDoenRegel r={r} />
+            ))}
+          </ol>
+        </section>
+      ) : null}
+      {td.zonderStand ? (
+        <p class="small muted">
+          Bij {td.zonderStand} {td.zonderStand === 1 ? 'klant kijk' : 'klanten kijk'} je alleen mee: hun acties staan hier niet.
+        </p>
+      ) : null}
+    </Layout>
+  );
+}
+
+/** Abonnementen van je klanten. Bedragen alleen voor de eigenaar; wijzigen alleen met toestemming van de klant. */
+export function AbonnementenPage(props: { user: PageUser; pp: PartnerPortaal }) {
+  const { pp } = props;
+  const base = `/p/${pp.partner.id}`;
+  const t = pp.totalen;
+  return (
+    <Layout title="Abonnementen" user={props.user} partner={nav({ ...pp.partner, rol: pp.rol })} active="partner">
+      <div class="intro">
+        <p class="eyebrow">{pp.partner.naam}</p>
+        <h1>Abonnementen</h1>
+        <p class="lead">
+          {t.metAbonnement} van je {t.klanten} klanten {t.metAbonnement === 1 ? 'heeft' : 'hebben'} een abonnement
+          {pp.gratisBasis.max > 0 ? `, ${pp.gratisBasis.gebruikt} van ${pp.gratisBasis.max} gratis basisaccounts in gebruik` : ''}. De klant betaalt zelf aan Qbicle.
+        </p>
+      </div>
+      <KlantenNav base={base} actief="abonnementen" />
+      {pp.klanten.length ? (
+        <section class="card">
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Klant</th>
+                  <th>Pakket</th>
+                  {pp.geldZichtbaar ? <th class="num">Lijstprijs p/m</th> : null}
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {pp.klanten.map((k) => (
+                  <tr>
+                    <td class="break">{k.naam}</td>
+                    <td>{abonnementTekst(k)}</td>
+                    {pp.geldZichtbaar ? <td class="num">{k.maandprijsCenten === null ? '' : euroKort(k.maandprijsCenten)}</td> : null}
+                    <td class="num">
+                      {k.abonnementBeheren ? (
+                        <a href={`/o/${k.id}/abonnement`}>Wijzigen</a>
+                      ) : (
+                        <span class="small muted">{k.abonnementZichtbaar ? 'Klant beheert zelf' : ''}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              {pp.geldZichtbaar ? (
+                <tfoot>
+                  <tr>
+                    <td>
+                      <b>Totaal</b>
+                    </td>
+                    <td></td>
+                    <td class="num">
+                      <b>{euroKort(t.maandprijsCenten)}</b>
+                    </td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              ) : null}
+            </table>
+          </div>
+          <p class="small muted">
+            Lijstprijzen excl. btw. Een pakket wijzigen kan alleen als de klant je dat toestaat. Betalen doet de klant altijd zelf.
+            {pp.geldZichtbaar ? ' Je commissie staat bij Commissie.' : ''}
+          </p>
+        </section>
+      ) : (
+        <section class="card empty-state">
+          <p>Nog geen klanten.</p>
+        </section>
+      )}
     </Layout>
   );
 }
@@ -202,7 +442,7 @@ export function KlantToevoegenPage(props: { user: PageUser; partner: Partner; ca
   const gb = props.gratisBasis;
   const basisVol = gb.gebruikt >= gb.max;
   return (
-    <Layout title="Klant toevoegen" user={props.user} partner={{ id: props.partner.id, name: props.partner.naam }} active="partner">
+    <Layout title="Klant toevoegen" user={props.user} partner={nav(props.partner)} active="partner">
       <PartnerKop partner={props.partner} titel="Klant toevoegen" terug />
       <section class="card narrow-wide">
         <form class="stack" data-api={`/api/v1/partners/${props.partner.id}/klanten`} data-next={base}>
@@ -265,9 +505,9 @@ export function PartnerMfaPage(props: {
 }) {
   const p = props.partner;
   return (
-    <Layout title="Tweestapsverificatie" user={props.user} partner={{ id: p.id, name: p.naam }} active="partner">
+    <Layout title="Tweestapsverificatie" user={props.user} partner={nav(p)} active="partner">
       <div class="intro">
-        <p class="eyebrow">Partnerportaal · {p.naam}</p>
+        <p class="eyebrow">{p.naam}</p>
         <h1>{props.ingesteld ? 'Bevestig dat jij het bent' : 'Zet tweestapsverificatie aan'}</h1>
         <p class="lead">Als IT-partner kun je bij veel klanten tegelijk. Daarom vraagt Qbicle een code uit je authenticator-app.</p>
       </div>
@@ -340,8 +580,8 @@ export function CommissiePage(props: { user: PageUser; c: PartnerCommissie }) {
   const base = `/p/${c.partner.id}`;
   const nogTeGaan = Math.max(0, c.drempelCenten - c.openstaandCenten);
   return (
-    <Layout title="Commissie" user={props.user} partner={{ id: c.partner.id, name: c.partner.naam }} active="partner">
-      <PartnerKop partner={c.partner} titel="Je commissie" terug />
+    <Layout title="Commissie" user={props.user} partner={{ id: c.partner.id, name: c.partner.naam, eigenaar: c.isEigenaar }} active="partner-commissie">
+      <PartnerKop partner={c.partner} titel="Commissie en uitbetalingen" />
       <p class="lead">
         Je krijgt {c.procent}% van wat je klanten aan Qbicle betalen, excl. btw. Uitbetalen kan vanaf {euroKort(c.drempelCenten)} openstaand.
       </p>
@@ -476,6 +716,296 @@ export function CommissiePage(props: { user: PageUser; c: PartnerCommissie }) {
           </div>
         )}
         <p class="small muted">Commissie telt per betaalde klantfactuur, in de maand van die factuur. Een jaarbetaling telt dus in één keer mee.</p>
+      </section>
+    </Layout>
+  );
+}
+
+// Account (alleen de eigenaar van de partner) -------------------------------------------
+
+const ROL_UITLEG: Record<Role, string> = {
+  eigenaar: 'Alles: klanten, commissie en facturen, bedrijfsgegevens, collega\'s en rollen.',
+  beheerder: 'Klanten en hun stand, acties oppakken en afvinken, klant toevoegen, pakket wijzigen als de klant dat toestaat. Geen bedragen.',
+  lezer: 'Alleen kijken: klanten en hun stand.',
+};
+
+function AccountKop(props: { a: PartnerAccount; titel: string; lead?: string; actief: 'bedrijf' | 'gebruikers' | 'overeenkomst' }) {
+  const base = `/p/${props.a.partner.id}`;
+  return (
+    <>
+      <div class="intro">
+        <p class="eyebrow">Account · {props.a.partner.naam}</p>
+        <h1>{props.titel}</h1>
+        {props.lead ? <p class="lead">{props.lead}</p> : null}
+      </div>
+      <PartnerAccountNav base={base} actief={props.actief} />
+    </>
+  );
+}
+
+const ibanKort = (iban: string) => iban.replace(/(.{4})/g, '$1 ').trim();
+
+export function PartnerAccountPage(props: { user: PageUser; a: PartnerAccount }) {
+  const { a } = props;
+  const pr = a.profiel;
+  const base = `/p/${a.partner.id}`;
+  const veld = (naam: keyof typeof pr & string, label: string, extra: Record<string, unknown> = {}) => (
+    <label class="veldlabel">
+      {label}
+      <input name={naam} value={(pr[naam] as string | null) ?? ''} {...extra} />
+    </label>
+  );
+  return (
+    <Layout title="Account" user={props.user} partner={{ id: a.partner.id, name: a.partner.naam, eigenaar: true }} active="partner-account">
+      <AccountKop a={a} titel="Bedrijf" actief="bedrijf" lead="Je bedrijfsgegevens, je contactpersoon voor klanten en het rekeningnummer voor je commissie." />
+      <form class="stack" data-api={`/api/v1/partners/${a.partner.id}/account`} data-method="PUT" data-next={`${base}/account?opgeslagen=1`}>
+        <FormError />
+        <div class="grid pp-account">
+          <section class="card stack">
+            <h2>Bedrijfsgegevens</h2>
+            <p class="small">
+              Bedrijfsnaam: <b class="break">{a.partner.naam}</b>
+            </p>
+            {veld('kvk', 'KvK-nummer', { inputmode: 'numeric', maxlength: 8, pattern: '[0-9]{8}', autocomplete: 'off' })}
+            {veld('btwNummer', 'Btw-nummer', { maxlength: 20, autocomplete: 'off' })}
+            {veld('adres', 'Adres', { maxlength: 200, autocomplete: 'street-address' })}
+            <div class="row">
+              {veld('postcode', 'Postcode', { maxlength: 10, autocomplete: 'postal-code' })}
+              {veld('plaats', 'Plaats', { maxlength: 100, autocomplete: 'address-level2' })}
+            </div>
+            {veld('website', 'Website', { maxlength: 200, placeholder: 'vandijk-it.nl' })}
+          </section>
+          <section class="card stack">
+            <h2>Contact voor je klanten</h2>
+            <p class="small muted">Dit ziet je klant op zijn overzicht bij "Je IT-partner".</p>
+            {veld('contactNaam', 'Contactpersoon', { maxlength: 120, autocomplete: 'name' })}
+            {veld('contactTelefoon', 'Telefoon', { maxlength: 30, type: 'tel', autocomplete: 'tel' })}
+            {veld('contactEmail', 'E-mailadres', { maxlength: 254, type: 'email', autocomplete: 'email' })}
+            <h2>Uitbetaling commissie</h2>
+            {veld('iban', 'IBAN', { maxlength: 42, autocomplete: 'off', placeholder: 'NL00 BANK 0123 4567 89', value: pr.iban ? ibanKort(pr.iban) : '' })}
+            {veld('ibanNaam', 'Ten name van', { maxlength: 120, autocomplete: 'off' })}
+            {veld('factuurEmail', 'E-mailadres voor facturen en uitbetalingen', { maxlength: 254, type: 'email', autocomplete: 'off' })}
+            <p class="small muted">Wijzig je het IBAN, dan krijgen alle eigenaren een mail. Zo merk je het als iemand anders dit probeert.</p>
+          </section>
+        </div>
+        <div class="row">
+          <button class="btn" type="submit" data-bezig="Opslaan…">
+            Opslaan
+          </button>
+          {pr.bijgewerkt ? (
+            <span class="small muted">
+              Laatst gewijzigd {datumTijd(pr.bijgewerkt.op)}
+              {pr.bijgewerkt.door ? ` door ${pr.bijgewerkt.door}` : ''}
+            </span>
+          ) : null}
+        </div>
+      </form>
+    </Layout>
+  );
+}
+
+export function PartnerGebruikersPage(props: { user: PageUser; a: PartnerAccount }) {
+  const { a } = props;
+  const eigenaren = a.gebruikers.filter((g) => g.rol === 'eigenaar').length;
+  const rollen: Role[] = ['eigenaar', 'beheerder', 'lezer'];
+  return (
+    <Layout title="Gebruikers en rollen" user={props.user} partner={{ id: a.partner.id, name: a.partner.naam, eigenaar: true }} active="partner-account">
+      <AccountKop a={a} titel="Gebruikers en rollen" actief="gebruikers" lead="Wie bij jullie in Qbicle werkt, en wat elke rol mag. Er is altijd minstens één Eigenaar." />
+      <section class="card">
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Gebruiker</th>
+                <th>Rol</th>
+                <th>Tweestapsverificatie</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {a.gebruikers.map((g) => {
+                const zelf = g.email.toLowerCase() === props.user.email.toLowerCase();
+                const laatsteEigenaar = g.rol === 'eigenaar' && eigenaren <= 1;
+                return (
+                  <tr data-gebruiker={g.email}>
+                    <td>
+                      {g.naam ? (
+                        <>
+                          {g.naam}
+                          <br />
+                          <span class="small">{g.email}</span>
+                        </>
+                      ) : (
+                        g.email
+                      )}
+                      {zelf ? <span class="small"> (jij)</span> : null}
+                    </td>
+                    <td>
+                      {zelf || laatsteEigenaar ? (
+                        PARTNER_ROL_NAAM[g.rol]
+                      ) : (
+                        <form class="row nowrap" data-api={`/api/v1/organisaties/${a.partner.id}/leden/${g.userId}`} data-method="PATCH">
+                          <FormError />
+                          <select name="role" aria-label={`Rol van ${g.email}`}>
+                            {rollen.map((r) => (
+                              <option value={r} selected={g.rol === r}>
+                                {PARTNER_ROL_NAAM[r]}
+                              </option>
+                            ))}
+                          </select>
+                          <button class="btn secondary small-btn" type="submit">
+                            Wijzig
+                          </button>
+                        </form>
+                      )}
+                    </td>
+                    <td>{g.mfa ? <Status kind="ok">Aan</Status> : <Status kind="warn">Nog niet</Status>}</td>
+                    <td class="num">
+                      {!zelf && !laatsteEigenaar ? (
+                        <form
+                          data-api={`/api/v1/organisaties/${a.partner.id}/leden/${g.userId}/blokkeren`}
+                          data-bevestig={`${g.email} blokkeren? Deze persoon kan direct niet meer bij jullie klanten. Je kunt dit later terugzetten.`}
+                        >
+                          <FormError />
+                          <button class="linkbtn" type="submit">
+                            Blokkeren
+                          </button>
+                        </form>
+                      ) : laatsteEigenaar ? (
+                        <span class="small">Enige eigenaar</span>
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {a.geblokkeerd.length ? <GeblokkeerdLijst orgId={a.partner.id} orgNaam={a.partner.naam} lijst={a.geblokkeerd} rolNaam={(r) => PARTNER_ROL_NAAM[r]} /> : null}
+        {a.uitnodigingen.length ? (
+          <>
+            <h3>Uitnodigingen die nog openstaan</h3>
+            <div class="table-wrap">
+              <table class="table">
+                <tbody>
+                  {a.uitnodigingen.map((i) => (
+                    <tr>
+                      <td>{i.email}</td>
+                      <td>{PARTNER_ROL_NAAM[i.role]}</td>
+                      <td class="small">Geldig tot {datum(i.expiresAt)}</td>
+                      <td class="num">
+                        <form data-api={`/api/v1/organisaties/${a.partner.id}/uitnodigingen/${i.id}`} data-method="DELETE">
+                          <FormError />
+                          <button class="linkbtn" type="submit">
+                            Intrekken
+                          </button>
+                        </form>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : null}
+        <form class="stack invite" data-api={`/api/v1/organisaties/${a.partner.id}/uitnodigingen`}>
+          <FormError />
+          <h3>Collega uitnodigen</h3>
+          <div class="row">
+            <label class="grow">
+              E-mailadres
+              <input type="email" name="email" required maxlength={254} placeholder="naam@jullie-bedrijf.nl" />
+            </label>
+            <label>
+              Rol
+              <select name="role">
+                {rollen.map((r) => (
+                  <option value={r} selected={r === 'beheerder'}>
+                    {PARTNER_ROL_NAAM[r]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <button class="btn" type="submit">
+            Uitnodigen
+          </button>
+        </form>
+      </section>
+      <section class="card">
+        <h2>Wat mag elke rol?</h2>
+        <dl class="pp-rollen">
+          {rollen.map((r) => (
+            <>
+              <dt>{PARTNER_ROL_NAAM[r]}</dt>
+              <dd class="small">{ROL_UITLEG[r]}</dd>
+            </>
+          ))}
+        </dl>
+        <p class="small muted">
+          Tweestapsverificatie is voor iedereen verplicht: wie bij jullie werkt, kan bij al jullie klanten. Gaat iemand weg, blokkeer die persoon dan: die kan direct nergens meer bij,
+          en het logboek van wat die deed blijft staan.
+        </p>
+      </section>
+    </Layout>
+  );
+}
+
+export function PartnerOvereenkomstPage(props: { user: PageUser; a: PartnerAccount }) {
+  const { a } = props;
+  const v = a.profiel.voorwaarden;
+  const actueel = v?.versie === a.voorwaardenVersie;
+  const regel = (l: PartnerAccount['logboek'][number]) => {
+    const klant = l.subject ? a.klantNamen[l.subject] : undefined;
+    const naar = l.actie === 'partner.actie_bijgewerkt' && typeof l.detail?.naar === 'string' ? ACTIE_STATUS[l.detail.naar] : undefined;
+    return (
+      <li>
+        <b>
+          {ACTIE[l.actie] ?? l.actie}
+          {naar ? `: ${naar}` : ''}
+        </b>
+        {klant ? <span> · {klant}</span> : null}
+        <span class="small muted">
+          {' '}
+          · {datumTijd(l.at)}
+          {l.door ? ` · ${l.door}` : ''}
+        </span>
+      </li>
+    );
+  };
+  return (
+    <Layout title="Overeenkomst en logboek" user={props.user} partner={{ id: a.partner.id, name: a.partner.naam, eigenaar: true }} active="partner-account">
+      <AccountKop
+        a={a}
+        titel="Overeenkomst en logboek"
+        actief="overeenkomst"
+        lead={v ? `Je accepteerde de partnervoorwaarden (versie ${v.versie}) op ${datum(v.op)}.` : 'Je hebt de partnervoorwaarden nog niet geaccepteerd.'}
+      />
+      <section class="card stack">
+        <h2>Partnervoorwaarden</h2>
+        {v ? (
+          <p class="small">
+            Versie {v.versie} · geaccepteerd{v.door ? ` door ${v.door}` : ''} op {datum(v.op)}.
+          </p>
+        ) : null}
+        {actueel ? null : (
+          <form class="stack-sm" data-api={`/api/v1/partners/${a.partner.id}/voorwaarden`}>
+            <FormError />
+            <p class="small">
+              {v ? 'Er is een nieuwe versie. ' : ''}De voorwaarden regelen onder meer de commissie, hoe je met gegevens van klanten omgaat en dat je klant je toegang altijd kan
+              stoppen.
+            </p>
+            <button class="btn" type="submit">
+              Voorwaarden accepteren (versie {a.voorwaardenVersie})
+            </button>
+          </form>
+        )}
+        <p class="small muted">De partnervoorwaarden zijn nog een concept en worden voor de livegang door een jurist nagelopen.</p>
+      </section>
+      <section class="card">
+        <h2>Logboek</h2>
+        <p class="small muted">Alles wat jullie in Qbicle deden, nieuwste eerst. Het logboek kan niemand wijzigen.</p>
+        {a.logboek.length ? <ul class="kort-lijst pp-log">{a.logboek.map(regel)}</ul> : <p class="small muted">Nog niets.</p>}
       </section>
     </Layout>
   );

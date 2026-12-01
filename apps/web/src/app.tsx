@@ -158,7 +158,19 @@ import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
 import { KOPPELINGEN } from '@qbicle/koppelingen';
 import QRCode from 'qrcode';
 import { getCommissiefactuurBestand, getPartnerCommissie, getPartnerPortaal, openstaandeMfaSleutel, partnerportaalAan, partnerSessieNodig, portaalToegang } from '@qbicle/platform';
-import { CommissiePage, KlantToevoegenPage, PartnerMfaPage, PartnerPortaalPage } from './pages/partnerportaal.tsx';
+import { getJeItPartners, getPartnerAccount, getTeDoen, listGeblokkeerd } from '@qbicle/platform';
+import {
+  AbonnementenPage,
+  CommissiePage,
+  KlantToevoegenPage,
+  PartnerAccountPage,
+  PartnerGebruikersPage,
+  PartnerMfaPage,
+  PartnerOvereenkomstPage,
+  PartnerPortaalPage,
+  TeDoenPage,
+} from './pages/partnerportaal.tsx';
+import { JeItPartnerKaart } from './pages/it-partner.tsx';
 import { CloudAssetsSectie, CloudKiezenPage, type CloudKoppelInfo } from './pages/cloud.tsx';
 import { MeldingenKaart, MeldkanalenPage, OntvangerPage } from './pages/meldkanalen.tsx';
 
@@ -387,26 +399,60 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   /** Alleen een pad binnen de app als terugadres (geen open redirect). */
   const veiligTerug = (x: string | undefined, standaard: string) => (x && /^\/[a-zA-Z0-9/_-]*$/.test(x) && !x.startsWith('//') ? x : standaard);
 
-  app.get('/p/:partner', async (c) => {
+  /**
+   * Gemeenschappelijk voor elke portaalpagina: ingelogd, lid van de partner, sterke sessie.
+   * Geeft een redirect terug als dat nog niet zo is.
+   */
+  const portaalPagina = async (c: Context<{ Variables: Vars }>, pad: string) => {
     const s = needUser(c);
-    if (!s) return c.redirect('/inloggen');
-    const t = await portaalToegang(p, s, c.req.param('partner'));
-    if (!t.mfa.sessieSterk) return c.redirect(`/p/${t.partner.id}/beveiliging`);
-    const pp = await getPartnerPortaal(p, s, t.partner.id);
-    // Commissie alleen voor beheerders en de eigenaar (lezers zien geen bedragen).
-    const cm = t.rol === 'lezer' ? null : await getPartnerCommissie(p, s, t.partner.id);
-    const commissie = cm ? { openstaandCenten: cm.openstaandCenten, drempelCenten: cm.drempelCenten, procent: cm.procent } : undefined;
-    return c.html(<PartnerPortaalPage user={s.user} pp={pp} commissie={commissie} />);
+    if (!s) return { redirect: c.redirect('/inloggen') } as const;
+    const t = await portaalToegang(p, s, c.req.param('partner') ?? '');
+    if (!t.mfa.sessieSterk) {
+      const terug = `/p/${t.partner.id}${pad}`;
+      return { redirect: c.redirect(`/p/${t.partner.id}/beveiliging${pad ? `?terug=${encodeURIComponent(terug)}` : ''}`) } as const;
+    }
+    return { s, t } as const;
+  };
+
+  app.get('/p/:partner', async (c) => {
+    const r = await portaalPagina(c, '');
+    if ('redirect' in r) return r.redirect;
+    const pp = await getPartnerPortaal(p, r.s, r.t.partner.id);
+    return c.html(<PartnerPortaalPage user={r.s.user} pp={pp} />);
   });
 
-  app.get('/p/:partner/commissie', async (c) => {
-    const s = needUser(c);
-    if (!s) return c.redirect('/inloggen');
-    const t = await portaalToegang(p, s, c.req.param('partner'));
-    if (!t.mfa.sessieSterk) return c.redirect(`/p/${t.partner.id}/beveiliging?terug=${encodeURIComponent(`/p/${t.partner.id}/commissie`)}`);
-    if (t.rol === 'lezer') return c.redirect(`/p/${t.partner.id}`);
-    return c.html(<CommissiePage user={s.user} c={await getPartnerCommissie(p, s, t.partner.id)} />);
+  app.get('/p/:partner/te-doen', async (c) => {
+    const r = await portaalPagina(c, '/te-doen');
+    if ('redirect' in r) return r.redirect;
+    return c.html(<TeDoenPage user={r.s.user} td={await getTeDoen(p, r.s, r.t.partner.id)} />);
   });
+
+  app.get('/p/:partner/abonnementen', async (c) => {
+    const r = await portaalPagina(c, '/abonnementen');
+    if ('redirect' in r) return r.redirect;
+    return c.html(<AbonnementenPage user={r.s.user} pp={await getPartnerPortaal(p, r.s, r.t.partner.id)} />);
+  });
+
+  // Commissie en Account: alleen de eigenaar van de partner (een IT-beheerder doet techniek, geen geld).
+  app.get('/p/:partner/commissie', async (c) => {
+    const r = await portaalPagina(c, '/commissie');
+    if ('redirect' in r) return r.redirect;
+    if (r.t.rol !== 'eigenaar') return c.redirect(`/p/${r.t.partner.id}`);
+    return c.html(<CommissiePage user={r.s.user} c={await getPartnerCommissie(p, r.s, r.t.partner.id)} />);
+  });
+
+  for (const [pad, Pagina] of [
+    ['/account', PartnerAccountPage],
+    ['/account/gebruikers', PartnerGebruikersPage],
+    ['/account/overeenkomst', PartnerOvereenkomstPage],
+  ] as const) {
+    app.get(`/p/:partner${pad}`, async (c) => {
+      const r = await portaalPagina(c, pad);
+      if ('redirect' in r) return r.redirect;
+      if (r.t.rol !== 'eigenaar') return c.redirect(`/p/${r.t.partner.id}`);
+      return c.html(<Pagina user={r.s.user} a={await getPartnerAccount(p, r.s, r.t.partner.id)} />);
+    });
+  }
 
   app.get('/p/:partner/commissie/facturen/:file', async (c) => {
     const s = needUser(c);
@@ -427,7 +473,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!t.mfa.sessieSterk) return c.redirect(`/p/${t.partner.id}/beveiliging?terug=${encodeURIComponent(`/p/${t.partner.id}/klant-toevoegen`)}`);
     if (t.rol === 'lezer') return c.redirect(`/p/${t.partner.id}`);
     const gratisBasis = { gebruikt: await telGratisBasisklanten(p.pool, t.partner.id), max: basisPakket(p.catalog).maxPerPartner };
-    return c.html(<KlantToevoegenPage user={s.user} partner={t.partner} catalog={p.catalog} gratisBasis={gratisBasis} />);
+    return c.html(<KlantToevoegenPage user={s.user} partner={{ ...t.partner, rol: t.rol }} catalog={p.catalog} gratisBasis={gratisBasis} />);
   });
 
   app.get('/p/:partner/beveiliging', async (c) => {
@@ -440,7 +486,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const instellen = open
       ? { sleutel: open.sleutel, qrSvg: await QRCode.toString(open.uri, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#0B2A3B', light: '#FFFFFF' } }) }
       : null;
-    return c.html(<PartnerMfaPage user={s.user} partner={t.partner} ingesteld={t.mfa.ingesteld} instellen={instellen} terug={terug} />);
+    return c.html(<PartnerMfaPage user={s.user} partner={{ ...t.partner, rol: t.rol }} ingesteld={t.mfa.ingesteld} instellen={instellen} terug={terug} />);
   });
 
   const withOrg = async (c: Context<{ Variables: Vars }>, arg: string | { telAlsGebruik?: boolean; orgId?: string } = {}) => {
@@ -477,6 +523,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     ];
     const checklist = await getChecklist(p, ctx.s.user.id, ctx.org.id, d.actions);
     const bewaking = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
+    const it = await getJeItPartners(p, ctx.s.user.id, ctx.org.id).catch(() => null);
+    const itPartner = it?.partners.length
+      ? { kaart: <JeItPartnerKaart it={it} orgId={ctx.org.id} />, bovenaan: it.magBevestigen && it.partners.some((x) => !x.bevestigdOp) }
+      : undefined;
     const magWijzigen = Boolean(access && can(access, 'org:wijzigen'));
     const [leden, uitnodigingen, contacten, keuzes] = await Promise.all([
       listMembers(p, ctx.s.user.id, ctx.org.id).catch(() => []),
@@ -508,6 +558,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         gekoppeld={gekoppeld}
         checklist={checklist}
         bewaking={<BewakingKaart b={bewaking} base={`/o/${ctx.org.id}`} />}
+        itPartner={itPartner}
         alBekend={c.req.query('al-bekend') !== undefined}
       />,
     );
@@ -686,12 +737,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const uid = ctx.s.user.id;
     const magFacturen = can(ctx.access, 'abonnement:lezen');
-    const [details, contacts, members, invitations, b] = await Promise.all([
+    const [details, contacts, members, invitations, b, geblokkeerd] = await Promise.all([
       magFacturen ? getBillingDetails(p, uid, ctx.org.id) : null,
       listContacts(p, uid, ctx.org.id),
       listMembers(p, uid, ctx.org.id),
       can(ctx.access, 'leden:uitnodigen') ? listInvitations(p, uid, ctx.org.id) : null,
       magFacturen ? getBilling(p, uid, ctx.org.id) : null,
+      can(ctx.access, 'leden:beheren') && ctx.access.via === 'lid' ? listGeblokkeerd(p, uid, ctx.org.id) : null,
     ]);
     // Alleen een lege organisatie kan de eigenaar zelf verwijderen; anders tonen we de knop niet.
     const magVerwijderen =
@@ -707,6 +759,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
           contacts,
           members,
           invitations,
+          geblokkeerd,
           maxGebruikers: pakket ? pakket.limieten.gebruikers : null,
           pakketNaam: pakket ? pakket.naam : null,
           magVerwijderen,

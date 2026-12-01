@@ -6,6 +6,7 @@ import { getDashboard, type DashboardAction, type DashboardAssetRef, type Level 
 import { many, one, withTransaction, type Queryable } from './db.ts';
 import { PlatformError } from './errors.ts';
 import { authorize } from './organizations.ts';
+import { partnerportaalAan } from './partnerportaal-vlag.ts';
 import { can } from './roles.ts';
 
 /**
@@ -80,6 +81,8 @@ export interface TaskLogEntry {
   at: Date;
   /** E-mailadres van wie het deed, of null als het de scan was. */
   who: string | null;
+  /** Naam van de IT-partner als het via een IT-partner liep. */
+  via: string | null;
   kind: 'status' | 'notitie' | 'toewijzing' | 'scan';
   fromStatus: TaskStatus | null;
   toStatus: TaskStatus | null;
@@ -107,8 +110,12 @@ export interface ChecklistItem {
   assigneeName: string | null;
   updatedAt: Date | null;
   updatedBy: string | null;
+  /** Naam van de IT-partner als de laatste wijziging via een IT-partner liep. */
+  updatedVia: string | null;
   doneAt: Date | null;
   doneBy: string | null;
+  /** Naam van de IT-partner die afvinkte (als het via een IT-partner liep). */
+  doneVia: string | null;
   stillSeenAt: Date | null;
   confirmedAt: Date | null;
   /** Uitgesteld: waarom, tot wanneer, binnen 14 dagen afgelopen, en of de einddatum al voorbij is. */
@@ -151,8 +158,10 @@ interface TaskRow {
   assignee_name: string | null;
   updated_at: Date;
   updated_by_email: string | null;
+  updated_via_name?: string | null;
   done_at: Date | null;
   done_by_email: string | null;
+  done_via_name?: string | null;
   still_seen_at: Date | null;
   confirmed_at: Date | null;
   review_at?: Date | null;
@@ -166,6 +175,7 @@ interface LogRow {
   action_key: string;
   at: Date;
   who: string | null;
+  via?: string | null;
   kind: TaskLogEntry['kind'];
   from_status: TaskStatus | null;
   to_status: TaskStatus | null;
@@ -190,7 +200,7 @@ export function buildChecklist(
   const logsByKey = new Map<string, TaskLogEntry[]>();
   for (const l of logs) {
     const list = logsByKey.get(l.action_key) ?? [];
-    list.push({ at: l.at, who: l.who, kind: l.kind, fromStatus: l.from_status, toStatus: l.to_status, text: l.text });
+    list.push({ at: l.at, who: l.who, via: l.via ?? null, kind: l.kind, fromStatus: l.from_status, toStatus: l.to_status, text: l.text });
     logsByKey.set(l.action_key, list);
   }
   const item = (a: Omit<DashboardAction, 'weight'>, t: TaskRow | undefined, fallback: TaskStatus): ChecklistItem => {
@@ -221,8 +231,10 @@ export function buildChecklist(
       assigneeName: t?.assignee_name ?? null,
       updatedAt: t?.updated_at ?? null,
       updatedBy: t?.updated_by_email ?? null,
+      updatedVia: t?.updated_via_name ?? null,
       doneAt: t?.done_at ?? null,
       doneBy: t?.done_by_email ?? null,
+      doneVia: t?.done_via_name ?? null,
       stillSeenAt: nogNietOpgelost ? t!.still_seen_at : null,
       confirmedAt: status === 'bevestigd' ? (t?.confirmed_at ?? null) : null,
       reasonKind,
@@ -274,17 +286,20 @@ async function loadTasks(q: Queryable, organizationId: string): Promise<{ tasks:
       q,
       `SELECT t.action_key, t.status, t.note, t.reason, t.assigned_to, t.assignee_name, t.updated_at,
               ub.email::text AS updated_by_email, t.done_at, db.email::text AS done_by_email, t.still_seen_at, t.confirmed_at,
-              t.review_at, t.reason_kind
+              t.review_at, t.reason_kind, uv.name AS updated_via_name, dv.name AS done_via_name
          FROM action_task t
          LEFT JOIN app_user ub ON ub.id = t.updated_by
          LEFT JOIN app_user db ON db.id = t.done_by
+         LEFT JOIN organization uv ON uv.id = t.updated_via
+         LEFT JOIN organization dv ON dv.id = t.done_via
         WHERE t.organization_id = $1`,
       [organizationId],
     ),
     many<LogRow>(
       q,
-      `SELECT l.action_key, l.at, u.email::text AS who, l.kind, l.from_status, l.to_status, l.text
+      `SELECT l.action_key, l.at, u.email::text AS who, vo.name AS via, l.kind, l.from_status, l.to_status, l.text
          FROM action_task_log l LEFT JOIN app_user u ON u.id = l.actor_user_id
+         LEFT JOIN organization vo ON vo.id = l.via_partner_org
         WHERE l.organization_id = $1 ORDER BY l.at DESC, l.seq DESC LIMIT 500`,
       [organizationId],
     ),
@@ -340,7 +355,13 @@ function clean(s: string | null | undefined, max: number): string | null {
 
 /** Status, notitie of toewijzing van één actie bijwerken. Beheerder of eigenaar. */
 export async function updateTask(p: Platform, actor: UserActor, organizationId: string, actionKey: string, input: TaskInput): Promise<void> {
-  await authorize(p.pool, actor.userId, organizationId, 'bevindingen:accepteren');
+  const access = await authorize(p.pool, actor.userId, organizationId, 'bevindingen:accepteren');
+  // Via een IT-partner: vastleggen welk bedrijf het deed, zodat de klant het ziet (Erik 1-12-2026).
+  const via = access.via === 'partner' && access.partnerOrgId ? access.partnerOrgId : null;
+  // Uitstellen (risico accepteren) is een keuze van de klant zelf, niet van zijn IT-partner.
+  if (via && input.status === 'genegeerd' && partnerportaalAan(via)) {
+    throw new PlatformError('geen_toegang', 'Uitstellen beslist de klant zelf. Zet een notitie bij de actie met je advies.');
+  }
   if (!ACTION_KEY.test(actionKey) || !(actionKey in ACTIONS || actionKey === FALLBACK_WEIGHT.action)) {
     throw new PlatformError('niet_gevonden', 'Deze actie bestaat niet.');
   }
@@ -386,19 +407,21 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
 
     await q.query(
       `INSERT INTO action_task AS t (organization_id, action_key, status, note, reason, assigned_to, assignee_name, updated_by, updated_at,
-                                     done_at, done_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), CASE WHEN $3 = 'gedaan' THEN now() END, CASE WHEN $3 = 'gedaan' THEN $8::uuid END)
+                                     done_at, done_by, updated_via, done_via)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), CASE WHEN $3 = 'gedaan' THEN now() END, CASE WHEN $3 = 'gedaan' THEN $8::uuid END,
+               $10::uuid, CASE WHEN $3 = 'gedaan' THEN $10::uuid END)
        ON CONFLICT (organization_id, action_key) DO UPDATE SET
          status = EXCLUDED.status, note = EXCLUDED.note, reason = EXCLUDED.reason, assigned_to = EXCLUDED.assigned_to,
-         assignee_name = EXCLUDED.assignee_name, updated_by = EXCLUDED.updated_by, updated_at = now(),
+         assignee_name = EXCLUDED.assignee_name, updated_by = EXCLUDED.updated_by, updated_at = now(), updated_via = EXCLUDED.updated_via,
          done_at = CASE WHEN $9 THEN EXCLUDED.done_at ELSE t.done_at END,
          done_by = CASE WHEN $9 THEN EXCLUDED.done_by ELSE t.done_by END,
+         done_via = CASE WHEN $9 THEN EXCLUDED.done_via ELSE t.done_via END,
          still_seen_at = CASE WHEN $9 THEN NULL ELSE t.still_seen_at END,
          still_seen_scan = CASE WHEN $9 THEN NULL ELSE t.still_seen_scan END,
          confirmed_at = CASE WHEN $9 THEN NULL ELSE t.confirmed_at END,
          confirmed_scan = CASE WHEN $9 THEN NULL ELSE t.confirmed_scan END,
          review_at = CASE WHEN $9 THEN EXCLUDED.review_at ELSE t.review_at END`,
-      [organizationId, actionKey, to, note, reason, assignedTo, assigneeName, actor.userId, statusChanged],
+      [organizationId, actionKey, to, note, reason, assignedTo, assigneeName, actor.userId, statusChanged, via],
     );
     let reviewAt: Date | null = null;
     if (days !== null) {
@@ -422,9 +445,9 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
     }
     const log = (kind: TaskLogEntry['kind'], text: string | null, f: TaskStatus | null = null, t: TaskStatus | null = null) =>
       q.query(
-        `INSERT INTO action_task_log (organization_id, action_key, actor_user_id, kind, from_status, to_status, text, at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())`,
-        [organizationId, actionKey, actor.userId, kind, f, t, text],
+        `INSERT INTO action_task_log (organization_id, action_key, actor_user_id, kind, from_status, to_status, text, at, via_partner_org)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp(), $8)`,
+        [organizationId, actionKey, actor.userId, kind, f, t, text, via],
       );
     const uitstelTekst = () =>
       `${UITSTEL_REDEN_LABELS[reasonKind!]}, tot ${datumKort(reviewAt!)}. ${reason}`;
@@ -445,8 +468,13 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
         toegewezen: assignedTo,
         ...(assigneeName ? { aan: assigneeName } : {}),
         ...(reviewAt ? { reden: reasonKind, tot: reviewAt.toISOString() } : {}),
+        ...(via ? { viaPartner: via } : {}),
       },
     });
+    // Ook in het logboek van de partner, zodat die ziet wie van zijn mensen wat deed.
+    if (via && statusChanged) {
+      await audit(q, actor, { organizationId: via, action: 'partner.actie_bijgewerkt', subject: organizationId, detail: { klant: organizationId, actie: actionKey, van: from, naar: to } });
+    }
   });
 }
 
@@ -615,7 +643,7 @@ export async function verifyChecklistAfterScan(q: Queryable, organizationId: str
       out.nogNietOpgelost.push(key);
     } else if (t?.status === 'bevestigd' && s.seenNow) {
       await q.query(
-        `UPDATE action_task SET status = 'open', confirmed_at = NULL, confirmed_scan = NULL, done_at = NULL, done_by = NULL, updated_at = now()
+        `UPDATE action_task SET status = 'open', confirmed_at = NULL, confirmed_scan = NULL, done_at = NULL, done_by = NULL, done_via = NULL, updated_at = now()
           WHERE organization_id = $1 AND action_key = $2`,
         [organizationId, key],
       );

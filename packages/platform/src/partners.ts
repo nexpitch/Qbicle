@@ -67,6 +67,7 @@ export async function createClientForPartner(
       "INSERT INTO organization (name, kind, created_by) VALUES ($1, 'klant', $2) RETURNING id, name, kind, plan, created_at",
       [name, actor.userId],
     );
+    // bevestigd_at blijft leeg: de eigenaar van de klant bevestigt later dat dit zijn IT-partner is.
     await q.query(
       "INSERT INTO partner_access (partner_org_id, client_org_id, access, abonnement_beheren, granted_by) VALUES ($1, $2, 'beheerder', true, $3)",
       [partnerOrgId, org!.id, actor.userId],
@@ -138,7 +139,9 @@ export async function grantPartnerAccess(
       [input.partnerOrgId, clientOrgId, actor.userId],
     );
     await q.query(
-      'INSERT INTO partner_access (partner_org_id, client_org_id, access, abonnement_beheren, granted_by) VALUES ($1, $2, $3, $4, $5)',
+      // De klant geeft zelf toegang: dat is meteen de bevestiging dat dit zijn IT-partner is.
+      `INSERT INTO partner_access (partner_org_id, client_org_id, access, abonnement_beheren, granted_by, bevestigd_at, bevestigd_door)
+       VALUES ($1, $2, $3, $4, $5, now(), $5)`,
       [input.partnerOrgId, clientOrgId, input.access, abonnement, actor.userId],
     );
     const detail = { partner: input.partnerOrgId, klant: clientOrgId, toegang: input.access, abonnement };

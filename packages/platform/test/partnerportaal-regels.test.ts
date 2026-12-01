@@ -7,6 +7,7 @@ const k = (x: Partial<PortaalKlant>): PortaalKlant => ({
   toegang: 'beheerder',
   abonnementBeheren: true,
   gratisBasis: false,
+  bevestigd: true,
   urgentie: null,
   band: null,
   stand: 'rustig',

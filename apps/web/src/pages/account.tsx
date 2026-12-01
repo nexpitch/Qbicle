@@ -7,6 +7,7 @@ import {
   type BillingDetailsView,
   type VatStatus,
   type Contact,
+  type GeblokkeerdLid,
   type Invitation,
   type Member,
   type Role,
@@ -29,6 +30,8 @@ export interface AccountData {
   contacts: Contact[];
   members: Member[];
   invitations: Invitation[] | null;
+  /** Geblokkeerde gebruikers (terug te zetten); alleen voor wie gebruikers beheert. */
+  geblokkeerd?: GeblokkeerdLid[] | null;
   /** Gebruikers volgens het pakket, of null zonder abonnement. */
   maxGebruikers: number | null;
   pakketNaam: string | null;
@@ -351,13 +354,12 @@ function Gebruikers(props: Ctx & { a: AccountData }) {
                   <td class="num">
                     {magDeze && !lastOwner ? (
                       <form
-                        data-api={`/api/v1/organisaties/${org.id}/leden/${m.userId}`}
-                        data-method="DELETE"
-                        data-bevestig={`${m.email} verwijderen? Deze persoon kan daarna niet meer inloggen bij ${org.name}.`}
+                        data-api={`/api/v1/organisaties/${org.id}/leden/${m.userId}/blokkeren`}
+                        data-bevestig={`${m.email} blokkeren? Deze persoon kan direct niet meer bij ${org.name}. Je kunt dit later terugzetten.`}
                       >
                         <FormError />
                         <button class="linkbtn" type="submit">
-                          Verwijderen
+                          Blokkeren
                         </button>
                       </form>
                     ) : self && !lastOwner && !viaPartner ? (
@@ -382,6 +384,8 @@ function Gebruikers(props: Ctx & { a: AccountData }) {
           </tbody>
         </table>
       </div>
+
+      {a.geblokkeerd && a.geblokkeerd.length && !viaPartner ? <GeblokkeerdLijst orgId={org.id} orgNaam={org.name} lijst={a.geblokkeerd} rolNaam={(r) => ROLE_UITLEG[r].naam} /> : null}
 
       {a.invitations && a.invitations.length ? (
         <>
@@ -501,5 +505,63 @@ export function UitnodigingPage(props: { user?: PageUser | undefined }) {
         </noscript>
       </div>
     </Layout>
+  );
+}
+
+/**
+ * Geblokkeerde gebruikers (Erik 1-12-2026): geen toegang meer, wel terug te zetten. Definitief
+ * verwijderen is een aparte stap. Het logboek blijft in beide gevallen staan.
+ */
+export function GeblokkeerdLijst(props: { orgId: string; orgNaam: string; lijst: GeblokkeerdLid[]; rolNaam: (r: Role) => string }) {
+  return (
+    <>
+      <h3>Geblokkeerd</h3>
+      <div class="table-wrap">
+        <table class="table">
+          <tbody>
+            {props.lijst.map((g) => (
+              <tr data-geblokkeerd={g.email}>
+                <td>
+                  {g.displayName ? (
+                    <>
+                      {g.displayName}
+                      <br />
+                      <span class="small">{g.email}</span>
+                    </>
+                  ) : (
+                    g.email
+                  )}
+                </td>
+                <td>{props.rolNaam(g.role)}</td>
+                <td class="small">
+                  Geblokkeerd op {datum(g.geblokkeerdOp)}
+                  {g.geblokkeerdDoor ? ` door ${g.geblokkeerdDoor}` : ''}
+                </td>
+                <td class="num">
+                  <div class="row nowrap">
+                    <form data-api={`/api/v1/organisaties/${props.orgId}/geblokkeerd/${g.userId}/terugzetten`}>
+                      <FormError />
+                      <button class="linkbtn" type="submit">
+                        Terugzetten
+                      </button>
+                    </form>
+                    <form
+                      data-api={`/api/v1/organisaties/${props.orgId}/geblokkeerd/${g.userId}`}
+                      data-method="DELETE"
+                      data-bevestig={`${g.email} definitief verwijderen bij ${props.orgNaam}? Dit kun je niet terugzetten. Het logboek blijft bewaard.`}
+                    >
+                      <FormError />
+                      <button class="linkbtn" type="submit">
+                        Definitief verwijderen
+                      </button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

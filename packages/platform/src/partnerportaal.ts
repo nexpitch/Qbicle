@@ -51,6 +51,8 @@ export interface PortaalKlant {
   pakket: { id: string; naam: string } | null;
   /** Gratis basisaccount zonder lopend abonnement (telt mee voor de grens per partner). */
   gratisBasis: boolean;
+  /** De eigenaar van de klant heeft bevestigd dat dit zijn IT-partner is. */
+  bevestigd: boolean;
   /** Mag deze medewerker het abonnement zien? (Een meekijkende partner niet.) */
   abonnementZichtbaar: boolean;
   abonnementStatus: string | null;
@@ -63,6 +65,8 @@ export interface PartnerPortaal {
   partner: { id: string; naam: string };
   rol: Role;
   magKlantenToevoegen: boolean;
+  /** Bedragen (lijstprijzen, totalen, commissie) alleen voor de eigenaar van de partner. */
+  geldZichtbaar: boolean;
   totalen: {
     klanten: number;
     /** Klanten met stand urgent (zelfde regel als het label in de lijst). */
@@ -146,9 +150,9 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
   const t = await portaalToegang(p, session, partnerOrgId);
   eisSterkeSessie(t);
   const userId = session.user.id;
-  const links = await many<{ client_org_id: string; name: string; access: 'beheerder' | 'lezer'; abonnement_beheren: boolean; basis: boolean }>(
+  const links = await many<{ client_org_id: string; name: string; access: 'beheerder' | 'lezer'; abonnement_beheren: boolean; basis: boolean; bevestigd: boolean }>(
     p.pool,
-    `SELECT pa.client_org_id, co.name, pa.access, pa.abonnement_beheren, co.basis_since IS NOT NULL
+    `SELECT pa.client_org_id, co.name, pa.access, pa.abonnement_beheren, pa.bevestigd_at IS NOT NULL AS bevestigd, co.basis_since IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM subscription s WHERE s.organization_id = co.id AND s.status IN ('proef', 'actief', 'achterstallig', 'opgezegd')) AS basis
        FROM partner_access pa JOIN organization co ON co.id = pa.client_org_id
       WHERE pa.partner_org_id = $1 AND pa.revoked_at IS NULL AND co.kind = 'klant'
@@ -156,6 +160,7 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
     [partnerOrgId, MAX_KLANTEN_OP_SCHERM + 1],
   );
   const meerDanScherm = links.length > MAX_KLANTEN_OP_SCHERM;
+  const geldZichtbaar = t.rol === 'eigenaar';
   const weekGeleden = new Date(now.getTime() - WEEK);
 
   const klanten = await inPartijen(links.slice(0, MAX_KLANTEN_OP_SCHERM), 4, async (l): Promise<PortaalKlant> => {
@@ -173,9 +178,10 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
       abonnementZichtbaar: b !== null,
       pakket: plan ? { id: plan.id, naam: plan.naam } : sub ? { id: sub.plan, naam: sub.plan } : null,
       gratisBasis: l.basis,
+      bevestigd: l.bevestigd,
       abonnementStatus: sub?.status ?? null,
       proefTot: sub?.status === 'proef' ? sub.trialEndsAt : null,
-      maandprijsCenten: sub && sub.status !== 'beeindigd' ? sub.monthlyPriceCents : null,
+      maandprijsCenten: geldZichtbaar && sub && sub.status !== 'beeindigd' ? sub.monthlyPriceCents : null,
     };
     if (!d) {
       const k = { ...basis, urgentie: null, band: null, stand: 'geen_toegang' as const, openActies: 0, laatsteControle: null, nieuwDezeWeek: 0, opgelostDezeWeek: 0 };
@@ -204,13 +210,14 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
     partner: t.partner,
     rol: t.rol,
     magKlantenToevoegen: rank(t.rol) >= rank('beheerder'),
+    geldZichtbaar,
     totalen: {
       klanten: gesorteerd.length,
       urgent: gesorteerd.filter((k) => k.stand === 'urgent').length,
       openActies: gesorteerd.reduce((s, k) => s + k.openActies, 0),
       nietGecontroleerd: gesorteerd.filter((k) => k.stand === 'niet_gecontroleerd').length,
       maandprijsCenten: gesorteerd.reduce((s, k) => s + (k.maandprijsCenten ?? 0), 0),
-      metAbonnement: gesorteerd.filter((k) => k.maandprijsCenten !== null).length,
+      metAbonnement: gesorteerd.filter((k) => k.abonnementStatus !== null && k.abonnementStatus !== 'beeindigd').length,
     },
     gratisBasis: { gebruikt: await telGratisBasisklanten(p.pool, partnerOrgId), max: basisPakket(p.catalog).maxPerPartner },
     klanten: gesorteerd,

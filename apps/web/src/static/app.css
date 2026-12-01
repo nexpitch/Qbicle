@@ -971,3 +971,25 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
 .melding.pakketgrens { gap: 12px; flex-wrap: wrap; align-items: center; background: var(--surface); }
 .melding.pakketgrens p { margin: 0; flex: 1 1 260px; }
 .form-fout .upgrade-knop { margin-left: 8px; }
+
+/* Partneromgeving deel A: submenu, te doen, account, kaart "Je IT-partner". */
+.pp-subnav { margin: 0 0 18px; }
+.pp-actie { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 14px 18px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--line-strong); border-radius: var(--radius); }
+.pp-actie.lvl-crit { border-left-color: var(--st-crit-dot); }
+.pp-actie.lvl-warn { border-left-color: var(--st-warn-dot); }
+.pp-actie.lvl-ok { border-left-color: var(--st-ok-dot); }
+.pp-actie h2 { margin: 4px 0 2px; font-size: 1.02rem; }
+.pp-actie p { margin: 0; }
+.pp-knoppen { display: grid; gap: 6px; justify-items: end; }
+@media (max-width: 700px) {
+  .pp-actie { grid-template-columns: minmax(0, 1fr); }
+  .pp-knoppen { justify-items: start; }
+}
+.pp-account { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.pp-account > .card { align-content: start; }
+@media (max-width: 800px) { .pp-account { grid-template-columns: minmax(0, 1fr); } }
+.pp-rollen { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0 0 8px; }
+.pp-rollen dt { font-weight: 700; }
+.pp-rollen dd { margin: 0; }
+.it-partner .it-partner-regel + .it-partner-regel { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+.it-partner p { margin: 4px 0; }

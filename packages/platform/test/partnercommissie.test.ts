@@ -105,7 +105,7 @@ describe.skipIf(!hasDb)('partnercommissie: 20%, uitbetalen vanaf een drempel via
     expect((await getPartnerCommissie(p, sanne.s, msp)).openstaandCenten).toBe(35_760);
   });
 
-  it('per maand per klant; lezers zien geen geld, beheerders kijken mee maar dienen niet in', async () => {
+  it('per maand per klant; alleen de eigenaar ziet geld (IT-beheerder en meekijker niet)', async () => {
     await betalendeKlant('Bouwbedrijf De Vries', 'piet@devries.nl');
     const c = await getPartnerCommissie(p, sanne.s, msp);
     expect(c.openstaandCenten).toBe(71_520);
@@ -115,7 +115,7 @@ describe.skipIf(!hasDb)('partnercommissie: 20%, uitbetalen vanaf een drempel via
     expect(c.maanden[0]!.klanten.map((k) => k.naam).sort()).toEqual(['Bouwbedrijf De Vries', 'Tandarts Smit']);
 
     await expect(getPartnerCommissie(p, tom.s, msp)).rejects.toMatchObject({ code: 'geen_toegang' });
-    expect((await getPartnerCommissie(p, joris.s, msp)).magIndienen).toBe(false);
+    await expect(getPartnerCommissie(p, joris.s, msp)).rejects.toMatchObject({ code: 'geen_toegang' });
     await expect(dienCommissiefactuurIn(p, joris, joris.s, msp, { factuurnummer: 'P-1', bestandBase64: PDF })).rejects.toMatchObject({ code: 'geen_toegang' });
   });
 
@@ -128,7 +128,8 @@ describe.skipIf(!hasDb)('partnercommissie: 20%, uitbetalen vanaf een drempel via
     expect(u).toMatchObject({ status: 'ingediend', bedragCenten: 71_520, factuurnummer: 'P-2026-001', ingediendDoor: 'sanne@itpartner.nl', bestandsnaam: 'factuur _1_.pdf' });
     const c = await getPartnerCommissie(p, sanne.s, msp);
     expect(c).toMatchObject({ openstaandCenten: 0, onderwegCenten: 71_520, magIndienen: false });
-    expect((await getCommissiefactuurBestand(p, joris.s, msp, factuurId)).bestand.subarray(0, 5).toString()).toBe('%PDF-');
+    expect((await getCommissiefactuurBestand(p, sanne.s, msp, factuurId)).bestand.subarray(0, 5).toString()).toBe('%PDF-');
+    await expect(getCommissiefactuurBestand(p, joris.s, msp, factuurId)).rejects.toMatchObject({ code: 'geen_toegang' });
   });
 
   it('strikte scheiding: een andere partner ziet commissie en facturen niet', async () => {
