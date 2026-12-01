@@ -6,6 +6,10 @@ FROM node:22-alpine
 # Beveiligingsupdates van Alpine (bijv. OpenSSL) meenemen, ook als de node-image nog niet is bijgewerkt.
 RUN apk upgrade --no-cache
 
+# Chromium voor de contrastmeting van de toegankelijkheidscheck (worker, QBICLE_BROWSER_CHECKS=aan).
+# Alle verkeer van de browser gaat door de eigen uitgaande proxy in packages/compliance.
+RUN apk upgrade --no-cache && apk add --no-cache chromium font-noto
+
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/scanner/package.json packages/scanner/

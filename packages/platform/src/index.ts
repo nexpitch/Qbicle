@@ -34,6 +34,7 @@ export * from './cloudpartijen.ts';
 export * from './dashboard.ts';
 export * from './websiteplatform.ts';
 export * from './acties.ts';
+export * from './actiegroepen.ts';
 export * from './logboek.ts';
 export * from './demo.ts';
 export * from './wordpress.ts';

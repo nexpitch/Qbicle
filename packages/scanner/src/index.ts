@@ -26,3 +26,5 @@ export * from './toegankelijkheid.ts';
 export { toegankelijkheidCheck } from './checks/toegankelijkheid.ts';
 export * from './nieuws.ts';
 export { PRODUCTS, productByKey, type ProductDef } from './kennis/software.ts';
+export * from './contrast.ts';
+export { platformHerkenningCheck, type PlatformHerkenning } from './platformherkenning.ts';

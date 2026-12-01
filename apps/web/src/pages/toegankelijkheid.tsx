@@ -51,8 +51,9 @@ export function webbouwerA11yBericht(site: string, r: Rapport): { onderwerp: str
   };
 }
 
-function PuntRij(props: { p: Punt }) {
+function PuntRij(props: { p: Punt; contrast?: Rapport['contrast'] }) {
   const { p } = props;
+  const kleuren = p.key === 'contrast' && p.stand === 'aandacht' ? props.contrast?.fouten ?? [] : [];
   return (
     <li class="list-item">
       <span class={`dot lvl-${DOT[p.stand]}`} aria-hidden="true"></span>
@@ -64,11 +65,12 @@ function PuntRij(props: { p: Punt }) {
           <Status kind={KIND[p.stand]}>{p.stand === 'aandacht' ? 'Verbeteren' : p.stand === 'ok' ? 'In orde' : 'Niet gecontroleerd'}</Status>
         </div>
         <p class="small">{p.zin}</p>
+        {kleuren.length ? <ContrastLijst fouten={kleuren} /> : null}
         <details class="a11y-meer">
           <summary class="small">Waarom dit belangrijk is</summary>
           <div class="stack-xs">
             <p class="small">{p.uitleg}</p>
-            {p.voorbeelden?.length ? (
+            {p.voorbeelden?.length && !kleuren.length ? (
               <p class="small">
                 Bijvoorbeeld:{' '}
                 {p.voorbeelden.map((v, i) => (
@@ -84,6 +86,45 @@ function PuntRij(props: { p: Punt }) {
         </details>
       </div>
     </li>
+  );
+}
+
+const verh = (v: number) => `${v.toLocaleString('nl-NL', { maximumFractionDigits: 2 })}:1`;
+
+/** Kleurvlakje zonder inline style (CSP): een SVG met fill-attributen. */
+function Staal(props: { tekst: string; achtergrond: string }) {
+  return (
+    <svg class="a11y-staal" viewBox="0 0 40 24" width="40" height="24" aria-hidden="true" focusable="false">
+      <rect width="40" height="24" rx="4" fill={props.achtergrond} stroke="#c9d6da" />
+      <text x="20" y="17" text-anchor="middle" font-size="14" font-weight="600" fill={props.tekst}>
+        Aa
+      </text>
+    </svg>
+  );
+}
+
+/** Per kleurpaar: wat het nu is, en welke tekstkleur de norm wel haalt. Hooguit vijf. */
+function ContrastLijst(props: { fouten: NonNullable<Rapport['contrast']>['fouten'] }) {
+  return (
+    <ul class="a11y-kleuren stack-xs">
+      {props.fouten.slice(0, 5).map((f) => (
+        <li class="row">
+          <Staal tekst={f.voorgrond} achtergrond={f.achtergrond} />
+          <span class="small">→</span>
+          <Staal tekst={f.voorstel} achtergrond={f.achtergrond} />
+          <span class="small">
+            Tekst <code>{f.voorgrond}</code> op <code>{f.achtergrond}</code> is {verh(f.verhouding)} (nodig {verh(f.nodig)}
+            {f.groot ? ', grote tekst' : ''}). Gebruik <code>{f.voorstel}</code>. {f.aantal}× op de pagina
+            {f.voorbeelden[0] ? (
+              <>
+                , bijvoorbeeld "{f.voorbeelden[0].tekst}" (<code>{f.voorbeelden[0].element}</code>)
+              </>
+            ) : null}
+            .
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -160,22 +201,24 @@ export function ToegankelijkheidSectie(props: { r: Rapport | null; site: string 
       {aandacht.length ? (
         <ul class="list">
           {aandacht.map((p) => (
-            <PuntRij p={p} />
+            <PuntRij p={p} contrast={r.contrast} />
           ))}
         </ul>
       ) : null}
 
-      <details class="groep" open={!aandacht.length}>
-        <summary>
-          <span class="groep-titel">Overige punten</span>
-          <span class="groep-tel">{[t.ok ? `${t.ok} in orde` : '', t.niet ? `${t.niet} niet gecontroleerd` : ''].filter(Boolean).join(' · ')}</span>
-        </summary>
-        <ul class="list">
-          {rest.map((p) => (
-            <PuntRij p={p} />
-          ))}
-        </ul>
-      </details>
+      {rest.length ? (
+        <details class="groep" open={!aandacht.length}>
+          <summary>
+            <span class="groep-titel">Overige punten</span>
+            <span class="groep-tel">{[t.ok ? `${t.ok} in orde` : '', t.niet ? `${t.niet} niet gecontroleerd` : ''].filter(Boolean).join(' · ')}</span>
+          </summary>
+          <ul class="list">
+            {rest.map((p) => (
+              <PuntRij p={p} contrast={r.contrast} />
+            ))}
+          </ul>
+        </details>
+      ) : null}
 
       {r.afgekapt ? <p class="small">De pagina is groter dan we in één keer lezen. De tellingen kunnen daardoor iets te laag zijn.</p> : null}
       {voet}

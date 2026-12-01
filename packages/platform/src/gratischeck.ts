@@ -6,7 +6,9 @@ import {
   normalizeDomain,
   organizationalDomain,
   OptOutError,
+  platformHerkenningCheck,
   scanDomain,
+  type PlatformHerkenning,
   type CheckResult,
   type Net,
   type ScanReport,
@@ -90,6 +92,11 @@ export interface GratisCheckSamenvatting {
   dekkingPct: number;
   gecontroleerdOp: string;
   scannerVersie: string;
+  /**
+   * Alleen de naam van het websiteplatform (zonder versie), voor één zin onder de uitkomst:
+   * "Draait op WordPress? Verbind WordPress voor een scherpere check." Weg bij oude checks.
+   */
+  platform?: PlatformHerkenning | null;
 }
 
 export interface GratisCheck {
@@ -157,8 +164,13 @@ export function samenvattingUit(report: ScanReport): GratisCheckSamenvatting {
   } else {
     zin = 'Geen punten gevonden aan de buitenkant van dit domein. Servers, clouddiensten en apparaten zitten niet in deze check.';
   }
+  // Platform: alleen de naam uit de herkenning (telt niet mee in score of koppen).
+  const platform =
+    report.checks.map((c) => (c.checkKey === platformHerkenningCheck.key ? (c.evidence as { platform?: PlatformHerkenning } | undefined)?.platform : undefined)).find((x) => x?.naam) ??
+    null;
   return {
     domein: report.domain,
+    platform,
     urgentie,
     band: urgentie === null ? null : { key: s.band.key, label: s.band.label },
     zin,
@@ -236,7 +248,8 @@ export async function runGratisCheck(
         net: opts.net,
         now: opts.now,
         maxLevel: 1,
-        checks: CHECKS.filter((c) => (GRATIS_CHECK_KEYS as readonly string[]).includes(c.key)),
+        // Plus de platformherkenning: zelfde paginabezoek, geen extra verzoek, telt nergens mee.
+        checks: [...CHECKS.filter((c) => (GRATIS_CHECK_KEYS as readonly string[]).includes(c.key)), platformHerkenningCheck],
         verwant: false,
       }),
       opts.maxMs ?? GRATIS_CHECK_MAX_MS,

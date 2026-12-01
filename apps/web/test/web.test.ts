@@ -253,6 +253,11 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toContain('data-wp-controle="avg"');
       expect(html).toContain('WP File Manager staat uit');
       expect(html).toContain('data-wp-koppel="geen"');
+      // Nog niet verbonden: "Verbind WordPress" staat bovenaan, direct onder de status en vóór de tabbladen.
+      expect(html).toContain('Verbind WordPress voor een scherpere check');
+      expect(html.indexOf('data-wp-koppel="geen"')).toBeGreaterThan(html.indexOf('asset-status'));
+      expect(html.indexOf('data-wp-koppel="geen"')).toBeLessThan(html.indexOf('data-tabs'));
+      expect(html).toMatch(/<button class="btn( secondary)?" type="submit"[^>]*>\s*Verbind WordPress\s*<\/button>/);
       expect(html).toContain('href="/downloads/qbicle-wordpress.zip"');
       expect(html).toContain('Stuur naar je webbouwer');
       expect(html).toContain('data-href-sjabloon="mailto:?subject=Verzoek%3A%20Qbicle-plug-in%20installeren%20op%20www.voorbeeldbedrijf.example');
@@ -305,6 +310,9 @@ describe.skipIf(!hasDb)('web-app', () => {
 
       html = await get(pagina);
       expect(html).toContain('data-wp-koppel="gekoppeld"');
+      // Gekoppeld: de status hoort in het tabblad WordPress, niet meer bovenaan.
+      expect(html.indexOf('data-wp-koppel="gekoppeld"')).toBeGreaterThan(html.indexOf('data-tabs'));
+      expect(html).not.toContain('Verbind WordPress voor een scherpere check');
       expect(html).toContain('plug-in 0.1.0');
       expect(html).toContain('Akismet Anti-spam');
       expect(html).not.toContain('Dit is voorbeelddata');
@@ -405,6 +413,14 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(acties).toContain('Checklist');
       expect(acties).toContain('acties gedaan');
       expect(acties).toContain('Zo los je het op');
+      // Ingedeeld in groepen met teller, en te wisselen naar "per wie het oplost".
+      expect(acties).toContain('Per onderdeel');
+      expect(acties).toContain('class="groep-teller"');
+      const perWie = await (await get(`/o/${org}/acties?indeling=wie`)).text();
+      expect(perWie).toContain(`href="/o/${org}/acties?indeling=wie" aria-selected="true"`);
+      const perTegel = await (await get(`/o/${org}/acties?onderdeel=websites&urgentie=onzin`)).text();
+      expect(perTegel).toMatch(/\d+ acties? bij Websites en certificaten\./);
+      expect(perTegel).toContain('Filter wissen');
       expect(acties).not.toMatch(/style="/);
       // Logboek: nieuwste eerst, per dag, tijden met seconden, filter, zoeken en CSV.
       expect(acties).toContain(`href="/o/${org}/logboek"`);
@@ -457,7 +473,10 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(paginas.every((t) => !t.includes('id="paneel-toegankelijkheid"') || /id="tab-toegankelijkheid"[^>]*aria-selected="true"/.test(t))).toBe(true);
       const metPunten = a11y.find((x) => x.includes('Stuur de punten naar je webbouwer'))!;
       expect(metPunten).toContain('Beschrijving bij afbeeldingen');
-      expect(metPunten).toContain('Niet gecontroleerd'); // contrast
+      // Contrast gemeten: kleurpaar met voorgestelde kleur, als SVG-staal (geen inline style).
+      expect(metPunten).toContain('Contrast van tekst');
+      expect(metPunten).toMatch(/Gebruik <code>#[0-9a-f]{6}<\/code>/);
+      expect(metPunten).toContain('class="a11y-staal"');
       expect(metPunten).toContain('geen juridisch advies');
       expect(metPunten).toContain('Telt niet mee in je urgentiescore');
       expect(metPunten).toMatch(/href="mailto:\?subject=Toegankelijkheid/);

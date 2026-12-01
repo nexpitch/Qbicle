@@ -144,6 +144,8 @@ services:
       QBICLE_DOH_URL: ${QBICLE_DOH_URL:-https://cloudflare-dns.com/dns-query}
       QBICLE_SCAN_INTERVAL_DAGEN: ${QBICLE_SCAN_INTERVAL_DAGEN:-7}
       QBICLE_BEWAKING_DAGELIJKS: ${QBICLE_BEWAKING_DAGELIJKS:-1}
+      # Contrast van de voorpagina meten in een headless browser (toegankelijkheidscheck). Zet op 'uit' om over te slaan.
+      QBICLE_BROWSER_CHECKS: ${QBICLE_BROWSER_CHECKS:-aan}
       # Vlaggen uit .env (leeg = uit). Weekmail staat standaard aan; QBICLE_WEEKMAIL=uit zet hem uit.
       QBICLE_WEEKMAIL: ${QBICLE_WEEKMAIL:-}
       QBICLE_DATALEK: ${QBICLE_DATALEK:-}

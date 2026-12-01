@@ -3,7 +3,7 @@ import { hostname } from 'node:os';
 import type pg from 'pg';
 import { ctFeiten, datumKort, many, meldViaKanalen, one, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
-import { CHECKS, DomainNotFoundError, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
+import { CHECKS, DomainNotFoundError, metContrast, type ContrastResultaat, type ToegankelijkheidRapport, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
 import { ACTIONS, WEIGHTS } from '@qbicle/score';
 import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from './store.ts';
 
@@ -43,6 +43,11 @@ export interface WorkerContext {
   kanaalFetch?: typeof fetch;
   /** Voor tests: een andere scanner. */
   scan?: typeof scanDomain;
+  /**
+   * Contrastmeting in een headless browser (QBICLE_BROWSER_CHECKS=aan, zie meetContrast in
+   * packages/compliance). Zonder deze functie blijft contrast eerlijk "niet gecontroleerd".
+   */
+  contrast?: (url: string) => Promise<{ resultaat: ContrastResultaat | null }>;
   log?: (msg: string) => void;
 }
 
@@ -203,6 +208,8 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
       }),
       ctx.timeoutMinutes,
     );
+    // Contrast van de voorpagina in de browser (buiten de transactie; een trage site houdt niets vast).
+    if (ctx.contrast) await meetContrastVoorRapport(ctx, report);
     // Buiten de transactie: een trage of haperende zoekdienst houdt de database niet vast.
     const ct = ctEenmaal ? await ctEenmaal(organizationalDomain(job.domainName) ?? job.domainName) : null;
     await progress.saving();
@@ -458,4 +465,26 @@ export async function drainQueue(ctx: WorkerContext, max = Infinity): Promise<{ 
     await heartbeat(ctx.pool, ctx.workerId, { klaar: r.status === 'klaar' ? 1 : 0, mislukt: r.status === 'mislukt' ? 1 : 0 });
   }
   return stats;
+}
+
+/** Hooguit zo lang per website; daarna blijft contrast "niet gecontroleerd". */
+const CONTRAST_TIMEOUT_MS = 45_000;
+
+/** Vult het contrastpunt van het toegankelijkheidsrapport per website, één site tegelijk. */
+async function meetContrastVoorRapport(ctx: WorkerContext, report: ScanReport): Promise<void> {
+  for (const c of report.checks) {
+    const r = c.evidence.toegankelijkheid as ToegankelijkheidRapport | undefined;
+    if (c.checkKey !== 'web.toegankelijkheid' || !r?.beoordeeld) continue;
+    let resultaat: ContrastResultaat | null = null;
+    try {
+      const m = await Promise.race([
+        ctx.contrast!(r.pagina),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('te lang')), CONTRAST_TIMEOUT_MS).unref()),
+      ]);
+      resultaat = m.resultaat;
+    } catch (e) {
+      ctx.log?.(`Contrast ${r.pagina} niet gemeten: ${e instanceof Error ? e.message : e}`);
+    }
+    c.evidence.toegankelijkheid = metContrast(r, resultaat, 'mislukt');
+  }
 }

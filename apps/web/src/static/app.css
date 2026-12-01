@@ -739,6 +739,10 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .asset-status-getal.lvl-unk { color: var(--st-unk); }
 .asset-status h2 { font-size: 1.2rem; line-height: 1.35; margin: 0; }
 .asset-status .btn { margin-top: 2px; }
+/* "Verbind WordPress" direct onder de status: rustig, maar herkenbaar als de volgende stap. */
+.card.wp-verbind { border-left: 4px solid var(--accent); }
+.wp-verbind h2 { font-size: 1.15rem; margin: 0; }
+.wp-verbind .row { gap: 8px; align-items: center; }
 @media (max-width: 600px) { .asset-status { grid-template-columns: minmax(0, 1fr); gap: 12px; } .asset-status-getal { text-align: left; } }
 
 .asset-onderdelen { display: grid; gap: 16px; scroll-margin-top: 16px; }
@@ -971,3 +975,26 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
 .melding.pakketgrens { gap: 12px; flex-wrap: wrap; align-items: center; background: var(--surface); }
 .melding.pakketgrens p { margin: 0; flex: 1 1 260px; }
 .form-fout .upgrade-knop { margin-left: 8px; }
+
+/* Toegankelijkheid: kleurparen bij contrast */
+.a11y-kleuren { list-style: none; padding: 0; margin: 0; }
+.a11y-kleuren li { align-items: center; gap: 8px; flex-wrap: nowrap; }
+.a11y-staal { flex-shrink: 0; }
+/* Apps met toegang en vergeten accounts (vlag QBICLE_APPS_TOEGANG) */
+.apps-toegang h3 { margin: 20px 0 6px; font-size: 1rem; }
+.apps-toegang .row { gap: 10px; align-items: center; flex-wrap: wrap; }
+.apps-toegang li .row { margin-top: 8px; }
+.apps-toegang code.mono { font-family: var(--f-mono, ui-monospace, monospace); font-size: .8rem; word-break: break-word; }
+/* Acties ingedeeld in groepen (onderdeel of wie het oplost). Teller per groep; chips springen naar de groep. */
+.groep-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.groep-chip { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); text-decoration: none; font: 600 .9rem/1 var(--f-ui); }
+.groep-chip b { min-width: 22px; padding: 3px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-weight: 700; text-align: center; }
+.groep-chip.heeft-urgent b { background: var(--st-crit-bg); color: var(--st-crit); }
+.groep-chip:hover { border-color: var(--line-strong); }
+.actiegroep { padding-top: 6px; border-top: 1px solid var(--line); scroll-margin-top: 80px; }
+.actiegroep:first-of-type { border-top: 0; }
+.actiegroep h2 { margin: 0; display: flex; align-items: center; gap: 10px; }
+.groep-teller { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font: 700 .85rem/1 var(--f-ui); }
+.groep-urgent { color: var(--st-crit); font-weight: 600; }
+.filter-kop { padding: 10px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); gap: 10px; flex-wrap: wrap; }
+.filter-kop p { margin: 0; }
