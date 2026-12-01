@@ -971,3 +971,8 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
 .melding.pakketgrens { gap: 12px; flex-wrap: wrap; align-items: center; background: var(--surface); }
 .melding.pakketgrens p { margin: 0; flex: 1 1 260px; }
 .form-fout .upgrade-knop { margin-left: 8px; }
+
+/* Toegankelijkheid: kleurparen bij contrast */
+.a11y-kleuren { list-style: none; padding: 0; margin: 0; }
+.a11y-kleuren li { align-items: center; gap: 8px; flex-wrap: nowrap; }
+.a11y-staal { flex-shrink: 0; }

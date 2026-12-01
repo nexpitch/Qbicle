@@ -1,5 +1,6 @@
 import { parse } from 'parse5';
 import type { DefaultTreeAdapterMap } from 'parse5';
+import { verhoudingTekst, type ContrastResultaat } from './contrast.ts';
 
 /**
  * Toegankelijkheidscheck van één pagina (eerste versie, 30-11-2026).
@@ -55,6 +56,8 @@ export interface ToegankelijkheidRapport {
   afgekapt: boolean;
   punten: A11yPunt[];
   verklaring: Toegankelijkheidsverklaring;
+  /** Contrastmeting in de browser, als die gedaan is (zie metContrast). */
+  contrast?: ContrastResultaat;
 }
 
 type Node = DefaultTreeAdapterMap['node'];
@@ -322,8 +325,8 @@ export function beoordeelToegankelijkheid(html: string, opts: { website: string;
     key: 'contrast',
     titel: 'Contrast van tekst',
     stand: 'niet',
-    zin: 'Niet gecontroleerd. Kleuren komen uit stylesheets en afbeeldingen; die meten we in deze versie nog niet.',
-    uitleg: 'Lichtgrijze tekst op een witte achtergrond is voor veel mensen slecht leesbaar. De norm is een contrast van minstens 4,5 staat tot 1.',
+    zin: CONTRAST_NIET.uit,
+    uitleg: CONTRAST_UITLEG,
     wcag: ['1.4.3'],
   });
 
@@ -396,4 +399,44 @@ export function toegankelijkheidTelling(r: Pick<ToegankelijkheidRapport, 'beoord
     ok: r.punten.filter((p) => p.stand === 'ok').length,
     niet: r.punten.filter((p) => p.stand === 'niet').length,
   };
+}
+
+const CONTRAST_UITLEG =
+  'Lichtgrijze tekst op een witte achtergrond is voor veel mensen slecht leesbaar, zeker op een telefoon in de zon. De norm is een verschil van minstens 4,5 staat tot 1, en 3 staat tot 1 voor grote tekst. Tekst op een foto, video of kleurverloop meten we niet: daar wisselt de achtergrond per plek.';
+
+/** Teksten als het contrast niet gemeten is. */
+export const CONTRAST_NIET = {
+  uit: 'Niet gecontroleerd. Daarvoor moet de pagina in een browser geladen worden; dat staat bij deze scan uit.',
+  mislukt: 'Niet gecontroleerd. De pagina laadde niet goed in onze browser, dus de kleuren konden we niet meten.',
+  leeg: 'Niet gecontroleerd. We vonden geen tekst waarvan we de achtergrond konden vaststellen (bijvoorbeeld alles op foto\'s).',
+} as const;
+
+/**
+ * Zet de uitkomst van de contrastmeting in het rapport (vervangt het punt "contrast").
+ * Zonder meting (null) blijft het eerlijk "niet gecontroleerd", met de reden.
+ */
+export function metContrast(r: ToegankelijkheidRapport, meting: ContrastResultaat | null, reden: keyof typeof CONTRAST_NIET = 'mislukt'): ToegankelijkheidRapport {
+  if (!r.beoordeeld) return r;
+  let punt: A11yPunt;
+  const onbekend = meting?.onbekend ? ` ${meting.onbekend} ${meting.onbekend === 1 ? 'tekst staat' : 'teksten staan'} op een foto of kleurverloop; die meten we niet.` : '';
+  if (!meting) {
+    punt = { key: 'contrast', titel: 'Contrast van tekst', stand: 'niet', zin: CONTRAST_NIET[reden], uitleg: CONTRAST_UITLEG, wcag: ['1.4.3'] };
+  } else if (meting.gemeten === 0) {
+    punt = { key: 'contrast', titel: 'Contrast van tekst', stand: 'niet', zin: CONTRAST_NIET.leeg, uitleg: CONTRAST_UITLEG, wcag: ['1.4.3'] };
+  } else {
+    const fout = meting.fouten.reduce((s, f) => s + f.aantal, 0);
+    const slechtste = [...meting.fouten].sort((a, b) => a.verhouding - b.verhouding)[0];
+    punt = {
+      key: 'contrast',
+      titel: 'Contrast van tekst',
+      stand: fout ? 'aandacht' : 'ok',
+      zin: fout
+        ? `${fout} van de ${meting.gemeten} teksten ${fout === 1 ? 'is' : 'zijn'} slecht leesbaar door te weinig contrast (laagste ${verhoudingTekst(slechtste!.verhouding)}, nodig ${verhoudingTekst(slechtste!.nodig)}).${onbekend}`
+        : `Alle ${meting.gemeten} teksten die we konden meten hebben genoeg contrast.${onbekend}`,
+      uitleg: CONTRAST_UITLEG,
+      wcag: ['1.4.3'],
+      ...(fout ? { aantal: fout, voorbeelden: meting.fouten.slice(0, 5).map((f) => `${f.voorgrond} op ${f.achtergrond} → ${f.voorstel}`) } : {}),
+    };
+  }
+  return { ...r, punten: r.punten.map((p) => (p.key === 'contrast' ? punt : p)), ...(meting ? { contrast: meting } : {}) };
 }

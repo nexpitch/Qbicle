@@ -9,6 +9,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@qbicle/compliance": "*",
     "@qbicle/ops": "*",
     "@qbicle/platform": "*",
     "@qbicle/poortscan": "*",

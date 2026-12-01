@@ -4,6 +4,10 @@
 # API:     zie de service 'api' in docker-compose.yml
 FROM node:22-alpine
 
+# Chromium voor de contrastmeting van de toegankelijkheidscheck (worker, QBICLE_BROWSER_CHECKS=aan).
+# Alle verkeer van de browser gaat door de eigen uitgaande proxy in packages/compliance.
+RUN apk add --no-cache chromium font-noto
+
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/scanner/package.json packages/scanner/

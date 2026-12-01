@@ -76,6 +76,36 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(await one(p.pool, `SELECT scans_klaar FROM worker_heartbeat WHERE worker_id = 'test-worker'`)).toEqual({ scans_klaar: 1 });
   });
 
+  it('contrast: met browsermeting komt de uitkomst in het toegankelijkheidsrapport; mislukt = niet gecontroleerd', async () => {
+    const html = '<!doctype html><html lang="nl"><head><title>Drukkerij</title></head><body><h1>Drukkerij Eva</h1><p>' + 'Wij drukken alles. '.repeat(10) + '</p><a href="/c">Contact</a></body></html>';
+    cfg.http![`https://${D}/`] = { headers: { 'content-type': 'text/html' }, body: html, setCookies: [] };
+    const gevraagd: string[] = [];
+    await queue();
+    await drainQueue(
+      ctx({
+        contrast: async (u) => {
+          gevraagd.push(u);
+          return { resultaat: { gemeten: 4, onbekend: 1, fouten: [{ voorgrond: '#aaaaaa', achtergrond: '#ffffff', verhouding: 2.32, nodig: 4.5, groot: false, voorstel: '#767676', aantal: 2, voorbeelden: [{ tekst: 'Contact', element: 'a' }] }] } };
+        },
+      }),
+    );
+    expect(gevraagd).toEqual([`https://${D}/`]);
+    const rij = await one<{ value: { punten: { key: string; stand: string; zin: string }[]; contrast?: unknown } }>(
+      p.pool,
+      `SELECT aa.value FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id WHERE a.type = 'website' AND aa.key = 'web.toegankelijkheid'`,
+    );
+    expect(rij!.value.punten.find((x) => x.key === 'contrast')).toMatchObject({ stand: 'aandacht' });
+    expect(rij!.value.contrast).toBeTruthy();
+
+    await queue();
+    await drainQueue(ctx({ contrast: async () => { throw new Error('browser stuk'); } }));
+    const rij2 = await one<{ value: { punten: { key: string; stand: string; zin: string }[] } }>(
+      p.pool,
+      `SELECT aa.value FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id WHERE a.type = 'website' AND aa.key = 'web.toegankelijkheid'`,
+    );
+    expect(rij2!.value.punten.find((x) => x.key === 'contrast')).toMatchObject({ stand: 'niet' });
+  });
+
   it('e-mail: één asset per maildienst met de MX-records; oude assets per server gaan erin op, met bevindingen', async () => {
     cfg.mx![D] = [
       { exchange: 'aspmx.l.google.com', priority: 1 },

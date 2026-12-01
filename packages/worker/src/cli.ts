@@ -23,7 +23,9 @@ import { shodanSubdomeinen, telShodanVerzoek } from '@qbicle/platform';
  * QBICLE_NIEUWS_UIT=1 (geen dagelijkse ronde dreigingsnieuws), QBICLE_NVD_API_KEY (sneller NVD ophalen),
  * QBICLE_CT_UIT=1 (geen openbare certificaatlogboeken voor subdomeinen en bewaking),
  * QBICLE_WEEKMAIL=uit (geen weekmail "Maandag één ding"; standaard aan, maandag vanaf 07:00),
- * QBICLE_DATALEK=aan + QBICLE_HIBP_API_KEY (datalekcheck; standaard uit, zie docs/datalekcheck.md).
+ * QBICLE_DATALEK=aan + QBICLE_HIBP_API_KEY (datalekcheck; standaard uit, zie docs/datalekcheck.md),
+ * QBICLE_BROWSER_CHECKS=aan (contrast van de voorpagina meten in een headless browser; Chromium nodig,
+ * pad via QBICLE_CHROMIUM_PATH; zie docs/toegankelijkheid.md).
  *
  * Bij elke planronde controleert de worker ook de DNS-regel van nog niet bevestigde domeinen
  * (eerste 14 dagen elke 10 minuten), en eens per dag of bevestigde domeinen hun regel nog hebben.
@@ -62,6 +64,10 @@ const ctx: WorkerContext = {
   // Subdomeinen uit Shodan DNS: alleen met QBICLE_SHODAN=aan, QBICLE_SHODAN_DNS=aan en een sleutel.
   ...(shodanDnsAan() && shodanSleutel()
     ? { extraSubdomeinen: (d: string) => shodanSubdomeinen(pool, shodanDnsClient, d, { log: (m) => console.log(`[worker] ${m}`) }) }
+    : {}),
+  // Contrast meten in een headless browser: alleen met QBICLE_BROWSER_CHECKS=aan (Docker-image heeft Chromium).
+  ...(process.env.QBICLE_BROWSER_CHECKS === 'aan'
+    ? { contrast: async (u: string) => (await import('@qbicle/compliance')).meetContrast(u) }
     : {}),
   log: (m) => console.log(`[worker] ${new Date().toISOString()} ${m}`),
 };
