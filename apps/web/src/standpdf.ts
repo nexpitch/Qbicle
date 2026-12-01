@@ -15,6 +15,7 @@ const GRIJS = '0.29 0.39 0.45';
 const KLEUR = { crit: '0.706 0.137 0.094', warn: '0.710 0.278 0.031', ok: '0.098 0.451 0.431', unk: '0.490 0.565 0.604', info: '0.490 0.565 0.604' } as const;
 
 const datum = (d: Date | string) => new Date(d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Amsterdam' });
+const tijd = (d: Date | string) => new Date(d).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Amsterdam' });
 const kort = (d: Date | string) => new Date(d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/Amsterdam' });
 
 export function standPdf(s: Stand): Uint8Array {
@@ -139,6 +140,29 @@ export function standPdf(s: Stand): Uint8Array {
   }
   if (open.length > 8) tekst(`en nog ${open.length - 8} meer in Qbicle.`, { x: M + 13, size: 9, kleur: GRIJS });
 
+  // Back-up-bewijs: alleen als we echt back-upmeldingen zagen. Anders blijft back-up "Opgegeven door jou".
+  if (s.backup) {
+    const b = s.backup;
+    y -= 6;
+    tekst('Back-up', { size: 10, bold: true, na: 2 });
+    ruimte(16);
+    blokje(b.niveau, M, y - 1);
+    tekst(
+      b.laatsteGeslaagd ? `Laatste geslaagde back-up: ${datum(b.laatsteGeslaagd)} om ${tijd(b.laatsteGeslaagd)}. ${b.zin}` : b.zin,
+      { x: M + 13, size: 9 },
+    );
+    for (const t of b.taken.slice(0, 6)) {
+      ruimte(14);
+      blokje(t.niveau, M + 13, y - 1);
+      tekst(`${t.taak}: ${t.laatsteGeslaagd ? `laatst gelukt ${kort(t.laatsteGeslaagd)}` : 'nog niet gelukt'}`, { x: M + 26, size: 8.5 });
+    }
+    if (b.taken.length > 6) tekst(`en nog ${b.taken.length - 6} back-uptaken in Qbicle.`, { x: M + 26, size: 8.5, kleur: GRIJS });
+    tekst(
+      'Hoe: uit de meldingen die het back-uppakket naar Qbicle stuurt. Dat bewijst dat het pakket meldde dat de back-up lukte, niet dat terugzetten getest is.',
+      { x: M + 13, size: 8, kleur: GRIJS },
+    );
+  }
+
   // Updates
   kop('Updates: hoe lang stonden ze open?', `Verzekeraars vragen vaak of updates binnen ${UPDATE_TERMIJN_DAGEN} dagen geïnstalleerd worden. Gerekend vanaf de dag dat Qbicle de achterstand zag.`);
   if (!s.updates.regels.length) {
@@ -177,12 +201,15 @@ export function standPdf(s: Stand): Uint8Array {
     } else {
       tekst('Niet opgegeven.', { size: 9.5, bold: true, kleur: KLEUR.unk, na: 6 });
     }
+    if (z.vraag === 'backup' && s.backup) tekst('Of de back-up lukt, controleert Qbicle ook zelf: zie "Back-up" onder "Gecontroleerd door Qbicle".', { size: 8, kleur: GRIJS, na: 6 });
   }
 
   kop('Wat Qbicle niet controleert');
   for (const t of [
     'Wat binnen je netwerk of op laptops gebeurt (behalve wat je zelf koppelt).',
-    'Of back-ups werken, of er een virusscanner draait en of medewerkers getraind zijn: zie "Opgegeven door jou".',
+    s.backup
+      ? 'Of terugzetten van de back-up werkt, of er een virusscanner draait en of medewerkers getraind zijn: zie "Opgegeven door jou".'
+      : 'Of back-ups werken, of er een virusscanner draait en of medewerkers getraind zijn: zie "Opgegeven door jou".',
     'Inloggen of kwetsbaarheden uitproberen: dat doen we nooit.',
   ])
     tekst(`- ${t}`, { size: 9 });

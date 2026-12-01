@@ -158,6 +158,7 @@ import {
 } from '@qbicle/platform';
 import { createNodeNet, type Net } from '@qbicle/scanner';
 import { setStartgidsStap, setWebsitePlatform } from '@qbicle/platform';
+import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien } from '@qbicle/platform';
 import { datalekAan, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
@@ -1636,6 +1637,15 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.put('/organisaties/:org/zelfopgave', requireUser, async (c) => {
     await setZelfopgave(p, user(c), param(c, 'org'), await body(c, schemas.zelfopgave));
     return c.json({ ok: true, bericht: 'Opgeslagen. Dit staat nu in je pdf onder "Opgegeven door jou".' });
+  });
+
+  // Back-up-bewijs (achter vlag QBICLE_BACKUP, standaard uit; zie docs/backup-bewijs.md).
+  v1.get('/organisaties/:org/backup', requireUser, async (c) => {
+    const org = param(c, 'org');
+    if (!backupAan(org)) throw new PlatformError('niet_gevonden', 'Back-up-bewijs staat nog niet aan.');
+    const o = await getBackupOverzicht(p, user(c).userId, org);
+    const adres = (await magBackupAdresZien(p, user(c).userId, org)) ? await backupAdres(p, user(c).userId, org) : null;
+    return c.json({ ...o, adres });
   });
 
   // Datalekcheck (achter vlag QBICLE_DATALEK, standaard uit; zie docs/datalekcheck.md).

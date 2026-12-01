@@ -2,7 +2,7 @@
 import type { Child } from 'hono/jsx';
 import { poortscanAan } from '@qbicle/poortscan';
 import { shodanAan } from '@qbicle/shodan';
-import { datalekAan } from '@qbicle/platform';
+import { backupAan, datalekAan } from '@qbicle/platform';
 import { STATIC_VERSION } from './static-version.ts';
 
 const euroFmt = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
@@ -96,6 +96,7 @@ export function Layout(props: {
                 {org && poortscanAan() ? link(`/o/${org.id}/poortscan`, 'Poorten', 'poortscan') : null}
                 {org && shodanAan() ? link(`/o/${org.id}/shodan`, 'Van buiten', 'shodan') : null}
                 {org && datalekAan() ? link(`/o/${org.id}/datalekken`, 'Datalekken', 'datalekken') : null}
+                {org && backupAan(org.id) ? link(`/o/${org.id}/backup`, 'Back-up', 'backup') : null}
                 {!org && props.partner ? <span class="org-name hide-sm">{props.partner.name}</span> : null}
                 {!org && props.partner ? link(`/p/${props.partner.id}`, 'Klanten', 'partner') : null}
               </nav>

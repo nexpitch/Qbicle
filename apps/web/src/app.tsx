@@ -148,6 +148,8 @@ import { MeldingenPage } from './pages/meldingen.tsx';
 import { DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
 import { audit as auditLog, datalekAan, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
 import { StandPage } from './pages/stand.tsx';
+import { BackupPage, BackupUitPage } from './pages/backup.tsx';
+import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien } from '@qbicle/platform';
 import { standPdf } from './standpdf.ts';
 import { StatusPage } from './pages/status.tsx';
 import { HelpArtikelPage, HelpContactPage, HelpPage } from './pages/help.tsx';
@@ -1163,6 +1165,17 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const o = await getDatalekken(p, ctx.s.user.id, ctx.org.id, datalekBronFromEnv());
     const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
     return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} />);
+  });
+
+  // Back-up-bewijs (vlag QBICLE_BACKUP, standaard uit) -----------------------------------------
+  app.get('/o/:org/backup', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!backupAan(ctx.org.id)) return c.html(<BackupUitPage user={ctx.user} org={ctx.org} />);
+    const o = await getBackupOverzicht(p, ctx.s.user.id, ctx.org.id);
+    const mag = await magBackupAdresZien(p, ctx.s.user.id, ctx.org.id);
+    const adres = mag ? await backupAdres(p, ctx.s.user.id, ctx.org.id).catch(() => null) : null;
+    return c.html(<BackupPage user={ctx.user} org={ctx.org} o={o} adres={adres} magAdresZien={mag} />);
   });
 
   // Mijn stand: pagina met één knop, en de pdf zelf (kleine versie van het deelbare bewijs) -------
