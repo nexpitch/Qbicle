@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
+    "@qbicle/help": "*",
     "@qbicle/koppelingen": "*",
     "@qbicle/ops": "*",
     "@qbicle/platform": "*",

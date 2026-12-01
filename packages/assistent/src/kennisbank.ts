@@ -1,10 +1,9 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { kennisbankArtikelen } from '@qbicle/help';
 
 /**
- * De kennisbank: korte artikelen in gewone taal (packages/assistent/kennisbank/*.md).
- * Ze staan in de repository, zodat elke wijziging net als code wordt nagekeken.
+ * De kennisbank: dezelfde artikelen als het helpcentrum (packages/help/artikelen/*.md),
+ * zodat de assistent en de helppagina's altijd hetzelfde zeggen. Ze staan in de
+ * repository, zodat elke wijziging net als code wordt nagekeken.
  * Zoeken gebeurt met simpele woordtelling: met tientallen artikelen is dat
  * voorspelbaar, snel en goed te testen (geen vectordatabase nodig).
  */
@@ -22,21 +21,6 @@ export interface Kennisbank {
   zoek(vraag: string, max?: number): Artikel[];
   voorActie(actionKey: string): Artikel[];
   get(id: string): Artikel | undefined;
-}
-
-const DEFAULT_DIR = join(dirname(fileURLToPath(import.meta.url)), '../kennisbank');
-
-export function parseArtikel(id: string, raw: string): Artikel {
-  const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw.replace(/\r\n/g, '\n'));
-  if (!m) throw new Error(`kennisbank/${id}.md: kop (---) ontbreekt`);
-  const kop: Record<string, string> = {};
-  for (const regel of m[1]!.split('\n')) {
-    const i = regel.indexOf(':');
-    if (i > 0) kop[regel.slice(0, i).trim()] = regel.slice(i + 1).trim();
-  }
-  if (!kop.titel) throw new Error(`kennisbank/${id}.md: titel ontbreekt`);
-  const lijst = (s: string | undefined) => (s ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
-  return { id, titel: kop.titel, acties: lijst(kop.acties), trefwoorden: lijst(kop.trefwoorden), tekst: m[2]!.trim() };
 }
 
 function woorden(s: string): string[] {
@@ -80,7 +64,7 @@ export function maakKennisbank(artikelen: Artikel[]): Kennisbank {
   };
 }
 
-export function laadKennisbank(dir = DEFAULT_DIR): Kennisbank {
-  const files = readdirSync(dir).filter((f) => f.endsWith('.md')).sort();
-  return maakKennisbank(files.map((f) => parseArtikel(f.replace(/\.md$/, ''), readFileSync(join(dir, f), 'utf8'))));
+/** De kennisbank uit het helpcentrum (@qbicle/help), ook de artikelen die daar verborgen zijn. */
+export function laadKennisbank(): Kennisbank {
+  return maakKennisbank(kennisbankArtikelen());
 }

@@ -8,7 +8,6 @@ import {
   laadKennisbank,
   leesAntwoord,
   maxAanroepDollar,
-  parseArtikel,
   schoon,
   SYSTEEM,
   TOOLS,
@@ -37,7 +36,7 @@ describe('kennisbank', () => {
   it('vindt het juiste artikel op gewone vragen', () => {
     expect(kb.zoek('Wat is DMARC en is dat erg?')[0]?.id).toBe('dmarc');
     expect(kb.zoek('mijn certificaat is verlopen')[0]?.id).toBe('certificaat');
-    expect(kb.zoek('hoe koppel ik microsoft 365')[0]?.id).toBe('koppelen');
+    expect(kb.zoek('hoe koppel ik microsoft 365')[0]?.id).toBe('microsoft-365-koppelen');
     expect(kb.zoek('wat kost een extra domein')[0]?.id).toBe('abonnement');
     expect(kb.zoek('qwerty zxcv')).toEqual([]);
   });
@@ -48,9 +47,6 @@ describe('kennisbank', () => {
     }
   });
 
-  it('weigert een artikel zonder kop', () => {
-    expect(() => parseArtikel('x', 'geen kop')).toThrow(/kop/);
-  });
 });
 
 describe('cap van $2 per maand', () => {
