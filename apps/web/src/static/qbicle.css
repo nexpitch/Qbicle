@@ -167,21 +167,37 @@ a.tag:hover { border-color: var(--accent); color: var(--accent); }
 .stand-voorbeeld p { margin: 0; flex: 1 1 40ch; }
 .stand-score .ring-uitleg { max-width: 26ch; margin: 0; }
 .stand-score .ring-uitleg.small { font-size: .75rem; }
-/* Kerncijfers onder de ring: vier getallen, elk een doorklik. */
-.kerncijfers {
-  grid-column: 1 / -1; list-style: none; margin: 2px 0 0; padding: 18px 0 0; border-top: 1px solid var(--line);
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+/* Wat de actie met het getal doet: de brug tussen ring en actie. */
+.stand-tekst p.stand-effect {
+  justify-self: start; margin: 0; padding: 6px 12px; border-radius: var(--r-label);
+  background: var(--st-ok-bg); color: var(--st-ok); font-weight: 600;
 }
+.stand-effect b { font-variant-numeric: tabular-nums; }
+.stand-voor a { font-weight: 600; }
+.stand-knoppen { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 4px; }
+.stand-tekst .stand-knoppen .btn { margin-top: 0; }
+.stand-score > .eyebrow { margin: 0; }
+/* Open acties per urgentie onder de ring: samen het getal, elk blok één doorklik. */
+.stand-acties { grid-column: 1 / -1; display: grid; gap: 10px; padding-top: 18px; border-top: 1px solid var(--line); }
+.stand-acties-kop { margin: 0; font-weight: 600; }
+.kerncijfers { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .kerncijfers a {
-  display: grid; gap: 1px; padding: 10px 12px; border-radius: var(--r-tegel); color: var(--fg); text-decoration: none;
-  background: var(--surface-2); transition: background .15s var(--ease);
+  position: relative; display: grid; gap: 1px; padding: 12px 34px 12px 14px; border-radius: var(--r-tegel); color: var(--fg); text-decoration: none;
+  background: var(--surface-2); border-left: 4px solid var(--line-strong); transition: background .15s var(--ease), transform .15s var(--ease);
 }
 .kerncijfers a:hover { background: #E3EFF3; color: var(--fg); }
+.kerncijfers a:hover .kc-pijl { transform: translateX(3px); color: var(--petrol); }
+.kerncijfers .kc-crit { border-left-color: var(--st-crit-dot); }
+.kerncijfers .kc-warn { border-left-color: var(--st-warn-dot); }
+.kerncijfers .kc-info { border-left-color: var(--st-info-dot); }
+.kerncijfers .kc-opgelost { border-left-color: var(--st-ok-dot); }
+.kerncijfers .kc-nul { border-left-color: var(--line); }
+.kerncijfers .kc-nul b { color: var(--muted); }
 .kerncijfers b { font: 800 1.6rem/1.1 var(--f-display); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
-.kerncijfers b.kc-crit { color: var(--st-crit); }
-.kerncijfers b.kc-unk { color: var(--st-unk); }
+.kerncijfers .kc-crit:not(.kc-nul) b { color: var(--st-crit); }
 .kerncijfers span { font-weight: 600; font-size: .9rem; }
 .kerncijfers small { color: var(--muted); font-size: .8rem; }
+.kerncijfers .kc-pijl { position: absolute; right: 12px; top: 50%; margin-top: -.6em; font-weight: 700; color: var(--muted); transition: transform .15s var(--ease); }
 @media (max-width: 760px) { .kerncijfers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) {
   .stand { grid-template-columns: minmax(0, 1fr); justify-items: start; }
@@ -191,27 +207,20 @@ a.tag:hover { border-color: var(--accent); color: var(--accent); }
 .ring { display: grid; justify-items: center; gap: 8px; }
 .ring svg { width: clamp(150px, 22vw, 184px); height: auto; display: block; overflow: visible; }
 .ring-spoor { fill: none; stroke: var(--surface-2); stroke-width: 15; }
-.ring-boog { fill: none; stroke-width: 15; stroke-linecap: butt; }
-.ring-boog.lvl-ok { stroke: var(--st-ok-dot); }
-.ring-boog.lvl-warn { stroke: var(--st-warn-dot); }
-.ring-boog.lvl-crit { stroke: var(--st-crit-dot); }
-.ring-boog.lvl-unk { stroke: url(#ring-deels); }
-.ring-boog.lvl-none { stroke: url(#ring-niet); }
-.ring-arcering-deels { stroke: var(--st-unk-dot); stroke-width: 2.2; }
-.ring-arcering-niet { stroke: var(--line-strong); stroke-width: 1.6; }
+.ring-meter { fill: none; stroke-width: 15; stroke-linecap: round; stroke: var(--st-unk-dot); }
+.ring-meter.lvl-ok { stroke: var(--st-ok-dot); }
+.ring-meter.lvl-warn { stroke: var(--st-warn-dot); }
+.ring-meter.lvl-crit { stroke: var(--st-crit-dot); }
+.ring-meter.lvl-info { stroke: var(--st-info-dot); }
 .ring-getal { font: var(--t-getal); fill: var(--fg); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .ring-eenheid { font: 600 13px var(--f-ui); fill: var(--muted); }
 .ring-uitleg { font-size: .8rem; color: var(--muted); text-align: center; max-width: 22ch; line-height: 1.35; }
-/* Eén moment beweging: de ring loopt bij het laden één keer rond, zoals een controle. */
+/* Eén moment beweging: de meter loopt bij het laden één keer op tot het getal. */
 @media (prefers-reduced-motion: no-preference) {
-  .ring-boog { animation: ring-in .7s var(--ease) both; }
-  .ring-boog:nth-of-type(2) { animation-delay: .05s; } .ring-boog:nth-of-type(3) { animation-delay: .1s; }
-  .ring-boog:nth-of-type(4) { animation-delay: .15s; } .ring-boog:nth-of-type(5) { animation-delay: .2s; }
-  .ring-boog:nth-of-type(6) { animation-delay: .25s; } .ring-boog:nth-of-type(7) { animation-delay: .3s; }
-  .ring-boog:nth-of-type(8) { animation-delay: .35s; } .ring-boog:nth-of-type(9) { animation-delay: .4s; }
-  .ring-boog:nth-of-type(10) { animation-delay: .45s; } .ring-boog:nth-of-type(11) { animation-delay: .5s; }
-  @keyframes ring-in { from { opacity: 0; } to { opacity: 1; } }
+  .ring-meter { animation: ring-in .8s var(--ease) both; }
+  @keyframes ring-in { from { stroke-dashoffset: 60; opacity: 0; } to { stroke-dashoffset: 0; opacity: 1; } }
 }
+
 
 /* ── Direct aandacht ────────────────────────────────────────────── */
 .attention .action { padding: 16px 0; }
@@ -544,6 +553,37 @@ a.as-bron { color: var(--accent); }
 .klein-kop { font: var(--t-label); color: var(--muted); margin: 0; text-transform: none; }
 @media (max-width: 820px) { .help-artikel-raster { grid-template-columns: minmax(0, 1fr); } .help-zij { position: static; } }
 
+/* ── Alles in beeld: kop met één klikbaar getal, tegels met pijl en gearceerde rand ─── */
+.alles { display: grid; gap: 14px; }
+.alles-kop { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; }
+.alles-kop h2 { margin: 0; }
+.alles-kop p { margin: 4px 0 0; }
+.alles-dekking {
+  display: grid; gap: 1px; padding: 10px 14px; border-radius: var(--r-tegel); background: var(--surface-2); color: var(--fg); text-decoration: none;
+  border-left: 4px solid var(--st-unk-dot); min-width: 220px;
+}
+.alles-dekking:hover { background: #E3EFF3; color: var(--fg); }
+.alles-dekking b { font: 800 1.4rem/1.1 var(--f-display); font-variant-numeric: tabular-nums; }
+.alles-dekking b.kc-unk { color: var(--st-unk); }
+.alles-dekking span { font-weight: 600; font-size: .9rem; }
+.alles-dekking small { color: var(--muted); font-size: .8rem; }
+.tile-pijl { color: var(--muted); transition: transform .15s var(--ease), color .15s var(--ease); display: inline-block; }
+.tile:hover .tile-pijl { transform: translateX(3px); color: var(--petrol); }
+.tile:hover { transform: translateY(-1px); }
+.tile-acties { position: relative; z-index: 1; font-weight: 700; color: var(--petrol); }
+.tile.lvl-crit .tile-acties:not(.nul) { color: var(--st-crit); }
+.tile.lvl-warn .tile-acties:not(.nul) { color: var(--st-warn); }
+.tile-acties.nul { font-weight: 600; color: var(--muted); }
+/* Niet volledig gecontroleerd: gearceerde rand bovenaan, dezelfde arcering als de legenda. Nooit groen. */
+.tile.dek-deels, .tile.dek-niet { border-top-color: transparent; }
+.tile.dek-deels::before, .tile.dek-niet::before {
+  content: ""; position: absolute; left: -1px; right: -1px; top: -3px; height: 5px; border-radius: 10px 10px 0 0;
+  background: repeating-linear-gradient(135deg, var(--st-unk-dot) 0 3px, transparent 3px 6px);
+}
+.tile.dek-niet::before { background: repeating-linear-gradient(135deg, var(--line-strong) 0 3px, transparent 3px 6px); }
+.tile.dek-deels.lvl-warn::before, .tile.dek-deels.lvl-crit::before { background: repeating-linear-gradient(135deg, var(--st-warn-dot) 0 3px, transparent 3px 6px); }
+.stand-tekst p.stand-voor { display: block; margin: 0; }
+.tile-pijl { margin-left: 6px; }
 /* Mail namens jou (DMARC): drie stappen naar weigeren. */
 .dmarc-stappen { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; counter-reset: stap; }
 .dmarc-stappen li { counter-increment: stap; font-size: .85rem; padding: 6px 8px; border-radius: var(--r-label); border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); }

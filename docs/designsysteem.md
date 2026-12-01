@@ -9,10 +9,13 @@ Basis: merkidentiteit v0.1 (Licht-variant voor het platform) en de acht ontwerpr
 
 ## Herkenning: drie dingen, de rest rustig
 
-1. **De scanring** (dashboard, `Stand` in `pages/dashboard.tsx`). Eén getal in het midden (urgentie), en één boog per
-   onderdeel uit "Alles in beeld" in de kleur van zijn eerlijke status. Gearceerd grijs = gedeeltelijk gecontroleerd,
-   licht gearceerd = niet gecontroleerd. Een boog wordt nooit groen als we niet volledig hebben gekeken.
-   De status per boog komt uit dezelfde functie als de tegel (`tegelStatus`), zodat ring en tegels nooit verschillen.
+1. **De urgentiemeter** (dashboard, `Stand` in `pages/dashboard.tsx`). Eén getal in het midden (urgentie) en één boog
+   die zo vol is als het getal, in de kleur van de band. De meter heeft één betekenis: hoe voller, hoe urgenter.
+   Tot 1-12-2026 was dit een scanring met één boog per onderdeel; Erik begreep niet wat de cirkel was, omdat getal en
+   bogen twee verschillende dingen zeiden. De dekking per onderdeel staat sindsdien op de tegels zelf: een tegel die
+   niet volledig gecontroleerd is krijgt een gearceerde rand bovenaan en wordt nooit groen. Onder de meter staan de
+   open acties per urgentie (samen het getal), elk een knop naar Acties met hetzelfde filter
+   (`?urgentie=crit|warn|info`, `?onderdeel=<tegel>`), zie `docs/overzicht-dashboard.md`.
 2. **Het tegelteken.** Elke status is een kleine isometrische tegel (ruit), verwijzend naar de isometrische beeldtaal van
    het merk. Niet gecontroleerd is een lege, gestippelde ruit.
    Het tegelteken is een statusteken, geen logo: nooit naast of bij het woordmerk (zie `docs/merk.md`).
@@ -54,7 +57,7 @@ Elke staat heeft een eigen tokenpaar in `qbicle.css` (`--btn-*`), dus nooit loss
 - **Labels in gewone zinnen**, geen hoofdletters of brede letterafstand.
 - **Geen kaart in een kaart.** Binnen een plaat scheiden lijnen de onderdelen.
 - **Mono alleen voor technische namen** (domeinen, hostnamen, records). Diepte op aanvraag: overzicht, uitleg, technisch.
-- **Beweging met betekenis.** Alleen de scanring loopt bij het laden één keer rond, en een blok dat je opent schuift zacht open.
+- **Beweging met betekenis.** Alleen de urgentiemeter loopt bij het laden één keer op, en een blok dat je opent schuift zacht open.
   Met "verminderde beweging" aan gebeurt er niets.
 - **Toegankelijk.** Tekst minstens 4,5:1, zichtbare focus (petrol, op de kop salie), de ring heeft een volledige tekstuele omschrijving.
 - Geen gradients als versiering, geen schaduw onder elke kaart, geen standaardkleuren buiten dit palet.
