@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { bewaarBackupMelding, extractToken, gebruikOntvangstAdres, many, ontvangstAdres, registreerBackup, verwerkInkomend } from '@qbicle/platform';
-import { leesMime } from '@qbicle/ontvangst';
+import { bewaarBackupMelding, extractToken, gebruikOntvangstAdres, many, ontvangstAdres, registreerBackup } from '@qbicle/platform';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../../packages/platform/test/support/db.ts';
 import { createWeb } from '../src/app.tsx';
 
@@ -115,10 +114,15 @@ describe.skipIf(!hasDb)('back-up-bewijs: pagina, API en pdf', () => {
         'Server SRV-FIEN-01 kon niet worden opgeslagen.',
         '',
       ].join('\r\n');
-      // Via het gedeelde ontvangstsysteem (zelfde pad als de webhook na het lezen van het bericht).
+      // Zoals Brevo of een mailserver het aflevert: zonder Origin, met het geheim.
       registreerBackup();
-      const u = await verwerkInkomend(p, leesMime(Buffer.from(mime)));
-      expect(u.map((x) => x.status)).toEqual(['verwerkt']);
+      const r = await web.request('/api/v1/ontvangst/mime', {
+        method: 'POST',
+        headers: { 'content-type': 'message/rfc822', 'x-qbicle-geheim': process.env.QBICLE_ONTVANGST_GEHEIM! },
+        body: mime,
+      });
+      expect(r.status).toBe(200);
+      expect(((await r.json()) as any).uitkomsten).toEqual(['verwerkt']);
       const rijen = await many<Record<string, unknown>>(p.pool, `SELECT * FROM backup_melding WHERE bericht_id LIKE '%e2e-1%'`);
       expect(rijen).toHaveLength(1);
       expect(rijen[0]).toMatchObject({ status: 'mislukt', taak: 'Nachtelijke', pakket: 'veeam' });
