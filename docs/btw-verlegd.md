@@ -19,9 +19,26 @@ Nooit stilzwijgend 0%: zonder geldige, recente controle rekenen we btw. De klant
 **Account → Bedrijfsgegevens → Opnieuw controleren bij VIES** het later nog eens proberen; de
 cockpit heeft dezelfde knop bij de klant.
 
+## Wanneer vragen we land en btw-nummer?
+
+Besluit Erik (30-11-2026): **niet bij de registratie** van de gratis proef. Het registratieformulier
+vraagt alleen e-mailadres en bedrijfsnaam; prijzen staan er als "exclusief btw", zonder uitleg over
+verleggen. Land van vestiging en btw-nummer vragen we pas:
+
+* bij **afrekenen** (`/o/:org/abonnement/afrekenen`, de stap van proef naar betaald). Daar ziet de
+  klant het bedrag excl. btw, de btw (21% of "btw verlegd, 0%") en het totaal vóór hij akkoord
+  geeft. Verandert het btw-tarief door wat hij invult, dan toont de pagina eerst het nieuwe bedrag
+  (`POST .../abonnement/afrekenen` geeft dan `herberekend: true`) en betaalt hij pas na een tweede klik;
+* bij het bestellen van een **Qbicle Audit** (zelfde velden, vooraf ingevuld);
+* altijd aan te passen in **Account → Bedrijfsgegevens**.
+
+Accounts zonder land (alle proeven van voor deze wijziging en elke nieuwe proef) staan op **NL**
+tot de klant iets anders invult. Bestaande betalingen en facturen veranderen nooit: die hebben hun
+eigen btw vastgelegd.
+
 ## Wanneer controleren we?
 
-* Bij het invullen of wijzigen van land of btw-nummer (registratie en bedrijfsgegevens).
+* Bij het invullen of wijzigen van land of btw-nummer (afrekenen, Audit bestellen en bedrijfsgegevens).
 * Vóór elke betaling (afrekenen, upgrade naar rato, Qbicle Audit, opnieuw betalen) als de laatste
   uitslag ouder is dan 31 dagen (`vatCheckMaxDays`).
 * Bij **elke verlenging**: het klaarzetten van de incassobatch vraagt VIES opnieuw (max. 1 keer per dag).

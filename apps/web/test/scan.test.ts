@@ -20,7 +20,7 @@ describe.skipIf(!hasDb)('scans zichtbaar in de web-app', () => {
     web = createWeb(p, { secureCookies: true, trustProxy: false });
     const post = (path: string, body: unknown) =>
       web.request(path, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    await post('/api/v1/registratie', { email: 'eva@scanbedrijf.nl', organisatie: 'Scanbedrijf', pakket: 'mkb', interval: 'maand' });
+    await post('/api/v1/registratie', { email: 'eva@scanbedrijf.nl', organisatie: 'Scanbedrijf', pakket: 'mkb', interval: 'maand', akkoord: 'aan' });
     const login = await post('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('eva@scanbedrijf.nl')!.text, 'qbl_')! });
     org = ((await login.json()) as any).registratie.organizationId;
     cookie = login.headers.get('set-cookie')!.split(';')[0]!;

@@ -67,3 +67,9 @@ docker compose run --rm scanner --bestand /data/testset.txt --uit /data/resultat
 - security.txt die doorverwijst naar een geldige security.txt van een andere organisatie (RFC 9116) is in orde.
 - Domein zonder MX: advies "zet je domein dicht voor nepmail" in plaats van "leg vast wie mag mailen".
 - Onder 80% dekking een zichtbare waarschuwing naast de score.
+
+## Validatie 27-11-2026: stand van de 16 fouten
+
+Zie het validatierapport. Opgelost: 1 (hoofddomein), 2 (mailt niet), 3 (software zonder kennis is "niet beoordeeld" in plaats van "in orde"), 4 (DNSSEC-storing is "onbekend"), 5 (CAA-waarschuwing), 6 (oude TLS-versies), 7 (korte certificaten), 8 (distributie geldt voor het hele antwoord), 9 (lek op versienummer is "mogelijk"), 10 (dubbele headers), 11 (CSRF-cookies), 12 (CSP in meta-tag), 13 (DKIM bij wildcard), 14 (geen dubbele certmelding), 15 (SPF-telling).
+
+Bekende beperking (fout 16): ingetrokken certificaten (OCSP/CRL) controleren we nog niet, en een ontbrekende tussenstap in de certificaatketen is van buitenaf niet altijd te onderscheiden van een eigen, interne uitgever. Een intrekkingscontrole staat op de lijst voor na 1.0.

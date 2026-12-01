@@ -1,11 +1,18 @@
 import {
+  finishOidc,
+  isOidcProvider,
+  oidcMode,
+  startOidc,
+  audit,
   getChecklist,
   updateTask,
   USER_TASK_STATUSES,
+  UITSTEL_REDENEN,
+  UITSTEL_DAGEN,
+  type UitstelDagen,
   cancelSubscription,
   checkoutSubscription,
   completeSignup,
-  createAuditOrder,
   getBilling,
   getBillingDetails,
   getInvoice,
@@ -17,6 +24,7 @@ import {
   startSubscription,
   syncPayment,
   updateBillingDetails,
+  setVatDetails,
   recheckVatNumber,
   listContacts,
   changePlan,
@@ -29,8 +37,13 @@ import {
   requestInvoicePayment,
   removeContact,
   setContact,
-  getHerinneringen,
-  setHerinneringen,
+  getMeldingen,
+  countOngelezen,
+  markeerGelezen,
+  setMeldingenMail,
+  type KoppelingMeldingInput,
+  hit,
+  LIMITS,
   BILLING_INTERVALS,
   acceptInvitation,
   addDomain,
@@ -40,6 +53,7 @@ import {
   createClientForPartner,
   createOrganization,
   deleteOrganization,
+  moveDomain,
   getDomain,
   getOrganization,
   grantPartnerAccess,
@@ -57,6 +71,15 @@ import {
   authorize,
   one,
   addSysteem,
+  maakScanopdracht,
+  listScanopdrachten,
+  getScanopdracht,
+  controleerBewijs,
+  bevestigScanadres,
+  bevestigEigenServer,
+  tekenScanopdracht,
+  trekScanopdrachtIn,
+  poortscanLog,
   listSystemen,
   listCloudPartijen,
   addCloudPartij,
@@ -95,15 +118,54 @@ import {
   type Actor,
   type Platform,
   type Session,
+  registerAuditSignup,
+  createAuditAccount,
+  createDeal,
+  acceptDealNda,
+  inviteToDeal,
+  acceptDealInvite,
+  removeFromDeal,
+  deleteDeal,
+  getDealVoortgang,
+  DEAL_ROLLEN,
 } from '@qbicle/platform';
-import { addDomains, beoordeelNagemaakt, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
-import { recordUsage } from '@qbicle/ops';
+import { setStartgidsStap } from '@qbicle/platform';
+import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
+import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
-import { KoppelingFout, KOPPELINGEN, PARTIJ_SOORTEN, teststandVoor } from '@qbicle/koppelingen';
+import {
+  awsAccountSjabloon,
+  awsOrganisatieSjabloon,
+  AwsFout,
+  AzureFout,
+  beoordeelCloudflare,
+  CloudflareFout,
+  controleerAwsRol,
+  controleerAzure,
+  controleerKlantArn,
+  echteKoppelingAan,
+  externeIdVoor,
+  koppelGeheim,
+  KoppelingFout,
+  KOPPELINGEN,
+  laatsteVier,
+  leesCloudflare,
+  lijktCloudflareToken,
+  PARTIJ_SOORTEN,
+  qbicleAws,
+  qbicleSleutels,
+  teststandVoor,
+  TokenCloudFout,
+  vindIntegratie,
+  verifieerCloudflareToken,
+  vindTokenCloud,
+  type KoppelingId,
+} from '@qbicle/koppelingen';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
+import { BEWIJS_METHODES, FREQUENTIES } from '@qbicle/poortscan';
 
 /**
  * Basis-API van Qbicle (JSON, /api/v1). Bewust los van een webframework
@@ -122,6 +184,11 @@ export interface ApiOptions {
   secureCookies: boolean;
   /** Achter een vertrouwde proxy: neem het IP uit X-Forwarded-For. */
   trustProxy: boolean;
+  /**
+   * Publieke kwetsbaarhedenteller voor de website. Weggelaten: één teller die zelf
+   * ophaalt (uit met QBICLE_TELLER_UIT=1). false: endpoint geeft 503.
+   */
+  teller?: KwetsbaarhedenTeller | false;
 }
 
 type Vars = { session: Session | undefined; actor: Actor };
@@ -129,10 +196,16 @@ type Env = { Variables: Vars };
 
 export const SESSION_COOKIE = '__Host-qbicle_sessie';
 const DEV_SESSION_COOKIE = 'qbicle_sessie';
+/** Koppelt een aanmelding bij Microsoft/Google aan deze browser (state, 10 minuten). */
+export const OIDC_COOKIE = '__Host-qbicle_aanmelden';
+const DEV_OIDC_COOKIE = 'qbicle_aanmelden';
 
 const id = z.uuid();
 const email = z.string().max(254);
 const role = z.enum(ROLES);
+
+/** Vinkje uit een formulier ('on') of een echte boolean. */
+const vink = z.preprocess((v) => v === true || v === 'on' || v === 'true', z.boolean());
 
 const schemas = {
   loginLink: z.object({ email }),
@@ -141,7 +214,16 @@ const schemas = {
   renameOrg: z.object({ name: z.string().max(200) }),
   changeRole: z.object({ role }),
   invite: z.object({ email, role: role.default('lezer') }),
-  herinneringen: z.record(z.string().max(40), z.union([z.number(), z.string().max(4), z.null()])),
+  startgidsStap: z.object({ status: z.enum(['gedaan', 'overgeslagen', '']).nullish() }),
+  meldingGelezen: z.object({ sleutel: z.string().max(200).optional() }),
+  meldingenMail: z.object({ aan: z.union([z.boolean(), z.enum(['ja', 'nee'])]) }),
+  supportVraag: z.object({
+    onderwerp: z.string().trim().min(1).max(200),
+    bericht: z.string().trim().min(1).max(5000),
+    organisatie: z.string().max(40).optional(),
+    categorie: z.enum(TICKET_CATEGORIES).optional(),
+    pagina: z.string().max(300).optional(),
+  }),
   contact: z.object({ naam: z.string().max(200).nullish(), email: z.string().max(320).nullish(), telefoon: z.string().max(40).nullish() }),
   createClient: z.object({ name: z.string().max(200) }),
   grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer') }),
@@ -149,21 +231,32 @@ const schemas = {
   emailVerify: z.object({ address: z.string().max(320), eigenAdres: z.string().max(320).optional() }),
   scan: z.object({ maxLevel: z.union([z.literal(0), z.literal(1)]).optional() }),
   signup: z.object({
-    email,
+    // Leeg bij registreren met Microsoft of Google: het adres komt dan van dat account.
+    email: email.optional().default(''),
     organisatie: z.string().max(200),
+    akkoord: z.union([z.boolean(), z.string().max(10)]).optional(),
+    provider: z.enum(['microsoft', 'google', 'email', '']).optional(),
     pakket: z.string().max(40),
     interval: z.enum(BILLING_INTERVALS).default('jaar'),
-    land: z.string().max(2).nullish(),
-    btwNummer: z.string().max(30).nullish(),
+    // Land en btw-nummer vragen we niet meer bij registreren, maar pas bij het afrekenen.
   }),
+  checkout: z.object({ land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
   subscription: z.object({ pakket: z.string().max(40), interval: z.enum(BILLING_INTERVALS) }),
   cancel: z.object({ reden: z.string().max(40).nullish(), toelichting: z.string().max(1000).nullish() }),
   invoiceRequest: z.object({ toelichting: z.string().max(600) }),
-  auditOrder: z.object({
+  auditSignup: z.object({ email, organisatie: z.string().max(200), pakket: z.string().max(40), land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
+  auditAccount: z.object({ organisatie: z.string().max(200), land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
+  deal: z.object({
+    account: id,
     pakket: z.string().max(40),
+    codenaam: z.string().max(80),
     doelbedrijf: z.string().max(200),
-    domeinen: z.array(z.string().max(300)).min(1).max(100),
+    domeinen: z.array(z.string().max(300)).max(100),
+    nda: z.union([z.boolean(), z.literal('on')]).optional().transform((v) => v === true || v === 'on'),
+    bewaardagen: z.coerce.number().int().optional(),
   }),
+  dealInvite: z.object({ email, rol: z.enum(DEAL_ROLLEN) }),
+  dealDelete: z.object({ bevestiging: z.string().max(80) }),
   billingDetails: z.object({
     naam: z.string().max(200).nullish(),
     email: z.string().max(254).nullish(),
@@ -179,10 +272,14 @@ const schemas = {
     status: z.enum(USER_TASK_STATUSES).optional(),
     note: z.string().max(2000).nullish(),
     reason: z.string().max(2000).nullish(),
+    reasonKind: z.enum(UITSTEL_REDENEN).optional(),
+    // Uit een formulier komt "90" als tekst.
+    days: z.coerce.number().int().refine((n): n is UitstelDagen => (UITSTEL_DAGEN as readonly number[]).includes(n), 'Kies 30, 90 of 180 dagen.').optional(),
     // Een leeg keuzeveld in een formulier is "niemand".
     assignedTo: z.enum(['zelf', 'it-partner', 'webbouwer', 'hosting', '']).nullish(),
     assigneeName: z.string().max(200).nullish(),
   }),
+  signaalOordeel: z.object({ oordeel: z.enum(['verwacht', 'niet_herkend']) }),
   cloudPartij: z.object({
     partijId: z.string().max(40).optional(),
     eigenNaam: z.string().max(120).optional(),
@@ -191,7 +288,37 @@ const schemas = {
     herkend: z.string().max(5).optional(),
   }),
   cloudPartijAfwijzen: z.object({ partijId: z.string().max(40) }),
+  meldkanaal: z.object({
+    soort: z.enum(['teams', 'slack', 'webhook', 'email']),
+    naam: z.string().trim().max(80).optional(),
+    adres: z.string().trim().min(6).max(2000),
+    drempel: z.enum(['crit', 'warn']).optional(),
+  }),
+  ontvangerToken: z.object({ token: z.string().trim().min(20).max(64) }),
+  meldkanaalWijzig: z.object({
+    gepauzeerd: z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]).optional(),
+    drempel: z.enum(['crit', 'warn']).optional(),
+  }),
   testPayment: z.object({ uitkomst: z.enum(['betaald', 'mislukt', 'geannuleerd']) }),
+  scanopdracht: z.object({
+    naam: z.string().max(120),
+    adressen: z.string().max(4000),
+    frequentie: z.enum(FREQUENTIES),
+    profiel: z.enum(['basis', 'uitgebreid']).default('basis'),
+    vanaf: z.string().max(10),
+    tot: z.string().max(10),
+    uurVan: z.coerce.number().int().min(0).max(23),
+    uurTot: z.coerce.number().int().min(0).max(23),
+  }),
+  scanbewijs: z.object({ methode: z.enum(BEWIJS_METHODES), mailNaar: z.string().max(320).optional() }),
+  eigenServer: z.object({ bevestigd: vink }),
+  scanTekenen: z.object({
+    naam: z.string().max(200),
+    functie: z.string().max(200),
+    bevoegd: vink.default(false),
+    impactGelezen: vink.default(false),
+    akkoord: vink.default(false),
+  }),
   systeem: z.object({
     naam: z.string().max(120),
     leverancier: z.string().max(120).nullish(),
@@ -209,6 +336,10 @@ const schemas = {
     notities: z.string().max(1000).nullish(),
   }),
   testKoppeling: z.object({ uitkomst: z.enum(['gelukt', 'te_veel_rechten', 'mislukt']).default('gelukt') }),
+  betaToestemming: z.object({ versie: z.string().min(1).max(100), akkoord: z.union([z.literal(true), z.literal('on'), z.literal('ja')]) }),
+  awsControleren: z.object({ rolArn: z.string().max(300), soort: z.enum(['account', 'organisatie']).default('account') }),
+  cloudflareControleren: z.object({ token: z.string().max(200) }),
+  tokenControleren: z.object({ token: z.string().max(200) }),
 };
 
 function clientIp(c: Context, trustProxy: boolean): string | null {
@@ -265,12 +396,20 @@ const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht'])
 export function createApi(p: Platform & { assistent?: Assistent | null }, opts: ApiOptions): Hono<Env> {
   const app = new Hono<Env>();
   const cookieName = opts.secureCookies ? SESSION_COOKIE : DEV_SESSION_COOKIE;
-  const allowedOrigin = new URL(p.config.appOrigin).origin;
+  const oidcCookieName = opts.secureCookies ? OIDC_COOKIE : DEV_OIDC_COOKIE;
+  // Lax: de cookie gaat mee als Microsoft/Google de browser terugstuurt (gewone link, GET).
+  const setOidcCookie = (c: Context, state: string) =>
+    setCookie(c, oidcCookieName, state, { httpOnly: true, secure: opts.secureCookies, sameSite: 'Lax', path: '/', maxAge: 600 });
+  // Qbicle Audit kan op een eigen subdomein draaien (audit.qbicle.nl): die herkomst is ook van ons.
+  const allowedOrigins = new Set([new URL(p.config.appOrigin).origin, ...(p.config.auditOrigin ? [new URL(p.config.auditOrigin).origin] : [])]);
 
-  app.use('*', secureHeaders({ crossOriginResourcePolicy: 'same-origin' }));
+  // Publieke routes (/api/v1/publiek/*) mag de website vanaf een ander domein lezen.
+  const striktHeaders = secureHeaders({ crossOriginResourcePolicy: 'same-origin' });
+  const publiekHeaders = secureHeaders({ crossOriginResourcePolicy: 'cross-origin' });
+  app.use('*', (c, next) => (c.req.path.startsWith('/api/v1/publiek/') ? publiekHeaders(c, next) : striktHeaders(c, next)));
   app.use('*', async (c, next) => {
     await next();
-    c.header('Cache-Control', 'no-store');
+    if (!c.res.headers.has('cache-control')) c.header('Cache-Control', 'no-store');
   });
 
   // CSRF: wijzigende aanvragen alleen als JSON en vanaf onze eigen app.
@@ -278,7 +417,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   app.use('*', async (c, next) => {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !WP_PLUGIN_PADEN.has(c.req.path)) {
       const origin = c.req.header('origin');
-      if (origin !== allowedOrigin) {
+      if (!origin || !allowedOrigins.has(origin)) {
         return c.json({ fout: 'geen_toegang', bericht: 'Aanvraag van een onbekende herkomst geweigerd.' }, 403);
       }
       const ct = c.req.header('content-type') ?? '';
@@ -343,6 +482,25 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
 
   v1.get('/gezond', (c) => c.json({ ok: true }));
 
+  // Publieke kwetsbaarhedenteller (website) ------------------------------------------
+  // Geen klantgegevens, geen cookies nodig. Bezoekers krijgen een gecachete stand; de
+  // server haalt de bronnen zelf op (NCSC-NL, NVD, CISA KEV), nooit de bezoeker.
+  const teller =
+    opts.teller === false ? null : (opts.teller ?? (process.env.QBICLE_TELLER_UIT === '1' ? null : new KwetsbaarhedenTeller({
+      nvdApiKey: process.env.QBICLE_NVD_API_KEY || undefined,
+      log: (m) => console.warn(m),
+    })));
+  v1.get('/publiek/kwetsbaarheden-per-uur', async (c) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    const antwoord = teller ? await teller.antwoord() : null;
+    if (!antwoord) {
+      c.header('Cache-Control', 'public, max-age=60');
+      return c.json({ fout: 'niet_beschikbaar', bericht: 'De teller is even niet beschikbaar.' }, 503);
+    }
+    c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    return c.json(antwoord);
+  });
+
   // Inloggen ------------------------------------------------------------------
   v1.post('/auth/inloglink', async (c) => {
     const { email } = await body(c, schemas.loginLink);
@@ -364,6 +522,56 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const u = result.session.user;
     const registratie = await completeSignup(p, { ...c.get('actor'), userId: u.id, email: u.email });
     return c.json({ gebruiker: u, nieuw: result.isNewUser, registratie: registratie ?? null });
+  });
+
+  // Inloggen met Microsoft of Google: stap 1 (doorsturen) en stap 2 (terugkomen).
+  v1.post('/auth/:provider/start', async (c) => {
+    const provider = c.req.param('provider');
+    if (!isOidcProvider(provider)) throw new PlatformError('niet_gevonden', 'Onbekend adres.');
+    const r = await startOidc(p, { provider, mode: 'inloggen' }, c.get('actor'));
+    setOidcCookie(c, r.state);
+    return c.json({ doorsturen: r.url });
+  });
+
+  v1.get('/auth/:provider/terug', async (c) => {
+    const provider = c.req.param('provider');
+    if (!isOidcProvider(provider)) return c.redirect('/inloggen', 302);
+    const state = c.req.query('state') ?? '';
+    const cookieState = getCookie(c, oidcCookieName);
+    deleteCookie(c, oidcCookieName, { path: '/', secure: opts.secureCookies });
+    const terug = async (fout: string) => {
+      const mode = await oidcMode(p, state).catch(() => undefined);
+      return c.redirect(`${mode === 'registreren' ? '/aanmelden' : '/inloggen'}?fout=${fout}`, 302);
+    };
+    // Geannuleerd of geweigerd bij Microsoft/Google.
+    if (c.req.query('error')) return terug('geannuleerd');
+    const code = c.req.query('code') ?? '';
+    const test =
+      code === 'test'
+        ? { email: c.req.query('test_email') ?? '', verified: c.req.query('test_geverifieerd') === 'aan', name: c.req.query('test_naam') || 'Test Gebruiker' }
+        : undefined;
+    let r: Awaited<ReturnType<typeof finishOidc>>;
+    try {
+      if (!code || code.length > 4000) throw new PlatformError('verlopen', 'Aanmelden is niet gelukt.');
+      r = await finishOidc(p, { provider, code, state, cookieState, test }, c.get('actor'));
+    } catch (err) {
+      if (err instanceof PlatformError) {
+        if (err.code === 'te_veel_verzoeken') return terug('te-veel');
+        if (err.code === 'ongeldige_invoer' && /e-mailadres/.test(err.message)) return terug('geen-adres');
+        return terug('verlopen');
+      }
+      if (err instanceof MailError) return terug('mail');
+      throw err;
+    }
+    if (r.soort === 'geen_account') return c.redirect('/aanmelden?melding=geen-account', 302);
+    if (r.soort === 'check_mail') return c.redirect(r.mode === 'registreren' ? '/aanmelden/check-je-mail' : '/inloggen/check-je-mail', 302);
+    setCookie(c, cookieName, r.sessionToken, { httpOnly: true, secure: opts.secureCookies, sameSite: 'Lax', path: '/', expires: r.session.expiresAt });
+    const reg = r.registratie;
+    if (reg) {
+      const dest = reg.product === 'audit' ? 'audit/bestellen' : reg.bestaand ? 'overzicht?al-bekend' : 'welkom';
+      return c.redirect(`/o/${reg.organizationId}/${dest}`, 302);
+    }
+    return c.redirect('/overzicht', 302);
   });
 
   v1.post('/auth/uitloggen', requireUser, async (c) => {
@@ -395,11 +603,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     return c.json(await renameOrganization(p, user(c), param(c, 'org'), name));
   });
 
-  // Lege of dubbele organisatie opruimen: alleen de eigenaar, alleen zonder betaalgeschiedenis
-  // en zonder andere gebruikers, en alleen na het intypen van de naam (zie orgbeheer.ts).
+  // Lege organisatie verwijderen: alleen de eigenaar, alleen zonder gegevens, betaalgeschiedenis
+  // of andere gebruikers, en alleen met een expliciete bevestiging (zie orgbeheer.ts).
   v1.delete('/organisaties/:org', requireUser, async (c) => {
-    const input = await body(c, z.object({ bevestiging: z.string().max(300) }));
-    const r = await deleteOrganization(p, user(c), param(c, 'org'), input.bevestiging);
+    const input = await body(c, z.object({ bevestigd: z.union([z.literal('ja'), z.literal(true)]).optional(), bevestiging: z.string().max(300).optional() }));
+    const r = await deleteOrganization(p, user(c), param(c, 'org'), { bevestigd: input.bevestigd !== undefined, naam: input.bevestiging });
     return c.json({ verwijderd: r.name });
   });
 
@@ -420,11 +628,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const input = await body(c, schemas.contact);
     return c.json(await setContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '', input));
   });
-  // Herinneringen: hoeveel dagen van tevoren (security.txt, certificaat).
-  v1.get('/organisaties/:org/herinneringen', requireUser, async (c) => c.json(await getHerinneringen(p, user(c).userId, param(c, 'org'))));
-  v1.put('/organisaties/:org/herinneringen', requireUser, async (c) => {
-    const input = await body(c, schemas.herinneringen);
-    return c.json(await setHerinneringen(p, user(c), param(c, 'org'), input));
+  // Aan de slag: "Klaar", "Gebruiken we niet", "Niet meer tonen" of terugzetten (lege status).
+  v1.put('/organisaties/:org/startgids/:stap', requireUser, async (c) => {
+    const input = await body(c, schemas.startgidsStap);
+    await setStartgidsStap(p, user(c), param(c, 'org'), c.req.param('stap') ?? '', input.status ? input.status : null);
+    return c.body(null, 204);
   });
   v1.delete('/organisaties/:org/contactpersonen/:soort', requireUser, async (c) => {
     await removeContact(p, user(c), param(c, 'org'), c.req.param('soort') ?? '');
@@ -475,8 +683,16 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       aantal: resultaten.filter((r) => r.status === 'toegevoegd').length,
       bestaatAl: resultaten.filter((r) => r.status === 'bestaat_al').length,
       ongeldigTekst: ongeldig.join(', '),
+      // Nooit stil overslaan: per domein waarom het niet is toegevoegd.
+      eldersTekst: resultaten.filter((r) => r.status === 'in_eigen_organisatie').map((r) => r.domein).join(','),
+      bevestigdTekst: resultaten.filter((r) => r.status === 'elders_bevestigd').map((r) => r.domein).join(','),
       resultaten,
     }, 201);
+  });
+  v1.post('/organisaties/:org/domeinen/verplaatsen', requireUser, async (c) => {
+    const input = await body(c, z.object({ domeinId: z.string().max(64), bevestigd: z.string().max(10).optional() }));
+    if (!input.bevestigd) throw new PlatformError('ongeldige_invoer', 'Vink aan dat je het domein wilt verplaatsen.');
+    return c.json(await moveDomain(p, user(c), param(c, 'org'), input.domeinId));
   });
   v1.post('/organisaties/:org/domeinen/suggesties/afwijzen', requireUser, async (c) => {
     const input = await body(c, z.object({ domein: z.string().min(3).max(300) }));
@@ -591,12 +807,85 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
 
   v1.post('/registratie', async (c) => {
     const input = await body(c, schemas.signup);
+    // Met Microsoft of Google: eerst het vinkje en het pakket controleren, dan doorsturen.
+    if (input.provider === 'microsoft' || input.provider === 'google') {
+      const r = await startOidc(
+        p,
+        { provider: input.provider, mode: 'registreren', signup: { organizationName: input.organisatie, plan: input.pakket, interval: input.interval, akkoord: input.akkoord } },
+        c.get('actor'),
+      );
+      setOidcCookie(c, r.state);
+      return c.json({ doorsturen: r.url });
+    }
     await registerSignup(
       p,
-      { email: input.email, organizationName: input.organisatie, plan: input.pakket, interval: input.interval, country: input.land ?? null, vatNumber: input.btwNummer ?? null },
+      {
+        email: input.email,
+        organizationName: input.organisatie,
+        plan: input.pakket,
+        interval: input.interval,
+        akkoord: input.akkoord,
+      },
       c.get('actor'),
     );
     return c.json({ bericht: 'Check je mail: daar staat een link om je account te bevestigen en in te loggen.' }, 202);
+  });
+
+  // Qbicle Audit (apart M&A-product) ---------------------------------------------------
+  v1.post('/audit/registratie', async (c) => {
+    const input = await body(c, schemas.auditSignup);
+    await registerAuditSignup(p, { email: input.email, organizationName: input.organisatie, package: input.pakket, country: input.land ?? null, vatNumber: input.btwNummer ?? null }, c.get('actor'));
+    return c.json({ bericht: 'Check je mail: daar staat een link om in te loggen bij Qbicle Audit.' }, 202);
+  });
+  v1.post('/audit/inloglink', async (c) => {
+    const { email } = await body(c, schemas.loginLink);
+    await requestLoginLink(p, email, c.get('actor'), { audit: { origin: p.config.auditOrigin || p.config.appOrigin } });
+    return c.json({ bericht: 'Als dit adres bij ons bekend is of nieuw is, staat er binnen een minuut een inloglink in je mail.' }, 202);
+  });
+  v1.post('/audit/accounts', requireUser, async (c) => {
+    const input = await body(c, schemas.auditAccount);
+    return c.json(await createAuditAccount(p, user(c), { name: input.organisatie, country: input.land ?? null, vatNumber: input.btwNummer ?? null }), 201);
+  });
+  v1.post('/audit/deals', requireUser, async (c) => {
+    const input = await body(c, schemas.deal);
+    const r = await createDeal(p, user(c), {
+      organizationId: input.account,
+      package: input.pakket,
+      codenaam: input.codenaam,
+      doelNaam: input.doelbedrijf,
+      domeinen: input.domeinen,
+      ndaAkkoord: input.nda,
+      ...(input.bewaardagen ? { bewaarDagen: input.bewaardagen } : {}),
+    });
+    return c.json({ deal: r.dealId, betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
+  });
+  v1.post('/audit/deals/:deal/nda', requireUser, async (c) => {
+    await acceptDealNda(p, user(c), param(c, 'deal'));
+    return c.body(null, 204);
+  });
+  v1.get('/audit/deals/:deal/voortgang', requireUser, async (c) => c.json(await getDealVoortgang(p, user(c).userId, param(c, 'deal'))));
+  v1.post('/audit/deals/:deal/deelnemers', requireUser, async (c) => {
+    const input = await body(c, schemas.dealInvite);
+    await inviteToDeal(p, user(c), param(c, 'deal'), { email: input.email, rol: input.rol });
+    return c.json({ bericht: 'Uitnodiging verstuurd.' }, 201);
+  });
+  v1.delete('/audit/deals/:deal/deelnemers/:user', requireUser, async (c) => {
+    await removeFromDeal(p, user(c), param(c, 'deal'), { userId: param(c, 'user') });
+    return c.body(null, 204);
+  });
+  v1.delete('/audit/deals/:deal/uitnodigingen/:inv', requireUser, async (c) => {
+    await removeFromDeal(p, user(c), param(c, 'deal'), { inviteId: param(c, 'inv') });
+    return c.body(null, 204);
+  });
+  v1.post('/audit/deals/:deal/verwijderen', requireUser, async (c) => {
+    const { bevestiging } = await body(c, schemas.dealDelete);
+    if (bevestiging.trim().toLowerCase() !== 'verwijder') throw new PlatformError('ongeldige_invoer', 'Typ "verwijder" om te bevestigen.');
+    await deleteDeal(p, user(c), param(c, 'deal'));
+    return c.body(null, 204);
+  });
+  v1.post('/audit/uitnodiging', requireUser, async (c) => {
+    const { token } = await body(c, schemas.token);
+    return c.json(await acceptDealInvite(p, user(c), token));
   });
 
   v1.get('/organisaties/:org/abonnement', requireUser, async (c) => c.json(await getBilling(p, user(c).userId, param(c, 'org'))));
@@ -623,15 +912,19 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const r = await checkoutSubscription(p, user(c), param(c, 'org'));
     return c.json({ betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
   });
+  // Afrekenen: eerst land en btw-nummer bevestigen. Verandert het btw-tarief daardoor, dan
+  // eerst terug naar de afrekenpagina met het nieuwe bedrag; anders meteen naar betalen.
+  v1.post('/organisaties/:org/abonnement/afrekenen', requireUser, async (c) => {
+    const input = await body(c, schemas.checkout);
+    const org = param(c, 'org');
+    const v = await setVatDetails(p, user(c), org, { land: input.land ?? null, btwNummer: input.btwNummer ?? null });
+    if (v.tariefGewijzigd) return c.json({ herberekend: true, btw: v.btw, betaalpagina: `/o/${org}/abonnement/afrekenen?herberekend=1` });
+    const r = await checkoutSubscription(p, user(c), org);
+    return c.json({ herberekend: false, betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
+  });
   v1.post('/organisaties/:org/abonnement/opzeggen', requireUser, async (c) => {
     const input = await body(c, schemas.cancel);
     return c.json(await cancelSubscription(p, user(c), param(c, 'org'), input));
-  });
-
-  v1.post('/organisaties/:org/audit-opdrachten', requireUser, async (c) => {
-    const input = await body(c, schemas.auditOrder);
-    const r = await createAuditOrder(p, user(c), param(c, 'org'), { package: input.pakket, targetName: input.doelbedrijf, domains: input.domeinen });
-    return c.json({ opdracht: r.orderId, betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
   });
 
   v1.get('/organisaties/:org/factuurgegevens', requireUser, async (c) => c.json(await getBillingDetails(p, user(c).userId, param(c, 'org'))));
@@ -691,6 +984,84 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     return c.body(null, 204);
   });
 
+  // Bewaking: een signaal beoordelen ("Dit klopt" of "Dit herken ik niet") -------------
+  v1.post('/organisaties/:org/bewaking/:signaal', requireUser, async (c) => {
+    const { oordeel } = await body(c, schemas.signaalOordeel);
+    return c.json(await beoordeelSignaal(p, user(c), param(c, 'org'), param(c, 'signaal'), oordeel));
+  });
+
+  // Meldingen in Teams of Slack -------------------------------------------------------
+  v1.post('/organisaties/:org/meldkanalen', requireUser, async (c) => {
+    const input = await body(c, schemas.meldkanaal);
+    return c.json(await addMeldkanaal(p, user(c), param(c, 'org'), input), 201);
+  });
+  v1.delete('/organisaties/:org/meldkanalen/:kanaal', requireUser, async (c) => {
+    await removeMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal'));
+    return c.body(null, 204);
+  });
+  v1.patch('/organisaties/:org/meldkanalen/:kanaal', requireUser, async (c) => {
+    const input = await body(c, schemas.meldkanaalWijzig);
+    return c.json(await wijzigMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal'), input));
+  });
+  v1.post('/organisaties/:org/meldkanalen/:kanaal/test', requireUser, async (c) => {
+    return c.json(await testMeldkanaal(p, user(c), param(c, 'org'), param(c, 'kanaal')));
+  });
+  // Interesse in een integratie die nog komt (Jira, Linear, ...): telt mee bij het kiezen wat eerst komt.
+  v1.post('/organisaties/:org/integraties/:integratie/interesse', requireUser, async (c) => {
+    const org = param(c, 'org');
+    const i = vindIntegratie(param(c, 'integratie'));
+    if (!i || i.fase === 'nu') throw new PlatformError('niet_gevonden', 'Deze integratie bestaat niet.');
+    await authorize(p.pool, user(c).userId, org, 'org:lezen');
+    await audit(p.pool, user(c), { organizationId: org, action: 'integratie.interesse', subject: i.id });
+    return c.json({ ok: true, bericht: 'Genoteerd, dank je. Dit telt mee bij wat we eerst bouwen.' });
+  });
+  // Ontvanger van een e-mailkanaal: bevestigen of afmelden. Openbaar; de code uit de mail is de toegang.
+  v1.post('/meldingen/bevestigen', async (c) => {
+    const { token } = await body(c, schemas.ontvangerToken);
+    const r = await bevestigEmailKanaal(p, token);
+    if (!r) throw new PlatformError('niet_gevonden', 'Deze link is verlopen of al gebruikt.');
+    return c.json(r);
+  });
+  v1.post('/meldingen/afmelden', async (c) => {
+    const { token } = await body(c, schemas.ontvangerToken);
+    const r = await afmeldenEmailKanaal(p, token);
+    if (!r) throw new PlatformError('niet_gevonden', 'Je bent al afgemeld, of de link is niet geldig.');
+    return c.json(r);
+  });
+
+  // Poortscan met scanopdracht (achter feature-vlag QBICLE_POORTSCAN) ----------------
+  v1.get('/organisaties/:org/poortscan', requireUser, async (c) => c.json(await listScanopdrachten(p, user(c).userId, param(c, 'org'))));
+  v1.post('/organisaties/:org/poortscan', requireUser, async (c) => {
+    const input = await body(c, schemas.scanopdracht);
+    return c.json(await maakScanopdracht(p, user(c), param(c, 'org'), input), 201);
+  });
+  v1.get('/organisaties/:org/poortscan/:id', requireUser, async (c) => c.json(await getScanopdracht(p, user(c).userId, param(c, 'org'), param(c, 'id'))));
+  v1.post('/organisaties/:org/poortscan/:id/adressen/:doel/bewijs', requireUser, async (c) => {
+    const input = await body(c, schemas.scanbewijs);
+    const r = await controleerBewijs(p, user(c), param(c, 'org'), param(c, 'id'), param(c, 'doel'), input);
+    if (r.ok === false) throw new PlatformError('ongeldige_invoer', r.melding);
+    return c.json(r);
+  });
+  v1.post('/organisaties/:org/poortscan/:id/adressen/:doel/eigen-server', requireUser, async (c) => {
+    const { bevestigd } = await body(c, schemas.eigenServer);
+    await bevestigEigenServer(p, user(c), param(c, 'org'), param(c, 'id'), param(c, 'doel'), bevestigd);
+    return c.body(null, 204);
+  });
+  v1.post('/organisaties/:org/poortscan/:id/tekenen', requireUser, async (c) => {
+    const input = await body(c, schemas.scanTekenen);
+    return c.json(await tekenScanopdracht(p, user(c), param(c, 'org'), param(c, 'id'), input));
+  });
+  v1.post('/organisaties/:org/poortscan/:id/intrekken', requireUser, async (c) => {
+    await trekScanopdrachtIn(p, user(c), param(c, 'org'), param(c, 'id'));
+    return c.body(null, 204);
+  });
+  v1.get('/organisaties/:org/poortscan-runs/:run/log', requireUser, async (c) => c.json(await poortscanLog(p, user(c).userId, param(c, 'org'), param(c, 'run'))));
+  // Zonder inloggen: het RIPE-contact van het IP-bereik bevestigt.
+  v1.post('/poortscan/adres-bevestigen', async (c) => {
+    const { token } = await body(c, schemas.token);
+    return c.json(await bevestigScanadres(p, token, c.get('actor')));
+  });
+
   // Koppelingen (testmodus) ---------------------------------------------------------
   // Alleen-lezen koppelingen met systemen van de klant. In deze versie wordt niets
   // echt verbonden: de stand staat in het geheugen (zie @qbicle/koppelingen).
@@ -726,7 +1097,24 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
     const plan = await huidigPakket(org);
-    return c.json(viaKoppeling(() => koppelingen.starten(org, k, plan, user(c).email)));
+    const beta = echteKoppelingAan(k as KoppelingId, org);
+    return c.json(viaKoppeling(() => koppelingen.starten(org, k, plan, user(c).email, { beta })));
+  });
+  // Gesloten bèta: toestemming van de klant, vastgelegd in het audit-log (versie van de tekst, wie, wanneer, IP).
+  v1.post('/organisaties/:org/koppelingen/:koppeling/beta-toestemming', requireUser, async (c) => {
+    const org = param(c, 'org');
+    const k = koppelingId(c);
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    if (!echteKoppelingAan(k as KoppelingId, org)) throw new PlatformError('conflict', 'Deze koppeling staat voor jullie organisatie niet open in de bèta.');
+    const { versie } = await body(c, schemas.betaToestemming);
+    const stand = viaKoppeling(() => koppelingen.betaToestemming(org, k, versie, user(c).email));
+    await audit(p.pool, c.get('actor'), {
+      organizationId: org,
+      action: 'koppeling.beta_toestemming',
+      subject: k,
+      detail: { versie, email: user(c).email },
+    });
+    return c.json(stand);
   });
   v1.post('/organisaties/:org/koppelingen/:koppeling/deellink', requireUser, async (c) => {
     const org = param(c, 'org');
@@ -746,7 +1134,97 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const org = param(c, 'org');
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
-    return c.json(viaKoppeling(() => koppelingen.intrekken(org, k, user(c).email)));
+    const hadToestemming = koppelingen.get(org, k).betaToestemming !== null;
+    const stand = viaKoppeling(() => koppelingen.intrekken(org, k, user(c).email));
+    if (hadToestemming) {
+      await audit(p.pool, c.get('actor'), {
+        organizationId: org,
+        action: 'koppeling.beta_ingetrokken',
+        subject: k,
+        detail: { email: user(c).email },
+      });
+    }
+    return c.json(stand);
+  });
+  // Cloudkoppelingen ------------------------------------------------------------------
+  // AWS: het CloudFormation-bestand met de externe ID van deze organisatie (geen geheim, wel per klant).
+  v1.get('/organisaties/:org/koppelingen/aws/sjabloon', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const organisatie = c.req.query('soort') === 'organisatie';
+    const externeId = externeIdVoor(org, koppelGeheim());
+    const sjabloon = organisatie ? awsOrganisatieSjabloon(qbicleAws(), externeId) : awsAccountSjabloon(qbicleAws(), externeId);
+    c.header('content-disposition', `attachment; filename="qbicle-aws-${organisatie ? 'organisatie' : 'account'}.json"`);
+    c.header('cache-control', 'no-store');
+    return c.body(JSON.stringify(sjabloon, null, 2) + '\n', 200, { 'content-type': 'application/json; charset=utf-8' });
+  });
+  // Eén knop "Controleren": in testmodus nagebootst, met de vlag aan echt bij AWS / Cloudflare / Microsoft.
+  v1.post('/organisaties/:org/koppelingen/aws/controleren', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const { rolArn, soort } = await body(c, schemas.awsControleren);
+    const fout = controleerKlantArn(rolArn, qbicleAws());
+    if (fout) throw new PlatformError('ongeldige_invoer', fout);
+    viaKoppeling(() => koppelingen.cloudGegevens(org, 'aws', { rolArn: rolArn.trim(), soort }, user(c).email));
+    const sleutels = qbicleSleutels();
+    if (!echteKoppelingAan('aws', org) || !sleutels) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, 'aws', 'gelukt')));
+    try {
+      const r = await controleerAwsRol(rolArn.trim(), externeIdVoor(org, koppelGeheim()), sleutels);
+      return c.json(viaKoppeling(() => koppelingen.echtGecontroleerd(org, 'aws', { teVeel: r.teVeel, notitie: `Rol aangenomen in account ${r.account} met jullie code. Tijdelijke toegang, niets bewaard behalve de rol-ARN.` })));
+    } catch (e) {
+      if (!(e instanceof AwsFout)) throw e;
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'aws', e.code === 'onverwacht' ? 'AWS gaf een onverwacht antwoord. Probeer het over een paar minuten opnieuw.' : e.message)));
+    }
+  });
+  v1.post('/organisaties/:org/koppelingen/cloudflare/controleren', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const token = (await body(c, schemas.cloudflareControleren)).token.trim();
+    if (!lijktCloudflareToken(token)) throw new PlatformError('ongeldige_invoer', 'Dit lijkt geen Cloudflare-token. Een token is 40 tekens lang. Gebruik niet de Global API Key.');
+    viaKoppeling(() => koppelingen.cloudGegevens(org, 'cloudflare', { tokenEinde: laatsteVier(token) }, user(c).email));
+    if (!echteKoppelingAan('cloudflare', org)) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, 'cloudflare', 'gelukt')));
+    try {
+      // Het token blijft alleen in dit verzoek. Bewaren gebeurt pas met de kluis (bouwplan stap 2), versleuteld.
+      await verifieerCloudflareToken(token);
+      const uitkomst = beoordeelCloudflare(await leesCloudflare(token));
+      return c.json(viaKoppeling(() => koppelingen.echtGecontroleerd(org, 'cloudflare', { teVeel: uitkomst.teVeelRechten, uitkomst, notitie: 'Token gecontroleerd en één keer gelezen. Het token is niet bewaard.' })));
+    } catch (e) {
+      if (!(e instanceof CloudflareFout)) throw e;
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'cloudflare', e.message)));
+    }
+  });
+  // Hetzner, DigitalOcean (en later meer): zelfde patroon als Cloudflare. Token één keer gebruikt, niet bewaard.
+  v1.post('/organisaties/:org/koppelingen/:koppeling/token-controleren', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const tc = vindTokenCloud(c.req.param('koppeling') ?? '');
+    if (!tc) throw new PlatformError('niet_gevonden', 'Deze koppeling werkt niet met een token.');
+    const token = (await body(c, schemas.tokenControleren)).token.trim();
+    if (!tc.lijkt(token)) throw new PlatformError('ongeldige_invoer', tc.vormFout);
+    viaKoppeling(() => koppelingen.cloudGegevens(org, tc.id, { tokenEinde: laatsteVier(token) }, user(c).email));
+    if (!echteKoppelingAan(tc.id, org)) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, tc.id, 'gelukt')));
+    try {
+      await tc.verifieer(token);
+      const uitkomst = await tc.lees(token);
+      return c.json(viaKoppeling(() => koppelingen.echtGecontroleerd(org, tc.id, { teVeel: uitkomst.teVeelRechten, uitkomst, notitie: 'Token gecontroleerd en één keer gelezen. Het token is niet bewaard.' })));
+    } catch (e) {
+      if (!(e instanceof TokenCloudFout)) throw e;
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, tc.id, e.message)));
+    }
+  });
+  v1.post('/organisaties/:org/koppelingen/azure/controleren', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const tenant = koppelingen.get(org, 'azure').cloud?.tenant;
+    if (!tenant) throw new PlatformError('conflict', 'Geef eerst toestemming bij Microsoft (stap 1).');
+    if (!echteKoppelingAan('azure', org)) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, 'azure', 'gelukt')));
+    try {
+      const r = await controleerAzure(tenant);
+      return c.json(viaKoppeling(() => koppelingen.echtGecontroleerd(org, 'azure', { teVeel: [], notitie: `Toegang tot ${r.abonnementen.length} ${r.abonnementen.length === 1 ? 'abonnement' : 'abonnementen'} gecontroleerd.` })));
+    } catch (e) {
+      if (!(e instanceof AzureFout)) throw e;
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'azure', e.message)));
+    }
   });
   v1.post('/organisaties/:org/koppelingen/:koppeling/interesse', requireUser, async (c) => {
     const org = param(c, 'org');
@@ -833,6 +1311,59 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const b = await body(c, assistentSchemas.instelling);
     await zetAssistent(assistent(), p, user(c), param(c, 'org'), b.aan);
     return c.json({ ok: true });
+  });
+
+  // Meldingen (het belletje) -------------------------------------------------------------
+  // Afgeleid uit bevindingen, herinneringen, scans en koppelingen (één bron, zie meldingen.ts).
+  const koppelingMeldingen = (org: string): KoppelingMeldingInput[] =>
+    koppelingen
+      .lijst(org)
+      .filter((k) => k.status === 'fout' || k.status === 'let_op')
+      .map((k) => ({
+        id: k.id,
+        naam: KOPPELINGEN.find((x) => x.id === k.id)?.naam ?? k.id,
+        status: k.status as 'fout' | 'let_op',
+        melding: k.melding,
+        sinds: k.laatsteRonde ?? k.gekoppeldOp,
+      }));
+  v1.get('/organisaties/:org/meldingen', requireUser, async (c) =>
+    c.json(await getMeldingen(p, user(c).userId, param(c, 'org'), koppelingMeldingen(param(c, 'org')))),
+  );
+  v1.get('/organisaties/:org/meldingen/aantal', requireUser, async (c) => {
+    const n = await countOngelezen(p, user(c).userId, param(c, 'org'), koppelingMeldingen(param(c, 'org')));
+    return c.json({ ongelezen: n });
+  });
+  v1.post('/organisaties/:org/meldingen/gelezen', requireUser, async (c) => {
+    const { sleutel } = await body(c, schemas.meldingGelezen);
+    await markeerGelezen(p, user(c).userId, param(c, 'org'), sleutel);
+    return c.body(null, 204);
+  });
+  v1.put('/ik/meldingen-mail', requireUser, async (c) => {
+    const { aan } = await body(c, schemas.meldingenMail);
+    await setMeldingenMail(p, user(c).userId, aan === true || aan === 'ja');
+    return c.body(null, 204);
+  });
+
+  // Support: een vraag vanuit het helpcentrum wordt een ticket in de cockpit. ----------------
+  v1.post('/support', requireUser, async (c) => {
+    const u = user(c);
+    const b = await body(c, schemas.supportVraag);
+    await hit(p.pool, LIMITS.supportVraagPerGebruiker, u.userId);
+    let organizationId: string | null = null;
+    if (b.organisatie) {
+      // Alleen een organisatie waar je zelf bij hoort; anders zonder organisatie.
+      organizationId = (await getOrganization(p, u.userId, b.organisatie).catch(() => null))?.id ?? null;
+    }
+    const pagina = b.pagina && b.pagina.startsWith('/') ? b.pagina.slice(0, 300) : null;
+    const t = await createTicket(p.pool, { kind: 'klant', userId: u.userId }, {
+      subject: b.onderwerp,
+      body: pagina ? `${b.bericht}\n\n(Gestuurd vanaf ${pagina})` : b.bericht,
+      channel: 'app',
+      organizationId,
+      requesterEmail: u.email ?? null,
+      category: b.categorie ?? null,
+    });
+    return c.json({ nummer: t.number }, 201);
   });
 
   app.route('/api/v1', v1);

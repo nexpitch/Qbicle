@@ -1,4 +1,3 @@
-import type { HerinneringDagen } from '@qbicle/score';
 import type { Asset, Finding, Outcome } from '@qbicle/score';
 import type { Net } from './net.ts';
 
@@ -23,8 +22,6 @@ export interface CheckContext {
   now: Date;
   /** Gedeelde cache binnen één scan, zodat we elke host maar één keer opvragen. */
   memo<T>(key: string, fn: () => Promise<T>): Promise<T>;
-  /** Hoeveel dagen van tevoren de klant een herinnering wil (security.txt, certificaat). */
-  herinneringDagen?: HerinneringDagen;
 }
 
 /** Bevinding zoals een check die aanlevert; de runner vult asset en vingerafdruk aan. */
@@ -48,7 +45,7 @@ export interface Check {
   level: Level;
   group: CheckGroup;
   /** Op welk type asset deze check draait. */
-  appliesTo: 'domein' | 'website';
+  appliesTo: 'domein' | 'website' | 'subdomein';
   title: string;
   run(ctx: CheckContext): Promise<CheckOutput>;
 }

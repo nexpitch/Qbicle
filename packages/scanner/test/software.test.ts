@@ -80,9 +80,10 @@ describe('softwarecheck', () => {
     expect(out.findings![0]!.sources![0]!.url).toContain('php.net');
   });
 
-  it('versie verborgen: wel in het profiel, geen bevinding', async () => {
+  it('versie verborgen: wel in het profiel, geen bevinding, en "niet beoordeeld" in plaats van "in orde" (validatiefout 3)', async () => {
     const { outcome, keys, out } = await keysOf(softwareCheck, siteWith({ server: 'nginx' }));
-    expect(outcome).toBe('ok');
+    expect(outcome).toBe('unknown');
+    expect(out.message).toContain('niet beoordeeld');
     expect(keys).toEqual([]);
     const p = (out.evidence!.profiel as { key: string; versieZekerheid: string; status: string }[])[0]!;
     expect(p).toMatchObject({ key: 'nginx', versieZekerheid: 'verborgen', status: 'onbekend' });

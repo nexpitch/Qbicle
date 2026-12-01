@@ -15,7 +15,9 @@ COPY packages/platform/package.json packages/platform/
 COPY packages/ops/package.json packages/ops/
 COPY packages/koppelingen/package.json packages/koppelingen/
 COPY packages/assistent/package.json packages/assistent/
+COPY packages/poortscan/package.json packages/poortscan/
 COPY packages/worker/package.json packages/worker/
+COPY packages/help/package.json packages/help/
 COPY packages/pentest/package.json packages/pentest/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/

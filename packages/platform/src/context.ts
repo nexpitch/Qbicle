@@ -4,10 +4,15 @@ import type { TxtResolver } from './dns.ts';
 import type { Catalog } from './catalog.ts';
 import type { PaymentProvider } from './payments.ts';
 import type { ViesClient } from './btw.ts';
+import type { AanmeldConfig } from './oidc.ts';
+import type { Kluis } from './kluis.ts';
+import type { IpBron } from './poortscan.ts';
 
 export interface PlatformConfig {
   /** Basisadres van de web-app, bijv. https://app.qbicle.nl (voor links in e-mails). */
   appOrigin: string;
+  /** Eigen ingang van Qbicle Audit, bijv. https://audit.qbicle.nl. Leeg: zelfde adres als de app (lokaal /audit). */
+  auditOrigin?: string;
   loginTokenMinutes: number;
   sessionIdleDays: number;
   sessionMaxDays: number;
@@ -71,4 +76,14 @@ export interface Platform {
   payments: PaymentProvider;
   /** VIES-btw-nummercheck van de EU. Zonder: elke controle telt als storing (dus geen 0%). */
   vies?: ViesClient;
+  /** Registreren en inloggen met Microsoft of Google (zie oidc.ts). Zonder: alleen e-mail. */
+  aanmelden?: AanmeldConfig;
+  /** Alleen voor tests: vervangt fetch naar het token-endpoint van Microsoft/Google. */
+  oidcFetch?: typeof fetch;
+  /** Kluis voor geheimen die we terug moeten lezen (webhook-adressen). Zonder: geen Teams/Slack. */
+  kluis?: Kluis;
+  /** Algemene webhook (Zapier, Make, eigen systeem) aan? Feature-vlag QBICLE_WEBHOOK_AAN, uit tot na de pentest. */
+  webhookAan?: boolean;
+  /** RIPE/RDAP, reverse DNS en webbestand voor de poortscan. Zonder: de echte bronnen. */
+  ipbron?: IpBron;
 }

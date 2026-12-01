@@ -1,5 +1,5 @@
-import { BrevoMailer, createPool, describeMailer, DEFAULT_CONFIG, loadCatalog, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
-import { LoggingMailer, loadUsageConfig } from '@qbicle/ops';
+import { aanmeldConfigFromEnv, BrevoMailer, createPool, describeMailer, DEFAULT_CONFIG, kluisFromEnv, loadCatalog, webhookAanUitEnv, mailerFromEnv, paymentProviderFromEnv, systemTxtResolver, viesFromEnv, type Platform } from '@qbicle/platform';
+import { LoggingMailer, loadUsageConfig, meteredAiCall } from '@qbicle/ops';
 import { anthropicClient, assistentConfigFromEnv, laadKennisbank, type Assistent } from '@qbicle/assistent';
 
 /**
@@ -14,6 +14,7 @@ export function platformFromEnv(env = process.env): Platform & { assistent: Assi
   }
   const appOrigin = env.QBICLE_APP_ORIGIN ?? DEFAULT_CONFIG.appOrigin;
   const pool = createPool(databaseUrl);
+  let gebruik: ReturnType<typeof loadUsageConfig> | undefined;
   const mailer = mailerFromEnv();
   return {
     pool,
@@ -22,11 +23,14 @@ export function platformFromEnv(env = process.env): Platform & { assistent: Assi
     mailMode: mailer instanceof BrevoMailer ? 'brevo' : 'console',
     mailDescription: describeMailer(mailer),
     dns: systemTxtResolver(env.QBICLE_DNS_SERVERS?.split(',').filter(Boolean)),
-    config: { ...DEFAULT_CONFIG, appOrigin, supplier: supplierFromEnv(env) },
+    config: { ...DEFAULT_CONFIG, appOrigin, auditOrigin: env.QBICLE_AUDIT_ORIGIN || undefined, supplier: supplierFromEnv(env) },
     catalog: loadCatalog(),
     payments: paymentProviderFromEnv(appOrigin, env, pool),
     vies: viesFromEnv(env),
     assistent: assistentFromEnv(env),
+    aanmelden: aanmeldConfigFromEnv(env),
+    kluis: kluisFromEnv(env),
+    webhookAan: webhookAanUitEnv(env),
   };
 }
 

@@ -212,11 +212,15 @@ export function makeSoftwareCheck(db: () => VulnDb = sharedVulnDb): Check {
       const findings: FindingDraft[] = [];
       const onderdelen: ProfielOnderdeel[] = [];
       const wpAchter: { sw: DetectedSoftware; b: Beoordeling }[] = [];
+      // Validatiefout 3: alleen "in orde" als we minstens één onderdeel echt konden toetsen
+      // (einddatum of WordPress.org bekend). Anders is het "niet beoordeeld", geen valse gerustheid.
+      let beoordeeld = false;
 
       for (const sw of software) {
         const p = sw.product;
         const hits = p ? vulnsFor(sw, db()) : [];
         const b = beoordeel(sw, ctx.now);
+        if (b.status !== 'onbekend' || hits.length) beoordeeld = true;
         onderdelen.push(profielOnderdeel(sw, b, hits));
         if (b.wp?.status === 'achter') wpAchter.push({ sw, b });
         if (!p || !sw.version) continue;
@@ -342,6 +346,14 @@ export function makeSoftwareCheck(db: () => VulnDb = sharedVulnDb): Check {
           outcome: 'not_applicable',
           evidence,
           message: 'De website vertelt niet welke software hij gebruikt; dan kunnen we dit niet van buitenaf beoordelen.',
+        };
+      }
+      if (!findings.length && !beoordeeld) {
+        const namen = [...new Set(software.map((x) => x.product?.name ?? x.rawProduct))].slice(0, 5).join(', ');
+        return {
+          outcome: 'unknown',
+          evidence,
+          message: `We zien ${namen}, maar onze kennisbank${evidence.kennisStand ? ` (stand ${evidence.kennisStand})` : ''} heeft daar nog geen updategegevens van. Dit is dus niet beoordeeld; dat betekent niet dat het in orde is.`,
         };
       }
       return { outcome: findings.length ? 'finding' : 'ok', findings, evidence };

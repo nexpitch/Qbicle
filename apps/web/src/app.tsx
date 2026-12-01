@@ -1,11 +1,30 @@
 /** @jsxImportSource hono/jsx */
 import { createApi, SESSION_COOKIE, type ApiOptions } from '@qbicle/api/src/app.ts';
-import { KoppelingFout, teststandVoor, vindKoppeling } from '@qbicle/koppelingen';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
+  awsSnelleLink,
+  azureToestemmingsLink,
+  echteKoppelingAan,
+  externeIdVoor,
+  koppelGeheim,
+  KoppelingFout,
+  parseRolArn,
+  qbicleAws,
+  teststandVoor,
+  vindKoppeling,
+} from '@qbicle/koppelingen';
+import {
+  aanmeldStand,
+  isOidcProvider,
   authenticate,
+  getBewaking,
+  listMeldkanalen,
   authorize,
   one,
   getSysteem,
+  getScanopdracht,
+  listScanopdrachten,
+  sterkBevestigdeDomeinen,
   listSystemen,
   listCloudPartijen,
   getBilling,
@@ -24,11 +43,14 @@ import {
   nagemaakteDomeinen,
   nagemaaktBeoordelingen,
   markOrganizationUsed,
+  vindDomeinBijGebruiker,
   organizationDeleteInfo,
   PlatformError,
   syncPayment,
   type Platform,
   type Session,
+  getLogboek,
+  logboekCsv,
 } from '@qbicle/platform';
 import { Hono, type Context } from 'hono';
 import { getCookie } from 'hono/cookie';
@@ -46,26 +68,53 @@ import {
   findDnsHost,
   getAssetDetail,
   getAssetOplossingen,
-  getHerinneringen,
   getDashboard,
   getChecklist,
+  bouwStartgids,
+  getStartgidsKeuzes,
+  loadScanAdressen,
   listDomains,
   resolveAccess,
 } from '@qbicle/platform';
-import { Layout } from './layout.tsx';
+import { Layout, euro } from './layout.tsx';
 import { WP_PLUGIN_DOWNLOAD } from './pages/wpplugin.tsx';
 import { zipMap } from './zip.ts';
 import { wpKoppeling, type WpKoppeling } from '@qbicle/platform';
+import {
+  getDeal,
+  getDealBetaling,
+  getDealRapport,
+  getDealVoortgang,
+  dealVoorBetaling,
+  listAuditAccounts,
+  listDealMembers,
+  listDeals,
+} from '@qbicle/platform';
+import {
+  AuditBetalingPage,
+  AuditCheckMailPage,
+  AuditDealPage,
+  AuditDealsPage,
+  AuditDeelnemersPage,
+  AuditInloggenPage,
+  AuditNdaPage,
+  AuditNieuwPage,
+  AuditStartPage,
+  AuditTokenPage,
+} from './pages/audit.tsx';
+import { dealPdf } from './dealpdf.ts';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
+import { BewakingKaart, BewakingPage } from './pages/bewaking.tsx';
 import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DekkingPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import type { NagemaaktBeoordeling } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
-import { AanmeldenPage, CheckMailPage, InloggenPage, TokenPage } from './pages/aanmelden.tsx';
+import { AanmeldenPage, CheckMailPage, InloggenPage, TestAccountPage, TokenPage } from './pages/aanmelden.tsx';
+import { PrivacyPage, VoorwaardenPage } from './pages/juridisch.tsx';
 import { AbonnementPage, OpzeggenPage, WijzigenPage } from './pages/abonnement-beheer.tsx';
+import { AfrekenenPage } from './pages/afrekenen.tsx';
 import {
-  AuditBestellenPage,
   BetalingPage,
   FactuurPage,
   TestBetaalPage,
@@ -73,9 +122,21 @@ import {
 } from './pages/abonnement.tsx';
 import { ScanPage } from './pages/scan.tsx';
 import { ActiesPage } from './pages/acties.tsx';
+import { LogboekPage } from './pages/logboek.tsx';
 import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
+import { NieuweScanopdrachtPage, PoortscanPage, PoortscanUitPage, ScanadresBevestigdPage, ScanopdrachtPage } from './pages/poortscan.tsx';
+import { poortscanAan } from '@qbicle/poortscan';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
+import { MeldingenPage } from './pages/meldingen.tsx';
+import { StatusPage } from './pages/status.tsx';
+import { HelpArtikelPage, HelpContactPage, HelpPage } from './pages/help.tsx';
+import { artikel as helpArtikel, zoek as helpZoek } from '@qbicle/help';
+import { loadUsageConfig, statusJson, systeemStatus, type SysteemStatus, type UsageConfig } from '@qbicle/ops';
+import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
+import { KOPPELINGEN } from '@qbicle/koppelingen';
+import { CloudAssetsSectie, CloudKiezenPage, type CloudKoppelInfo } from './pages/cloud.tsx';
+import { MeldingenKaart, MeldkanalenPage, OntvangerPage } from './pages/meldkanalen.tsx';
 
 /**
  * De web-app voor klanten (Licht-stijl). Server-side gerenderde pagina's;
@@ -127,6 +188,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   const app = new Hono<{ Variables: Vars }>();
   const cookieName = opts.secureCookies ? SESSION_COOKIE : 'qbicle_sessie';
   const files = loadStatic();
+  // Vaste scanadressen voor Aan de slag (config/scanadressen.json); leeg = stap niet tonen.
+  const scanAdressen = loadScanAdressen();
 
   // De API in hetzelfde proces.
   app.all('/api/*', (c) => api.fetch(c.req.raw, c.env));
@@ -167,6 +230,31 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!c.res.headers.has('cache-control')) c.header('Cache-Control', 'no-store');
   });
 
+  // Qbicle Audit op een eigen subdomein (QBICLE_AUDIT_ORIGIN, bijv. https://audit.qbicle.nl):
+  // daar alleen de Audit-ingang; op het gewone adres verwijst /audit door naar het subdomein.
+  // Zo zien gewone klanten Audit nergens, en heeft Audit eigen inlogsessies.
+  const auditHost = p.config.auditOrigin ? new URL(p.config.auditOrigin).host : null;
+  if (auditHost) {
+    app.use('*', async (c, next) => {
+      const host = c.req.header('host');
+      const pad = new URL(c.req.url).pathname;
+      const gedeeld = pad.startsWith('/static/') || pad.startsWith('/betalen/test/') || pad.startsWith('/betaling/');
+      if (host === auditHost) {
+        if (!gedeeld && !pad.startsWith('/audit')) return c.redirect('/audit');
+      } else if (pad === '/audit' || pad.startsWith('/audit/')) {
+        return c.redirect(`${p.config.auditOrigin}${pad}`);
+      } else {
+        // De betaalprovider stuurt terug naar het gewone adres; een betaling van een Audit-deal
+        // hoort op het subdomein (daar staat de sessie van de dealmaker).
+        const m = pad.match(/^\/(?:betaling|betalen\/test)\/([0-9a-f-]{36})$/);
+        if (m && (await one(p.pool, 'SELECT 1 FROM payment WHERE id = $1 AND audit_order_id IS NOT NULL', [m[1]]))) {
+          return c.redirect(`${p.config.auditOrigin}${pad}`);
+        }
+      }
+      await next();
+    });
+  }
+
   app.onError((err, c) => {
     if (err instanceof PlatformError && (err.code === 'niet_gevonden' || err.code === 'geen_toegang')) {
       return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
@@ -185,13 +273,14 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.notFound((c) => c.html(<NietGevonden user={c.get('session')?.user} />, 404));
 
   const needUser = (c: Context<{ Variables: Vars }>) => c.get('session');
+  const accounts = () => ({ microsoft: aanmeldStand(p, 'microsoft'), google: aanmeldStand(p, 'google') });
 
   // Openbaar ----------------------------------------------------------------------
   app.get('/', (c) => c.redirect(c.get('session') ? '/overzicht' : '/aanmelden'));
 
   app.get('/aanmelden', async (c) => {
     const q = c.req.query();
-    const product = q.product === 'corporate' || q.product === 'audit' ? q.product : 'mkb';
+    const product = q.product === 'corporate' ? 'corporate' : 'mkb';
     return c.html(
       <AanmeldenPage
         orgs={c.get('session') ? await listOrganizationChoices(p, c.get('session')!.user.id) : undefined}
@@ -200,11 +289,21 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         plan={q.pakket}
         interval={q.interval === 'maand' ? 'maand' : 'jaar'}
         user={c.get('session')?.user}
+        accounts={accounts()}
+        melding={q.fout ?? q.melding}
       />,
     );
   });
+  // Lokale testpagina die doet alsof je bij Microsoft/Google inlogt. Bestaat alleen in testmodus.
+  app.get('/aanmelden/test/:provider', (c) => {
+    const provider = c.req.param('provider');
+    if (!isOidcProvider(provider) || aanmeldStand(p, provider) !== 'test') return c.notFound();
+    return c.html(<TestAccountPage provider={provider} state={c.req.query('state') ?? ''} modus={c.req.query('modus') ?? 'inloggen'} />);
+  });
+  app.get('/privacy', (c) => c.html(<PrivacyPage supplier={p.config.supplier} user={c.get('session')?.user} />));
+  app.get('/voorwaarden', (c) => c.html(<VoorwaardenPage supplier={p.config.supplier} user={c.get('session')?.user} />));
   app.get('/aanmelden/check-je-mail', (c) => c.html(<CheckMailPage testMail={p.mailMode === 'console'} />));
-  app.get('/inloggen', (c) => c.html(<InloggenPage />));
+  app.get('/inloggen', (c) => c.html(<InloggenPage accounts={accounts()} melding={c.req.query('fout') ?? c.req.query('melding')} />));
   app.get('/inloggen/check-je-mail', (c) => c.html(<CheckMailPage testMail={p.mailMode === 'console'} />));
   app.get('/uitnodiging', (c) => c.html(<UitnodigingPage user={c.get('session')?.user} />));
   app.get('/domein-bevestigen', (c) =>
@@ -222,12 +321,16 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} />);
   });
 
-  const withOrg = async (c: Context<{ Variables: Vars }>) => {
+  const withOrg = async (c: Context<{ Variables: Vars }>, arg: string | { telAlsGebruik?: boolean; orgId?: string } = {}) => {
+    const opts = typeof arg === 'string' ? { orgId: arg } : arg;
     const s = needUser(c);
     if (!s) return undefined;
-    const org = await getOrganization(p, s.user.id, c.req.param('org') ?? '');
-    // Voor "Kies een organisatie": de laatst geopende staat bovenaan.
-    await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
+    const org = await getOrganization(p, s.user.id, opts.orgId ?? c.req.param('org') ?? '');
+    // Een Audit-account (koperbedrijf) hoort niet in de gewone klantomgeving.
+    if (org.kind === 'audit') throw new PlatformError('niet_gevonden', 'Deze organisatie bestaat niet.');
+    // Voor "Kies een organisatie": de laatst geopende staat bovenaan. De verwijderpagina telt
+    // niet mee, anders lijkt een lege organisatie ineens de actieve.
+    if (opts.telAlsGebruik !== false) await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
     return { s, org: { id: org.id, name: org.name }, user: s.user, access: org.access };
   };
 
@@ -247,8 +350,29 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       systemenSectie(await listSystemen(p, ctx.s.user.id, ctx.org.id), `/o/${ctx.org.id}`),
     ];
     const checklist = await getChecklist(p, ctx.s.user.id, ctx.org.id, d.actions);
+    const bewaking = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
+    const magWijzigen = Boolean(access && can(access, 'org:wijzigen'));
+    const [leden, uitnodigingen, contacten, keuzes] = await Promise.all([
+      listMembers(p, ctx.s.user.id, ctx.org.id).catch(() => []),
+      magWijzigen ? listInvitations(p, ctx.s.user.id, ctx.org.id).catch(() => []) : Promise.resolve([]),
+      listContacts(p, ctx.s.user.id, ctx.org.id).catch(() => []),
+      getStartgidsKeuzes(p, ctx.s.user.id, ctx.org.id),
+    ]);
+    const gids = bouwStartgids({
+      base: `/o/${ctx.org.id}`,
+      d,
+      gekoppeld,
+      actiesGedaan: checklist.summary.done,
+      leden: leden.length,
+      uitnodigingen: uitnodigingen.length,
+      lekContact: contacten.some((x) => x.kind === 'security'),
+      handmatig: keuzes,
+      scanAdressen,
+    });
     return c.html(
       <DashboardPage
+        gids={gids.verbergen ? undefined : gids}
+        magWijzigen={magWijzigen}
         user={ctx.user}
         org={ctx.org}
         d={d}
@@ -257,15 +381,52 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         extra={extra}
         gekoppeld={gekoppeld}
         checklist={checklist}
+        bewaking={<BewakingKaart b={bewaking} base={`/o/${ctx.org.id}`} />}
         alBekend={c.req.query('al-bekend') !== undefined}
       />,
     );
+  });
+
+  app.get('/o/:org/bewaking', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const gekoppeld = koppelingen.lijst(ctx.org.id).filter((k) => k.status === 'actief' || k.status === 'let_op').map((k) => k.id);
+    const b = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
+    const kanalen = await listMeldkanalen(p, ctx.s.user.id, ctx.org.id);
+    return c.html(<BewakingPage user={ctx.user} org={ctx.org} b={b} kanalen={kanalen} />);
   });
 
   app.get('/o/:org/acties', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     return c.html(<ActiesPage user={ctx.user} org={ctx.org} c={await getChecklist(p, ctx.s.user.id, ctx.org.id)} />);
+  });
+
+  app.get('/o/:org/logboek', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const aantal = Number(c.req.query('aantal') ?? '') || undefined;
+    const l = await getLogboek(p, ctx.s.user.id, ctx.org.id, { soort: c.req.query('soort'), zoek: c.req.query('zoek'), aantal });
+    return c.html(<LogboekPage user={ctx.user} org={ctx.org} l={l} />);
+  });
+
+  app.get('/o/:org/logboek/export.csv', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const l = await getLogboek(p, ctx.s.user.id, ctx.org.id, { soort: c.req.query('soort'), zoek: c.req.query('zoek'), alles: true });
+    return c.body(logboekCsv(l), 200, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="qbicle-logboek${l.soort ? '-' + l.soort : ''}.csv"`,
+    });
+  });
+
+  app.get('/o/:org/bewaking', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const gekoppeld = koppelingen.lijst(ctx.org.id).filter((k) => k.status === 'actief' || k.status === 'let_op').map((k) => k.id);
+    const b = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
+    const kanalen = await listMeldkanalen(p, ctx.s.user.id, ctx.org.id);
+    return c.html(<BewakingPage user={ctx.user} org={ctx.org} b={b} kanalen={kanalen} />);
   });
 
   app.get('/o/:org/assets', async (c) => {
@@ -286,7 +447,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         google: { gekoppeld: gw.status === 'actief' || gw.status === 'let_op', regels: gw.mailbescherming },
       };
     }
-    return c.html(<AssetsPage user={ctx.user} org={ctx.org} d={d} soort={soort} gekoppeld={gekoppeld} mail={mail} />);
+    return c.html(
+      <AssetsPage user={ctx.user} org={ctx.org} d={d} soort={soort} gekoppeld={gekoppeld} mail={mail}>
+        {soort ? null : <CloudAssetsSectie orgId={ctx.org.id} standen={koppelingen.lijst(ctx.org.id)} />}
+      </AssetsPage>,
+    );
   });
 
   app.get('/o/:org/dekking', async (c) => {
@@ -322,7 +487,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       const opWordPress = Boolean(a.wordpress) || Boolean(a.webProfiel?.onderdelen.some((o) => o.key === 'wordpress'));
       if (opWordPress || k.status !== 'geen') wp = { k, magBeheren: can(ctx.access, 'domeinen:beheren') };
     }
-    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} nagemaakt={nagemaakt} wp={wp} />);
+    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} tab={c.req.query('tab') ?? (c.req.query('pg') ? 'persoonsgegevens' : undefined)} nagemaakt={nagemaakt} wp={wp} />);
   });
 
   app.get('/o/:org/domeinen', async (c) => {
@@ -340,6 +505,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const overview = await domainOverview(p, ctx.s.user.id, ctx.org.id, domains);
     const q = c.req.query();
     const added = q.toegevoegd !== undefined ? { aantal: Number(q.toegevoegd) || 0, bestaatAl: Number(q.bestaat) || 0, ongeldig: (q.ongeldig ?? '').slice(0, 300) } : undefined;
+    // Domeinen die niet zijn toegevoegd omdat ze al ergens anders staan: per domein waar, en wat je kunt doen.
+    const namen = (v: string | undefined) => [...new Set((v ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z0-9.-]{3,253}$/.test(x)))].slice(0, 20);
+    const elders = await Promise.all(
+      namen(q.elders).map(async (domein) => ({ domein, waar: await vindDomeinBijGebruiker(p.pool, domein, ctx.org.id, ctx.s.user.id) })),
+    );
     return c.html(
       <DomeinenPage
         user={ctx.user}
@@ -354,6 +524,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         overview={overview}
         added={added}
         perDomein={perDomein}
+        elders={elders}
+        bevestigdElders={namen(q.bevestigd)}
+        verplaatst={q.verplaatst?.slice(0, 300)}
       />,
     );
   });
@@ -387,14 +560,16 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const uid = ctx.s.user.id;
     const magFacturen = can(ctx.access, 'abonnement:lezen');
-    const [details, contacts, members, invitations, b, herinneringen] = await Promise.all([
+    const [details, contacts, members, invitations, b] = await Promise.all([
       magFacturen ? getBillingDetails(p, uid, ctx.org.id) : null,
       listContacts(p, uid, ctx.org.id),
       listMembers(p, uid, ctx.org.id),
       can(ctx.access, 'leden:uitnodigen') ? listInvitations(p, uid, ctx.org.id) : null,
       magFacturen ? getBilling(p, uid, ctx.org.id) : null,
-      getHerinneringen(p, uid, ctx.org.id),
     ]);
+    // Alleen een lege organisatie kan de eigenaar zelf verwijderen; anders tonen we de knop niet.
+    const magVerwijderen =
+      ctx.access.role === 'eigenaar' && ctx.access.via === 'lid' ? (await organizationDeleteInfo(p, uid, ctx.org.id)).blokkades.length === 0 : false;
     const pakket = b?.toegang !== 'geen_abonnement' ? b?.abonnement?.pakket : null;
     return c.html(
       <AccountPage
@@ -408,14 +583,14 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
           invitations,
           maxGebruikers: pakket ? pakket.limieten.gebruikers : null,
           pakketNaam: pakket ? pakket.naam : null,
-          herinneringen,
+          magVerwijderen,
         }}
       />,
     );
   });
 
   app.get('/o/:org/verwijderen', async (c) => {
-    const ctx = await withOrg(c);
+    const ctx = await withOrg(c, { telAlsGebruik: false });
     if (!ctx) return c.redirect('/inloggen');
     const info = await organizationDeleteInfo(p, ctx.s.user.id, ctx.org.id);
     return c.html(<OrganisatieVerwijderenPage user={ctx.user} org={ctx.org} info={info} />);
@@ -450,6 +625,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     }
     const proefTot = b.toegang === 'proef' ? (b.abonnement?.trialEndsAt ?? null) : null;
     return c.html(<WijzigenPage user={ctx.user} org={ctx.org} w={w} magBeheren={b.magBeheren} proefTot={proefTot} />);
+  });
+
+  app.get('/o/:org/abonnement/afrekenen', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const [b, details] = await Promise.all([getBilling(p, ctx.s.user.id, ctx.org.id), getBillingDetails(p, ctx.s.user.id, ctx.org.id)]);
+    return c.html(<AfrekenenPage user={ctx.user} org={ctx.org} b={b} details={details} catalog={p.catalog} herberekend={c.req.query('herberekend') === '1'} />);
   });
 
   app.get('/o/:org/abonnement/opzeggen', async (c) => {
@@ -497,15 +679,6 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<FactuurPage user={ctx.user} org={ctx.org} inv={inv} />);
   });
 
-  app.get('/o/:org/audit/bestellen', async (c) => {
-    const ctx = await withOrg(c);
-    if (!ctx) return c.redirect('/inloggen');
-    const b = await getBilling(p, ctx.s.user.id, ctx.org.id).catch(() => null);
-    return c.html(
-      <AuditBestellenPage user={ctx.user} org={ctx.org} packages={p.catalog.auditPackages} catalog={p.catalog} magBestellen={Boolean(b?.magBeheren)} />,
-    );
-  });
-
   // Register bedrijfskritische systemen ----------------------------------------------
   app.get('/o/:org/systemen', async (c) => {
     const ctx = await withOrg(c);
@@ -530,6 +703,45 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<SysteemFormPage user={ctx.user} org={ctx.org} s={s} magWijzigen={magWijzigen} />);
   });
 
+  // Open poorten: poortscan met scanopdracht (feature-vlag QBICLE_POORTSCAN) -----------
+  const magBeheren = (userId: string, org: string) =>
+    authorize(p.pool, userId, org, 'domeinen:beheren').then(
+      () => true,
+      () => false,
+    );
+  const domeinVoorbeeld = async (org: string) =>
+    (await sterkBevestigdeDomeinen(p.pool, org))[0] ?? 'jouwdomein.nl';
+  app.get('/o/:org/poortscan', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!poortscanAan()) return c.html(<PoortscanUitPage user={ctx.user} org={ctx.org} />);
+    return c.html(
+      <PoortscanPage user={ctx.user} org={ctx.org} opdrachten={await listScanopdrachten(p, ctx.s.user.id, ctx.org.id)} magBeheren={await magBeheren(ctx.s.user.id, ctx.org.id)} />,
+    );
+  });
+  app.get('/o/:org/poortscan/nieuw', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!poortscanAan() || !(await magBeheren(ctx.s.user.id, ctx.org.id))) return c.redirect(`/o/${ctx.org.id}/poortscan`);
+    const dag = (d: Date) => d.toISOString().slice(0, 10);
+    const later = new Date();
+    later.setMonth(later.getMonth() + 3);
+    return c.html(<NieuweScanopdrachtPage user={ctx.user} org={ctx.org} vandaag={dag(new Date())} overDrieMaanden={dag(later)} />);
+  });
+  app.get('/o/:org/poortscan/:id', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!poortscanAan()) return c.redirect(`/o/${ctx.org.id}/poortscan`);
+    const o = await getScanopdracht(p, ctx.s.user.id, ctx.org.id, c.req.param('id'));
+    return c.html(<ScanopdrachtPage user={ctx.user} org={ctx.org} o={o} domeinVoorbeeld={await domeinVoorbeeld(ctx.org.id)} />);
+  });
+  // Link uit de mail aan het RIPE-contact: geen inlog nodig.
+  app.get('/scanadres-bevestigen', (c) => {
+    c.header('Referrer-Policy', 'no-referrer');
+    return c.html(<TokenPage title="Adres bevestigen voor een scan" api="/api/v1/poortscan/adres-bevestigen" next="/scanadres-bevestigd" />);
+  });
+  app.get('/scanadres-bevestigd', (c) => c.html(<ScanadresBevestigdPage />));
+
   // Koppelingen (testmodus) ------------------------------------------------------------
   const koppelingen = teststandVoor(p);
   const huidigPakket = async (org: string) =>
@@ -545,8 +757,104 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const standen = koppelingen.lijst(ctx.org.id);
     const actief = new Set<string>(standen.filter((s) => s.status === 'actief' || s.status === 'let_op').map((s) => s.id));
     const partijen = await listCloudPartijen(p, ctx.s.user.id, ctx.org.id, actief);
-    return c.html(<KoppelingenPage user={ctx.user} org={ctx.org} standen={standen} plan={await huidigPakket(ctx.org.id)} partijen={partijen} />);
+    const info = await listMeldkanalen(p, ctx.s.user.id, ctx.org.id);
+    return c.html(
+      <KoppelingenPage
+        user={ctx.user}
+        org={ctx.org}
+        standen={standen}
+        plan={await huidigPakket(ctx.org.id)}
+        partijen={partijen}
+        meldingen={<MeldingenKaart orgId={ctx.org.id} info={info} />}
+      />,
+    );
   });
+
+  // Meldingen en tickets: één plek voor alle integraties die iets naar de klant sturen.
+  // Staat vóór /koppelingen/:koppeling, anders telt "meldingen" als koppeling.
+  app.get('/o/:org/koppelingen/meldingen', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    return c.html(<MeldkanalenPage user={ctx.user} org={ctx.org} info={await listMeldkanalen(p, ctx.s.user.id, ctx.org.id)} />);
+  });
+
+  // Ontvanger van een e-mailkanaal: eerst een pagina met een knop, zodat linkscanners in mailprogramma's
+  // niet per ongeluk bevestigen of afmelden.
+  for (const soort of ['bevestigen', 'afmelden'] as const) {
+    app.get(`/meldingen/${soort}/:token`, (c) => {
+      c.header('X-Robots-Tag', 'noindex');
+      c.header('Referrer-Policy', 'no-referrer');
+      return c.html(<OntvangerPage soort={soort} token={c.req.param('token')} klaar={c.req.query('klaar') ?? null} />);
+    });
+  }
+
+  // Wizard "Cloud koppelen": stap 1 kiest de cloud, daarna de koppelpagina van die cloud.
+  app.get('/o/:org/koppelingen/cloud', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const standen = koppelingen.lijst(ctx.org.id);
+    const actief = new Set(standen.filter((x) => x.status === 'actief' || x.status === 'let_op').map((x) => x.id));
+    const o = await listCloudPartijen(p, ctx.user.id, ctx.org.id, actief).catch(() => null);
+    const anders = o ? { herkend: o.suggesties.length, nietGecontroleerd: o.geregistreerd.filter((g) => g.controle !== 'via_koppeling').length } : undefined;
+    return c.html(<CloudKiezenPage user={ctx.user} org={ctx.org} standen={standen} plan={await huidigPakket(ctx.org.id)} anders={anders} />);
+  });
+
+  // Azure: Microsoft stuurt de beheerder na toestemming hierheen terug, met de tenant-ID.
+  // state = organisatie + HMAC, zodat niemand een tenant aan een andere organisatie kan hangen.
+  const azureState = (org: string) => `${org}.${createHmac('sha256', koppelGeheim()).update(`azure-state:${org}`).digest('base64url').slice(0, 32)}`;
+  const azureStateOk = (state: string) => {
+    const org = state.split('.')[0] ?? '';
+    const a = Buffer.from(azureState(org));
+    const b = Buffer.from(state);
+    return a.length === b.length && timingSafeEqual(a, b) ? org : null;
+  };
+  app.get('/koppelingen/azure/terug', async (c) => {
+    const org = azureStateOk(c.req.query('state') ?? '');
+    const ctx = org ? await withOrg(c, org) : null;
+    if (!ctx) return c.redirect('/inloggen');
+    const echt = echteKoppelingAan('azure', ctx.org.id);
+    const tenant = c.req.query('tenant') ?? '';
+    // Testmodus: de knop wijst direct hierheen met een nep-tenant. Met de vlag aan alleen een echte terugkeer van Microsoft.
+    if ((echt && c.req.query('test')) || c.req.query('admin_consent') !== 'True' || !/^[0-9a-f-]{36}$/i.test(tenant)) {
+      return c.redirect(`/o/${ctx.org.id}/koppelingen/azure?toestemming=mislukt`);
+    }
+    const magWijzigen = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'domeinen:beheren').then(
+      () => true,
+      () => false,
+    );
+    if (magWijzigen) {
+      try {
+        koppelingen.cloudGegevens(ctx.org.id, 'azure', { tenant }, ctx.user.email);
+      } catch (err) {
+        if (!(err instanceof KoppelingFout)) throw err;
+      }
+    }
+    return c.redirect(`/o/${ctx.org.id}/koppelingen/azure`);
+  });
+
+  /** Wat de koppelpagina van een cloud extra nodig heeft (code, links). Geen geheimen. */
+  const cloudInfo = (k: string, org: string, soort: string | undefined): CloudKoppelInfo | undefined => {
+    if (k === 'aws') {
+      const externeId = externeIdVoor(org, koppelGeheim());
+      const qb = qbicleAws();
+      return {
+        awsSoort: soort === 'organisatie' ? 'organisatie' : 'account',
+        externeId,
+        qbicleAccount: qb.rolArn ? (parseRolArn(qb.rolArn)?.account ?? null) : null,
+        snelleLink: soort === 'organisatie' ? null : awsSnelleLink(process.env.QBICLE_AWS_SJABLOON_URL, externeId),
+      };
+    }
+    if (k === 'azure') {
+      const state = azureState(org);
+      const echt = echteKoppelingAan('azure', org);
+      const link = echt ? azureToestemmingsLink(process.env.QBICLE_AZURE_CLIENT_ID, `${p.config.appOrigin}/koppelingen/azure/terug`, state) : null;
+      return {
+        toestemmingsLink: link ?? `/koppelingen/azure/terug?test=1&admin_consent=True&tenant=00000000-0000-4000-8000-000000000000&state=${encodeURIComponent(state)}`,
+        tenant: koppelingen.get(org, 'azure').cloud?.tenant ?? null,
+      };
+    }
+    return undefined;
+  };
 
   app.get('/o/:org/koppelingen/:koppeling', async (c) => {
     const ctx = await withOrg(c);
@@ -557,8 +865,20 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       () => true,
       () => false,
     );
+    // Persoonlijk maken met het domein van de klant (alleen als de koppeling daarom vraagt).
+    const domeinen = k.verdieping?.domeinIntro ? (await listDomains(p, ctx.s.user.id, ctx.org.id)).filter((d) => d.verified).map((d) => d.name) : undefined;
     return c.html(
-      <KoppelingDetailPage user={ctx.user} org={ctx.org} k={k} s={koppelingen.get(ctx.org.id, k.id)} plan={await huidigPakket(ctx.org.id)} magWijzigen={magWijzigen} />,
+      <KoppelingDetailPage
+        user={ctx.user}
+        org={ctx.org}
+        k={k}
+        s={koppelingen.get(ctx.org.id, k.id)}
+        plan={await huidigPakket(ctx.org.id)}
+        magWijzigen={magWijzigen}
+        domeinen={domeinen}
+        beta={echteKoppelingAan(k.id, ctx.org.id)}
+        cloud={cloudInfo(k.id, ctx.org.id, c.req.query('soort'))}
+      />,
     );
   });
 
@@ -583,6 +903,80 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     }
   });
 
+  // Meldingen (belletje) -----------------------------------------------------------------
+  const koppelingMeldingen = (org: string): KoppelingMeldingInput[] =>
+    koppelingen
+      .lijst(org)
+      .filter((k) => k.status === 'fout' || k.status === 'let_op')
+      .map((k) => ({ id: k.id, naam: KOPPELINGEN.find((x) => x.id === k.id)?.naam ?? k.id, status: k.status as 'fout' | 'let_op', melding: k.melding, sinds: k.laatsteRonde ?? k.gekoppeldOp }));
+
+  app.get('/o/:org/meldingen', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const m = await getMeldingen(p, ctx.s.user.id, ctx.org.id, koppelingMeldingen(ctx.org.id));
+    return c.html(<MeldingenPage user={ctx.user} org={ctx.org} m={m} />);
+  });
+
+  // Systeemstatus (openbaar, zonder klantgegevens) ----------------------------------------
+  let usageConfig: UsageConfig | undefined;
+  let statusCache: { at: number; s: SysteemStatus } | undefined;
+  const huidigeStatus = async (): Promise<SysteemStatus> => {
+    if (statusCache && Date.now() - statusCache.at < 30_000) return statusCache.s;
+    usageConfig ??= loadUsageConfig();
+    const s = await systeemStatus({ pool: p.pool, config: usageConfig });
+    statusCache = { at: Date.now(), s };
+    return s;
+  };
+  // Optioneel: de organisatie uit ?org= voor de kop (alleen als je er lid van bent).
+  const optioneleOrg = async (c: Context<{ Variables: Vars }>) => {
+    const s = c.get('session');
+    const id = c.req.query('org');
+    if (!s || !id || !/^[0-9a-f-]{36}$/i.test(id)) return undefined;
+    const org = await getOrganization(p, s.user.id, id).catch(() => null);
+    return org ? { id: org.id, name: org.name } : undefined;
+  };
+  app.get('/status', async (c) => {
+    const s = c.get('session');
+    return c.html(<StatusPage s={await huidigeStatus()} user={s?.user} org={await optioneleOrg(c)} />);
+  });
+  app.get('/status.json', async (c) => {
+    c.header('Cache-Control', 'public, max-age=30');
+    return c.json(statusJson(await huidigeStatus()));
+  });
+
+  // Helpcentrum (openbaar; vragen stellen alleen ingelogd) ------------------------------------
+  app.get('/help', async (c) => {
+    const q = c.req.query('q')?.trim().slice(0, 120);
+    return c.html(<HelpPage user={c.get('session')?.user} org={await optioneleOrg(c)} q={q || undefined} treffers={q ? helpZoek(q) : undefined} />);
+  });
+  app.get('/help/contact', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const orgs = (await listOrganizationChoices(p, s.user.id)).map((o) => ({ id: o.id, name: o.name }));
+    const verstuurd = c.req.query('verstuurd');
+    const ref = c.req.header('referer');
+    let van: string | undefined;
+    try {
+      van = ref ? new URL(ref).pathname : undefined;
+    } catch {
+      van = undefined;
+    }
+    return c.html(
+      <HelpContactPage
+        user={s.user}
+        org={await optioneleOrg(c)}
+        orgs={orgs}
+        van={van && !van.startsWith('/help/contact') ? van : undefined}
+        verstuurd={verstuurd && /^\d{1,9}$/.test(verstuurd) ? verstuurd : undefined}
+      />,
+    );
+  });
+  app.get('/help/:slug', async (c) => {
+    const a = helpArtikel(c.req.param('slug'));
+    if (!a) return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
+    return c.html(<HelpArtikelPage a={a} user={c.get('session')?.user} org={await optioneleOrg(c)} />);
+  });
+
   // Betalen ----------------------------------------------------------------------------
   app.get('/betalen/test/:pay', async (c) => {
     const s = needUser(c);
@@ -598,9 +992,70 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!s) return c.redirect('/inloggen');
     let pay = await getPayment(p, s.user.id, c.req.param('pay'));
     if (pay.status === 'open') pay = { ...(await syncPayment(p, pay.id, { userId: s.user.id })), organizationId: pay.organizationId };
+    if (pay.auditOrderId) {
+      // Qbicle Audit: eigen betaalpagina, zonder de menu's van de gewone klantomgeving.
+      const dealId = await dealVoorBetaling(p, s.user.id, pay.id);
+      return c.html(<AuditBetalingPage user={s.user} status={pay.status} dealId={dealId} bedrag={euro(pay.amountInclCents)} />);
+    }
     const org = await getOrganization(p, s.user.id, pay.organizationId);
     const invoice = pay.status === 'betaald' ? (await listInvoices(p, s.user.id, org.id)).find((i) => i.paymentId === pay.id) : undefined;
     return c.html(<BetalingPage user={s.user} org={{ id: org.id, name: org.name }} pay={pay} invoice={invoice} />);
+  });
+
+  // Qbicle Audit: eigen ingang ------------------------------------------------------------
+  app.get('/audit', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.html(<AuditStartPage packages={p.catalog.auditPackages} btwPercentage={p.catalog.btwPercentage} />);
+    const [deals, accounts] = await Promise.all([listDeals(p, s.user.id), listAuditAccounts(p, s.user.id)]);
+    if (deals.length === 0 && accounts.length === 0) return c.html(<AuditStartPage packages={p.catalog.auditPackages} btwPercentage={p.catalog.btwPercentage} />);
+    return c.html(<AuditDealsPage user={s.user} deals={deals} heeftAccount={accounts.length > 0} />);
+  });
+  app.get('/audit/inloggen', (c) => c.html(<AuditInloggenPage />));
+  app.get('/audit/check-je-mail', (c) => c.html(<AuditCheckMailPage testMail={p.mailMode === 'console'} />));
+  app.get('/audit/inloggen/bevestigen', (c) => c.html(<AuditTokenPage title="Inloggen" api="/api/v1/auth/inloggen" next="/audit" />));
+  app.get('/audit/uitnodiging', (c) => c.html(<AuditTokenPage title="Uitnodiging openen" api="/api/v1/audit/uitnodiging" next="/audit" bewaarToken="audit-uitnodiging" />));
+  app.get('/audit/nieuw', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    return c.html(<AuditNieuwPage user={s.user} accounts={await listAuditAccounts(p, s.user.id)} packages={p.catalog.auditPackages} />);
+  });
+  app.get('/audit/d/:deal', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!toegang.ndaGeaccepteerd) return c.html(<AuditNdaPage user={s.user} deal={deal} />);
+    const [voortgang, betaling] = await Promise.all([getDealVoortgang(p, s.user.id, deal.id), getDealBetaling(p, s.user.id, deal.id)]);
+    const rapport = deal.status === 'opgeleverd' ? await getDealRapport(p, s.user.id, deal.id) : null;
+    return c.html(
+      <AuditDealPage user={s.user} deal={deal} toegang={toegang} voortgang={voortgang} rapport={rapport} betaalpagina={betaling?.status === 'open' ? betaling.checkoutUrl : null} factuur={betaling?.invoiceId ? `/audit/d/${deal.id}/factuur.pdf` : null} />,
+    );
+  });
+  app.get('/audit/d/:deal/rapport.pdf', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
+    const pdf = dealPdf(deal, await getDealRapport(p, s.user.id, deal.id));
+    const naam = deal.codenaam.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'deal';
+    return c.body(pdf as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="Qbicle-Audit-${naam}.pdf"` });
+  });
+  app.get('/audit/d/:deal/factuur.pdf', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal } = await getDeal(p, s.user.id, c.req.param('deal'));
+    const b = await getDealBetaling(p, s.user.id, deal.id);
+    if (!b?.invoiceId) return c.html(<NietGevonden user={s.user} />, 404);
+    const inv = await getInvoice(p, s.user.id, deal.organizationId, b.invoiceId);
+    const pay = await getPayment(p, s.user.id, inv.paymentId);
+    const pdf = invoicePdf(inv, { status: pay.status === 'betaald' ? 'Betaald' : 'Open', test: pay.provider === 'nep' });
+    return c.body(pdf as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${inv.number}.pdf"` });
+  });
+  app.get('/audit/d/:deal/deelnemers', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
+    return c.html(<AuditDeelnemersPage user={s.user} deal={deal} toegang={toegang} deelnemers={await listDealMembers(p, s.user.id, deal.id)} />);
   });
 
   return app;
