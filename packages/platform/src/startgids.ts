@@ -22,6 +22,7 @@ import { authorize } from './organizations.ts';
 export const STAP_KEYS = [
   'domein-toevoegen',
   'domein-bevestigen',
+  'wordpress-verbinden',
   'mail-beschermen',
   'kantoor-koppelen',
   'eerste-actie',
@@ -116,6 +117,11 @@ export interface GidsInput {
   lekContact: boolean;
   handmatig: Map<string, 'gedaan' | 'overgeslagen'>;
   scanAdressen: ScanAdressen;
+  /**
+   * Websites waarop de scan WordPress herkende, met de stand van de Qbicle-plug-in. Leeg of weg:
+   * geen stap. Alleen meegeven als het pakket de plug-in heeft.
+   */
+  wordpress?: { assetId: string; site: string; gekoppeld: boolean }[];
 }
 
 const uitlegHref = (base: string, a: Dashboard['actions'][number]) =>
@@ -148,6 +154,25 @@ export function bouwStartgids(i: GidsInput): Startgids {
     automatisch: true,
     overslaan: null,
   });
+
+  // WordPress herkend: meteen de stap naar de plug-in, direct na het domein (Erik, 1-12-2026).
+  // Verschijnt pas als de scan WordPress zag; vinkt zichzelf af zodra elke WordPress-site verbonden is.
+  const wp = i.wordpress ?? [];
+  if (wp.length) {
+    const open = wp.find((x) => !x.gekoppeld);
+    const naam = open?.site.replace(/^https?:\/\//, '').replace(/\/$/, '') ?? '';
+    stappen.push({
+      key: 'wordpress-verbinden',
+      titel: 'Verbind WordPress voor een scherpere check',
+      uitleg: open
+        ? `${naam} draait op WordPress. Met de Qbicle-plug-in zien we ook verborgen plug-ins, updates en back-ups. Alleen-lezen.`
+        : 'Je WordPress-site is verbonden.',
+      status: open ? 'open' : 'gedaan',
+      knop: { label: 'Verbind WordPress', href: `${base}/assets/${(open ?? wp[0]!).assetId}#wpk-kop` },
+      automatisch: true,
+      overslaan: 'Niet nu',
+    });
+  }
 
   // E-mail: alleen als het domein mail ontvangt. "Zeker geen mail" = geen stap.
   if (d.mailMx !== 'geen') {

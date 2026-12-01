@@ -1416,6 +1416,10 @@ export function AssetPage(
     ),
   });
 
+  // Nog niet verbonden met de plug-in (en het pakket heeft hem): "Verbind WordPress" staat bovenaan,
+  // direct onder de status, niet weggestopt in een tabblad (Erik, 1-12-2026).
+  const wpBoven = Boolean(props.wp && props.wp.k.status !== 'gekoppeld' && !props.wp.grens);
+
   // 2. WordPress via de plug-in: wat de plug-in doorgeeft, en koppelen/ontkoppelen.
   if (w || props.wp) {
     const k = props.wp?.k;
@@ -1437,7 +1441,23 @@ export function AssetPage(
         <>
           {w ? <WordPressPluginSectie w={w} /> : null}
           {w ? <WpSignalenSectie c={w.controles} op={w.ontvangenOp} /> : null}
-          {props.wp ? <WpKoppelSectie orgId={org.id} assetId={a.asset.id} site={a.asset.label} k={props.wp.k} magBeheren={props.wp.magBeheren} grens={props.wp.grens ?? null} /> : null}
+          {props.wp && !wpBoven ? (
+            <WpKoppelSectie orgId={org.id} assetId={a.asset.id} site={a.asset.label} k={props.wp.k} magBeheren={props.wp.magBeheren} grens={props.wp.grens ?? null} />
+          ) : null}
+          {wpBoven && !w ? (
+            <section class="card stack-sm">
+              <div class="row">
+                <h2>WordPress via de plug-in</h2>
+                <span class="tile-niet">Niet gecontroleerd</span>
+              </div>
+              <p>Updates van plug-ins, back-ups en instellingen zien we pas als WordPress verbonden is. Niet gecontroleerd betekent niet dat het in orde is.</p>
+              <p>
+                <a class="btn secondary" href="#wpk-kop">
+                  Naar Verbind WordPress
+                </a>
+              </p>
+            </section>
+          ) : null}
         </>
       ),
     });
@@ -1469,8 +1489,8 @@ export function AssetPage(
           </p>
           <p class="small">Niet gecontroleerd betekent niet dat het in orde is.</p>
           {w ? null : (
-            <a class="btn secondary" href="?tab=wordpress#wpk-kop">
-              Plug-in koppelen
+            <a class="btn secondary" href={wpBoven ? '#wpk-kop' : '?tab=wordpress#wpk-kop'}>
+              Verbind WordPress
             </a>
           )}
         </section>
@@ -1620,7 +1640,12 @@ export function AssetPage(
     zin = 'Geen open punten gevonden, maar nog niet alles is gecontroleerd.';
     sub = `Niet gecontroleerd: ${niet.map((o) => o.titel.toLowerCase()).join(' en ')}. Dat betekent niet dat het in orde is.`;
     const viaPluginTab = niet.some((o) => o.key === 'wordpress' || o.key === 'persoonsgegevens') && props.wp;
-    knop = viaPluginTab ? { href: '?tab=wordpress#wpk-kop', label: 'Volledig zicht met de plug-in' } : { href: `?tab=${niet[0]!.key}#onderdelen`, label: `Bekijk ${niet[0]!.titel.toLowerCase()}` };
+    // Staat "Verbind WordPress" er direct onder, dan is dat de ene knop; geen tweede knop die ernaar wijst.
+    knop = viaPluginTab
+      ? wpBoven
+        ? null
+        : { href: '?tab=wordpress#wpk-kop', label: 'Volledig zicht met de plug-in' }
+      : { href: `?tab=${niet[0]!.key}#onderdelen`, label: `Bekijk ${niet[0]!.titel.toLowerCase()}` };
   } else {
     zin = 'Niets open. Alles wat we konden controleren is in orde.';
   }
@@ -1659,6 +1684,9 @@ export function AssetPage(
           ) : null}
         </div>
       </section>
+      {wpBoven && props.wp ? (
+        <WpKoppelSectie orgId={org.id} assetId={a.asset.id} site={a.asset.label} k={props.wp.k} magBeheren={props.wp.magBeheren} secundair={Boolean(knop)} />
+      ) : null}
       <AssetTabs items={items} actief={actief} />
     </Layout>
   );

@@ -86,7 +86,7 @@ import { Layout, NietInPakketPage, euro } from './layout.tsx';
 import { BasisAanmeldenPage, GratisCheckPage, GratisCheckResultaatPage } from './pages/gratischeck.tsx';
 import { WP_PLUGIN_DOWNLOAD } from './pages/wpplugin.tsx';
 import { zipMap } from './zip.ts';
-import { isTestProvider, wpKoppeling, type WpKoppeling } from '@qbicle/platform';
+import { isTestProvider, wpGekoppeldeWebsites, wpKoppeling, type WpKoppeling } from '@qbicle/platform';
 import {
   getDeal,
   getDealBetaling,
@@ -480,11 +480,15 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const checklist = await getChecklist(p, ctx.s.user.id, ctx.org.id, d.actions);
     const bewaking = await getBewaking(p, ctx.s.user.id, ctx.org.id, { koppelingen: gekoppeld });
     const magWijzigen = Boolean(access && can(access, 'org:wijzigen'));
-    const [leden, uitnodigingen, contacten, keuzes] = await Promise.all([
+    // Websites waarop de scan zelf gehoste WordPress zag: dan meteen de stap "Verbind WordPress".
+    const wpSites = d.assets.filter((a) => a.type === 'website' && a.platform?.status === 'herkend' && a.platform.naam === 'WordPress');
+    const [leden, uitnodigingen, contacten, keuzes, wpGekoppeld, wpGrens] = await Promise.all([
       listMembers(p, ctx.s.user.id, ctx.org.id).catch(() => []),
       magWijzigen ? listInvitations(p, ctx.s.user.id, ctx.org.id).catch(() => []) : Promise.resolve([]),
       listContacts(p, ctx.s.user.id, ctx.org.id).catch(() => []),
       getStartgidsKeuzes(p, ctx.s.user.id, ctx.org.id),
+      wpSites.length ? wpGekoppeldeWebsites(p, ctx.s.user.id, ctx.org.id) : Promise.resolve(new Set<string>()),
+      wpSites.length ? pakketgrens(p, ctx.org.id, 'wordpress') : Promise.resolve(null),
     ]);
     const gids = bouwStartgids({
       base: `/o/${ctx.org.id}`,
@@ -496,6 +500,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       lekContact: contacten.some((x) => x.kind === 'security'),
       handmatig: keuzes,
       scanAdressen,
+      wordpress: wpGrens ? [] : wpSites.map((a) => ({ assetId: a.id, site: a.label, gekoppeld: wpGekoppeld.has(a.id) })),
     });
     return c.html(
       <DashboardPage

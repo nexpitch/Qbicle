@@ -102,6 +102,16 @@ export async function wpKoppeling(p: Platform, userId: string, organizationId: s
   return naarKoppeling(await one<Row>(p.pool, `SELECT ${COLS} FROM wp_koppeling WHERE asset_id = $1`, [assetId]), now);
 }
 
+/** Ids van de websites in deze organisatie waarop de plug-in nu gekoppeld is (voor de startgids). */
+export async function wpGekoppeldeWebsites(p: Platform, userId: string, organizationId: string): Promise<Set<string>> {
+  await authorize(p.pool, userId, organizationId, 'org:lezen');
+  const r = await p.pool.query<{ asset_id: string }>(
+    'SELECT asset_id FROM wp_koppeling WHERE organization_id = $1 AND sleutel_hash IS NOT NULL AND ingetrokken_op IS NULL',
+    [organizationId],
+  );
+  return new Set(r.rows.map((x) => x.asset_id));
+}
+
 /**
  * Nieuwe koppelcode voor deze website (7 dagen geldig). Een eerdere, nog niet gebruikte code vervalt.
  * Een al gekoppelde plug-in blijft werken tot de nieuwe code gebruikt wordt (bijv. bij verhuizing).
