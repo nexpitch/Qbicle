@@ -52,3 +52,6 @@ export * from './shodan.ts';
 export * from './aansluiting.ts';
 export * from './gratischeck.ts';
 export * from './basis.ts';
+export * from './datalek.ts';
+export * from './weekmail.ts';
+export * from './stand.ts';

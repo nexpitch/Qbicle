@@ -2,6 +2,7 @@
 import type { Child } from 'hono/jsx';
 import { poortscanAan } from '@qbicle/poortscan';
 import { shodanAan } from '@qbicle/shodan';
+import { datalekAan } from '@qbicle/platform';
 import { STATIC_VERSION } from './static-version.ts';
 
 const euroFmt = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
@@ -91,6 +92,7 @@ export function Layout(props: {
                 {org ? link(`/o/${org.id}/koppelingen`, 'Koppelingen', 'koppelingen') : null}
                 {org && poortscanAan() ? link(`/o/${org.id}/poortscan`, 'Poorten', 'poortscan') : null}
                 {org && shodanAan() ? link(`/o/${org.id}/shodan`, 'Van buiten', 'shodan') : null}
+                {org && datalekAan() ? link(`/o/${org.id}/datalekken`, 'Datalekken', 'datalekken') : null}
               </nav>
             ) : (
               <nav aria-label="Hoofdmenu">
@@ -160,6 +162,7 @@ function TopHulp(props: { user?: PageUser | undefined; org?: NavOrg | undefined;
           <div class="profiel-menu">
             <p class="profiel-mail">{user.email}</p>
             {org ? <a href={`/o/${org.id}/account`} aria-current={props.active === 'account' ? 'page' : undefined}>Account</a> : null}
+            {org ? <a href={`/o/${org.id}/stand`} aria-current={props.active === 'stand' ? 'page' : undefined}>Mijn stand (pdf)</a> : null}
             {org ? <a href={`/o/${org.id}/meldingen#mail`}>Mail bij meldingen</a> : null}
             <a href="/overzicht">Andere organisatie</a>
             <form data-api="/api/v1/auth/uitloggen" data-next="/inloggen">

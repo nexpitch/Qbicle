@@ -919,3 +919,11 @@ select.pg-keuze { max-width: 13em; padding: 8px 10px; }
 .gc-niet_gecontroleerd, .gc-deels { background: repeating-linear-gradient(135deg, var(--surface), var(--surface) 10px, var(--surface-2) 10px, var(--surface-2) 20px); }
 .gc-uitleg p { margin: 0 0 6px; }
 .gc-functies { margin: 0; padding-left: 18px; }
+/* Datalekken: adres, lekken en de knop "Gedaan" op één regel (op mobiel eronder). */
+.datalek-item { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
+.datalek-item p { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .datalek-item { grid-template-columns: 16px minmax(0, 1fr); } .datalek-item form { grid-column: 2; } }
+/* Mijn stand: de drie vragen "Opgegeven door jou" zonder standaardkader van de browser. */
+.zelfopgave fieldset { border: 0; margin: 0; padding: 16px 0 0; border-top: 1px solid var(--line); min-width: 0; }
+.zelfopgave legend { padding: 0; }
+.zelfopgave .radio { display: inline-flex; gap: 6px; align-items: center; }

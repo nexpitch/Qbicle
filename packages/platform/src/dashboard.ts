@@ -416,7 +416,7 @@ interface Loaded {
   vulns: Map<string, VulnRow[]>;
 }
 
-async function load(p: Platform, organizationId: string, historySince: Date): Promise<Loaded> {
+async function load(p: Pick<Platform, 'pool'>, organizationId: string, historySince: Date): Promise<Loaded> {
   const assets = await many<AssetRow>(
     p.pool,
     `SELECT id, type, value, visibility, exposure, managed, status, domain_id, first_seen, last_seen
@@ -510,7 +510,7 @@ const ACTIVITY_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   'bevinding.geaccepteerd': () => 'Een bevinding is geaccepteerd',
 };
 
-export async function getDashboard(p: Platform, userId: string, organizationId: string, now = new Date()): Promise<Dashboard> {
+export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, organizationId: string, now = new Date()): Promise<Dashboard> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   const base = `/o/${organizationId}`;
   const trendStart = new Date(now.getTime() - TREND_WEEKS * 7 * DAY);
@@ -930,7 +930,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   };
 }
 
-async function scanPlanFor(p: Platform, organizationId: string, domains: { total: number; verified: number }): Promise<ScanPlan> {
+async function scanPlanFor(p: Pick<Platform, 'pool'>, organizationId: string, domains: { total: number; verified: number }): Promise<ScanPlan> {
   if (!domains.total) return { status: 'geen_domein', volgende: null };
   if (!domains.verified) return { status: 'niet_bevestigd', volgende: null };
   const r = (await one<{ bezig: boolean; nooit: boolean; oudste: Date | null }>(

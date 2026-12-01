@@ -149,3 +149,53 @@ export function invoicePdf(inv: Invoice, opts: { status: string; test: boolean }
   pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info 7 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return new Uint8Array(Buffer.from(pdf, 'latin1'));
 }
+
+/** Breekt tekst af op woordgrenzen; Helvetica is gemiddeld zo'n 0,5 em per teken. */
+export function wrap(s: string, size: number, width: number): string[] {
+  const max = Math.max(10, Math.floor(width / (size * 0.5)));
+  const out: string[] = [];
+  let line = '';
+  for (const w of s.replace(/\s+/g, ' ').trim().split(' ')) {
+    if (!line) line = w;
+    else if ((line + ' ' + w).length <= max) line += ' ' + w;
+    else {
+      out.push(line);
+      line = w;
+    }
+    while (line.length > max) {
+      out.push(line.slice(0, max));
+      line = line.slice(max);
+    }
+  }
+  if (line) out.push(line);
+  return out;
+}
+
+
+/** Pdf met meerdere pagina's (A4, Helvetica en Helvetica-Bold als F1 en F2). Elke pagina is een lijst tekenopdrachten. */
+export function pdfDocument(pages: string[][], titel: string): Uint8Array {
+  const n = pages.length;
+  const objs: string[] = [];
+  objs.push('<< /Type /Catalog /Pages 2 0 R >>');
+  const kids = pages.map((_, i) => `${5 + i * 2} 0 R`).join(' ');
+  objs.push(`<< /Type /Pages /Kids [${kids}] /Count ${n} >>`);
+  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  pages.forEach((p, i) => {
+    const content = p.join('\n');
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + i * 2} 0 R >>`);
+    objs.push(`<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`);
+  });
+  objs.push(`<< /Title ${pdfText(titel)} /Producer (Qbicle) >>`);
+  let pdf = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n';
+  const offsets: number[] = [];
+  objs.forEach((o, i) => {
+    offsets.push(Buffer.byteLength(pdf, 'latin1'));
+    pdf += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(pdf, 'latin1');
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) pdf += `${String(off).padStart(10, '0')} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info ${objs.length} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new Uint8Array(Buffer.from(pdf, 'latin1'));
+}

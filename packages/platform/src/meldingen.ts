@@ -39,6 +39,8 @@ export interface Notificaties {
   ongelezen: number;
   /** Krijgt deze gebruiker meldingen ook per mail? */
   mail: boolean;
+  /** Krijgt deze gebruiker de weekmail "Maandag één ding"? */
+  weekmail: boolean;
 }
 
 /** Koppelingen leven (nog) buiten de database, in testmodus; de web-app geeft hun stand mee. */
@@ -191,14 +193,14 @@ export async function getMeldingen(p: Platform, userId: string, organizationId: 
     laadBronnen(p, organizationId),
     one<{ tot: Date }>(p.pool, 'SELECT tot FROM melding_gelezen_tot WHERE user_id = $1 AND organization_id = $2', [userId, organizationId]),
     many<{ sleutel: string }>(p.pool, 'SELECT sleutel FROM melding_gelezen WHERE user_id = $1 AND organization_id = $2', [userId, organizationId]),
-    one<{ meldingen_mail: boolean }>(p.pool, 'SELECT meldingen_mail FROM app_user WHERE id = $1', [userId]),
+    one<{ meldingen_mail: boolean; weekmail: boolean }>(p.pool, 'SELECT meldingen_mail, weekmail FROM app_user WHERE id = $1', [userId]),
   ]);
   const las = new Set(gelezen.map((g) => g.sleutel));
   const items = bouwMeldingen(`/o/${organizationId}`, bron, koppelingen).map((m) => ({
     ...m,
     gelezen: las.has(m.sleutel) || Boolean(tot && m.at <= tot.tot),
   }));
-  return { items, ongelezen: items.filter((m) => !m.gelezen).length, mail: u?.meldingen_mail ?? true };
+  return { items, ongelezen: items.filter((m) => !m.gelezen).length, mail: u?.meldingen_mail ?? true, weekmail: u?.weekmail ?? true };
 }
 
 /** Alleen het aantal ongelezen (voor het puntje bij het belletje). */
