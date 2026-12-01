@@ -11,7 +11,8 @@ import {
   usageTrend,
   type LimitMetric,
 } from '@qbicle/ops';
-import { notFound, one } from '@qbicle/platform';
+import { notFound, one, shodanGebruik } from '@qbicle/platform';
+import { ShodanAlert, ShodanLimietKaart } from './shodan.tsx';
 import { z } from 'zod';
 import { Bars, Meter } from '../charts.tsx';
 import { opsActor, opsContext, getal, getalKort, microEuro, periode } from '../core/ops.ts';
@@ -47,11 +48,12 @@ export const gebruik: CockpitModule = {
     pages.get('/gebruik', async (c) => {
       const per = periode(c.req.query('periode'));
       const zoek = (c.req.query('zoek') ?? '').trim().toLowerCase();
-      const [rows, trend, features, signals] = await Promise.all([
+      const [rows, trend, features, signals, shodanStand] = await Promise.all([
         usageOverview(ops(), per.from, per.to),
         usageTrend(ops().pool, null, 30),
         aiUsageByFeature(ops().pool, null, 30),
         detectUsageSignals(ops()),
+        shodanGebruik(ops().pool),
       ]);
       const shown = zoek ? rows.filter((r) => r.name.toLowerCase().includes(zoek)) : rows;
       const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((a, r) => a + f(r), 0);
@@ -65,6 +67,7 @@ export const gebruik: CockpitModule = {
         tabs: [tab('maand', 'Deze maand'), tab('vorige', 'Vorige maand'), tab('30d', 'Laatste 30 dagen')],
         children: (
           <>
+            <ShodanAlert g={shodanStand} />
             <section class="kpis" aria-label="Gebruik">
               <Kpi label="AI-kosten" value={microEuro(sum((r) => r.ai_cost_micros))} sub={`${getalKort(sum((r) => r.ai_tokens))} tokens, ${per.label}`} />
               <Kpi label="Scans" value={getal(sum((r) => r.scans))} sub={`${getal(sum((r) => r.scans_mislukt))} mislukt`} tone={sum((r) => r.scans_mislukt) ? 'warn' : 'ok'} href="/gezondheid" />
@@ -76,6 +79,8 @@ export const gebruik: CockpitModule = {
                 tone={mrr - cost / 10_000 < 0 ? 'crit' : 'ok'}
               />
             </section>
+
+            <ShodanLimietKaart g={shodanStand} />
 
             <div class="cols">
               <section class="card">

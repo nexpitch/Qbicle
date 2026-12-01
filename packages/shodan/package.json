@@ -1,0 +1,14 @@
+{
+  "name": "@qbicle/shodan",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Passieve waarnemingen van Shodan over IP-adressen waarvan de klant beheer heeft aangetoond",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@qbicle/poortscan": "*"
+  }
+}

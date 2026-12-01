@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import type { Child } from 'hono/jsx';
 import { poortscanAan } from '@qbicle/poortscan';
+import { shodanAan } from '@qbicle/shodan';
 import { STATIC_VERSION } from './static-version.ts';
 
 const euroFmt = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
@@ -48,6 +49,8 @@ export function Layout(props: {
   minimal?: boolean;
   /** Zonder JavaScript de pagina elke zoveel seconden verversen (bijvoorbeeld tijdens een scan). */
   refreshSeconds?: number;
+  /** Bronvermelding onderaan, voor pagina's met gegevens van een externe bron (bijv. Shodan). */
+  bron?: Child;
 }) {
   const { user, org } = props;
   const link = (href: string, label: string, key: string, cls?: string) => (
@@ -87,6 +90,7 @@ export function Layout(props: {
                 {org ? link(`/o/${org.id}/systemen`, 'Systemen', 'systemen') : null}
                 {org ? link(`/o/${org.id}/koppelingen`, 'Koppelingen', 'koppelingen') : null}
                 {org && poortscanAan() ? link(`/o/${org.id}/poortscan`, 'Poorten', 'poortscan') : null}
+                {org && shodanAan() ? link(`/o/${org.id}/shodan`, 'Van buiten', 'shodan') : null}
               </nav>
             ) : (
               <nav aria-label="Hoofdmenu">
@@ -99,7 +103,8 @@ export function Layout(props: {
         </header>
         <main class="wrap">{props.children}</main>
         <footer class="foot">
-          Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw · <a href="/help">Help</a> · <a href="/status">Systeemstatus</a> · <a href="/privacy">Privacybeleid</a> · <a href="/voorwaarden">Algemene voorwaarden</a>
+          Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw · <a href="/help">Help</a> · <a href="/status">Systeemstatus</a> · <a href="/privacy">Privacybeleid</a> · <a href="/voorwaarden">Algemene voorwaarden</a> · <a href="/bronnen">Bronnen</a>
+          {props.bron ? <div class="foot-bron">{props.bron}</div> : null}
         </footer>
         {user && org && !props.minimal ? <AssistentPaneel orgId={org.id} plek={plekVoor(props.active)} /> : null}
       </body>

@@ -65,10 +65,7 @@ Een lege lijst betekent alleen "niets open" als de router hem echt gaf.
 
 ## Routes die nog niet gebouwd zijn
 
-- **Openbare internetscandata** (Shodan, Censys) over de eigen IP-adressen van de klant.
-  Shodan InternetDB is gratis maar niet voor commerciële producten; betaalde Shodan-API
-  vanaf $69/maand met commercieel gebruik en bronvermelding. Censys noemt geen prijzen
-  en geen voorwaarden voor commercieel gebruik in de openbare documentatie. Keuze ligt bij Erik.
+- **Openbare internetscandata**: Shodan is gebouwd achter de vlag `QBICLE_SHODAN`, zie `docs/shodan.md`.
 - **Eigen poortcheck** van de publieke IP's: alleen met getekende scanopdracht, vaste
   poortlijst, snelheidslimiet, eigendom gecontroleerd. Na juristtoets.
 - **Lokale connector/sensor** (1.1): ziet ook wat binnen open staat.
