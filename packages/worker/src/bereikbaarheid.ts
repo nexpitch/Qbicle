@@ -97,7 +97,7 @@ export async function bewaarBereikbaarheid(
   u: BereikUitkomst,
   now = new Date(),
 ): Promise<{ melden?: { id: string; ernst: 'crit'; titel: string }; hersteld: boolean }> {
-  const r = await one<{ fouten_op_rij: number }>(
+  const r = await one<{ fouten_op_rij: number; sinds: Date }>(
     q,
     `INSERT INTO website_bereikbaarheid AS b (asset_id, organization_id, laatst_at, ok, status, ms, fout, fouten_op_rij, sinds, controles_24u, mislukt_24u, teller_sinds)
      VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $4 THEN 0 ELSE 1 END, $3, 1, CASE WHEN $4 THEN 0 ELSE 1 END, $3)
@@ -109,7 +109,7 @@ export async function bewaarBereikbaarheid(
        mislukt_24u = CASE WHEN b.teller_sinds < EXCLUDED.laatst_at - interval '24 hours' THEN (CASE WHEN EXCLUDED.ok THEN 0 ELSE 1 END)
                           ELSE b.mislukt_24u + (CASE WHEN EXCLUDED.ok THEN 0 ELSE 1 END) END,
        teller_sinds = CASE WHEN b.teller_sinds < EXCLUDED.laatst_at - interval '24 hours' THEN EXCLUDED.laatst_at ELSE b.teller_sinds END
-     RETURNING fouten_op_rij`,
+     RETURNING fouten_op_rij, sinds`,
     [doel.assetId, doel.organizationId, now, u.ok, u.status, u.ms, u.fout?.slice(0, 200) ?? null],
   );
   const host = doel.url.replace(/^https?:\/\//, '').replace(/\/$/, '');
@@ -133,13 +133,21 @@ export async function bewaarBereikbaarheid(
       doel.organizationId,
       doel.assetId,
       titel,
-      `We konden ${host} ${r!.fouten_op_rij} keer op rij niet openen, met ${BEREIKBAAR_MINUTEN} minuten ertussen. ${u.fout ?? ''} Bezoekers en klanten lopen hier nu waarschijnlijk ook tegenaan.`.trim(),
+      `Niet bereikbaar sinds ${tijdNl(r!.sinds)}. We konden ${host} ${r!.fouten_op_rij} keer op rij niet openen, met ${BEREIKBAAR_MINUTEN} minuten ertussen. ${u.fout ?? ''} Bezoekers en klanten lopen hier nu waarschijnlijk ook tegenaan.`.trim(),
       'Bel of mail je webbouwer of hostingpartij. Werkt de website weer, dan zie je dat hier vanzelf binnen een paar minuten.',
       now,
     ],
   );
   // Alleen de eerste keer melden; daarna blijft hij gewoon open staan tot hij weer werkt.
   return { melden: s?.nieuw ? { id: s.id, ernst: 'crit', titel } : undefined, hersteld: false };
+}
+
+/** "09:12" (Nederlandse tijd), met datum als het niet vandaag is. */
+export function tijdNl(d: Date, now = new Date()): string {
+  const tz = { timeZone: 'Europe/Amsterdam' } as const;
+  const tijd = new Date(d).toLocaleTimeString('nl-NL', { ...tz, hour: '2-digit', minute: '2-digit' });
+  const dag = (x: Date) => x.toLocaleDateString('nl-NL', tz);
+  return dag(new Date(d)) === dag(now) ? tijd : `${new Date(d).toLocaleDateString('nl-NL', { ...tz, day: 'numeric', month: 'long' })} ${tijd}`;
 }
 
 /** Eén ronde: alle websites die aan de beurt zijn, met een paar tegelijk. */

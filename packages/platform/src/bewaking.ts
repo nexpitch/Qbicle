@@ -9,6 +9,7 @@ import { can } from './roles.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { NORMAAL_VENSTER, signalenVoorAsset, sorteerSignalen, waarnemingen, type Ernst, type FeitWaarde, type Feiten } from './bewaking-regels.ts';
 import { dreigingsnieuwsVoor, type Dreigingsnieuws } from './dreigingsnieuws.ts';
+import { reputatieInstelling, type ReputatieInstelling } from './reputatie.ts';
 import { achterUurVoor, bewakingRitme, ritmeSamenvatting, ritmeTekst, UUR_CHECKS, type BewakingRitme } from './bewaking-ritme.ts';
 
 export * from './bewaking-regels.ts';
@@ -343,6 +344,7 @@ const AGENT_FEITEN: Record<string, string[]> = {
   website: ['web.https', 'web.headers', 'web.software', 'web.hosting', 'web.adressen'],
   ontdekking: ['dns.websites', 'ct.namen', 'ct.uitgevers'],
   bereikbaar: ['web.bereikbaar'],
+  reputatie: ['mail.zwartelijst', 'domein.zwartelijst', 'web.googlewaarschuwing', 'mail.onvindbaar'],
 };
 
 export async function getBewaking(p: Platform, userId: string, organizationId: string, opts: { koppelingen?: string[] } = {}): Promise<BewakingOverzicht> {
@@ -353,7 +355,7 @@ export async function getBewaking(p: Platform, userId: string, organizationId: s
 export async function bewakingVoor(
   q: Queryable,
   organizationId: string,
-  opts: { koppelingen?: string[]; magBeoordelen?: boolean; dagelijks?: boolean; ritme?: BewakingRitme; now?: Date } = {},
+  opts: { koppelingen?: string[]; magBeoordelen?: boolean; dagelijks?: boolean; ritme?: BewakingRitme; now?: Date; reputatie?: ReputatieInstelling } = {},
 ): Promise<BewakingOverzicht> {
   const open = (await many<SignaalRow>(q, `${SIGNAAL_SQL} WHERE s.organization_id = $1 AND s.status IN ('nieuw', 'niet_herkend') AND s.ernst <> 'info'
       ORDER BY CASE s.ernst WHEN 'crit' THEN 0 ELSE 1 END, s.created_at DESC LIMIT 50`, [organizationId])).map(toSignaal);
@@ -422,6 +424,7 @@ export async function bewakingVoor(
       WHERE organization_id = $1 AND regel <> 'uitsluiten' AND bewijs_at IS NOT NULL`,
     [organizationId],
   );
+  const rep = await reputatieAgent(q, organizationId, opts.reputatie ?? reputatieInstelling());
   const actiefAls = (key: string) => (agentStand(key).laatst ? 'actief' : 'niet_actief') as BewakingAgent['status'];
   const koppelingen = new Set(opts.koppelingen ?? []);
   const base = `/o/${organizationId}`;
@@ -444,6 +447,7 @@ export async function bewakingVoor(
       status: bereikActief ? 'actief' : 'niet_actief', laatst: bereik?.laatst ?? null, controles: bereik?.n ?? 0, open: openVan('bereikbaar'), ritme: ritmeTekst(tempo, 'bereikbaar'),
       ...(bereikActief ? {} : { nodig: { tekst: tempo === 'snel' ? 'Start na de eerste volledige scan, zodra we je websites kennen.' : 'Staat uit. Met het snelle ritme kijken we elke 5 minuten.' } }),
     },
+    { ...rep, open: openVan('reputatie') },
     { key: 'mail', naam: 'Mail en domein', wat: 'Nameservers, mailservers, SPF, DMARC, DKIM, DNSSEC en CAA: wie beheert je domein, wie mag namens jullie mailen en waar gaat jullie mail heen.', status: actiefAls('mail'), ...agentStand('mail'), open: openVan('mail'), ritme: ritmeTekst(tempo, 'mail') },
     { key: 'certificaat', naam: 'Certificaten', wat: 'Geldigheid en uitgever van de certificaten. Een onverwachte uitgever kan op overname wijzen.', status: actiefAls('certificaat'), ...agentStand('certificaat'), open: openVan('certificaat'), ritme: ritmeTekst(tempo, 'certificaat') },
     { key: 'website', naam: 'Websites en software', wat: 'Server, hosting, https, beveiligingsinstellingen en zichtbare software met updatestatus.', status: actiefAls('website'), ...agentStand('website'), open: openVan('website'), ritme: ritmeTekst(tempo, 'website') },
@@ -500,10 +504,50 @@ export async function bewakingVoor(
     achter,
     laatst: laatsteOk?.at ?? null,
   });
-  const laatstGekeken = [laatsteOk?.at, bereik?.laatst, poorten?.laatst, nieuws.stand ? new Date(nieuws.stand) : null]
+  const laatstGekeken = [laatsteOk?.at, bereik?.laatst, rep.laatst, poorten?.laatst, nieuws.stand ? new Date(nieuws.stand) : null]
     .filter((d): d is Date => Boolean(d))
     .reduce<Date | null>((m, d) => (!m || new Date(d) > m ? new Date(d) : m), null);
   return { stand, achter, dagelijks, ritme: tempo, ritmeZin: ritme, laatstGekeken, open, rustig, agents, rondes, magBeoordelen: opts.magBeoordelen ?? false, bekendNormaal: bekend?.n ?? 0, nieuws };
+}
+
+/**
+ * Tegel "Zwarte lijsten en waarschuwingen" (marktdienst Website en mail bereikbaar). Eerlijk over
+ * wat we niet controleren: zonder licentie (sleutel) is het "niet gecontroleerd", nooit "in orde".
+ */
+async function reputatieAgent(q: Queryable, organizationId: string, inst: ReputatieInstelling): Promise<Omit<BewakingAgent, 'open'>> {
+  const basis = {
+    key: 'reputatie',
+    naam: 'Zwarte lijsten en waarschuwingen',
+    wat: 'Of jullie mailserver of domein op een spamlijst staat, of Google bezoekers waarschuwt voor je website, en of je mailserver te vinden is. Alleen een melding als er iets mis is.',
+  };
+  if (!inst.aan) {
+    return { ...basis, status: 'niet_actief', laatst: null, controles: 0, ritme: 'Nog niet actief', nodig: { tekst: 'Komt eraan. Niet gecontroleerd is niet hetzelfde als in orde.' } };
+  }
+  const r = await one<{ laatst: Date | null; n: number; niet: number }>(
+    q,
+    `SELECT (SELECT max(greatest(lijst_at, webrisk_at)) FROM reputatie_ronde WHERE organization_id = $1) AS laatst,
+            count(*)::int AS n, count(*) FILTER (WHERE stand = 'niet_gecontroleerd')::int AS niet
+       FROM reputatie_stand WHERE organization_id = $1`,
+    [organizationId],
+  );
+  const missend = [!inst.spamhausSleutel ? 'spamlijsten' : null, !inst.webRiskSleutel ? 'waarschuwingen van Google' : null].filter(Boolean);
+  const ritme = `Elk${inst.lijstMinuten === 60 ? ' uur' : 'e ' + inst.lijstMinuten + ' minuten'}${inst.webRiskSleutel ? `, Google elke ${Math.round(inst.webRiskMinuten / 60)} uur` : ''}`;
+  const laatst = r?.laatst ?? null;
+  const nodig = !laatst
+    ? { tekst: 'Start na de eerste volledige scan, zodra we je domein kennen.' }
+    : missend.length
+      ? { tekst: `We controleren nu alleen of je mailserver te vinden is. ${missend.join(' en ').replace(/^./, (c) => c.toUpperCase())}: nog niet gecontroleerd.` }
+      : r!.niet
+        ? { tekst: `${r!.niet} ${r!.niet === 1 ? 'controle' : 'controles'} lukte de laatste keer niet. We proberen het vanzelf opnieuw; dit zegt niets over je mail of website.` }
+        : undefined;
+  return {
+    ...basis,
+    status: !laatst ? 'niet_actief' : missend.length || r!.niet ? 'deels' : 'actief',
+    laatst,
+    controles: r?.n ?? 0,
+    ritme,
+    ...(nodig ? { nodig } : {}),
+  };
 }
 
 export type Oordeel = 'verwacht' | 'niet_herkend';
