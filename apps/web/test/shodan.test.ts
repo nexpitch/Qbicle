@@ -84,9 +84,12 @@ describe.skipIf(!hasDb)('Van buiten gezien (Shodan) in de klantomgeving', () => 
     const html = await (await page(`/o/${org}/shodan`)).text();
     expect(html).toContain('Extern bureaublad (RDP)');
     expect(html).toContain('Nu dichtzetten');
-    expect(html).toContain('https://www.shodan.io/host/81.204.1.10');
-    // Bovenblok + per adres + uitleg: minstens drie bronvermeldingen.
-    expect(html.match(/class="bron-shodan/g)!.length).toBeGreaterThanOrEqual(3);
+    // Bron precies één keer, in de voettekst; de naam staat niet in de lopende tekst (Erik, 1-12-2026).
+    expect(html.match(/class="bron-shodan/g)!.length).toBe(1);
+    const voet = html.slice(html.indexOf('<footer class="foot"'));
+    expect(voet).toContain('href="https://www.shodan.io"');
+    const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
+    expect(main).not.toContain('Shodan');
 
     const pdf = await page(`/o/${org}/shodan/rapport.pdf`);
     expect(pdf.status).toBe(200);
@@ -94,6 +97,12 @@ describe.skipIf(!hasDb)('Van buiten gezien (Shodan) in de klantomgeving', () => 
     const tekst = Buffer.from(await pdf.arrayBuffer()).toString('latin1');
     expect(tekst.startsWith('%PDF-1.4')).toBe(true);
     expect(tekst).toContain('Bron: Shodan');
+    // Alleen in de voet (en de metadata), niet in de lopende tekst.
+    const paginas = Number(tekst.match(/\/Count (\d+)/)![1]);
+    expect(tekst.match(/Shodan/g)!.length).toBe(paginas + 1);
+
+    const bronnen = await (await page('/bronnen')).text();
+    expect(bronnen).toContain('href="https://www.shodan.io"');
   });
 
   it('pdf: de bronvermelding staat in de voet van elke pagina, ook bij veel adressen', () => {

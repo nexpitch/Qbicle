@@ -1,7 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import type { ShodanAdres, ShodanOverzicht } from '@qbicle/platform';
 import type { Soort, Urgentie } from '@qbicle/poortscan';
-import { NIET_GEZIEN_IS_NIET_IN_ORDE, SHODAN_BRON, shodanHostUrl, type GezienDienst, type ShodanMethode } from '@qbicle/shodan';
+import { NIET_GEZIEN_IS_NIET_IN_ORDE, SHODAN_BRON, type GezienDienst, type ShodanMethode } from '@qbicle/shodan';
 import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 import { Copy } from './dashboard.tsx';
 
@@ -31,18 +31,20 @@ const URG: Record<Urgentie, { kind: 'crit' | 'warn' | 'info'; tekst: string }> =
 const KNOP = {
   toevoegen: { label: 'Adres toevoegen', href: '#toevoegen' },
   bewijs: { label: 'Bewijs afronden', href: '#adressen' },
-  bekijk: { label: 'Bekijk wat Shodan zag', href: '#adressen' },
+  bekijk: { label: 'Bekijk de diensten', href: '#adressen' },
 } as const;
 
-/** De vaste bronvermelding. Staat onder elk blok met Shodan-gegevens (voorwaarde van Shodan). */
-export function ShodanBron(props: { ip?: string; extra?: string }) {
+/**
+ * De vaste bronvermelding (voorwaarde van Shodan). Staat in de voettekst van elke pagina met
+ * Shodan-gegevens; in de lopende tekst noemen we de naam niet (Erik, 1-12-2026).
+ */
+export function ShodanBron() {
   return (
-    <p class="bron-shodan small muted">
+    <p class="bron-shodan small">
       Bron:{' '}
-      <a href={props.ip ? shodanHostUrl(props.ip) : SHODAN_BRON.url} rel="noopener noreferrer" target="_blank">
-        Shodan
+      <a href={SHODAN_BRON.url} rel="noopener noreferrer" target="_blank">
+        {SHODAN_BRON.naam}
       </a>
-      {props.extra ? ` · ${props.extra}` : ''}
     </p>
   );
 }
@@ -100,7 +102,7 @@ function Dienst(props: { d: GezienDienst; adres: string }) {
       </p>
       {d.cves.length ? (
         <p class="small">
-          Shodan vermoedt op basis van de versie {d.cves.length === 1 ? 'een bekend lek' : `${d.cves.length} bekende lekken`}. Dat hebben wij niet bevestigd; laat het nakijken.
+          Op basis van de versie {d.cves.length === 1 ? 'is er mogelijk een bekend lek' : `zijn er mogelijk ${d.cves.length} bekende lekken`}. Dat hebben wij niet bevestigd; laat het nakijken.
         </p>
       ) : null}
       <details class="small">
@@ -109,7 +111,7 @@ function Dienst(props: { d: GezienDienst; adres: string }) {
           {d.transport}/{d.poort}
           {d.product ? ` · ${d.product}` : ''}
           {d.versie ? ` ${d.versie}` : ''}
-          {d.gezienOp ? ` · door Shodan gezien op ${NL.format(new Date(d.gezienOp))}` : ''}
+          {d.gezienOp ? ` · gezien op ${NL.format(new Date(d.gezienOp))}` : ''}
         </p>
         {d.cves.length ? <p class="mono-wrap small">{d.cves.join(', ')}</p> : null}
       </details>
@@ -224,7 +226,7 @@ function AdresKaart(props: { a: ShodanAdres; orgId: string; magBeheren: boolean;
         <>
           {w.geenGegevens || w.diensten.length === 0 ? (
             <p class="small">
-              Shodan zag op dit adres geen open diensten. {NIET_GEZIEN_IS_NIET_IN_ORDE}
+              Van buiten zijn op dit adres geen open diensten te zien. {NIET_GEZIEN_IS_NIET_IN_ORDE}
             </p>
           ) : (
             <ul class="poortlijst">
@@ -247,10 +249,7 @@ function AdresKaart(props: { a: ShodanAdres; orgId: string; magBeheren: boolean;
               </ul>
             </details>
           ) : null}
-          <ShodanBron
-            ip={a.adres}
-            extra={`opgehaald ${a.laatstOpgehaaldAt ? NL.format(a.laatstOpgehaaldAt) : 'onbekend'}${w.bron === 'internetdb' ? ' (InternetDB)' : ''}`}
-          />
+          <p class="small muted">Bijgewerkt {a.laatstOpgehaaldAt ? NL.format(a.laatstOpgehaaldAt) : 'onbekend'}</p>
         </>
       ) : null}
 
@@ -271,7 +270,7 @@ export function ShodanPage(props: Ctx & { o: ShodanOverzicht; suggesties: string
   const laatste = o.adressen.map((a) => a.laatstOpgehaaldAt).filter((d): d is Date => Boolean(d)).sort((x, y) => y.getTime() - x.getTime())[0];
   const heeftGegevens = o.adressen.some((a) => a.waarneming);
   return (
-    <Layout title="Van buiten gezien" user={props.user} org={org} active="shodan">
+    <Layout title="Van buiten gezien" user={props.user} org={org} active="shodan" bron={<ShodanBron />}>
       <div class="intro">
         <span class="eyebrow">Van buiten gezien</span>
         <h1>Wat ziet internet op jouw adressen?</h1>
@@ -280,7 +279,7 @@ export function ShodanPage(props: Ctx & { o: ShodanOverzicht; suggesties: string
 
       <section class="card stack-sm" aria-label="Samenvatting">
         <Stand o={o} orgId={org.id} />
-        <ShodanBron extra={laatste ? `laatst bijgewerkt ${NL.format(laatste)}` : 'passieve waarneming, we sturen zelf niets naar je adressen'} />
+        <p class="small muted">{laatste ? `Laatst bijgewerkt ${NL.format(laatste)}` : 'We sturen zelf niets naar je adressen.'}</p>
         {heeftGegevens ? (
           <p class="small">
             <a href={`/o/${org.id}/shodan/rapport.pdf`}>Download als pdf</a>
@@ -334,10 +333,9 @@ export function ShodanPage(props: Ctx & { o: ShodanOverzicht; suggesties: string
       <section class="card stack-sm">
         <h2>Hoe dit werkt</h2>
         <p class="small">
-          We sturen zelf niets naar je adressen. We vragen bij Shodan op wat hun scanners de afgelopen tijd zagen, alleen voor adressen die bij jouw bevestigde domein horen,
-          en bewaren dat zodat je ziet wat er verandert. {NIET_GEZIEN_IS_NIET_IN_ORDE}
+          We sturen zelf niets naar je adressen. We gebruiken openbare waarnemingen van internetscanners, alleen voor adressen die bij jouw bevestigde domein horen,
+          en bewaren die zodat je ziet wat er verandert. {NIET_GEZIEN_IS_NIET_IN_ORDE}
         </p>
-        <ShodanBron />
       </section>
     </Layout>
   );

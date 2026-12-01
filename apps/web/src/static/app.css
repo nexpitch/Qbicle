@@ -869,4 +869,5 @@ fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
 
 /* Shodan: bronvermelding onder elk blok met Shodan-gegevens (voorwaarde van Shodan). */
 .bron-shodan { margin: 0; }
+.foot-bron { margin-top: 6px; }
 .bron-shodan a { color: inherit; text-decoration: underline; }

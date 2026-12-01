@@ -49,6 +49,8 @@ export function Layout(props: {
   minimal?: boolean;
   /** Zonder JavaScript de pagina elke zoveel seconden verversen (bijvoorbeeld tijdens een scan). */
   refreshSeconds?: number;
+  /** Bronvermelding onderaan, voor pagina's met gegevens van een externe bron (bijv. Shodan). */
+  bron?: Child;
 }) {
   const { user, org } = props;
   const link = (href: string, label: string, key: string, cls?: string) => (
@@ -101,7 +103,8 @@ export function Layout(props: {
         </header>
         <main class="wrap">{props.children}</main>
         <footer class="foot">
-          Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw · <a href="/help">Help</a> · <a href="/status">Systeemstatus</a> · <a href="/privacy">Privacybeleid</a> · <a href="/voorwaarden">Algemene voorwaarden</a>
+          Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw · <a href="/help">Help</a> · <a href="/status">Systeemstatus</a> · <a href="/privacy">Privacybeleid</a> · <a href="/voorwaarden">Algemene voorwaarden</a> · <a href="/bronnen">Bronnen</a>
+          {props.bron ? <div class="foot-bron">{props.bron}</div> : null}
         </footer>
         {user && org && !props.minimal ? <AssistentPaneel orgId={org.id} plek={plekVoor(props.active)} /> : null}
       </body>

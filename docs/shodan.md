@@ -12,14 +12,19 @@ De API kijkt maar 90 dagen terug, dus we bewaren de resultaten zelf.
 Pagina **Van buiten** (`/o/:org/shodan`), alleen met de vlag aan:
 
 - één getal (diensten om op te pakken), één zin, één knop;
-- per adres de diensten die Shodan zag, in gewone taal met wat te doen (zelfde poortlijst als de poortscan),
+- per adres de diensten die van buiten te zien zijn, in gewone taal met wat te doen (zelfde poortlijst als de poortscan),
   vermoede lekken als "niet door ons bevestigd", techniek achter "Technisch";
 - wat er veranderde tussen verversingen (nieuw, andere software, niet meer gezien);
-- onder elk blok **Bron: Shodan** met link (naar www.shodan.io of de Shodan-pagina van dat adres);
-- pdf-download (`/o/:org/shodan/rapport.pdf`) met "Bron: Shodan (https://www.shodan.io)" in de voet van **elke** pagina
-  en onder elk adres.
+- pdf-download (`/o/:org/shodan/rapport.pdf`).
 
-"Niet gezien" is nooit "in orde": nul bevindingen staat grijs, met de zin dat Shodan af en toe kijkt en niet naar elke poort.
+**Neutrale taal (Erik, 1-12-2026).** De naam Shodan staat niet in koppen of lopende tekst ("van buiten te zien", niet
+"Shodan zag"). De bronvermelding staat als één regel **Bron: Shodan** met link naar www.shodan.io in de voettekst van de
+pagina, en als "Bron: Shodan (https://www.shodan.io)" in de voet van **elke** pdf-pagina. Daarnaast noemt de pagina
+**Bronnen** (`/bronnen`, link in elke voettekst) alle openbare bronnen, Shodan alleen als de vlag aanstaat. Zo voldoen
+we aan de eis van Shodan (bron op elke pagina en pdf met hun gegevens). De cockpit (intern) noemt Shodan wel gewoon.
+
+"Niet gezien" is nooit "in orde": nul bevindingen staat grijs, met de zin dat het een momentopname van buitenaf is, niet
+van elke poort.
 
 ## Welke adressen (eigendom)
 
@@ -96,7 +101,8 @@ Uitzetten = vlag weghalen: de pagina zegt "binnenkort", de API weigert, de worke
    vermelding van Shodan als bron/subverwerker in privacyverklaring en verwerkersovereenkomst.
 3. **Voorwaarden Shodan**: de toezeggingen staan in een mail van sales. Is dat voldoende, of moeten ze in het contract of de
    licentievoorwaarden staan? Klopt onze lezing dat de IP-limiet het totaal over al onze klanten is?
-4. **Bronvermelding**: is "Bron: Shodan" met link onder elk blok en in de voet van elke pdf-pagina genoeg?
+4. **Bronvermelding**: is "Bron: Shodan" met link in de voettekst van de pagina, in de voet van elke pdf-pagina en op de
+   pagina Bronnen genoeg (de naam staat bewust niet in de lopende tekst)?
 5. **Tekst bij het vinkje** ("Deze adressen zijn van ons of worden door ons beheerd") en de verantwoordelijkheid van de
    klant als die bevestiging niet klopt: in de algemene voorwaarden opnemen?
 6. **Doorgeven in rapporten**: mag de klant de pdf met Shodan-gegevens doorgeven aan derden (IT-partner, verzekeraar, koper)?

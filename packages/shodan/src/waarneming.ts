@@ -180,7 +180,7 @@ export function verschilZin(v: Verschil): string | null {
   const delen: string[] = [];
   if (v.nieuw.length) delen.push(`${v.nieuw.length} nieuw (${v.nieuw.map((d) => d.poort).join(', ')})`);
   if (v.gewijzigd.length) delen.push(`${v.gewijzigd.length} met andere software`);
-  // Verdwenen = niet meer gezien door Shodan. Dat is geen bewijs dat de poort dicht is.
+  // Verdwenen = niet meer gezien. Dat is geen bewijs dat de poort dicht is.
   if (v.verdwenen.length) delen.push(`${v.verdwenen.length} niet meer gezien (${v.verdwenen.map((d) => d.poort).join(', ')})`);
-  return delen.length ? `Shodan: ${delen.join(', ')}.` : null;
+  return delen.length ? `Diensten: ${delen.join(', ')}.` : null;
 }

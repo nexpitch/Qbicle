@@ -112,6 +112,7 @@ import type { NagemaaktBeoordeling } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TestAccountPage, TokenPage } from './pages/aanmelden.tsx';
 import { PrivacyPage, VoorwaardenPage } from './pages/juridisch.tsx';
+import { BronnenPage } from './pages/bronnen.tsx';
 import { AbonnementPage, OpzeggenPage, WijzigenPage } from './pages/abonnement-beheer.tsx';
 import { AfrekenenPage } from './pages/afrekenen.tsx';
 import {
@@ -305,6 +306,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<TestAccountPage provider={provider} state={c.req.query('state') ?? ''} modus={c.req.query('modus') ?? 'inloggen'} />);
   });
   app.get('/privacy', (c) => c.html(<PrivacyPage supplier={p.config.supplier} user={c.get('session')?.user} />));
+  app.get('/bronnen', (c) => c.html(<BronnenPage user={c.get('session')?.user} shodan={shodanAan()} />));
   app.get('/voorwaarden', (c) => c.html(<VoorwaardenPage supplier={p.config.supplier} user={c.get('session')?.user} />));
   app.get('/aanmelden/check-je-mail', (c) => c.html(<CheckMailPage testMail={p.mailMode === 'console'} />));
   app.get('/inloggen', (c) => c.html(<InloggenPage accounts={accounts()} melding={c.req.query('fout') ?? c.req.query('melding')} />));

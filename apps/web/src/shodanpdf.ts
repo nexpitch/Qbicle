@@ -1,11 +1,12 @@
 import type { ShodanOverzicht } from '@qbicle/platform';
-import { NIET_GEZIEN_IS_NIET_IN_ORDE, SHODAN_BRON, shodanHostUrl } from '@qbicle/shodan';
+import { NIET_GEZIEN_IS_NIET_IN_ORDE, SHODAN_BRON } from '@qbicle/shodan';
 import { pdfText } from './pdf.ts';
 
 /**
  * "Van buiten gezien" als pdf, zonder externe bibliotheek (zoals de factuur en het
  * Audit-rapport). Voorwaarde van Shodan: op elke pagina met Shodan-gegevens staat
- * "Bron: Shodan". Dat staat daarom in de voet van ELKE pagina, en onder elk adres.
+ * "Bron: Shodan". Dat staat daarom in de voet van ELKE pagina; in de lopende tekst
+ * noemen we de naam niet (Erik, 1-12-2026).
  */
 
 const W = 595.28;
@@ -83,7 +84,7 @@ export function shodanPdf(o: ShodanOverzicht & { organisatie: string; opgesteldO
   tekst(s.getal === null ? '-' : String(s.getal), { size: 40, bold: true });
   tekst(s.getal === null ? 'nog geen gegevens' : 'om op te pakken', { size: 9, kleur: GRIJS, na: 6 });
   tekst(s.zin, { size: 13, bold: true, na: 6 });
-  tekst(SHODAN_BRON.uitleg, { size: 8, kleur: GRIJS, na: 10 });
+  tekst('We sturen zelf niets naar je adressen. Dit zijn openbare waarnemingen van buitenaf, alleen voor adressen die bij je bevestigde domein horen.', { size: 8, kleur: GRIJS, na: 10 });
 
   for (const a of o.adressen) {
     if (a.regel === 'uitsluiten') continue;
@@ -96,7 +97,7 @@ export function shodanPdf(o: ShodanOverzicht & { organisatie: string; opgesteldO
       continue;
     }
     if (w.geenGegevens || !w.diensten.length) {
-      tekst(`Shodan zag op dit adres geen open diensten. ${NIET_GEZIEN_IS_NIET_IN_ORDE}`, { size: 9 });
+      tekst(`Van buiten zijn op dit adres geen open diensten te zien. ${NIET_GEZIEN_IS_NIET_IN_ORDE}`, { size: 9 });
     }
     for (const d of w.diensten) {
       ruimte(50);
@@ -111,7 +112,7 @@ export function shodanPdf(o: ShodanOverzicht & { organisatie: string; opgesteldO
     }
     const zinnen = a.historie.filter((h) => h.zin).slice(0, 5);
     for (const h of zinnen) tekst(`${datum(h.opgehaaldAt)}: ${h.zin}`, { size: 8, kleur: GRIJS });
-    tekst(`${SHODAN_BRON.tekst} (${shodanHostUrl(a.adres)}), opgehaald ${a.laatstOpgehaaldAt ? datum(a.laatstOpgehaaldAt) : 'onbekend'}${w.bron === 'internetdb' ? ' via InternetDB' : ''}.`, {
+    tekst(`Bijgewerkt ${a.laatstOpgehaaldAt ? datum(a.laatstOpgehaaldAt) : 'onbekend'}.`, {
       size: 8,
       kleur: GRIJS,
       na: 4,
