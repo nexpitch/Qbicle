@@ -1,0 +1,40 @@
+# Ontvangstadres (gedeeld)
+
+Eén systeem om mail te ontvangen op `<dienst>-<token>@rapport.qbicle.nl`, gedeeld door
+[Mail namens jou](mail-namens-jou.md) (`dmarc`) en Back-up-bewijs (`backup`).
+Vlag `QBICLE_ONTVANGST=aan` (standaard **uit**: de webhook geeft dan 404).
+
+## Hoe mail binnenkomt
+
+1. MX van `rapport.qbicle.nl` wijst naar Brevo (Inbound Parsing).
+2. Brevo stuurt per bericht `POST /api/v1/ontvangst/brevo?geheim=<QBICLE_ONTVANGST_GEHEIM>`.
+   Bijlagen haalt de dienst zelf op met het DownloadToken (`BREVO_API_KEY`).
+3. Alternatief (eigen mailserver, tests): `POST /api/v1/ontvangst/mime` met het ruwe bericht.
+
+Beide paden staan buiten de CSRF-check (Brevo stuurt geen Origin); het geheim (minimaal 24 tekens,
+vergeleken in constante tijd) is het bewijs. Antwoord 200 zodra het bericht gelezen is, ook als het
+niet voor ons was, zodat Brevo niet blijft herhalen; 503 alleen bij een storing.
+
+## Regels
+
+- Token van 20 tekens per organisatie en dienst. Onbekend adres: stil genegeerd.
+  `vernieuwOntvangstAdres` maakt een nieuw token (het oude werkt direct niet meer).
+- **We bewaren nooit de inhoud.** Alleen dát een bericht binnenkwam (`ontvangst_bericht`, 90 dagen),
+  voor idempotentie: zelfde Message-ID twee keer = één keer verwerkt; na een fout mag het opnieuw.
+- Grenzen: bericht 25 MB, bijlage 10 MB, uitgepakt 30 MB (zip-bom), 20 bijlagen, geen zip64.
+
+## Een dienst aansluiten
+
+```ts
+import { registreerVerwerker, ontvangstAdres } from '@qbicle/platform';
+registreerVerwerker('backup', async (bericht, ctx) => ({ status: 'verwerkt' }));
+const { adres } = await ontvangstAdres(pool, organisatieId, 'backup');
+```
+
+`bericht`: `{ berichtId, van, aan, onderwerp, tekst, datum, bijlagen }` (`packages/ontvangst`).
+Registreren gebeurt in `createApi` (apps/api).
+
+## Nog te verifiëren
+
+De veldnamen van Brevo Inbound Parsing (`Recipients`, `Attachments[].DownloadToken`, ...) komen uit
+de documentatie; controleren met één echt bericht voordat de vlag aan gaat.

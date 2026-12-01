@@ -443,3 +443,42 @@ export async function settleTestFollowupPayment(p: Platform, followupId: string,
   await refreshFollowups(p);
   return status;
 }
+
+/**
+ * Betaalherinnering (QBICLE_BETAALHERINNERING=aan, standaard uit). Mislukt een incasso, dan krijgt
+ * de klant meteen zelf een mail met een betaallink, zonder dat een medewerker het eerst goedkeurt.
+ * - Alleen bij de eerste mislukking van een regel. Leverde die betaallink niets op, dan maakt de
+ *   cockpit een nieuw voorstel (poging 2) en beslist een medewerker.
+ * - Niet als het voorstel "bellen" is (vaak mislukt): dan is persoonlijk contact beter.
+ * - Is de periode intussen al betaald, dan vervalt het voorstel (zelfde regel als met de hand).
+ * - Met een geldige machtiging betaalt de klant via de link eenmalig; zonder machtiging is het een
+ *   eerste betaling die meteen een nieuwe machtiging geeft.
+ * Geeft het mailadres terug als er een herinnering is verstuurd.
+ */
+export function betaalherinneringAan(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.QBICLE_BETAALHERINNERING === 'aan';
+}
+
+export async function autoRemind(p: Platform, itemId: string): Promise<string | null> {
+  const f = await one<{ id: string; suggested_action: FollowupAction }>(
+    p.pool,
+    `SELECT id, suggested_action FROM collection_followup WHERE item_id = $1 AND attempt = 1 AND status = 'voorgesteld'`,
+    [itemId],
+  );
+  if (!f || f.suggested_action === 'bellen') return null;
+  const it = await itemContext(p.pool, itemId);
+  const draft = mailDraft(it, 'factuur_sturen', p.config.appOrigin);
+  try {
+    const r = await executeFollowup(
+      p,
+      f.id,
+      { actie: 'factuur_sturen', onderwerp: draft.subject, tekst: draft.body, notitie: 'Automatisch verstuurd (betaalherinnering)' },
+      SYSTEM_ACTOR,
+    );
+    return r.mailedTo ?? null;
+  } catch (err) {
+    // Lukt het niet (bijv. geen mailadres), dan blijft het voorstel gewoon in de cockpit staan.
+    console.error(`Betaalherinnering niet verstuurd: ${err instanceof Error ? err.message : 'onbekende fout'}`);
+    return null;
+  }
+}

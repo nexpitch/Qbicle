@@ -27,5 +27,5 @@ We bewaren de samenvatting 7 dagen (tabel `gratis_check`, alleen de hash van het
 
 - `/aanmelden?pakket=basis&check=<token>`: kort formulier (bedrijf, e-mail, akkoord; ook Microsoft/Google).
 - Na inloggen: organisatie zonder abonnement en zonder proef (`organization.basis_since`), het domein uit de check staat erin (nog niet bevestigd). Welkomstpagina: één knop "Bevestig domein". Na bevestiging plant de worker de eerste volledige scan.
-- Wat erin zit staat in `config/abonnementen.json` onder `basis` (niet in code). Huidig **voorstel, nog niet besloten door Erik**: 1 domein, elke 30 dagen een controle (`controleElkeDagen`, 0 = alleen de eerste), 3 hercontroles per 30 dagen (`hercontrolesPerMaand`), urgentie en actielijst.
+- Wat erin zit staat in `config/abonnementen.json` onder `basis` (niet in code). **Besluit Erik (1-12-2026)**: 1 domein, elke 30 dagen een controle (`controleElkeDagen`, 0 = alleen de eerste), 3 hercontroles per 30 dagen (`hercontrolesPerMaand`), urgentie en actielijst.
 - De grenzen gelden alleen voor organisaties die als basis zijn begonnen, en alleen zolang er geen abonnement loopt. Andere organisaties zonder abonnement houden hun huidige gedrag.

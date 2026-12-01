@@ -168,6 +168,10 @@ DATABASE_URL=postgres://... npx tsx scripts/bewaking-demo.ts   # demo met drie c
 - Agent **Dreigingsnieuws**: dagelijks de CISA-lijst van actief misbruikte lekken, getoetst tegen de software die we per website zien. Zie [dreigingsnieuws.md](dreigingsnieuws.md).
 - Agent **Nieuwe websites en certificaten**: naast hoofddomein en www nu ook de openbare certificaatlogboeken (feiten `ct.namen`, `ct.uitgevers`).
 
+## Uitbreiding: open poorten (met scanopdracht)
+
+Nieuwe open poorten uit de poortscan met getekende scanopdracht komen als signaal in de bewaking. Zie `docs/poortscan.md`, sectie "In de bewaking". Dit staat uit tot `QBICLE_POORTSCAN` aan staat.
+
 ## Keuzes voor de bèta (30-11-2026)
 
 De vijf open punten uit PR 40 zijn zo ingevuld (makkelijk terug te draaien):

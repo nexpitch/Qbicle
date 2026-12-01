@@ -8,6 +8,7 @@ import { authorize, isUuid } from './organizations.ts';
 import { can } from './roles.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { NORMAAL_VENSTER, signalenVoorAsset, sorteerSignalen, waarnemingen, type Ernst, type FeitWaarde, type Feiten } from './bewaking-regels.ts';
+import { poortStand } from './poort-bewaking.ts';
 import { dreigingsnieuwsVoor, type Dreigingsnieuws } from './dreigingsnieuws.ts';
 import { reputatieInstelling, type ReputatieInstelling } from './reputatie.ts';
 import { achterUurVoor, bewakingRitme, ritmeSamenvatting, ritmeTekst, UUR_CHECKS, type BewakingRitme } from './bewaking-ritme.ts';
@@ -408,7 +409,7 @@ export async function bewakingVoor(
     const laatst = rows.reduce<Date | null>((m, r) => (!m || r.laatst > m ? r.laatst : m), null);
     return { laatst, controles: rows.reduce((n, r) => n + r.n, 0) };
   };
-  const openVan = (key: string) => open.filter((s) => (key === 'poorten' ? s.feit.startsWith('poort.') : AGENT_FEITEN[key]?.includes(s.feit))).length;
+  const openVan = (key: string) => open.filter((s) => (key === 'poorten' ? s.feit.startsWith('poort.') && s.asset.type === 'adres' : AGENT_FEITEN[key]?.includes(s.feit))).length;
   const dagelijks = opts.dagelijks ?? bewakingDagelijks();
   const tempo: BewakingRitme = dagelijks ? (opts.ritme ?? bewakingRitme()) : 'wekelijks';
   const ritme = ritmeSamenvatting(tempo);
@@ -437,6 +438,7 @@ export async function bewakingVoor(
     [organizationId],
   );
   const nieuws = await dreigingsnieuwsVoor(q, organizationId);
+  const scanPoorten = await poortStand(q, organizationId);
   const nieuwsActief = Boolean(nieuws.stand && Date.now() - new Date(nieuws.stand).getTime() < 3 * 86400000);
   const nieuwsOpen = open.filter((s) => s.feit.startsWith('nieuws.')).length;
   const bereikActief = Boolean(bereik?.laatst && Date.now() - new Date(bereik.laatst).getTime() < 3600000);
@@ -478,11 +480,18 @@ export async function bewakingVoor(
       status: 'niet_actief', laatst: null, controles: 0, open: 0, ritme: 'Dagelijks',
       nodig: { tekst: 'Komt later. We kiezen eerst een bron waarvan de licentie dit gebruik toestaat.' },
     },
-    {
-      key: 'apparaten', naam: 'Verkeer en apparaten binnen je netwerk', wat: 'Ongewoon veel verkeer naar een adres, nieuwe apparaten op je netwerk. Dat kan alleen van binnenuit worden gezien, niet van buitenaf.',
-      status: 'niet_actief', laatst: null, controles: 0, open: 0, ritme: 'Vanaf versie 1.1, via Cloudflare, je router of de Qbicle Connector',
-      nodig: { tekst: 'Komt in versie 1.1 (maart). Tot die tijd: niet bewaakt, en dat is niet hetzelfde als in orde.', href: `${base}/koppelingen`, label: 'Naar koppelingen' },
-    },
+    scanPoorten.laatst
+      ? {
+          key: 'apparaten', naam: 'Apparaten en open poorten', wat: 'Nieuwe apparaten op je netwerk en diensten die vanaf internet bereikbaar zijn.',
+          status: 'deels', laatst: scanPoorten.laatst, controles: scanPoorten.pogingen, open: scanPoorten.open,
+          ritme: scanPoorten.frequentie === 'wekelijks' ? 'Wekelijks, volgens je scanopdracht' : scanPoorten.frequentie === 'maandelijks' ? 'Maandelijks, volgens je scanopdracht' : 'Volgens je scanopdracht',
+          nodig: { tekst: 'Open poorten bewaken we met je getekende scanopdracht. Apparaten op je netwerk komen met de Qbicle Connector (maart).', href: `${base}/poortscan`, label: 'Naar poortscan' },
+        }
+      : {
+          key: 'apparaten', naam: 'Apparaten en open poorten', wat: 'Nieuwe apparaten op je netwerk en diensten die vanaf internet bereikbaar zijn.',
+          status: 'niet_actief', laatst: null, controles: 0, open: 0, ritme: 'Dagelijks, via de Qbicle Connector of je router',
+          nodig: { tekst: 'Komt met de Qbicle Connector (maart). Poorten van buitenaf scannen we alleen met jouw schriftelijke opdracht; dat staat nog uit.', href: `${base}/koppelingen`, label: 'Naar koppelingen' },
+        },
   ];
 
   const now = opts.now ?? new Date();
