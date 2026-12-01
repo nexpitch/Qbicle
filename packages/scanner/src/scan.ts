@@ -65,6 +65,8 @@ export interface ScanOptions {
    * functie gebruiken we alleen de vaste lijst; null = het logboek antwoordde niet.
    */
   ct?: (domein: string) => Promise<{ namen: string[] } | null>;
+  /** false: geen andere domeinen van de klant zoeken (de gratis check doet alleen het opgegeven domein). */
+  verwant?: boolean;
 }
 
 export interface WebsiteNote {
@@ -293,7 +295,7 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
   const results = done.map((r) => ({ ...r, findings: assignOwners(r.findings, hosting) }));
   const findings = results.flatMap((r) => r.findings);
   const mailAssets = mailserverAssets(domain, results);
-  const verwanteDomeinen = maxLevel >= 1 && webAssets.length > 0 && !bogus
+  const verwanteDomeinen = opts.verwant !== false && maxLevel >= 1 && webAssets.length > 0 && !bogus
     ? await vindVerwanteDomeinen(opts.net, domain, results).catch(() => undefined)
     : undefined;
 

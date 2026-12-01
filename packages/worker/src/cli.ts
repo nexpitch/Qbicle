@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { BrevoMailer, checkPendingDomains, createPool, DEFAULT_CONFIG, kluisFromEnv, mailerFromEnv, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, type Mailer } from '@qbicle/platform';
+import { basisPakket, BrevoMailer, checkPendingDomains, createPool, DEFAULT_CONFIG, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
@@ -57,7 +57,12 @@ const ctx: WorkerContext = {
   log: (m) => console.log(`[worker] ${new Date().toISOString()} ${m}`),
 };
 const domainDeps = { pool, dns: systemTxtResolver(process.env.QBICLE_DNS_SERVERS?.split(',').filter(Boolean)), config: DEFAULT_CONFIG };
-const planner = { ...DEFAULT_PLANNER, intervalDays: num('QBICLE_SCAN_INTERVAL_DAGEN', DEFAULT_PLANNER.intervalDays) };
+const planner = {
+  ...DEFAULT_PLANNER,
+  intervalDays: num('QBICLE_SCAN_INTERVAL_DAGEN', DEFAULT_PLANNER.intervalDays),
+  // Gratis basisaccount: hoe vaak, staat in config/abonnementen.json ("basis").
+  basisIntervalDays: basisPakket(loadCatalog()).controleElkeDagen,
+};
 const pause = num('QBICLE_WORKER_PAUZE_SECONDEN', 60);
 /** Een scan die de klant zelf start, moet binnen een paar seconden beginnen; niet pas bij de volgende planronde. */
 const queuePoll = num('QBICLE_WORKER_WACHTRIJ_SECONDEN', 3);
@@ -77,6 +82,8 @@ async function checkDomains(): Promise<void> {
   if (pending.verified) ctx.log!(`DNS-controle: ${pending.verified} domein(en) automatisch bevestigd.`);
   const re = await reverifyDomains(domainDeps);
   if (re.lapsed) ctx.log!(`DNS-controle: ${re.lapsed} bevestiging(en) vervallen.`);
+  // Gratis checks zonder account bewaren we hooguit 7 dagen.
+  await pruneGratisChecks({ pool }).catch(() => 0);
 }
 
 async function nieuws(): Promise<void> {

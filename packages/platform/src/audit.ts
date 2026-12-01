@@ -52,6 +52,8 @@ export type AuditAction =
   | 'scan.hercontrole'
   | 'registratie.aangevraagd'
   | 'registratie.afgerond'
+  | 'gratis_check.uitgevoerd'
+  | 'gratis_check.bewaard'
   | 'registratie.bestaande_organisatie'
   | 'abonnement.gestart'
   | 'abonnement.gewijzigd'

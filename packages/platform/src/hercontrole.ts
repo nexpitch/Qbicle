@@ -1,5 +1,6 @@
 import { ACTIONS, WEIGHTS } from '@qbicle/score';
 import { audit, type Actor } from './audit.ts';
+import { basisGrens } from './basis.ts';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
 import { DEMO_DOMAIN } from './demo.ts';
@@ -87,6 +88,22 @@ export async function requestRecheck(p: Platform, actor: UserActor, organization
   );
   if (recent) {
     throw new PlatformError('te_veel_verzoeken', `We hebben dit net gecontroleerd. Over ${Math.max(1, recent.wacht)} seconden kun je het opnieuw laten controleren.`);
+  }
+  // Gratis basisaccount: een vast aantal hercontroles per 30 dagen (config/abonnementen.json, "basis").
+  const basis = await basisGrens(p, p.pool, organizationId);
+  if (basis) {
+    const n = await one<{ n: number }>(
+      p.pool,
+      `SELECT count(*)::int AS n FROM scan s JOIN domain d ON d.id = s.domain_id
+        WHERE d.organization_id = $1 AND s.finding_id IS NOT NULL AND s.created_at > now() - interval '30 days'`,
+      [organizationId],
+    );
+    if ((n?.n ?? 0) >= basis.hercontrolesPerMaand) {
+      throw new PlatformError(
+        'te_veel_verzoeken',
+        `In ${basis.naam} kun je ${basis.hercontrolesPerMaand} keer per maand opnieuw laten controleren. Met een pakket kan het altijd; anders nemen we het mee in de volgende maandelijkse controle.`,
+      );
+    }
   }
   await hit(p.pool, LIMITS.hercontrolePerDomein, f.domain_id);
   const s = await one<{ id: string; status: HercontroleView['status']; created_at: Date }>(
