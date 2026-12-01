@@ -36,11 +36,11 @@ Rechten: alleen de **eigenaar** betaalt, wijzigt het pakket of zegt op. Een behe
 
 Qbicle praat alleen met de interface `PaymentProvider` (`packages/platform/src/payments.ts`). Nu is dat de **testbetaling** (`QBICLE_BETAALPROVIDER=nep`): de "betaalpagina" is `/betalen/test/<id>` met de knoppen Betaling geslaagd en mislukt. Er gaat geen geld over. In productie staat dit uit, tenzij `QBICLE_NEPBETALING=aan` (alleen voor de gesloten bèta).
 
-**Mollie** komt erbij zodra de BV er is: een `MollieProvider` met dezelfde twee functies (betaling aanmaken, status opvragen) en een webhook op `/api/v1/betalingen/webhook`. Qbicle vertrouwt nooit op wat de browser zegt over een betaling: de status wordt altijd bij de provider opgevraagd, en verwerken is idempotent (webhook én terugkomen geeft één factuur).
+**Mollie** is gekoppeld in testmodus (`QBICLE_MOLLIE=test`, 1-12-2026): eerste betaling met iDEAL of kaart zet een machtiging op, daarna incasso via de cockpit, webhook op `/api/v1/betalingen/webhook`. Zie [betalingen.md](betalingen.md). Qbicle vertrouwt nooit op wat de browser of de webhook zegt over een betaling: de status wordt altijd bij de provider opgevraagd, en verwerken is idempotent (webhook én terugkomen geeft één factuur).
 
 ## Nog niet in deze stap
 
-- Mollie-koppeling en automatische verlenging (incasso) – na de BV.
+- Mollie live (nu alleen testmodus, zie betalingen.md).
 - Gegevens van Qbicle als leverancier op de factuur (KvK, btw-nummer, adres) – na de BV.
 - Btw verlegd voor zakelijke klanten in andere EU-landen.
 - Pakketlimieten afdwingen (aantal domeinen en gebruikers); `planLimits()` staat klaar.

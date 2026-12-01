@@ -10,7 +10,9 @@ export type ErrorCode =
   | 'conflict'
   | 'te_veel_verzoeken'
   | 'verlopen'
-  | 'niet_geverifieerd';
+  | 'niet_geverifieerd'
+  /** De betaaldienst (Mollie) gaf een fout of was niet bereikbaar. */
+  | 'betaaldienst';
 
 const STATUS: Record<ErrorCode, number> = {
   niet_ingelogd: 401,
@@ -21,6 +23,7 @@ const STATUS: Record<ErrorCode, number> = {
   te_veel_verzoeken: 429,
   verlopen: 410,
   niet_geverifieerd: 403,
+  betaaldienst: 502,
 };
 
 export class PlatformError extends Error {

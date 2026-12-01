@@ -24,6 +24,8 @@ export * from './scans.ts';
 export * from './scanstatus.ts';
 export * from './catalog.ts';
 export * from './payments.ts';
+export * from './mollie.ts';
+export * from './betaalwebhook.ts';
 export * from './billing.ts';
 export * from './btw.ts';
 export * from './systemen.ts';
