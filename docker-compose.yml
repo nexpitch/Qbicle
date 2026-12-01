@@ -41,7 +41,8 @@ services:
       POSTGRES_PASSWORD: qbicle
       POSTGRES_DB: qbicle
     ports:
-      - "5432:5432"
+      # Alleen op je eigen computer bereikbaar, niet voor anderen op hetzelfde (wifi-)netwerk.
+      - "127.0.0.1:5432:5432"
     volumes:
       - qbicle-db:/var/lib/postgresql/data
     healthcheck:
@@ -105,7 +106,7 @@ services:
       QBICLE_HANDELSNAAM: ${QBICLE_HANDELSNAAM:-}
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
-    entrypoint: ["npx", "--no-install", "tsx", "packages/ops/src/cli.ts"]
+    entrypoint: ["node_modules/.bin/tsx", "packages/ops/src/cli.ts"]
 
   # Scan-worker met planner: zet scans van bevestigde domeinen in de wachtrij (eerste scan
   # meteen, daarna wekelijks), draait de passieve scanner en slaat het resultaat op voor het
@@ -118,10 +119,13 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://qbicle:qbicle@db:5432/qbicle
+      # Kluis voor meldkanalen (webhookadressen versleuteld). Lokaal een vaste ONTWIKKELsleutel; productie zet een eigen geheim.
+      QBICLE_SECRETS_KEYS: ${QBICLE_SECRETS_KEYS:-lokaal:YMgEmRo0LMjBKcj5WzK9b6OoFFdMdCUIJSJcwlSYBAE=}
       QBICLE_APP_ORIGIN: ${QBICLE_WEB_ORIGIN:-http://localhost:3000}
       QBICLE_SCANNER_INFO_URL: ${QBICLE_SCANNER_INFO_URL:-https://qbicle.example/scanner}
       QBICLE_DOH_URL: ${QBICLE_DOH_URL:-https://cloudflare-dns.com/dns-query}
       QBICLE_SCAN_INTERVAL_DAGEN: ${QBICLE_SCAN_INTERVAL_DAGEN:-7}
+      QBICLE_BEWAKING_DAGELIJKS: ${QBICLE_BEWAKING_DAGELIJKS:-1}
       # Lokale testopstelling: zonder Brevo-sleutel gaat de mail "eerste scan klaar" naar de log.
       NODE_ENV: development
       BREVO_API_KEY: ${BREVO_API_KEY:-}
@@ -140,7 +144,24 @@ services:
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
     restart: unless-stopped
-    entrypoint: ["npx", "--no-install", "tsx", "packages/worker/src/cli.ts"]
+    entrypoint: ["node_modules/.bin/tsx", "packages/worker/src/cli.ts"]
+
+  # Beveiligingstest van Qbicle zelf (packages/pentest). Alleen doelen uit config/pentest-scope.json.
+  # Lokaal:   docker compose run --rm pentest --omgeving lokaal
+  # Gepland:  dagelijks tegen staging en eigen domeinen, met --opslaan (cockpit) en mail bij kritiek/hoog.
+  pentest:
+    build: .
+    profiles: ["tools"]
+    network_mode: host
+    environment:
+      DATABASE_URL: ${QBICLE_PENTEST_DATABASE_URL:-}
+      QBICLE_COCKPIT_ORIGIN: ${QBICLE_COCKPIT_ORIGIN:-http://localhost:3100}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      QBICLE_MAIL_FROM: ${QBICLE_MAIL_FROM:-}
+      NODE_ENV: development
+      # Noodrem: 'uit' stopt de test direct.
+      QBICLE_PENTEST: ${QBICLE_PENTEST:-}
+    entrypoint: ["node_modules/.bin/tsx", "packages/pentest/src/cli.ts"]
 
   # Eerste test eigen netwerk: start via scripts/mijn-netwerk.sh (maakt de ARP-tabel op de Mac).
   apparaten:
@@ -150,7 +171,7 @@ services:
       QBICLE_OUI_FILE: /data/oui.csv
     volumes:
       - ./netwerk:/data
-    entrypoint: ["npx", "--no-install", "tsx", "packages/devices/src/cli.ts"]
+    entrypoint: ["node_modules/.bin/tsx", "packages/devices/src/cli.ts"]
 
   api:
     build: .
@@ -181,8 +202,8 @@ services:
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
     ports:
-      - "8080:8080"
-    entrypoint: ["npx", "--no-install", "tsx", "apps/api/src/server.ts"]
+      - "127.0.0.1:8080:8080"
+    entrypoint: ["node_modules/.bin/tsx", "apps/api/src/server.ts"]
 
   # Klantomgeving (registreren, abonnement, dashboard) met de API erin onder /api/v1.
   web:
@@ -196,6 +217,10 @@ services:
         condition: service_started
     environment:
       DATABASE_URL: postgres://qbicle:qbicle@db:5432/qbicle
+      # Kluis voor meldkanalen (webhookadressen versleuteld). Lokaal een vaste ONTWIKKELsleutel; productie zet een eigen geheim.
+      QBICLE_SECRETS_KEYS: ${QBICLE_SECRETS_KEYS:-lokaal:YMgEmRo0LMjBKcj5WzK9b6OoFFdMdCUIJSJcwlSYBAE=}
+      # Algemene webhook (Zapier, Make, eigen systeem): lokaal aan om te testen; in productie uit tot na de pentest.
+      QBICLE_WEBHOOK_AAN: ${QBICLE_WEBHOOK_AAN:-1}
       # Moet het adres zijn dat je in de browser gebruikt (inloglinks en controle op herkomst).
       QBICLE_APP_ORIGIN: ${QBICLE_WEB_ORIGIN:-http://localhost:3000}
       QBICLE_SECURE_COOKIES: "uit"
@@ -206,6 +231,14 @@ services:
       QBICLE_BETAALPROVIDER: nep
       QBICLE_NEPBETALING: "aan"
       QBICLE_DEMODATA: "aan"
+      # Registreren/inloggen met Microsoft of Google (docs/aanmelden-microsoft-google.md).
+      # Zonder sleutels opent de knop lokaal een testpagina; met sleutels in .env de echte inlog.
+      QBICLE_LOGIN_TEST: ${QBICLE_LOGIN_TEST:-aan}
+      QBICLE_LOGIN_MICROSOFT_CLIENT_ID: ${QBICLE_LOGIN_MICROSOFT_CLIENT_ID:-}
+      QBICLE_LOGIN_MICROSOFT_CLIENT_SECRET: ${QBICLE_LOGIN_MICROSOFT_CLIENT_SECRET:-}
+      QBICLE_LOGIN_MICROSOFT_TENANT: ${QBICLE_LOGIN_MICROSOFT_TENANT:-}
+      QBICLE_LOGIN_GOOGLE_CLIENT_ID: ${QBICLE_LOGIN_GOOGLE_CLIENT_ID:-}
+      QBICLE_LOGIN_GOOGLE_CLIENT_SECRET: ${QBICLE_LOGIN_GOOGLE_CLIENT_SECRET:-}
       # Qbicle Connector (bèta): pagina Apparaten aan, plus de testsleutel voor scanopdrachten (scripts/connector-test.sh).
       QBICLE_CONNECTOR: ${QBICLE_CONNECTOR:-}
       QBICLE_CONNECTOR_TEKENSLEUTEL: ${QBICLE_CONNECTOR_TEKENSLEUTEL:-}
@@ -230,10 +263,20 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       QBICLE_ASSISTENT: ${QBICLE_ASSISTENT:-}
       QBICLE_ASSISTENT_CAP_DOLLAR: ${QBICLE_ASSISTENT_CAP_DOLLAR:-}
+      # Koppelingen: leeg = testmodus (docs/cloudkoppelingen.md). Echte koppelingen alleen voor je eigen organisatie.
+      QBICLE_ECHTE_KOPPELINGEN: ${QBICLE_ECHTE_KOPPELINGEN:-}
+      QBICLE_ECHTE_KOPPELINGEN_ORGS: ${QBICLE_ECHTE_KOPPELINGEN_ORGS:-}
+      QBICLE_KOPPEL_GEHEIM: ${QBICLE_KOPPEL_GEHEIM:-}
+      QBICLE_AWS_ROL_ARN: ${QBICLE_AWS_ROL_ARN:-}
+      QBICLE_AWS_SJABLOON_URL: ${QBICLE_AWS_SJABLOON_URL:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      QBICLE_AZURE_CLIENT_ID: ${QBICLE_AZURE_CLIENT_ID:-}
+      QBICLE_AZURE_CLIENT_SECRET: ${QBICLE_AZURE_CLIENT_SECRET:-}
     ports:
       # Andere poort op je computer: QBICLE_WEB_PORT=3300 (scripts/klantomgeving.sh kiest zelf een vrije).
-      - "${QBICLE_WEB_PORT:-3000}:3000"
-    entrypoint: ["npx", "--no-install", "tsx", "apps/web/src/server.ts"]
+      - "127.0.0.1:${QBICLE_WEB_PORT:-3000}:3000"
+    entrypoint: ["node_modules/.bin/tsx", "apps/web/src/server.ts"]
 
   # Interne cockpit voor Qbicle-medewerkers (klanten, abonnementen, incasso's, gebruik, support, agents).
   cockpit:
@@ -270,8 +313,8 @@ services:
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
     ports:
-      - "${QBICLE_COCKPIT_PORT:-3100}:3100"
-    entrypoint: ["npx", "--no-install", "tsx", "apps/cockpit/src/server.ts"]
+      - "127.0.0.1:${QBICLE_COCKPIT_PORT:-3100}:3100"
+    entrypoint: ["node_modules/.bin/tsx", "apps/cockpit/src/server.ts"]
 
 volumes:
   qbicle-connector-test:

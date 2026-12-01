@@ -10,10 +10,11 @@ import { authorize, isUuid, listOrganizationsForUser, type OrgListItem } from '.
  *
  * - De keuzelijst laat per organisatie zien wat haar onderscheidt (domeinen,
  *   pakket, laatste scan, aangemaakt op) en zet de laatst geopende bovenaan.
- * - Een organisatie zonder betaalgeschiedenis en zonder andere gebruikers mag de
- *   eigenaar zelf verwijderen, na het intypen van de naam. Alles met facturen,
- *   betalingen, een machtiging, een lopend betaald abonnement, andere leden of
- *   een IT-partner blijft staan: dat loopt via support.
+ * - Alleen een LEGE organisatie (geen domeinen, assets, scans of systemen) mag
+ *   de eigenaar zelf verwijderen, en alleen na een aangevinkte bevestiging
+ *   (Erik 30-11: "deze UI is niet goed en complex"). Alles met gegevens,
+ *   facturen, betalingen, een machtiging, een lopend betaald abonnement, andere
+ *   leden of een IT-partner blijft staan: dat loopt via support.
  */
 
 type UserActor = Actor & { userId: string };
@@ -34,6 +35,8 @@ export interface OrgKeuze extends OrgListItem {
   laatstGebruikt: Date | null;
   /** Er is nog een organisatie met dezelfde naam in deze lijst. */
   zelfdeNaam: boolean;
+  /** Geen domeinen, assets, scans of systemen: niets om kwijt te raken. */
+  leeg: boolean;
 }
 
 const MAX_DOMEINEN = 3;
@@ -42,7 +45,7 @@ export async function listOrganizationChoices(p: Platform, userId: string): Prom
   const orgs = await listOrganizationsForUser(p, userId);
   if (orgs.length === 0) return [];
   const ids = orgs.map((o) => o.id);
-  const [domains, subs, scans, used] = await Promise.all([
+  const [domains, subs, scans, used, inhoud] = await Promise.all([
     many<{ organization_id: string; name: string }>(
       p.pool,
       'SELECT organization_id, name FROM domain WHERE organization_id = ANY($1::uuid[]) ORDER BY organization_id, created_at, name',
@@ -67,7 +70,14 @@ export async function listOrganizationChoices(p: Platform, userId: string): Prom
       'SELECT organization_id, at FROM org_laatst_gebruikt WHERE user_id = $1 AND organization_id = ANY($2::uuid[])',
       [userId, ids],
     ),
+    many<{ organization_id: string }>(
+      p.pool,
+      `SELECT organization_id FROM asset WHERE organization_id = ANY($1::uuid[])
+       UNION SELECT organization_id FROM systeem WHERE organization_id = ANY($1::uuid[])`,
+      [ids],
+    ),
   ]);
+  const heeftInhoud = new Set(inhoud.map((i) => i.organization_id));
   const domainsBy = new Map<string, string[]>();
   for (const d of domains) domainsBy.set(d.organization_id, [...(domainsBy.get(d.organization_id) ?? []), d.name]);
   const subBy = new Map(subs.map((s) => [s.organization_id, s]));
@@ -91,6 +101,7 @@ export async function listOrganizationChoices(p: Platform, userId: string): Prom
         laatsteScan: scanBy.get(o.id) ?? null,
         laatstGebruikt: usedBy.get(o.id) ?? null,
         zelfdeNaam: (naamTelling.get(naamSleutel(o.name)) ?? 0) > 1,
+        leeg: all.length === 0 && !scanBy.has(o.id) && !heeftInhoud.has(o.id),
       };
     })
     .sort(
@@ -119,11 +130,13 @@ export interface OrgVerwijderInfo {
   id: string;
   name: string;
   createdAt: Date;
+  /** Wanneer deze gebruiker de organisatie het laatst opende. */
+  laatstGebruikt: Date | null;
+  /** Geen domeinen, assets, scans of systemen. Alleen dan kan de eigenaar haar zelf verwijderen. */
+  leeg: boolean;
   /** Leeg = mag verwijderd worden. Anders de redenen waarom niet, in gewone taal. */
   blokkades: string[];
   gevolgen: { domeinen: string[]; assets: number; scans: number; systemen: number; proef: boolean };
-  /** Organisaties van deze gebruiker met dezelfde naam (om naar over te stappen). */
-  zelfdeNaam: { id: string; name: string; aantalDomeinen: number }[];
 }
 
 export async function organizationDeleteInfo(p: Platform, userId: string, organizationId: string): Promise<OrgVerwijderInfo> {
@@ -167,7 +180,13 @@ export async function organizationDeleteInfo(p: Platform, userId: string, organi
        (SELECT count(*)::int FROM subscription WHERE organization_id = $1 AND status = 'proef') AS proef`,
     [organizationId, userId],
   );
+  const leeg = !c!.domeinen?.length && !c!.assets && !c!.scans && !c!.systemen;
   const blokkades: string[] = [];
+  if (!leeg) {
+    blokkades.push(
+      'Deze organisatie is in gebruik: er staan domeinen of scangegevens in. Een organisatie met gegevens verwijder je niet zelf. Moet ze toch weg, neem dan contact op met support.',
+    );
+  }
   if (role?.role !== 'eigenaar') blokkades.push('Alleen de eigenaar van deze organisatie kan haar verwijderen.');
   if (org.kind !== 'klant') blokkades.push('Een partnerorganisatie verwijder je via support.');
   if (c!.betaald) blokkades.push('Er loopt een betaald abonnement. Zeg dat eerst op, of vraag support om de organisatie samen te voegen.');
@@ -177,35 +196,34 @@ export async function organizationDeleteInfo(p: Platform, userId: string, organi
   if (c!.partners) blokkades.push('Er is een IT-partner gekoppeld. Trek die toegang eerst in bij Account.');
   if (c!.voorstellen) blokkades.push('Er staan supportgegevens bij deze organisatie die we moeten bewaren; neem contact op met support.');
 
-  const zelfde = await many<{ id: string; name: string; aantal: number }>(
-    p.pool,
-    `SELECT o.id, o.name, (SELECT count(*)::int FROM domain d WHERE d.organization_id = o.id) AS aantal
-       FROM membership m JOIN organization o ON o.id = m.organization_id
-      WHERE m.user_id = $1 AND o.id <> $2 AND lower(btrim(o.name)) = lower(btrim($3))
-      ORDER BY o.created_at DESC`,
-    [userId, organizationId, org.name],
-  );
+  const gebruikt = await one<{ at: Date }>(p.pool, 'SELECT at FROM org_laatst_gebruikt WHERE user_id = $1 AND organization_id = $2', [userId, organizationId]);
   return {
     id: org.id,
     name: org.name,
     createdAt: org.created_at,
+    laatstGebruikt: gebruikt?.at ?? null,
+    leeg,
     blokkades,
     gevolgen: { domeinen: c!.domeinen ?? [], assets: c!.assets, scans: c!.scans, systemen: c!.systemen, proef: c!.proef > 0 },
-    zelfdeNaam: zelfde.map((z) => ({ id: z.id, name: z.name, aantalDomeinen: z.aantal })),
   };
 }
 
 /**
- * Verwijdert een organisatie die nooit betaald heeft en waar niemand anders bij
- * kan. De eigenaar moet de naam intypen. Het logboek blijft bestaan (geen
+ * Verwijdert een LEGE organisatie die nooit betaald heeft en waar niemand anders
+ * bij kan. De eigenaar moet expliciet bevestigen (vinkje aan, of de naam
+ * intypen); zonder bevestiging gebeurt er niets. Het logboek blijft bestaan (geen
  * verwijzing naar de organisatie), met wie het deed en wat er verdween.
  */
-export async function deleteOrganization(p: Platform, actor: UserActor, organizationId: string, bevestiging: string): Promise<{ name: string }> {
+export async function deleteOrganization(
+  p: Platform,
+  actor: UserActor,
+  organizationId: string,
+  bevestiging: { bevestigd?: boolean; naam?: string },
+): Promise<{ name: string }> {
   const info = await organizationDeleteInfo(p, actor.userId, organizationId);
   if (info.blokkades.length) throw new PlatformError('conflict', info.blokkades[0]!);
-  if (naamSleutel(bevestiging ?? '') !== naamSleutel(info.name)) {
-    throw new PlatformError('ongeldige_invoer', `Typ de naam van de organisatie (${info.name}) om te bevestigen.`);
-  }
+  const ok = bevestiging.bevestigd === true || (bevestiging.naam !== undefined && naamSleutel(bevestiging.naam) === naamSleutel(info.name));
+  if (!ok) throw new PlatformError('ongeldige_invoer', 'Vink aan dat je deze lege organisatie wilt verwijderen. Er is niets verwijderd.');
   await withTransaction(p.pool, async (q) => {
     // Opnieuw controleren binnen de transactie, met de organisatie op slot.
     await q.query('SELECT 1 FROM organization WHERE id = $1 FOR UPDATE', [organizationId]);
@@ -214,7 +232,9 @@ export async function deleteOrganization(p: Platform, actor: UserActor, organiza
       `SELECT ((SELECT count(*) FROM payment WHERE organization_id = $1) + (SELECT count(*) FROM invoice WHERE organization_id = $1)
              + (SELECT count(*) FROM payment_mandate WHERE organization_id = $1)
              + (SELECT count(*) FROM subscription WHERE organization_id = $1 AND status IN ('actief', 'achterstallig', 'opgezegd'))
-             + (SELECT count(*) FROM membership WHERE organization_id = $1 AND user_id <> $2))::int AS n`,
+             + (SELECT count(*) FROM membership WHERE organization_id = $1 AND user_id <> $2)
+             + (SELECT count(*) FROM domain WHERE organization_id = $1) + (SELECT count(*) FROM asset WHERE organization_id = $1)
+             + (SELECT count(*) FROM systeem WHERE organization_id = $1))::int AS n`,
       [organizationId, actor.userId],
     );
     if (nogSteeds!.n > 0) throw new PlatformError('conflict', 'Er is net iets veranderd aan deze organisatie. Ververs de pagina.');
@@ -222,7 +242,7 @@ export async function deleteOrganization(p: Platform, actor: UserActor, organiza
       organizationId,
       action: 'org.verwijderd',
       subject: organizationId,
-      detail: { naam: info.name, domeinen: info.gevolgen.domeinen, assets: info.gevolgen.assets, scans: info.gevolgen.scans },
+      detail: { naam: info.name, aangemaakt: info.createdAt.toISOString(), leeg: true },
     });
     await q.query('DELETE FROM organization WHERE id = $1', [organizationId]);
   });

@@ -215,7 +215,7 @@ export async function geefScanopdracht(p: Platform, actor: UserActor, organizati
   return { tot };
 }
 
-export async function trekScanopdrachtIn(p: Platform, actor: UserActor, organizationId: string, id: string): Promise<void> {
+export async function trekNetwerkScanopdrachtIn(p: Platform, actor: UserActor, organizationId: string, id: string): Promise<void> {
   uitAan();
   await authorize(p.pool, actor.userId, organizationId, 'org:wijzigen');
   const r = await rij(p, organizationId, id);

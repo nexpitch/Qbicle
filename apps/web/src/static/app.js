@@ -13,8 +13,19 @@
     return null;
   }
 
+  // Qbicle Audit is een apart product met een eigen inlogpagina.
+  function inlogPad() { return location.pathname.indexOf('/audit') === 0 ? '/audit/inloggen' : '/inloggen'; }
+
   function pick(obj, path) {
     return path.split('.').reduce(function (o, k) { return o == null ? undefined : o[k]; }, obj);
+  }
+
+  // Alleen naar onze eigen app of een https-adres (de betaalpagina). Nooit javascript: of data:.
+  function safeDest(dest) {
+    try {
+      var u = new URL(String(dest), location.href);
+      return u.origin === location.origin || u.protocol === 'https:';
+    } catch (e) { return false; }
   }
 
   function nextUrl(template, json) {
@@ -109,10 +120,59 @@
   var MIN_BEZIG_MS = 900;
   var wacht = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
+  // Naam intypen om te bevestigen (data-typ-bevestig): hoofdletters, spaties en een punt
+  // aan het eind maken niet uit. Klopt het niet, dan staat direct onder het veld wat er mis is.
+  function typNorm(v) { return String(v || '').replace(/\s+/g, '').toLowerCase().replace(/\.$/, ''); }
+  function typHint(input) {
+    var id = input.getAttribute('aria-describedby');
+    var hint = id ? document.getElementById(id) : null;
+    if (hint && !hint.dataset.standaard) hint.dataset.standaard = hint.textContent;
+    return hint;
+  }
+  function typStand(input, stand, tekst) {
+    var hint = typHint(input);
+    input.setAttribute('aria-invalid', stand === 'fout' ? 'true' : 'false');
+    if (!hint) return;
+    hint.classList.toggle('fout', stand === 'fout');
+    hint.classList.toggle('ok', stand === 'ok');
+    hint.textContent = tekst || hint.dataset.standaard || '';
+  }
+  function typFout(input) {
+    var doel = typNorm(input.dataset.typBevestig);
+    var v = typNorm(input.value);
+    if (!v) return 'Typ eerst ' + input.dataset.typBevestig + ' in dit veld.';
+    if (doel.indexOf('.') > 0 && v === doel.slice(0, doel.indexOf('.'))) return 'Bijna: de extensie ontbreekt. Typ de volledige naam: ' + input.dataset.typBevestig;
+    return 'Dit klopt nog niet. Typ de volledige naam: ' + input.dataset.typBevestig;
+  }
+  document.addEventListener('input', function (e) {
+    var input = e.target;
+    if (!(input instanceof HTMLInputElement) || !input.dataset.typBevestig) return;
+    var err = input.form && input.form.querySelector('.form-fout');
+    if (err) err.hidden = true;
+    if (typNorm(input.value) === typNorm(input.dataset.typBevestig)) typStand(input, 'ok', 'Klopt. Je kunt nu definitief verwijderen.');
+    else typStand(input, 'neutraal');
+  });
+
   document.addEventListener('submit', async function (e) {
     var form = e.target;
     if (!(form instanceof HTMLFormElement) || !form.dataset.api) return;
     e.preventDefault();
+    // Knop met formnovalidate (bijv. "Microsoft" bij registreren): controleer alleen de velden die
+    // hij nodig heeft (data-velden), zoals de bedrijfsnaam en het vinkje voor de voorwaarden.
+    var sub = e.submitter;
+    if (sub && sub.dataset && sub.dataset.velden) {
+      var velden = sub.dataset.velden.split(' ');
+      for (var i = 0; i < velden.length; i++) {
+        var veld = form.elements.namedItem(velden[i]);
+        if (veld && veld.reportValidity && !veld.reportValidity()) return;
+      }
+    }
+    var typVeld = form.querySelector('input[data-typ-bevestig]');
+    if (typVeld && typNorm(typVeld.value) !== typNorm(typVeld.dataset.typBevestig)) {
+      typStand(typVeld, 'fout', typFout(typVeld));
+      typVeld.focus();
+      return;
+    }
     if (form.dataset.bevestig && !window.confirm(form.dataset.bevestig)) return;
     if (form.dataset.bezigMet) return; // al bezig: niet twee keer versturen
     form.dataset.bezigMet = '1';
@@ -131,11 +191,15 @@
     if (box) toonControle(box, { stand: 'bezig', titel: form.dataset.controle || 'Bezig met controleren…', tekst: form.dataset.controleTekst || '' });
     var begin = Date.now();
     var blijft = false; // true als we naar een andere pagina gaan: knop dan bezig laten
+    // Optioneel: laat zien dat we bezig zijn (bijv. "Even nadenken...") op de plek van het antwoord.
+    var bezigIn = form.dataset.bezig && document.getElementById(form.dataset.toonIn || '');
+    if (bezigIn && !('value' in bezigIn)) { bezigIn.textContent = form.dataset.bezig; bezigIn.hidden = false; }
     try {
       var r = await send(form.dataset.api, form.dataset.method || 'POST', formToJson(form, e.submitter));
       if (box && Date.now() - begin < MIN_BEZIG_MS) await wacht(MIN_BEZIG_MS - (Date.now() - begin));
       if (!r.ok) {
-        if (r.status === 401) { blijft = true; location.href = '/inloggen'; return; }
+        if (r.status === 401) { blijft = true; location.href = inlogPad(); return; }
+        if (bezigIn) bezigIn.hidden = true;
         var tekst = r.json.bericht || 'Er ging iets mis. Probeer het opnieuw.';
         if (box) toonControle(box, { stand: 'fout', titel: 'De controle lukte niet.', tekst: tekst });
         else showError(form, tekst);
@@ -154,7 +218,8 @@
         // Toon een waarde uit het antwoord (bijv. een deellink) in plaats van te herladen.
         var out = document.getElementById(form.dataset.toonIn || '');
         var waarde = String(pick(r.json, form.dataset.toonVeld) ?? '');
-        if (out) { out.value = waarde; out.hidden = false; }
+        if (out && 'value' in out) { out.value = waarde; out.hidden = false; }
+        else if (out) { out.textContent = waarde; out.hidden = false; }
         // Sjablonen naast het formulier (bijv. het bericht voor de webbouwer) met de waarde invullen.
         var blok = form.closest('[data-code-blok]');
         if (blok) {
@@ -169,17 +234,18 @@
           blok.querySelectorAll('[data-href-sjabloon]').forEach(function (el) { el.setAttribute('href', vul(el.getAttribute('data-href-sjabloon'), true)); });
           blok.querySelectorAll('[data-sjabloon-tekst]').forEach(function (el) { el.textContent = vul(el.getAttribute('data-sjabloon-tekst'), false); });
         }
-        if (out) { out.focus(); out.select(); }
+        if (out && 'value' in out) { out.focus(); out.select(); }
         return;
       }
       blijft = true;
       if (form.dataset.nextVeld) {
         var dest = pick(r.json, form.dataset.nextVeld);
-        if (dest) { location.href = dest; return; }
+        if (dest && safeDest(dest)) { location.href = dest; return; }
       }
       if (form.dataset.next) { location.href = nextUrl(form.dataset.next, r.json); return; }
       location.reload();
     } catch (x) {
+      if (bezigIn) bezigIn.hidden = true;
       var geenVerbinding = 'Geen verbinding met Qbicle. Controleer je internet en probeer het opnieuw.';
       if (box) toonControle(box, { stand: 'fout', titel: 'De controle lukte niet.', tekst: geenVerbinding });
       else showError(form, geenVerbinding);
@@ -254,18 +320,26 @@
         // Uitnodiging openen zonder in te loggen: token even bewaren, inloggen, daarna verder.
         if (r.status === 401 && tokenBox.dataset.bewaarToken) {
           store('set', tokenBox.dataset.bewaarToken, token);
-          location.href = '/inloggen';
+          location.href = inlogPad();
           return;
         }
         if (!r.ok) { status.textContent = r.json.bericht || 'Deze link werkt niet meer. Vraag een nieuwe aan.'; return; }
         var reg = r.json.registratie;
         var pending = store('get', 'uitnodiging');
-        if (pending && !tokenBox.dataset.bewaarToken) {
+        var auditPending = store('get', 'audit-uitnodiging');
+        if (r.json.dealId) {
+          location.href = '/audit/d/' + encodeURIComponent(r.json.dealId);
+        } else if (auditPending && !tokenBox.dataset.bewaarToken) {
+          store('remove', 'audit-uitnodiging');
+          location.href = '/audit/uitnodiging#token=' + encodeURIComponent(auditPending);
+        } else if (reg && reg.product === 'audit') {
+          location.href = '/audit/nieuw';
+        } else if (pending && !tokenBox.dataset.bewaarToken) {
           store('remove', 'uitnodiging');
           location.href = '/uitnodiging#token=' + encodeURIComponent(pending);
         } else if (reg && reg.organizationId) {
           // Bestond de organisatie al (zelfde naam), dan geen welkomstap maar gewoon het overzicht.
-          location.href = '/o/' + reg.organizationId + (reg.product === 'audit' ? '/audit/bestellen' : reg.bestaand ? '/overzicht?al-bekend' : '/welkom');
+          location.href = '/o/' + reg.organizationId + (reg.bestaand ? '/overzicht?al-bekend' : '/welkom');
         } else if (r.json.organizationId) {
           location.href = '/o/' + r.json.organizationId + '/overzicht';
         } else {
@@ -516,6 +590,78 @@
   }
 })();
 
+// Tabbladen op de assetpagina: direct wisselen zonder herladen, ?tab=... in de adresbalk
+// (zodat herladen na een actie hetzelfde tabblad toont), pijltjestoetsen, en een link naar
+// iets in een verborgen tabblad (zoals #wpk-kop of ?tab=wordpress#wpk-kop) opent eerst dat tabblad.
+(function () {
+  var box = document.querySelector('[data-tabs]');
+  if (!box) return;
+  var tabs = Array.prototype.slice.call(box.querySelectorAll('[role="tab"]'));
+  function kies(key, focus) {
+    var gevonden = false;
+    tabs.forEach(function (t) {
+      var aan = t.getAttribute('data-tab') === key;
+      if (aan) gevonden = true;
+      t.setAttribute('aria-selected', aan ? 'true' : 'false');
+      t.tabIndex = aan ? 0 : -1;
+      var p = document.getElementById(t.getAttribute('aria-controls'));
+      if (p) p.hidden = !aan;
+      if (aan && focus) t.focus();
+    });
+    if (!gevonden) return false;
+    var url = new URL(location.href);
+    url.searchParams.set('tab', key);
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+    return true;
+  }
+  function paneelVan(el) {
+    var p = el && el.closest('[data-paneel]');
+    return p ? p.getAttribute('data-paneel') : null;
+  }
+  function gaNaar(id) {
+    var el = id && document.getElementById(id);
+    if (!el) return false;
+    var key = paneelVan(el);
+    if (key) kies(key);
+    var d = el.closest('details');
+    while (d) { d.open = true; d = d.parentElement && d.parentElement.closest('details'); }
+    if (el.tagName === 'DETAILS') el.open = true;
+    el.scrollIntoView({ block: 'start' });
+    return true;
+  }
+  box.addEventListener('click', function (e) {
+    var t = e.target.closest('[role="tab"]');
+    if (!t || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    kies(t.getAttribute('data-tab'));
+  });
+  box.addEventListener('keydown', function (e) {
+    var t = e.target.closest('[role="tab"]');
+    if (!t) return;
+    var i = tabs.indexOf(t), j = -1;
+    if (e.key === 'ArrowRight') j = (i + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') j = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = tabs.length - 1;
+    if (j < 0) return;
+    e.preventDefault();
+    kies(tabs[j].getAttribute('data-tab'), true);
+  });
+  // Links op dezelfde pagina: "#id" of "?tab=x#id".
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (!a || a.closest('[role="tablist"]') || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    var href = a.getAttribute('href');
+    if (!href || (href.charAt(0) !== '#' && href.indexOf('?tab=') !== 0)) return;
+    var m = /^\?tab=([\w-]+)/.exec(href);
+    var id = href.indexOf('#') >= 0 ? decodeURIComponent(href.slice(href.indexOf('#') + 1)) : '';
+    if (m && !kies(m[1])) return;
+    e.preventDefault();
+    if (id) { history.replaceState(null, '', location.pathname + location.search + '#' + id); gaNaar(id); }
+  });
+  if (location.hash) gaNaar(decodeURIComponent(location.hash.slice(1)));
+})();
+
 // Een link naar iets in een ingeklapt blok (bijvoorbeeld "opgelost in 30 dagen" naar de
 // geschiedenis) klapt dat blok eerst open, zodat je niet op een lege plek uitkomt.
 (function () {
@@ -715,4 +861,64 @@
     });
   }
   start();
+})();
+
+// Kop: het puntje bij het belletje (ongelezen meldingen) en de kleur van het statusvinkje.
+// Zonder JavaScript zijn het gewone links; hier vullen we alleen de stand in.
+(function () {
+  'use strict';
+  var bel = document.querySelector('[data-meldingen-teller]');
+  if (bel) {
+    fetch(bel.getAttribute('data-meldingen-teller'), { credentials: 'same-origin', headers: { accept: 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.ongelezen) return;
+        var stip = bel.querySelector('[data-melding-stip]');
+        var tekst = bel.querySelector('[data-melding-tekst]');
+        if (stip) stip.hidden = false;
+        if (tekst) tekst.textContent = j.ongelezen === 1 ? ', één nieuwe' : ', ' + j.ongelezen + ' nieuwe';
+        bel.setAttribute('aria-label', 'Meldingen' + (j.ongelezen === 1 ? ', één nieuwe' : ', ' + j.ongelezen + ' nieuwe'));
+      })
+      .catch(function () {});
+  }
+
+  var st = document.querySelector('[data-status-bron]');
+  if (st) {
+    fetch(st.getAttribute('data-status-bron'), { headers: { accept: 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j) return;
+        // Alleen een puntje bij verstoord of storing; "werkt" en "niet gemeten" laten we rustig.
+        var stip = st.querySelector('[data-status-stip]');
+        if (stip && (j.stand === 'verstoord' || j.stand === 'storing')) {
+          stip.hidden = false;
+          stip.className = 'status-stip ss-' + j.stand;
+        }
+        st.setAttribute('title', 'Systeemstatus: ' + j.zin);
+        st.setAttribute('aria-label', 'Systeemstatus: ' + j.zin);
+      })
+      .catch(function () {});
+  }
+
+  // Een melding openen = gelezen. sendBeacon kan geen JSON met eigen kop sturen, dus fetch met keepalive.
+  document.addEventListener('click', function (e) {
+    var a = e.target instanceof Element ? e.target.closest('[data-melding-open]') : null;
+    if (!a) return;
+    try {
+      fetch(a.getAttribute('data-melding-api'), {
+        method: 'POST',
+        keepalive: true,
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ sleutel: a.getAttribute('data-melding-open') }),
+      }).catch(function () {});
+    } catch (err) { /* openen gaat altijd door */ }
+  });
+
+  // Profielmenu sluiten bij een klik ernaast of Escape.
+  var profiel = document.querySelector('details.profiel');
+  if (profiel) {
+    document.addEventListener('click', function (e) { if (profiel.open && !profiel.contains(e.target)) profiel.open = false; });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && profiel.open) { profiel.open = false; profiel.querySelector('summary').focus(); } });
+  }
 })();

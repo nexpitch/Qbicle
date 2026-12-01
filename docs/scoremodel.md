@@ -9,7 +9,7 @@ Per open bevinding *i*: `w = b × m × z × k × r`
 | Factor | Waarden |
 |---|---|
 | b, basisgewicht | per bevinding, zie tabel hieronder |
-| m, misbruik | 2,0 als een gekoppelde CVE in CISA KEV staat; 1,5 bij EPSS boven 0,1, een NCSC-advies met kans hoog of een DTC-waarschuwing; anders 1,0 |
+| m, misbruik | 2,0 als een gekoppelde CVE in CISA KEV staat; 1,75 bij EPSS vanaf 0,5 (v0.6); 1,5 bij EPSS boven 0,1, een NCSC-advies met kans hoog of een DTC-waarschuwing; anders 1,0. KEV en EPSS worden dagelijks ververst (dreigingsnieuws), dus een bestaand lek kan zonder nieuwe scan zwaarder gaan wegen |
 | z, zichtbaarheid | 1,0 hoofddomein, website en mail; 0,7 overige subdomeinen; 0,5 alleen in CT-logs |
 | k, zekerheid | 1,0 Technisch vastgesteld en Door jou opgegeven; 0,5 Mogelijk risico; 0 Onbekend |
 | r, herhaling | 1,0 voor de zwaarste bevinding per sleutel; 0,25 voor dezelfde sleutel op een ander asset (bijvoorbeeld apex en www); 0 voor een tweede "kapot certificaat"-bevinding op hetzelfde certificaat |

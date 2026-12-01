@@ -22,7 +22,7 @@ describe.skipIf(!hasDb)('register systemen (web)', () => {
   beforeAll(async () => {
     p = await createTestPlatform();
     web = createWeb(p, { secureCookies: true, trustProxy: false });
-    await send('POST', '/api/v1/registratie', { email: 'sys@test.nl', organisatie: 'Systeem BV', pakket: 'mkb', interval: 'jaar' }, '');
+    await send('POST', '/api/v1/registratie', { email: 'sys@test.nl', organisatie: 'Systeem BV', pakket: 'mkb', interval: 'jaar', akkoord: 'aan' }, '');
     const token = extractToken(p.mailer.last('sys@test.nl')!.text, 'qbl_')!;
     const login = await send('POST', '/api/v1/auth/inloggen', { token }, '');
     org = ((await login.json()) as any).registratie.organizationId;

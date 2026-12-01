@@ -25,6 +25,9 @@ export type AuditAction =
   | 'connector.scanopdracht_ingetrokken'
   | 'auth.inloglink_aangevraagd'
   | 'auth.ingelogd'
+  | 'auth.account_gekoppeld'
+  | 'auth.adres_niet_bevestigd'
+  | 'voorwaarden.geaccepteerd'
   | 'auth.uitgelogd'
   | 'auth.account_aangemaakt'
   | 'org.aangemaakt'
@@ -45,6 +48,7 @@ export type AuditAction =
   | 'domein.verificatie_vervallen'
   | 'domein.verwijderd'
   | 'domein.gewijzigd'
+  | 'domein.verplaatst'
   | 'domein.suggestie_afgewezen'
   | 'domein.nagemaakt_beoordeeld'
   | 'domein.nagemaakt_herzien'
@@ -64,10 +68,12 @@ export type AuditAction =
   | 'btw.gecontroleerd'
   | 'contactpersoon.gewijzigd'
   | 'herinneringen.gewijzigd'
+  | 'startgids.stap'
   | 'contactpersoon.verwijderd'
   | 'mandaat.afgegeven'
   | 'mandaat.ingetrokken'
   | 'betaalwijze.factuur_aangevraagd'
+  | 'betaalwijze.terug_naar_incasso'
   | 'audit_opdracht.aangemaakt'
   | 'systeem.toegevoegd'
   | 'systeem.gewijzigd'
@@ -78,9 +84,24 @@ export type AuditAction =
   | 'cloudpartij.afgewezen'
   // Qbicle Assistent (packages/assistent): vraag, uitleg, naar support, instellingen.
   | `assistent.${string}`
+  | 'koppeling.beta_toestemming'
+  | 'koppeling.beta_ingetrokken'
+  | 'bewaking.beoordeeld'
+  | 'meldkanaal.toegevoegd'
+  | 'meldkanaal.verwijderd'
+  | 'meldkanaal.gewijzigd'
+  | 'meldkanaal.getest'
+  | 'meldkanaal.bevestigd'
+  | 'meldkanaal.afgemeld'
+  | 'integratie.interesse'
+  | 'scanopdracht.getekend'
+  | 'scanopdracht.ingetrokken'
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
+  // Poortscan met scanopdracht (achter feature-vlag).
+  | `poortscan.${string}`
   | `cockpit.${string}`
-  | `ops.${string}`;
+  | `ops.${string}`
+  | `deal.${string}`;
 
 export interface AuditEntry {
   organizationId: string | null;

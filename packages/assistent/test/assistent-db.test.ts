@@ -110,6 +110,20 @@ describe.skipIf(!hasDb)('Qbicle Assistent (database)', () => {
     expect(rows[0].n).toBe(2);
   });
 
+  it('laat het model in de laatste ronde antwoorden in plaats van eindeloos te zoeken', async () => {
+    // Het echte model zocht soms tot de rondes op waren (testset 30-11). Laatste ronde: geen tools.
+    const blijfZoeken: Stap = (params) =>
+      (params as { tool_choice?: { type: string } }).tool_choice?.type === 'none'
+        ? eind({ antwoord: 'DMARC houdt nepmail tegen.', bron_ids: ['kb:dmarc'] })(params)
+        : tool('kennisbank_zoeken', { vraag: 'dmarc' })(params);
+    const { a, m } = maak(Array.from({ length: DEFAULT_ASSISTENT_CONFIG.maxRondes }, () => blijfZoeken));
+    const r = await stelVraag(a, p, anna, { organizationId: orgA, vraag: 'Wat is DMARC?' });
+    expect(r).toMatchObject({ weetNiet: false, antwoord: 'DMARC houdt nepmail tegen.' });
+    expect(m.aanroepen).toHaveLength(DEFAULT_ASSISTENT_CONFIG.maxRondes);
+    expect(m.aanroepen.slice(0, -1).every((x) => !('tool_choice' in x))).toBe(true);
+    expect(m.aanroepen.at(-1)!.tool_choice).toEqual({ type: 'none' });
+  });
+
   it('kan geen gegevens van een andere organisatie ophalen, ook niet met een geldig asset-id', async () => {
     const vreemd = (await getDashboard(p, kees.userId, orgK)).assets[0]!.id;
     let gezien = '';

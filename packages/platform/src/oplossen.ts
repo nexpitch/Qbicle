@@ -1,4 +1,5 @@
-import { herinneringDagen, type ForWho, type HerinneringDagen } from '@qbicle/score';
+import type { ForWho } from '@qbicle/score';
+import { hoofddomein } from '@qbicle/scanner';
 
 /**
  * "Zo los je het op": per bevinding een stap-voor-stapuitleg die een leek zelf
@@ -124,8 +125,6 @@ export interface OplosContext {
   rapportAdres?: RapportAdres | null;
   /** Adres voor security.txt (contact bij een urgent lek, anders als rapportAdres). */
   securityAdres?: RapportAdres | null;
-  /** Hoeveel dagen van tevoren Qbicle herinnert (instelling van de klant). */
-  herinneringDagen?: HerinneringDagen | null;
   now?: Date;
 }
 
@@ -227,13 +226,6 @@ function platformNotitie(ctx: OplosContext): string[] {
       ? `Je domein staat bij ${ctx.dns!.naam}. Draait je website ook daar, dan kun je dit meestal niet zelf instellen; dat regelt het platform. Vraag het na bij hun helpdesk.`
       : 'Staat je website op een platform als Wix, Squarespace of Shopify? Dan kun je dit meestal niet zelf instellen en regelt het platform het. Vraag het na bij hun helpdesk.',
   ];
-}
-
-/** "twee weken", "een week" of "10 dagen". */
-function dagenTekst(d: number): string {
-  if (d === 7) return 'een week';
-  if (d % 7 === 0) return `${['', 'een', 'twee', 'drie', 'vier', 'vijf', 'zes'][d / 7] ?? d / 7} weken`.replace(/^een weken$/, 'een week');
-  return `${d} dagen`;
 }
 
 function securityTxt(ctx: OplosContext): string {
@@ -498,7 +490,7 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
               ? 'Het bestand security.txt verloopt binnenkort. Vervang het door de inhoud hieronder (met een nieuwe datum bij Expires).'
               : 'Maak een tekstbestand met de inhoud hieronder.',
           'Zet het op je website op het adres /.well-known/security.txt.',
-          `Je hoeft niets te onthouden: Qbicle herinnert je ${dagenTekst(herinneringDagen('securitytxt', ctx.herinneringDagen))} voor de datum bij Expires, met een melding, een actie en een mail.`,
+          'Je hoeft niets te onthouden: twee weken voor de datum bij Expires staat het vanzelf weer bij je acties, en krijg je een mail.',
         ],
         bestand: { pad: '/.well-known/security.txt', inhoud: securityTxt(ctx) },
         adres: secAdres
@@ -520,9 +512,9 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
         });
       } else if (findingKey === 'web.xcto_missing') {
         headers.push({ naam: 'X-Content-Type-Options', waarde: 'nosniff', uitleg: 'Browsers raden dan niet zelf wat een bestand is.' });
-      } else if (findingKey === 'web.referrer_missing') {
+      } else if (findingKey === 'web.referrer_missing' || findingKey === 'web.referrer_unsafe') {
         headers.push({ naam: 'Referrer-Policy', waarde: 'strict-origin-when-cross-origin', uitleg: 'Andere websites zien dan niet de volledige adressen van je pagina’s.' });
-      } else if (findingKey === 'web.framing_unprotected') {
+      } else if (findingKey === 'web.framing_unprotected' || findingKey === 'web.framing_login') {
         headers.push({ naam: 'Content-Security-Policy', waarde: "frame-ancestors 'self'", uitleg: 'Andere websites kunnen je pagina’s dan niet onzichtbaar insluiten.' });
       }
       const csp = findingKey === 'web.csp_missing';
@@ -612,6 +604,19 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
         ],
         waarschuwingen: ['Een nieuwere PHP-versie kan een oude website breken. Laat je webbouwer de website daarna even testen.'],
       });
+    case 'tls-oud-uitzetten':
+      return af(ctx, {
+        ingreep: 'aanvragen',
+        wie: 'hosting',
+        wieTekst: 'Dit doet je hostingpartij of de beheerder van de server. Je hoeft het alleen aan te vragen.',
+        duur: 'Ongeveer 5 minuten om aan te vragen',
+        stappen: [
+          `Stuur je hostingpartij een bericht dat de server van ${ctx.naam} nog TLS 1.0 of 1.1 accepteert (zie de bevinding hierboven).`,
+          'Vraag of ze alleen TLS 1.2 en 1.3 aanzetten. Alle gangbare browsers ondersteunen die al jaren.',
+          'Heb je zelf een VPS of eigen server? Laat je IT-partner dit in de webserver instellen (Apache: SSLProtocol, Nginx: ssl_protocols).',
+        ],
+        waarschuwingen: platformNotitie(ctx),
+      });
     case 'cert-vernieuwen':
       return af(ctx, {
         ingreep: 'aanvragen',
@@ -697,6 +702,49 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
           'Wordt het domein echt misbruikt? Meld het bij de registrar van het domein (staat in de WHOIS) en bij de Fraudehelpdesk.',
         ],
         waarschuwingen: ['Neem zelf geen contact op met de eigenaar van het domein en koop het niet zomaar: overleg eerst met je IT-partner of een jurist.'],
+      });
+    case 'subdomein-overname':
+    case 'dns-opruimen': {
+      const stappen = ctx.dns && ctx.dns.stappen.length > 1 ? ctx.dns.stappen.slice(0, -1) : [
+        'Log in bij de partij waar je domein staat (vaak je hostingpartij of de partij waar je de domeinnaam hebt gekocht).',
+        'Kies je domein en zoek naar DNS, DNS-beheer of DNS-instellingen.',
+      ];
+      return af(ctx, {
+        ingreep: 'dns-aanpassen',
+        wie: 'zelf',
+        wieTekst: zelfOfIt(ctx),
+        duur: 'Ongeveer 5 minuten',
+        stappen: [
+          `Vraag eerst even rond of iemand ${ctx.naam} nog gebruikt (een oude website, actiepagina of testomgeving).`,
+          ...stappen,
+          `Zoek de regel voor ${korteNaam(ctx.naam, ctx.zone ?? hoofddomein(ctx.naam))} (meestal type CNAME) en verwijder hem. Wordt de dienst nog gebruikt? Zet hem dan weer aan bij de leverancier in plaats van de regel weg te halen.`,
+        ],
+        waarschuwingen: actionKey === 'subdomein-overname' ? ['Doe dit vandaag: zolang de regel er staat, kan een ander die plek claimen.'] : [],
+      });
+    }
+    case 'beheer-afschermen':
+      return af(ctx, {
+        ingreep: 'aanvragen',
+        wie: 'it-partner',
+        wieTekst: 'Stuur dit door naar je IT-partner of de beheerder van het systeem.',
+        duur: 'Ongeveer 30 minuten',
+        stappen: [
+          `Laat het beheerscherm op ${ctx.naam} alleen bereikbaar maken vanaf jullie eigen netwerk of via een VPN.`,
+          'Kan dat niet meteen: zet tweestapsverificatie aan, gebruik een sterk uniek wachtwoord en controleer of de software is bijgewerkt.',
+          'Daarna controleert Qbicle bij de volgende scan of het scherm nog openbaar is.',
+        ],
+      });
+    case 'toegang-op-afstand':
+      return af(ctx, {
+        ingreep: 'aanvragen',
+        wie: 'it-partner',
+        wieTekst: 'Vraag je IT-partner om dit te bevestigen.',
+        duur: 'Ongeveer 15 minuten',
+        stappen: [
+          `Vraag je IT-partner of de software achter ${ctx.naam} automatisch of binnen een paar dagen wordt bijgewerkt.`,
+          'Vraag of tweestapsverificatie voor iedereen verplicht is.',
+          'Gebruikt niemand deze inlog meer? Laat hem dan uitzetten.',
+        ],
       });
     case 'apparaat-in-beheer':
     case 'apparaat-vervangen':

@@ -13,6 +13,7 @@ export const LIMITS = {
   inloglinkPerEmail: { bucket: 'inloglink-email', max: 5, windowSeconds: 3600 },
   inloglinkPerIp: { bucket: 'inloglink-ip', max: 20, windowSeconds: 3600 },
   inloggenPerIp: { bucket: 'inloggen-ip', max: 30, windowSeconds: 900 },
+  aanmeldenViaAccountPerIp: { bucket: 'oidc-ip', max: 30, windowSeconds: 900 },
   uitnodigingPerOrg: { bucket: 'uitnodiging-org', max: 50, windowSeconds: 86400 },
   domeinPerOrg: { bucket: 'domein-org', max: 20, windowSeconds: 86400 },
   dnsCheckPerDomein: { bucket: 'dnscheck-domein', max: 10, windowSeconds: 3600 },
@@ -23,6 +24,7 @@ export const LIMITS = {
   wpKoppelcodePerOrg: { bucket: 'wp-koppelcode-org', max: 30, windowSeconds: 86400 },
   connectorKoppelenPerIp: { bucket: 'connector-koppelen-ip', max: 20, windowSeconds: 3600 },
   connectorCodePerOrg: { bucket: 'connector-code-org', max: 30, windowSeconds: 86400 },
+  supportVraagPerGebruiker: { bucket: 'support-gebruiker', max: 10, windowSeconds: 3600 },
 } as const satisfies Record<string, Limit>;
 
 /**

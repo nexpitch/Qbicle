@@ -3,6 +3,7 @@ import { ensureAgent, expireProposals, finishRun, propose, startRun } from './ag
 import type { OpsContext } from './context.ts';
 import { listScanJobs, recordError } from './health.ts';
 import { detectUsageSignals } from './usage.ts';
+import { legStatusVast } from './systeemstatus.ts';
 
 export const BEWAKER = {
   key: 'ops-bewaker',
@@ -118,6 +119,10 @@ export async function runBewaker(ctx: OpsContext): Promise<{ runId: string; stat
       });
       if (r.created) stats.foutMeldingen++;
     }
+
+    // 4. Systeemstatus: de gemeten stand per onderdeel vastleggen voor de statuspagina
+    //    (per dag de slechtste stand; een dag zonder ronde blijft "niet gemeten").
+    await legStatusVast(ctx);
 
     const total = stats.scansOpnieuw + stats.scanMeldingen + stats.gebruikMeldingen + stats.limietBerichten + stats.foutMeldingen;
     await finishRun(ctx.pool, runId, {

@@ -14,7 +14,7 @@ import {
   maakNetwerk,
   nieuweNetwerkCode,
   ontvangConnectorOverzicht,
-  trekScanopdrachtIn,
+  trekNetwerkScanopdrachtIn,
   verwijderNetwerk,
 } from '../src/index.ts';
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
@@ -127,7 +127,7 @@ describe.skipIf(!hasDb)('Qbicle Connector koppelen en ontvangen', () => {
     const audit = await listAudit(p.pool, org);
     expect(audit.map((x: { action: string }) => x.action)).toContain('connector.scanopdracht_gegeven');
 
-    await trekScanopdrachtIn(p, eigenaar, org, netId);
+    await trekNetwerkScanopdrachtIn(p, eigenaar, org, netId);
     const b = await ontvangConnectorOverzicht(p, sleutel, OVERZICHT, new Date(t1.getTime() + 3600_000));
     expect(b.scanopdracht).toBeUndefined();
   });

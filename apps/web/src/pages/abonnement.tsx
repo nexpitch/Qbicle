@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import { supplierLines, type AuditPackage, type BillingOverview, type Catalog, type Invoice, type Payment } from '@qbicle/platform';
 import { datum, euro, euroKort, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { LandEnBtw } from './afrekenen.tsx';
 
 type Ctx = { user: PageUser; org: NavOrg };
 
@@ -14,14 +15,12 @@ function StatusBadge(props: { b: BillingOverview }) {
   return <Status kind="unk">Geen abonnement</Status>;
 }
 
+/** Naar de afrekenstap: daar bevestig je land en btw-nummer en zie je het bedrag met btw. */
 function PayButton(props: { orgId: string; label: string; secondary?: boolean }) {
   return (
-    <form data-api={`/api/v1/organisaties/${props.orgId}/abonnement/betalen`} data-next-veld="betaalpagina">
-      <FormError />
-      <button class={`btn${props.secondary ? ' secondary' : ''}`} type="submit">
-        {props.label}
-      </button>
-    </form>
+    <a class={`btn${props.secondary ? ' secondary' : ''}`} href={`/o/${props.orgId}/abonnement/afrekenen`}>
+      {props.label}
+    </a>
   );
 }
 
@@ -197,55 +196,6 @@ export function FactuurPage(props: Ctx & { inv: Invoice }) {
         ) : null}
         {inv.number.startsWith('TEST-') ? <p class="small">Dit is een testfactuur: er is geen geld afgeschreven.</p> : null}
       </article>
-    </Layout>
-  );
-}
-
-export function AuditBestellenPage(props: Ctx & { packages: AuditPackage[]; catalog: Catalog; magBestellen: boolean }) {
-  const bestelbaar = props.packages.filter((p) => p.bestelbaar);
-  return (
-    <Layout title="Qbicle Audit bestellen" user={props.user} org={props.org}>
-      <div class="intro">
-        <span class="eyebrow">Qbicle Audit</span>
-        <h1>Welke onderneming wil je laten doorlichten?</h1>
-        <p class="lead">
-          We kijken alleen van buitenaf, zonder iets te proberen of in te loggen. Voor meer dan dat is schriftelijke toestemming van de verkoper nodig.
-        </p>
-      </div>
-      {props.magBestellen ? (
-        <form
-          class="card narrow"
-          data-api={`/api/v1/organisaties/${props.org.id}/audit-opdrachten`}
-          data-next-veld="betaalpagina"
-        >
-          <FormError />
-          <label>
-            Pakket
-            <select name="pakket">
-              {bestelbaar.map((p) => (
-                <option value={p.id}>
-                  {p.naam}: {euroKort(p.prijsCenten)} excl. btw, tot {p.maxDomeinen} domeinen
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Naam van de doelonderneming
-            <input type="text" name="doelbedrijf" required maxlength={120} />
-          </label>
-          <label>
-            Domeinnamen
-            <span class="hint">Eén per regel, bijvoorbeeld doelbedrijf.nl</span>
-            <textarea name="domeinen" data-lijst required></textarea>
-          </label>
-          <button class="btn wide" type="submit">
-            Naar betalen
-          </button>
-          <p class="small">Na betaling ontvang je binnen 5 werkdagen het rapport.</p>
-        </form>
-      ) : (
-        <p class="melding">Alleen de eigenaar van het account kan een Audit bestellen.</p>
-      )}
     </Layout>
   );
 }

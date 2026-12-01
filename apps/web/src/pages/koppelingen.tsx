@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import {
+  AWS_ORGANISATIE_STAPPEN,
   CATEGORIEEN,
   inPakket,
   KOPPELINGEN,
@@ -13,8 +14,13 @@ import {
   type Verdieping,
   type VoorbeeldBevinding,
 } from '@qbicle/koppelingen';
+import type { Child } from 'hono/jsx';
 import type { CloudPartijenOverzicht, GeregistreerdePartij } from '@qbicle/platform';
-import { Controle, datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { Controle, datum, FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
+import { AwsKoppelen, AzureKoppelen, CloudAssetsKaart, CloudflareKoppelen, TokenKoppelen, type CloudKoppelInfo } from './cloud.tsx';
+
+/** Artikel in het helpcentrum per koppeling (de rest valt terug op 'waarom koppelen'). */
+const HELP_ARTIKEL: Partial<Record<string, string>> = { 'google-workspace': 'google-workspace-koppelen', microsoft365: 'microsoft-365-koppelen' };
 
 type Ctx = { user: PageUser; org: NavOrg };
 
@@ -131,6 +137,9 @@ const ICOON_PAD: Record<StapScherm['icoon'], string> = {
   delegatie: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
   toevoegen: 'M12 5v14 M5 12h14',
   controleren: 'M20 6L9 17l-5-5',
+  downloaden: 'M12 3v12 M7 10l5 5 5-5 M5 21h14',
+  plakken: 'M9 4h6v3H9z M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2',
+  sleutel: 'M15 7a4 4 0 1 1-3.9 5H9l-1 1-1-1-1 1-1-1 2-2h4.1A4 4 0 0 1 15 7z',
 };
 
 function Icoon(props: { naam: StapScherm['icoon'] }) {
@@ -201,29 +210,61 @@ function StappenLijst(props: { k: Koppeling }) {
   );
 }
 
+/** "Koppel de Google Workspace van jouwbedrijf.nl": persoonlijk, met de geverifieerde domeinen van de organisatie. */
+function DomeinIntro(props: { orgId: string; intro: NonNullable<Verdieping['domeinIntro']>; domeinen: string[] }) {
+  const { intro, domeinen } = props;
+  const vul = (t: string, d: string) => t.replaceAll('{domein}', d);
+  if (!domeinen.length) {
+    return (
+      <section class="card domein-intro">
+        <h2>{vul(intro.titel, 'jullie domein')}</h2>
+        <p>
+          Verifieer eerst het domein van jullie mail onder <a href={`/o/${props.orgId}/domeinen`}>Domeinen</a>. Qbicle koppelt alleen een Google Workspace
+          waarvan het hoofddomein bij jullie hoort.
+        </p>
+      </section>
+    );
+  }
+  const eerste = domeinen[0]!;
+  return (
+    <section class="card domein-intro">
+      <h2>{vul(intro.titel, domeinen.length === 1 ? eerste : domeinen.join(' of '))}</h2>
+      <p>{vul(intro.uitleg, eerste)}</p>
+      {domeinen.length > 1 ? (
+        <p class="small">
+          Jullie hebben meer domeinen bevestigd. Het hoofddomein van jullie Google Workspace (het domein van de eerste beheerder) moet één daarvan
+          zijn: {domeinen.join(', ')}.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 function Testmodus() {
   return (
     <p class="melding testmodus" role="note">
-      <b>Testmodus.</b> Koppelingen worden nog niet echt gemaakt. Je kunt de hele route proberen: er wordt niets met Microsoft, AWS of je
-      netwerk verbonden en de uitkomsten zijn voorbeelden.
+      <b>Testmodus.</b> Koppelingen worden nog niet echt gemaakt. Je kunt de hele route proberen: er wordt niets met Google, Microsoft, AWS,
+      Cloudflare of je netwerk verbonden en de uitkomsten zijn voorbeelden.
     </p>
   );
 }
 
-export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null; partijen?: CloudPartijenOverzicht | undefined }) {
+export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null; partijen?: CloudPartijenOverzicht | undefined; meldingen?: Child }) {
   const { org, plan } = props;
   const byId = new Map(props.standen.map((s) => [s.id, s]));
   const actief = props.standen.filter((s) => s.status === 'actief' || s.status === 'let_op').length;
   return (
     <Layout title="Koppelingen" user={props.user} org={org} active="koppelingen">
       <div class="intro">
-        <span class="eyebrow">Systemen, opslag en apparaten</span>
+        <span class="eyebrow">Alleen-lezen toegang</span>
         <h1>Koppelingen</h1>
         <p class="lead">
           Van buiten zien we wat iedereen op internet ziet. Met een koppeling kijken we ook naar de instellingen erachter: wie beheerder is, of
           MFA aan staat, of opslag openbaar is. Altijd alleen-lezen, nooit de inhoud van mails of bestanden, en je trekt het met één klik weer in.
         </p>
       </div>
+      {props.meldingen ?? null}
+
       <Testmodus />
 
       <section class="niveaus" aria-label="Wat Qbicle ziet">
@@ -250,9 +291,16 @@ export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
         const items = KOPPELINGEN.filter((k) => k.categorie === cat.id);
         return (
           <section class="stack" aria-labelledby={`cat-${cat.id}`}>
-            <div class="stack-tight">
-              <h2 id={`cat-${cat.id}`}>{cat.naam}</h2>
-              <p class="small">{cat.uitleg}</p>
+            <div class="row between">
+              <div class="stack-tight">
+                <h2 id={`cat-${cat.id}`}>{cat.naam}</h2>
+                <p class="small">{cat.uitleg}</p>
+              </div>
+              {cat.id === 'cloud' ? (
+                <a class="btn" href={`/o/${org.id}/koppelingen/cloud`}>
+                  Cloud koppelen
+                </a>
+              ) : null}
             </div>
             <div class="koppel-grid">
               {items.map((k) => (
@@ -453,7 +501,7 @@ function AnderePartijen(props: { orgId: string; o: CloudPartijenOverzicht }) {
   );
 }
 
-function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean }) {
+function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; beta?: boolean; cloud?: CloudKoppelInfo | undefined }) {
   const { orgId, k, s } = props;
   const base = `/api/v1/organisaties/${orgId}/koppelingen/${k.id}`;
   if (!props.magWijzigen) return <p class="small">Alleen een eigenaar of beheerder van je account kan koppelingen starten of intrekken.</p>;
@@ -481,9 +529,37 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
       </div>
     );
   }
+  if ((s.status === 'niet_gekoppeld' || s.status === 'ingetrokken') && props.beta && k.beta && s.betaToestemming?.versie !== k.beta.versie) {
+    return (
+      <form class="stack beta-toestemming" data-api={`${base}/beta-toestemming`}>
+        <FormError />
+        <h3>Toestemming voor de bèta</h3>
+        <ul class="check">
+          {k.beta.punten.map((x) => (
+            <li>{x}</li>
+          ))}
+        </ul>
+        <input type="hidden" name="versie" value={k.beta.versie} />
+        <label class="checkbox">
+          <input type="checkbox" name="akkoord" value="ja" required /> Ik heb dit gelezen en geef namens onze organisatie toestemming voor deze alleen-lezen koppeling.
+        </label>
+        <div class="row">
+          <button class="btn" type="submit">
+            Toestemming geven
+          </button>
+        </div>
+        <p class="small">We leggen vast wie toestemming gaf, wanneer en voor welke versie van deze tekst.</p>
+      </form>
+    );
+  }
   if (s.status === 'niet_gekoppeld' || s.status === 'ingetrokken') {
     return (
       <form data-api={`${base}/starten`}>
+        {props.beta && s.betaToestemming ? (
+          <p class="small">
+            Toestemming voor de bèta gegeven door {s.betaToestemming.door} op {tijd(s.betaToestemming.op)}.
+          </p>
+        ) : null}
         <FormError />
         <button class="btn" type="submit">
           {s.status === 'ingetrokken' ? 'Opnieuw koppelen' : 'Koppeling starten'}
@@ -503,8 +579,19 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
     </form>
   );
   if (s.status === 'wacht_op_it' || s.status === 'fout') {
+    const cloudBlok =
+      k.id === 'aws' && props.cloud ? (
+        <AwsKoppelen orgId={orgId} info={props.cloud} s={s} />
+      ) : k.id === 'cloudflare' ? (
+        <CloudflareKoppelen orgId={orgId} s={s} />
+      ) : k.id === 'azure' && props.cloud ? (
+        <AzureKoppelen orgId={orgId} info={props.cloud} />
+      ) : k.id === 'hetzner' || k.id === 'digitalocean' ? (
+        <TokenKoppelen orgId={orgId} id={k.id} s={s} />
+      ) : null;
     return (
       <div class="stack">
+        {cloudBlok}
         <form class="stack" data-api={`${base}/deellink`} data-toon-veld="link" data-toon-in="deellink">
           <FormError />
           <p class="small">Doe je dit niet zelf? Stuur het stappenplan naar je IT-beheerder of IT-partner. De link werkt 7 dagen en toont geen gegevens van je bedrijf.</p>
@@ -539,8 +626,20 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
   return intrekken;
 }
 
-export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean }) {
-  const { org, k, s } = props;
+/** AWS bij "hele organisatie": dezelfde koppeling, andere stappen. */
+function weergave(k: Koppeling, cloud: CloudKoppelInfo | undefined): Koppeling {
+  if (k.id !== 'aws' || cloud?.awsSoort !== 'organisatie' || !k.verdieping) return k;
+  return {
+    ...k,
+    stappen: AWS_ORGANISATIE_STAPPEN.map((x) => x.tekst),
+    verdieping: { ...k.verdieping, schermen: AWS_ORGANISATIE_STAPPEN.map((x) => x.scherm), perStap: [] },
+  };
+}
+
+export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; domeinen?: string[] | undefined; beta?: boolean; cloud?: CloudKoppelInfo | undefined }) {
+  const { org, s } = props;
+  const k = weergave(props.k, props.cloud);
+  const beta = Boolean(props.beta && k.beta);
   const nodig = new Set(k.rechten.map((r) => r.naam));
   const extra = s.verleendeRechten.filter((r) => !nodig.has(r));
   const actief = s.status === 'actief' || s.status === 'let_op';
@@ -551,10 +650,21 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
         <div class="row">
           <h1>{k.naam}</h1>
           <KoppelingStatusBadge k={k} s={s} plan={props.plan} />
+          {beta ? <span class="beta-label">Bèta</span> : null}
         </div>
-        <p class="lead">{k.kort}</p>
+        <p class="lead">
+          {k.kort} {HELP_ARTIKEL[k.id] ? <Waarom artikel={HELP_ARTIKEL[k.id]!}>Hoe werkt dit?</Waarom> : <Waarom artikel="dekking">Waarom koppelen?</Waarom>}
+        </p>
       </div>
-      <Testmodus />
+      {beta ? (
+        <p class="melding beta" role="note">
+          <b>Bèta.</b> Jullie organisatie doet mee aan de gesloten bèta van {k.naam}. Je geeft eerst toestemming; die leggen we vast en je kunt hem
+          altijd intrekken. De dagelijkse uitlezing wordt nu afgebouwd: tot die klaar is, zie je hier nog voorbeelden of eerlijk “niet gecontroleerd”.
+        </p>
+      ) : (
+        <Testmodus />
+      )}
+      {k.verdieping?.domeinIntro && props.domeinen ? <DomeinIntro orgId={org.id} intro={k.verdieping.domeinIntro} domeinen={props.domeinen} /> : null}
 
       <div class="koppel-detail">
         <div class="stack">
@@ -594,7 +704,7 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
               <dt>Hoe lang duurt het</dt>
               <dd>{k.duur}</dd>
             </dl>
-            <Acties orgId={org.id} k={k} s={s} plan={props.plan} magWijzigen={props.magWijzigen} />
+            <Acties orgId={org.id} k={k} s={s} plan={props.plan} magWijzigen={props.magWijzigen} beta={beta} cloud={props.cloud} />
           </section>
 
           {actief ? (
@@ -628,6 +738,8 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
               <p class="small">Voorbeelden in testmodus. Straks staan deze bevindingen ook in je overzicht en actielijst.</p>
             </section>
           ) : null}
+
+          {actief && s.assets ? <CloudAssetsKaart k={k} s={s} /> : null}
 
           <section class="card">
             <h2>Stappenplan voor je IT-beheerder</h2>
