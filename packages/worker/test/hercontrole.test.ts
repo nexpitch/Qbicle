@@ -51,6 +51,23 @@ describe.skipIf(!hasDb)('hercontrole van één bevinding', () => {
     await drainQueue(ctx());
   });
 
+  it('gratis basisaccount: 3 hercontroles per 30 dagen (uit config), met abonnement geen grens', async () => {
+    await p.pool.query('UPDATE organization SET basis_since = now() WHERE id = $1', [org]);
+    const f = (await dmarc())!;
+    for (let i = 0; i < 3; i++) {
+      await requestRecheck(p, user, org, f.id);
+      await drainQueue(ctx());
+      await ouder();
+    }
+    await expect(requestRecheck(p, user, org, f.id)).rejects.toMatchObject({ code: 'te_veel_verzoeken', message: expect.stringMatching(/3 keer per maand/) });
+    // Zodra er een pakket loopt, gelden de grenzen van basis niet meer.
+    await p.pool.query(
+      `INSERT INTO subscription (organization_id, plan, billing_interval, monthly_price_cents, status, trial_ends_at) VALUES ($1, 'mkb', 'maand', 5900, 'proef', now() + interval '14 days')`,
+      [org],
+    );
+    expect((await requestRecheck(p, user, org, f.id)).status).toBe('wachtrij');
+  });
+
   it('draait alleen die check, lost op als hij goed staat en telt niet als volledige scan', async () => {
     const f = (await dmarc())!;
     expect(f.resolved_at).toBeNull();

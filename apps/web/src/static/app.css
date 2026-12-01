@@ -866,3 +866,22 @@ fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
   .bw-stand { grid-template-columns: auto minmax(0, 1fr); }
   .bw-stand > .btn { grid-column: 1 / -1; justify-self: stretch; text-align: center; }
 }
+
+/* Gratis check (pages/gratischeck.tsx): één getal, één zin, één knop. */
+.gc { max-width: 680px; margin: 0 auto; display: grid; gap: 18px; }
+.gc .center { text-align: center; }
+.gc-form input[name="domein"] { font-size: 1.1rem; }
+.gc-uitkomst { text-align: center; display: grid; gap: 10px; justify-items: center; padding: 28px 22px; }
+.gc-getal { display: grid; justify-items: center; gap: 2px; }
+.gc-getal b { font: var(--t-getal, 800 3rem/1 var(--f-display)); color: var(--fg); }
+.gc-getal span { font-size: .85rem; color: var(--muted); }
+.gc-band { font-size: 1.35rem; margin: 0; }
+.gc-uitkomst .lead { max-width: 52ch; margin: 0; }
+.gc-koppen { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.gc-kop { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-tegel, 10px); padding: 14px 16px; display: grid; gap: 6px; align-content: start; }
+.gc-kop h3 { font-size: 1rem; margin: 0; }
+.gc-kop .row { gap: 8px; flex-wrap: wrap; }
+.gc-kop p { margin: 0; }
+.gc-niet_gecontroleerd, .gc-deels { background: repeating-linear-gradient(135deg, var(--surface), var(--surface) 10px, var(--surface-2) 10px, var(--surface-2) 20px); }
+.gc-uitleg p { margin: 0 0 6px; }
+.gc-functies { margin: 0; padding-left: 18px; }

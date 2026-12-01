@@ -16,6 +16,10 @@ import { BEWAKING_CHECKS, BEWAKING_RONDE_UUR, bewakingDagelijks, many, SCAN_INTE
  *   Een mislukte ronde proberen we de volgende dag weer; de klant ziet dan
  *   "niet gecontroleerd" (nooit "rustig").
  *
+ * - gratis basisaccount (organization.basis_since, geen abonnement): een volledige
+ *   controle elke `basisIntervalDays` dagen (config/abonnementen.json, "basis";
+ *   0 = alleen de eerste scan). Geen dagelijkse bewaking.
+ *
  * Alleen bevestigde domeinen die niet op de opt-outlijst staan.
  */
 
@@ -25,6 +29,8 @@ export interface PlannerOptions {
   maxFailures: number;
   /** Dagelijkse bewakingsronde (standaard aan, QBICLE_BEWAKING_DAGELIJKS=0 zet hem uit). */
   dagelijks?: boolean;
+  /** Gratis basisaccount: volledige controle elke zoveel dagen; 0 of weggelaten = alleen de eerste scan. */
+  basisIntervalDays?: number;
 }
 
 /** Zelfde regels als wat de klant ziet (packages/platform/src/scanstatus.ts). */
@@ -57,7 +63,8 @@ export async function planScans(pool: pg.Pool, opts: PlannerOptions = DEFAULT_PL
                     AND s.created_at > coalesce((SELECT max(k.finished_at) FROM scan k WHERE k.domain_id = d.id AND k.status = 'klaar' AND k.check_keys IS NULL), '-infinity')) AS failures,
                 (SELECT s.status FROM scan s WHERE s.domain_id = d.id AND s.check_keys IS NULL ORDER BY s.created_at DESC LIMIT 1) AS last_status,
                 EXISTS (SELECT 1 FROM subscription sub WHERE sub.organization_id = d.organization_id
-                         AND sub.status IN ('proef', 'actief', 'achterstallig', 'opgezegd')) AS subscribed
+                         AND sub.status IN ('proef', 'actief', 'achterstallig', 'opgezegd')) AS subscribed,
+                (SELECT o.basis_since IS NOT NULL FROM organization o WHERE o.id = d.organization_id) AS basis
            FROM domain d
           WHERE d.verified_at IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name)
@@ -71,6 +78,7 @@ export async function planScans(pool: pg.Pool, opts: PlannerOptions = DEFAULT_PL
                   WHEN last_ok IS NULL AND last_any IS NULL THEN 'eerste'
                   WHEN last_ok IS NULL THEN NULL
                   WHEN subscribed AND last_ok < $1::timestamptz - make_interval(days => $2) THEN 'periodiek'
+                  WHEN NOT subscribed AND basis AND $5::int > 0 AND last_ok < $1::timestamptz - make_interval(days => $5::int) THEN 'periodiek'
                 END AS reason
            FROM stats
        )
@@ -78,7 +86,7 @@ export async function planScans(pool: pg.Pool, opts: PlannerOptions = DEFAULT_PL
        SELECT id, 'bewaking', 1 FROM due WHERE reason IS NOT NULL
        RETURNING id, (SELECT name FROM domain WHERE domain.id = scan.domain_id) AS domain,
                  (SELECT reason FROM due WHERE due.id = scan.domain_id) AS reason`,
-      [now, opts.intervalDays, opts.retryHours, opts.maxFailures],
+      [now, opts.intervalDays, opts.retryHours, opts.maxFailures, opts.basisIntervalDays ?? 0],
     );
     if (!(opts.dagelijks ?? true)) return volledig;
     // Daarna de dagelijkse rondes; domeinen die net een volledige scan kregen, staan al in de wachtrij.

@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { supplierLines, type AuditPackage, type BillingOverview, type Catalog, type Invoice, type Payment } from '@qbicle/platform';
+import { supplierLines, type AuditPackage, type BasisPakket, type BillingOverview, type Catalog, type GratisCheckSamenvatting, type Invoice, type Payment } from '@qbicle/platform';
 import { datum, euro, euroKort, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 import { LandEnBtw } from './afrekenen.tsx';
 
@@ -24,9 +24,10 @@ function PayButton(props: { orgId: string; label: string; secondary?: boolean })
   );
 }
 
-export function WelkomPage(props: Ctx & { b: BillingOverview; catalog: Catalog }) {
+export function WelkomPage(props: Ctx & { b: BillingOverview; catalog: Catalog; check?: GratisCheckSamenvatting | undefined; basis?: BasisPakket | undefined }) {
   const { b, org } = props;
   const sub = b.abonnement;
+  if (props.basis) return <BasisWelkom {...props} basis={props.basis} />;
   return (
     <Layout title="Welkom" user={props.user} org={org}>
       <div class="intro">
@@ -75,6 +76,40 @@ export function WelkomPage(props: Ctx & { b: BillingOverview; catalog: Catalog }
           </section>
         ) : null}
       </div>
+    </Layout>
+  );
+}
+
+/**
+ * Welkom in het gratis basisaccount. Met een bewaarde gratis check staat het domein er al
+ * in; dan is er één stap: laten zien dat het van jou is. Eén knop.
+ */
+function BasisWelkom(props: Ctx & { check?: GratisCheckSamenvatting | undefined; basis: BasisPakket }) {
+  const { org, check } = props;
+  return (
+    <Layout title="Welkom" user={props.user} org={org}>
+      <div class="intro">
+        <span class="eyebrow">{props.basis.naam} · gratis account aangemaakt</span>
+        <h1>{check ? `Je stand van ${check.domein} is bewaard` : `Welkom bij Qbicle, ${org.name}`}</h1>
+        {check ? (
+          <p class="lead">
+            {check.urgentie === null ? 'We konden nog te weinig controleren voor een getal.' : `Urgentie ${check.urgentie} van 100: ${check.band?.label.toLowerCase()}.`}{' '}
+            Laat zien dat {check.domein} van jou is, dan zie je welke punten het zijn en hoe je ze oplost.
+          </p>
+        ) : (
+          <p class="lead">Voeg je domeinnaam toe en laat zien dat die van jou is. Daarna zie je je urgentie en een korte actielijst.</p>
+        )}
+      </div>
+      <section class="card narrow stack-sm">
+        <h2>{check ? 'Nog één stap' : 'Zo ga je verder'}</h2>
+        <p class="small">
+          Met een DNS-record of een mail naar admin@ of postmaster@ op je domein. Dat kan ook je IT-partner of webbouwer doen. Zonder die bevestiging tonen we
+          geen details, zodat niemand de zwakke plekken van een ander kan opvragen.
+        </p>
+        <a class="btn" href={`/o/${org.id}/domeinen`}>
+          {check ? `Bevestig ${check.domein}` : 'Domein toevoegen'}
+        </a>
+      </section>
     </Layout>
   );
 }

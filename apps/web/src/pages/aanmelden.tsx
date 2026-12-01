@@ -181,6 +181,9 @@ export function AanmeldenPage(props: {
             Heb je al een account? <a href="/inloggen">Inloggen</a>
           </p>
           <p class="small muted center">We sturen je een link om je e-mailadres te bevestigen. Prijzen exclusief btw.</p>
+          <p class="small center">
+            Eerst zien hoe je ervoor staat? <a href="/check">Doe de gratis check</a>
+          </p>
         </div>
       </form>
     </Layout>
@@ -265,7 +268,7 @@ const MELDINGEN: Record<string, { soort: 'warn' | 'crit' | 'info'; tekst: string
   mail: { soort: 'crit', tekst: 'De bevestigingsmail kon niet worden verstuurd. Probeer het over een paar minuten opnieuw.' },
 };
 
-function AanmeldMelding(props: { code?: string | undefined }) {
+export function AanmeldMelding(props: { code?: string | undefined }) {
   const m = props.code ? MELDINGEN[props.code] : undefined;
   if (!m) return null;
   return (
@@ -302,7 +305,7 @@ function GoogleLogo() {
  * (bedrijfsnaam en vinkje gaan mee, het e-mailadres komt van het account). Bij inloggen is
  * elke knop een eigen formuliertje.
  */
-function AccountKnoppenBlok(props: { accounts?: AccountKnoppen | undefined; tekst: string; registreren?: boolean }) {
+export function AccountKnoppenBlok(props: { accounts?: AccountKnoppen | undefined; tekst: string; registreren?: boolean }) {
   const a = props.accounts;
   if (!a) return null;
   const aan = (['microsoft', 'google'] as const).filter((k) => a[k] !== 'uit');

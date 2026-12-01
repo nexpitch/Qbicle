@@ -13,6 +13,7 @@ import {
   cancelSubscription,
   checkoutSubscription,
   completeSignup,
+  runGratisCheck,
   getBilling,
   getBillingDetails,
   getInvoice,
@@ -129,6 +130,7 @@ import {
   getDealVoortgang,
   DEAL_ROLLEN,
 } from '@qbicle/platform';
+import { createNodeNet, type Net } from '@qbicle/scanner';
 import { setStartgidsStap } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
@@ -189,6 +191,8 @@ export interface ApiOptions {
    * ophaalt (uit met QBICLE_TELLER_UIT=1). false: endpoint geeft 503.
    */
   teller?: KwetsbaarhedenTeller | false;
+  /** Netwerk voor de gratis check (tests geven een nep-netwerk). Weggelaten: het echte netwerk. */
+  gratisCheckNet?: Net;
 }
 
 type Vars = { session: Session | undefined; actor: Actor };
@@ -228,6 +232,7 @@ const schemas = {
   createClient: z.object({ name: z.string().max(200) }),
   grantPartner: z.object({ partnerOrganizationId: id, access: z.enum(PARTNER_ACCESS).default('lezer') }),
   addDomain: z.object({ name: z.string().max(300) }),
+  gratisCheck: z.object({ domein: z.string().max(300) }),
   emailVerify: z.object({ address: z.string().max(320), eigenAdres: z.string().max(320).optional() }),
   scan: z.object({ maxLevel: z.union([z.literal(0), z.literal(1)]).optional() }),
   signup: z.object({
@@ -238,6 +243,8 @@ const schemas = {
     provider: z.enum(['microsoft', 'google', 'email', '']).optional(),
     pakket: z.string().max(40),
     interval: z.enum(BILLING_INTERVALS).default('jaar'),
+    // Token van een gratis check ("Bewaar je stand"); ongeldig of verlopen = gewoon zonder.
+    check: z.string().max(80).optional(),
     // Land en btw-nummer vragen we niet meer bij registreren, maar pas bij het afrekenen.
   }),
   checkout: z.object({ land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
@@ -811,7 +818,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     if (input.provider === 'microsoft' || input.provider === 'google') {
       const r = await startOidc(
         p,
-        { provider: input.provider, mode: 'registreren', signup: { organizationName: input.organisatie, plan: input.pakket, interval: input.interval, akkoord: input.akkoord } },
+        {
+          provider: input.provider,
+          mode: 'registreren',
+          signup: { organizationName: input.organisatie, plan: input.pakket, interval: input.interval, akkoord: input.akkoord, check: input.check },
+        },
         c.get('actor'),
       );
       setOidcCookie(c, r.state);
@@ -825,10 +836,20 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
         plan: input.pakket,
         interval: input.interval,
         akkoord: input.akkoord,
+        check: input.check,
       },
       c.get('actor'),
     );
     return c.json({ bericht: 'Check je mail: daar staat een link om je account te bevestigen en in te loggen.' }, 202);
+  });
+
+  // Gratis check zonder account (openbaar, met limieten; zie platform/gratischeck.ts) -----------
+  let gratisNet = opts.gratisCheckNet;
+  v1.post('/gratis-check', async (c) => {
+    const { domein } = await body(c, schemas.gratisCheck);
+    gratisNet ??= createNodeNet({ timeoutMs: 8000, infoUrl: process.env.QBICLE_SCANNER_INFO_URL || undefined });
+    const r = await runGratisCheck(p, { domein }, c.get('actor'), { net: gratisNet });
+    return c.json({ resultaat: `/check/${r.token}`, domein: r.samenvatting.domein, hergebruikt: r.hergebruikt });
   });
 
   // Qbicle Audit (apart M&A-product) ---------------------------------------------------

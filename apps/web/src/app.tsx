@@ -51,6 +51,11 @@ import {
   type Session,
   getLogboek,
   logboekCsv,
+  BASIS_PAKKET,
+  basisGrens,
+  basisPakket,
+  getGratisCheck,
+  gratisCheckVanOrganisatie,
 } from '@qbicle/platform';
 import { Hono, type Context } from 'hono';
 import { getCookie } from 'hono/cookie';
@@ -77,6 +82,7 @@ import {
   resolveAccess,
 } from '@qbicle/platform';
 import { Layout, euro } from './layout.tsx';
+import { BasisAanmeldenPage, GratisCheckPage, GratisCheckResultaatPage } from './pages/gratischeck.tsx';
 import { WP_PLUGIN_DOWNLOAD } from './pages/wpplugin.tsx';
 import { zipMap } from './zip.ts';
 import { wpKoppeling, type WpKoppeling } from '@qbicle/platform';
@@ -278,8 +284,33 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   // Openbaar ----------------------------------------------------------------------
   app.get('/', (c) => c.redirect(c.get('session') ? '/overzicht' : '/aanmelden'));
 
+  // Gratis check zonder account (de API doet het werk, met limieten).
+  app.get('/check', (c) => c.html(<GratisCheckPage user={c.get('session')?.user} domein={c.req.query('domein')?.slice(0, 253)} />));
+  app.get('/check/:token', async (c) => {
+    const token = c.req.param('token');
+    try {
+      const s = await getGratisCheck(p, token);
+      return c.html(<GratisCheckResultaatPage user={c.get('session')?.user} s={s} token={token} basis={basisPakket(p.catalog)} />);
+    } catch (err) {
+      if (err instanceof PlatformError && (err.code === 'niet_gevonden' || err.code === 'verlopen')) return c.redirect('/check', 302);
+      throw err;
+    }
+  });
+
   app.get('/aanmelden', async (c) => {
     const q = c.req.query();
+    if (q.pakket === BASIS_PAKKET) {
+      const check = q.check ? await getGratisCheck(p, q.check).catch(() => undefined) : undefined;
+      return c.html(
+        <BasisAanmeldenPage
+          user={c.get('session')?.user}
+          basis={basisPakket(p.catalog)}
+          check={check && !check.bewaard ? { token: q.check!, domein: check.domein, urgentie: check.urgentie } : undefined}
+          accounts={accounts()}
+          melding={q.fout ?? q.melding}
+        />,
+      );
+    }
     const product = q.product === 'corporate' ? 'corporate' : 'mkb';
     return c.html(
       <AanmeldenPage
@@ -599,8 +630,12 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/welkom', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    const b = await getBilling(p, ctx.s.user.id, ctx.org.id);
-    return c.html(<WelkomPage user={ctx.user} org={ctx.org} b={b} catalog={p.catalog} />);
+    const [b, check, basis] = await Promise.all([
+      getBilling(p, ctx.s.user.id, ctx.org.id),
+      gratisCheckVanOrganisatie(p, ctx.org.id),
+      basisGrens(p, p.pool, ctx.org.id),
+    ]);
+    return c.html(<WelkomPage user={ctx.user} org={ctx.org} b={b} catalog={p.catalog} check={check} basis={basis} />);
   });
 
   app.get('/o/:org/abonnement', async (c) => {

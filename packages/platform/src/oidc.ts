@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { gratisCheckIdVoorRegistratie } from './gratischeck.ts';
 import { audit, type Actor } from './audit.ts';
 import { findOrCreateUser, linkIdentity, normalizeEmail, requestLoginLink, startSession, type Session } from './auth.ts';
 import { checkSignupChoice, completeSignup, insertSignup, registerSignup } from './billing.ts';
@@ -83,12 +84,15 @@ export interface OidcSignupInput {
   plan: string;
   interval?: string | undefined;
   akkoord: unknown;
+  /** Token van een gratis check ("Bewaar je stand"). */
+  check?: unknown;
 }
 
 interface StoredSignup {
   orgName: string;
   plan: string;
   interval: 'maand' | 'jaar';
+  gratisCheckId?: string | undefined;
 }
 
 /**
@@ -108,7 +112,12 @@ export async function startOidc(
     const s = input.signup;
     if (!s || !isAkkoord(s.akkoord)) throw new PlatformError('ongeldige_invoer', AKKOORD_NODIG);
     if (!s.organizationName?.trim()) throw new PlatformError('ongeldige_invoer', 'Vul de naam van je bedrijf in.');
-    signup = { orgName: cleanName(s.organizationName), plan: s.plan, interval: checkSignupChoice(p, s.plan, s.interval) };
+    signup = {
+      orgName: cleanName(s.organizationName),
+      plan: s.plan,
+      interval: checkSignupChoice(p, s.plan, s.interval),
+      gratisCheckId: await gratisCheckIdVoorRegistratie(p, s.check),
+    };
   }
   if (actor.ip) await hit(p.pool, LIMITS.aanmeldenViaAccountPerIp, actor.ip);
 
@@ -323,7 +332,16 @@ export async function finishOidc(
     if (row.mode === 'registreren' && row.signup) {
       await registerSignup(
         p,
-        { email, organizationName: row.signup.orgName, plan: row.signup.plan, interval: row.signup.interval, akkoord: true, methode, identity },
+        {
+          email,
+          organizationName: row.signup.orgName,
+          plan: row.signup.plan,
+          interval: row.signup.interval,
+          akkoord: true,
+          methode,
+          identity,
+          gratisCheckId: row.signup.gratisCheckId,
+        },
         actor,
       );
     } else {
@@ -358,7 +376,7 @@ export async function finishOidc(
 }
 
 function signupFields(s: StoredSignup) {
-  return { orgName: s.orgName, plan: s.plan, interval: s.interval };
+  return { orgName: s.orgName, plan: s.plan, interval: s.interval, gratisCheckId: s.gratisCheckId };
 }
 
 /**
