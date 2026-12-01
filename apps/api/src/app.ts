@@ -130,6 +130,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { setStartgidsStap } from '@qbicle/platform';
+import { datalekAan, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
@@ -295,6 +296,7 @@ const schemas = {
     drempel: z.enum(['crit', 'warn']).optional(),
   }),
   ontvangerToken: z.object({ token: z.string().trim().min(20).max(64) }),
+  datalekAdres: z.object({ adres: z.string().trim().min(3).max(320) }),
   meldkanaalWijzig: z.object({
     gepauzeerd: z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]).optional(),
     drempel: z.enum(['crit', 'warn']).optional(),
@@ -1342,6 +1344,29 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const { aan } = await body(c, schemas.meldingenMail);
     await setMeldingenMail(p, user(c).userId, aan === true || aan === 'ja');
     return c.body(null, 204);
+  });
+  // Weekmail "Maandag één ding": schakelaar per gebruiker, en afmelden zonder inloggen (code uit de mail).
+  v1.put('/ik/weekmail', requireUser, async (c) => {
+    const { aan } = await body(c, schemas.meldingenMail);
+    await setWeekmail(p, user(c).userId, aan === true || aan === 'ja');
+    return c.body(null, 204);
+  });
+  v1.post('/weekmail/afmelden', async (c) => {
+    const { token } = await body(c, schemas.ontvangerToken);
+    const r = await weekmailAfmelden(p, token);
+    if (!r) throw new PlatformError('niet_gevonden', 'Je bent al afgemeld, of de link is niet geldig.');
+    return c.json(r);
+  });
+
+  // Datalekcheck (achter vlag QBICLE_DATALEK, standaard uit; zie docs/datalekcheck.md).
+  v1.get('/organisaties/:org/datalekken', requireUser, async (c) => {
+    if (!datalekAan()) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    return c.json(await getDatalekken(p, user(c).userId, param(c, 'org'), datalekBronFromEnv()));
+  });
+  v1.post('/organisaties/:org/datalekken/afgehandeld', requireUser, async (c) => {
+    if (!datalekAan()) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    const { adres } = await body(c, schemas.datalekAdres);
+    return c.json(await handelDatalekAf(p, user(c), param(c, 'org'), adres));
   });
 
   // Support: een vraag vanuit het helpcentrum wordt een ticket in de cockpit. ----------------

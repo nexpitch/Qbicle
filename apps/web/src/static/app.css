@@ -866,3 +866,7 @@ fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
   .bw-stand { grid-template-columns: auto minmax(0, 1fr); }
   .bw-stand > .btn { grid-column: 1 / -1; justify-self: stretch; text-align: center; }
 }
+/* Datalekken: adres, lekken en de knop "Gedaan" op één regel (op mobiel eronder). */
+.datalek-item { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
+.datalek-item p { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .datalek-item { grid-template-columns: 16px minmax(0, 1fr); } .datalek-item form { grid-column: 2; } }

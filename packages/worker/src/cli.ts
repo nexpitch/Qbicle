@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { BrevoMailer, checkPendingDomains, createPool, DEFAULT_CONFIG, kluisFromEnv, mailerFromEnv, reverifyDomains, systemTxtResolver, type Mailer } from '@qbicle/platform';
+import { BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, domeinenVoorDatalekcheck, kluisFromEnv, mailerFromEnv, reverifyDomains, systemTxtResolver, verstuurWeekmails, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
@@ -19,7 +19,9 @@ import { drainDealQueue } from './deals.ts';
  * QBICLE_WORKER_PAUZE_SECONDEN (60, plannen),
  * QBICLE_WORKER_WACHTRIJ_SECONDEN (3, hoe vaak de wachtrij bekeken wordt), QBICLE_DOH_URL, QBICLE_SCANNER_INFO_URL, QBICLE_OPTOUT_FILE,
  * QBICLE_NIEUWS_UIT=1 (geen dagelijkse ronde dreigingsnieuws), QBICLE_NVD_API_KEY (sneller NVD ophalen),
- * QBICLE_CT_UIT=1 (geen openbare certificaatlogboeken voor subdomeinen en bewaking).
+ * QBICLE_CT_UIT=1 (geen openbare certificaatlogboeken voor subdomeinen en bewaking),
+ * QBICLE_WEEKMAIL=uit (geen weekmail "Maandag één ding"; standaard aan, maandag vanaf 07:00),
+ * QBICLE_DATALEK=aan + QBICLE_HIBP_API_KEY (datalekcheck; standaard uit, zie docs/datalekcheck.md).
  *
  * Bij elke planronde controleert de worker ook de DNS-regel van nog niet bevestigde domeinen
  * (eerste 14 dagen elke 10 minuten), en eens per dag of bevestigde domeinen hun regel nog hebben.
@@ -84,6 +86,22 @@ async function nieuws(): Promise<void> {
   await runDreigingsnieuws(ctx);
 }
 
+/** Weekmail: doet alleen iets op maandag na 07:00 (Nederlandse tijd), één keer per gebruiker per week. */
+async function weekmail(): Promise<void> {
+  if (!mailer) return;
+  const r = await verstuurWeekmails({ pool, mailer, config: { ...DEFAULT_CONFIG, appOrigin: ctx.appOrigin! } }, { log: ctx.log });
+  if (r.verstuurd || r.mislukt) ctx.log!(`Weekmail: ${r.verstuurd} verstuurd, ${r.mislukt} mislukt, ${r.stil} zonder mail (alles in orde).`);
+}
+
+/** Datalekcheck (vlag QBICLE_DATALEK, standaard uit): elk bevestigd domein eens per week. */
+async function datalekken(): Promise<void> {
+  const bron = datalekBronFromEnv();
+  if (!bron) return;
+  for (const id of await domeinenVoorDatalekcheck(pool, new Date(), 7, 20)) {
+    const r = await controleerDatalekken(pool, bron, id);
+    if (r.nieuw) ctx.log!(`Datalekcheck: ${r.nieuw} nieuwe treffer(s).`);
+  }
+}
 async function work(): Promise<void> {
   const stats = await drainQueue(ctx);
   if (stats.klaar || stats.mislukt) ctx.log!(`Wachtrij af: ${stats.klaar} gelukt, ${stats.mislukt} mislukt.`);
@@ -116,6 +134,8 @@ try {
       await safely('Plannen', plan);
       await safely('DNS-controle', checkDomains);
       await safely('Dreigingsnieuws', nieuws);
+      await safely('Datalekcheck', datalekken);
+      await safely('Weekmail', weekmail);
     }
     await safely('Wachtrij', work);
     if (values.eenmalig) break;

@@ -62,8 +62,10 @@ export class BrevoMailer implements Mailer {
       to: [{ email: mail.to }],
       subject: mail.subject,
       textContent: mail.text,
+      ...(mail.html ? { htmlContent: mail.html } : {}),
+      ...(mail.headers && Object.keys(mail.headers).length ? { headers: mail.headers } : {}),
       ...(this.#opts.replyTo ? { replyTo: { email: this.#opts.replyTo } } : {}),
-      tags: ['qbicle-transactioneel'],
+      tags: [mail.tag ?? 'qbicle-transactioneel'],
     });
 
     for (let attempt = 0; ; attempt++) {

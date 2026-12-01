@@ -95,6 +95,25 @@ export function MeldingenPage(props: { user: PageUser; org: NavOrg; m: Notificat
           <FormError />
         </form>
       </section>
+
+      <section class="card meldingen-mail" id="weekmail">
+        <div>
+          <h2>Weekmail “Maandag één ding”</h2>
+          <p class="muted">
+            {m.weekmail
+              ? 'Aan. Elke maandagochtend één mail met het belangrijkste dat je deze week oppakt. Is alles in orde, dan hoor je dat één keer per maand.'
+              : 'Uit. Je krijgt op maandag geen samenvatting.'}{' '}
+            Dit geldt alleen voor jou.
+          </p>
+        </div>
+        <form data-api="/api/v1/ik/weekmail" data-method="PUT">
+          <input type="hidden" name="aan" value={m.weekmail ? 'nee' : 'ja'} />
+          <button class={`schakelaar${m.weekmail ? ' is-aan' : ''}`} type="submit" role="switch" aria-checked={m.weekmail ? 'true' : 'false'} aria-label="Weekmail Maandag één ding">
+            <span aria-hidden="true"></span>
+          </button>
+          <FormError />
+        </form>
+      </section>
     </Layout>
   );
 }

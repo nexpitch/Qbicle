@@ -129,6 +129,8 @@ import { NieuweScanopdrachtPage, PoortscanPage, PoortscanUitPage, ScanadresBeves
 import { poortscanAan } from '@qbicle/poortscan';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
 import { MeldingenPage } from './pages/meldingen.tsx';
+import { DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
+import { datalekAan, datalekBronFromEnv, getDatalekken, weekmailAfmelden } from '@qbicle/platform';
 import { StatusPage } from './pages/status.tsx';
 import { HelpArtikelPage, HelpContactPage, HelpPage } from './pages/help.tsx';
 import { artikel as helpArtikel, zoek as helpZoek } from '@qbicle/help';
@@ -915,6 +917,28 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const m = await getMeldingen(p, ctx.s.user.id, ctx.org.id, koppelingMeldingen(ctx.org.id));
     return c.html(<MeldingenPage user={ctx.user} org={ctx.org} m={m} />);
+  });
+
+  // Datalekken (vlag QBICLE_DATALEK, standaard uit) -----------------------------------------
+  app.get('/o/:org/datalekken', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!datalekAan()) return c.html(<DatalekkenUitPage user={ctx.user} org={ctx.org} />);
+    const o = await getDatalekken(p, ctx.s.user.id, ctx.org.id, datalekBronFromEnv());
+    const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
+    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} />);
+  });
+
+  // Weekmail afmelden: GET toont een knop (linkscanners klikken niet); POST is afmelden met één klik
+  // vanuit het mailprogramma (RFC 8058, List-Unsubscribe-Post). De code in de link is de toegang.
+  app.get('/weekmail/afmelden/:token', (c) => {
+    c.header('X-Robots-Tag', 'noindex');
+    c.header('Referrer-Policy', 'no-referrer');
+    return c.html(<WeekmailAfmeldPage token={c.req.param('token')} klaar={c.req.query('klaar') ?? null} />);
+  });
+  app.post('/weekmail/afmelden/:token', async (c) => {
+    const r = await weekmailAfmelden(p, c.req.param('token'));
+    return c.text(r ? 'Afgemeld.' : 'Link niet (meer) geldig.', r ? 200 : 404);
   });
 
   // Systeemstatus (openbaar, zonder klantgegevens) ----------------------------------------

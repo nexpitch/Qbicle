@@ -1,0 +1,346 @@
+import type pg from 'pg';
+import { audit, type Actor } from './audit.ts';
+import type { Platform } from './context.ts';
+import { many, one, withTransaction, type Queryable } from './db.ts';
+import { PlatformError } from './errors.ts';
+import { authorize } from './organizations.ts';
+
+/**
+ * Datalekcheck: kwamen zakelijke mailadressen van de klant voor in een bekend datalek?
+ *
+ * Spelregels (Erik/coördinator 1-12-2026, zie docs/datalekcheck.md):
+ * - Achter de vlag QBICLE_DATALEK, standaard UIT, tot de licentie van de bron en de jurist rond zijn.
+ * - Alleen voor domeinen die de klant bewezen heeft (domain.verified_at). Onbevestigd = we vragen niets op.
+ * - We tonen en bewaren nooit wachtwoorden of hashes. De bron levert die ook niet: alleen het deel
+ *   vóór de @ en de naam van het lek. Wel zeggen we dát er wachtwoorden in het lek zaten.
+ * - Gevoelige lekken (bijv. datingsites), verzonnen lekken en spamlijsten slaan we over: een werkgever
+ *   hoort niet te zien dat een medewerker op zo'n site stond, en spamlijsten vragen geen actie.
+ * - Geen antwoord van de bron = "niet gecontroleerd", nooit "geen lekken".
+ */
+
+export function datalekAan(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.QBICLE_DATALEK ?? '').trim().toLowerCase() === 'aan';
+}
+
+/** Eén treffer zoals de bron hem geeft, al vertaald naar gewone taal. */
+export interface BronTreffer {
+  alias: string;
+  lek: string;
+  titel: string;
+  datum: string | null;
+  gegevens: string[];
+}
+
+export type BronAntwoord = { status: 'ok'; treffers: BronTreffer[] } | { status: 'niet_toegestaan'; reden: string } | { status: 'mislukt'; reden: string };
+
+export interface DatalekBron {
+  /** Korte naam voor opslag en bronvermelding, bijv. 'hibp'. */
+  naam: string;
+  /** Bronvermelding onder het overzicht (verplicht bij HIBP, CC BY 4.0). */
+  vermelding: { tekst: string; url: string };
+  zoekDomein(domein: string): Promise<BronAntwoord>;
+}
+
+/** Soorten gegevens (Engelse namen bij HIBP) in gewone taal. Onbekend = 'overige gegevens'. */
+const GEGEVENS: Record<string, string> = {
+  'Email addresses': 'e-mailadres',
+  Passwords: 'wachtwoorden',
+  'Password hints': 'wachtwoordhints',
+  'Security questions and answers': 'beveiligingsvragen',
+  Usernames: 'gebruikersnamen',
+  Names: 'namen',
+  'Phone numbers': 'telefoonnummers',
+  'Physical addresses': 'adressen',
+  'Dates of birth': 'geboortedata',
+  'IP addresses': 'IP-adressen',
+  'Credit cards': 'betaalgegevens',
+  'Partial credit card data': 'betaalgegevens',
+  'Bank account numbers': 'bankgegevens',
+  'Auth tokens': 'inlogsessies',
+  'Browser user agent details': 'apparaatgegevens',
+  'Device information': 'apparaatgegevens',
+};
+
+export function gegevensInGewoneTaal(klassen: readonly string[]): string[] {
+  const uit = new Set<string>();
+  for (const k of klassen) uit.add(GEGEVENS[k] ?? 'overige gegevens');
+  // Wachtwoorden eerst: daar hangt de actie aan.
+  return [...uit].sort((a, b) => (a === 'wachtwoorden' ? -1 : b === 'wachtwoorden' ? 1 : a.localeCompare(b, 'nl')));
+}
+
+/** Zitten er inloggegevens in? Dan is de actie: wachtwoord wijzigen en tweestapsverificatie aan. */
+export function bevatInlog(gegevens: readonly string[]): boolean {
+  return gegevens.some((g) => g === 'wachtwoorden' || g === 'inlogsessies' || g === 'wachtwoordhints' || g === 'beveiligingsvragen');
+}
+
+interface HibpLek {
+  Name: string;
+  Title: string;
+  BreachDate?: string;
+  DataClasses?: string[];
+  IsSensitive?: boolean;
+  IsFabricated?: boolean;
+  IsSpamList?: boolean;
+  IsRetired?: boolean;
+}
+
+/**
+ * Have I Been Pwned, domeinzoeken (API v3). Vereist een betaald abonnement dat zoeken voor
+ * klanten toestaat, en elk klantdomein moet ook bij HIBP geverifieerd zijn. Zonder dat geeft
+ * HIBP 403: dat tonen we als "nog niet gekoppeld", niet als "geen lekken".
+ *   GET /api/v3/breacheddomain/{domein}   header hibp-api-key   -> { alias: [lekNaam, ...] }
+ *   GET /api/v3/breaches                   (openbaar)          -> lijst lekken met details
+ */
+export class HibpBron implements DatalekBron {
+  readonly naam = 'hibp';
+  readonly vermelding = { tekst: 'Have I Been Pwned', url: 'https://haveibeenpwned.com' };
+  readonly #sleutel: string;
+  readonly #fetch: typeof fetch;
+  #catalogus: { at: number; lekken: Map<string, HibpLek> } | null = null;
+
+  constructor(opts: { apiKey: string; fetch?: typeof fetch; userAgent?: string }) {
+    if (!opts.apiKey?.trim()) throw new Error('QBICLE_HIBP_API_KEY ontbreekt.');
+    this.#sleutel = opts.apiKey.trim();
+    this.#fetch = opts.fetch ?? fetch;
+  }
+
+  toJSON(): Record<string, unknown> {
+    return { bron: this.naam };
+  }
+
+  async #catalogusOphalen(): Promise<Map<string, HibpLek>> {
+    if (this.#catalogus && Date.now() - this.#catalogus.at < 24 * 3600_000) return this.#catalogus.lekken;
+    const res = await this.#fetch('https://haveibeenpwned.com/api/v3/breaches', {
+      headers: { 'user-agent': 'Qbicle-datalekcheck', accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) throw new Error(`lijst met lekken: HTTP ${res.status}`);
+    const lijst = (await res.json()) as HibpLek[];
+    const lekken = new Map(lijst.map((l) => [l.Name, l]));
+    this.#catalogus = { at: Date.now(), lekken };
+    return lekken;
+  }
+
+  async zoekDomein(domein: string): Promise<BronAntwoord> {
+    let res: Response;
+    try {
+      res = await this.#fetch(`https://haveibeenpwned.com/api/v3/breacheddomain/${encodeURIComponent(domein)}`, {
+        headers: { 'hibp-api-key': this.#sleutel, 'user-agent': 'Qbicle-datalekcheck', accept: 'application/json' },
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (err) {
+      return { status: 'mislukt', reden: `bron niet bereikbaar: ${(err as Error).name}` };
+    }
+    if (res.status === 404) return { status: 'ok', treffers: [] };
+    if (res.status === 401 || res.status === 403) return { status: 'niet_toegestaan', reden: `HTTP ${res.status}: domein niet geverifieerd bij de bron of abonnement staat het niet toe` };
+    if (!res.ok) return { status: 'mislukt', reden: `HTTP ${res.status}` };
+    let perAlias: Record<string, string[]>;
+    try {
+      perAlias = (await res.json()) as Record<string, string[]>;
+    } catch {
+      return { status: 'mislukt', reden: 'antwoord onleesbaar' };
+    }
+    let catalogus: Map<string, HibpLek>;
+    try {
+      catalogus = await this.#catalogusOphalen();
+    } catch (err) {
+      return { status: 'mislukt', reden: (err as Error).message };
+    }
+    return { status: 'ok', treffers: vertaalHibp(perAlias, catalogus) };
+  }
+}
+
+/** Puur, voor tests: HIBP-antwoord + catalogus naar treffers, zonder gevoelige/verzonnen lekken en spamlijsten. */
+export function vertaalHibp(perAlias: Record<string, string[]>, catalogus: Map<string, HibpLek>): BronTreffer[] {
+  const uit: BronTreffer[] = [];
+  for (const [aliasRuw, namen] of Object.entries(perAlias)) {
+    const alias = aliasRuw.trim().toLowerCase();
+    if (!alias || alias.length > 200 || alias.includes('@')) continue;
+    for (const naam of Array.isArray(namen) ? namen : []) {
+      const l = catalogus.get(naam);
+      // Onbekend lek: liever niets tonen dan iets wat we niet kunnen uitleggen.
+      if (!l || l.IsSensitive || l.IsFabricated || l.IsSpamList) continue;
+      uit.push({
+        alias,
+        lek: l.Name.slice(0, 200),
+        titel: (l.Title || l.Name).slice(0, 200),
+        datum: /^\d{4}-\d{2}-\d{2}$/.test(l.BreachDate ?? '') ? l.BreachDate! : null,
+        gegevens: gegevensInGewoneTaal(l.DataClasses ?? []),
+      });
+    }
+  }
+  return uit;
+}
+
+/**
+ * Testbron met vaste, verzonnen lekken. Voor lokaal, voorbeelddata en screenshots
+ * (QBICLE_DATALEK_BRON=test). Nooit in productie.
+ */
+export class TestDatalekBron implements DatalekBron {
+  readonly naam = 'test';
+  readonly vermelding = { tekst: 'testbron (verzonnen voorbeelden)', url: 'https://qbicle.nl' };
+  constructor(private readonly vast: Record<string, BronTreffer[]> = {}) {}
+  async zoekDomein(domein: string): Promise<BronAntwoord> {
+    if (this.vast[domein]) return { status: 'ok', treffers: this.vast[domein] };
+    return {
+      status: 'ok',
+      treffers: [
+        { alias: 'info', lek: 'VoorbeeldWebwinkel', titel: 'Voorbeeld Webwinkel', datum: '2025-03-14', gegevens: ['wachtwoorden', 'e-mailadres', 'namen'] },
+        { alias: 'info', lek: 'VoorbeeldForum', titel: 'Voorbeeld Forum', datum: '2023-08-02', gegevens: ['e-mailadres', 'gebruikersnamen'] },
+        { alias: 'boekhouding', lek: 'VoorbeeldWebwinkel', titel: 'Voorbeeld Webwinkel', datum: '2025-03-14', gegevens: ['wachtwoorden', 'e-mailadres', 'namen'] },
+      ],
+    };
+  }
+}
+
+/** Kiest de bron uit de omgeving. Zonder vlag of sleutel: geen bron (dan gebeurt er niets). */
+export function datalekBronFromEnv(env: NodeJS.ProcessEnv = process.env): DatalekBron | null {
+  if (!datalekAan(env)) return null;
+  if (env.QBICLE_DATALEK_BRON === 'test') {
+    if (env.NODE_ENV === 'production') throw new Error('QBICLE_DATALEK_BRON=test mag niet in productie.');
+    return new TestDatalekBron();
+  }
+  const key = env.QBICLE_HIBP_API_KEY?.trim();
+  return key ? new HibpBron({ apiKey: key }) : null;
+}
+
+export interface ControleUitkomst {
+  status: 'ok' | 'mislukt' | 'niet_toegestaan' | 'onbevestigd';
+  nieuw: number;
+  totaal: number;
+}
+
+/**
+ * Controleert één domein. Alleen als het domein op dit moment bevestigd is; anders vragen
+ * we de bron niets. Treffers die niet meer terugkomen laten we staan (een lek verdwijnt niet).
+ */
+export async function controleerDatalekken(pool: pg.Pool, bron: DatalekBron, domainId: string, now = new Date()): Promise<ControleUitkomst> {
+  const d = await one<{ name: string; organization_id: string; verified_at: Date | null }>(pool, 'SELECT name, organization_id, verified_at FROM domain WHERE id = $1', [domainId]);
+  if (!d) throw new PlatformError('niet_gevonden', 'Domein niet gevonden.');
+  if (!d.verified_at) return { status: 'onbevestigd', nieuw: 0, totaal: 0 };
+  const antwoord = await bron.zoekDomein(d.name);
+  return withTransaction(pool, async (q) => {
+    await q.query(
+      `INSERT INTO datalek_controle (domain_id, organization_id, bron, gecontroleerd_at, status, fout) VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (domain_id) DO UPDATE SET bron = EXCLUDED.bron, gecontroleerd_at = EXCLUDED.gecontroleerd_at, status = EXCLUDED.status, fout = EXCLUDED.fout`,
+      [domainId, d.organization_id, bron.naam, now, antwoord.status, antwoord.status === 'ok' ? null : antwoord.reden.slice(0, 500)],
+    );
+    if (antwoord.status !== 'ok') return { status: antwoord.status, nieuw: 0, totaal: 0 };
+    let nieuw = 0;
+    for (const t of antwoord.treffers) {
+      const r = await one<{ nieuw: boolean }>(
+        q,
+        `INSERT INTO datalek_treffer (organization_id, domain_id, alias, lek, lek_titel, lek_datum, gegevens, eerst_gezien, laatst_gezien)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+         ON CONFLICT (domain_id, alias, lek) DO UPDATE SET laatst_gezien = EXCLUDED.laatst_gezien, lek_titel = EXCLUDED.lek_titel, gegevens = EXCLUDED.gegevens
+         RETURNING (xmax = 0) AS nieuw`,
+        [d.organization_id, domainId, t.alias, t.lek, t.titel, t.datum, t.gegevens, now],
+      );
+      if (r?.nieuw) nieuw++;
+    }
+    return { status: 'ok', nieuw, totaal: antwoord.treffers.length };
+  });
+}
+
+export interface DatalekAdres {
+  adres: string;
+  domein: string;
+  lekken: { titel: string; datum: string | null; gegevens: string[] }[];
+  /** Inloggegevens gelekt: wachtwoord wijzigen en tweestapsverificatie aan. */
+  inlog: boolean;
+  eerstGezien: Date;
+  afgehandeld: Date | null;
+}
+
+export interface DatalekOverzicht {
+  aan: boolean;
+  bron: { tekst: string; url: string } | null;
+  /** Het ene getal: adressen in een lek die nog niet afgehandeld zijn. */
+  open: number;
+  adressen: DatalekAdres[];
+  domeinen: { naam: string; bevestigd: boolean; controle: { status: string; at: Date } | null }[];
+}
+
+export async function getDatalekken(p: Platform, userId: string, organizationId: string, bron: DatalekBron | null = null, env: NodeJS.ProcessEnv = process.env): Promise<DatalekOverzicht> {
+  await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
+  const domeinen = await many<{ naam: string; bevestigd: boolean; status: string | null; at: Date | null }>(
+    p.pool,
+    `SELECT d.name::text AS naam, d.verified_at IS NOT NULL AS bevestigd, c.status, c.gecontroleerd_at AS at
+       FROM domain d LEFT JOIN datalek_controle c ON c.domain_id = d.id
+      WHERE d.organization_id = $1 ORDER BY d.name`,
+    [organizationId],
+  );
+  const rijen = await many<{ alias: string; domein: string; lek_titel: string; lek_datum: string | null; gegevens: string[]; eerst_gezien: Date; afgehandeld_at: Date | null }>(
+    p.pool,
+    `SELECT t.alias, d.name::text AS domein, t.lek_titel, to_char(t.lek_datum, 'YYYY-MM-DD') AS lek_datum, t.gegevens, t.eerst_gezien, t.afgehandeld_at
+       FROM datalek_treffer t JOIN domain d ON d.id = t.domain_id
+      -- Alleen domeinen die nu nog bevestigd zijn: vervalt het bewijs, dan tonen we ook niets meer.
+      WHERE t.organization_id = $1 AND d.verified_at IS NOT NULL
+      ORDER BY t.lek_datum DESC NULLS LAST, t.alias`,
+    [organizationId],
+  );
+  const perAdres = new Map<string, DatalekAdres>();
+  for (const r of rijen) {
+    const adres = `${r.alias}@${r.domein}`;
+    const a = perAdres.get(adres) ?? { adres, domein: r.domein, lekken: [], inlog: false, eerstGezien: r.eerst_gezien, afgehandeld: r.afgehandeld_at };
+    a.lekken.push({ titel: r.lek_titel, datum: r.lek_datum, gegevens: r.gegevens });
+    a.inlog ||= bevatInlog(r.gegevens);
+    if (r.eerst_gezien < a.eerstGezien) a.eerstGezien = r.eerst_gezien;
+    // Een adres is pas afgehandeld als alle lekken afgehandeld zijn.
+    a.afgehandeld = a.afgehandeld && r.afgehandeld_at ? (r.afgehandeld_at > a.afgehandeld ? r.afgehandeld_at : a.afgehandeld) : null;
+    perAdres.set(adres, a);
+  }
+  const adressen = [...perAdres.values()].sort(
+    (x, y) => Number(Boolean(x.afgehandeld)) - Number(Boolean(y.afgehandeld)) || Number(y.inlog) - Number(x.inlog) || x.adres.localeCompare(y.adres),
+  );
+  return {
+    aan: datalekAan(env),
+    bron: bron?.vermelding ?? null,
+    open: adressen.filter((a) => !a.afgehandeld).length,
+    adressen,
+    domeinen: domeinen.map((d) => ({ naam: d.naam, bevestigd: d.bevestigd, controle: d.status && d.at ? { status: d.status, at: d.at } : null })),
+  };
+}
+
+/** "Gedaan": de medewerker heeft het wachtwoord gewijzigd (en tweestapsverificatie aangezet). */
+export async function handelDatalekAf(p: Platform, actor: Actor & { userId: string }, organizationId: string, adres: string): Promise<{ ok: true }> {
+  await authorize(p.pool, actor.userId, organizationId, 'bevindingen:accepteren');
+  const m = /^([^@\s]{1,200})@([^@\s]{1,253})$/.exec(adres.trim().toLowerCase());
+  if (!m) throw new PlatformError('ongeldige_invoer', 'Onbekend adres.');
+  const r = await p.pool.query(
+    `UPDATE datalek_treffer t SET afgehandeld_at = now(), afgehandeld_door = $4
+       FROM domain d WHERE d.id = t.domain_id AND t.organization_id = $1 AND t.alias = $2 AND d.name = $3 AND t.afgehandeld_at IS NULL`,
+    [organizationId, m[1], m[2], actor.userId],
+  );
+  if (!r.rowCount) throw new PlatformError('niet_gevonden', 'Dit adres staat niet (meer) open.');
+  // Geen adres in het audit-log: alleen dat het gebeurde.
+  await audit(p.pool, actor, { organizationId, action: 'datalek.afgehandeld', subject: m[2] });
+  return { ok: true };
+}
+
+/** Voor de weekmail: open adressen in een lek die sinds `sinds` voor het eerst gezien zijn. */
+export async function nieuweDatalekken(q: Queryable, organizationId: string, sinds: Date): Promise<{ adressen: number; inlog: boolean }> {
+  const r = await one<{ adressen: number; inlog: boolean }>(
+    q,
+    `SELECT count(DISTINCT (t.domain_id, t.alias))::int AS adressen,
+            COALESCE(bool_or(t.gegevens && ARRAY['wachtwoorden', 'inlogsessies', 'wachtwoordhints', 'beveiligingsvragen']::text[]), false) AS inlog
+       FROM datalek_treffer t JOIN domain d ON d.id = t.domain_id
+      WHERE t.organization_id = $1 AND d.verified_at IS NOT NULL AND t.afgehandeld_at IS NULL AND t.eerst_gezien >= $2`,
+    [organizationId, sinds],
+  );
+  return r ?? { adressen: 0, inlog: false };
+}
+
+/** Domeinen die (opnieuw) gecontroleerd moeten worden: bevestigd en langer dan `dagen` niet gecontroleerd. */
+export async function domeinenVoorDatalekcheck(q: Queryable, now = new Date(), dagen = 7, max = 200): Promise<string[]> {
+  const r = await many<{ id: string }>(
+    q,
+    `SELECT d.id FROM domain d JOIN organization o ON o.id = d.organization_id
+       LEFT JOIN datalek_controle c ON c.domain_id = d.id
+      WHERE d.verified_at IS NOT NULL AND o.kind = 'klant'
+        AND (c.gecontroleerd_at IS NULL OR c.gecontroleerd_at < $1::timestamptz - make_interval(days => $2))
+      ORDER BY c.gecontroleerd_at NULLS FIRST LIMIT $3`,
+    [now, dagen, max],
+  );
+  return r.map((x) => x.id);
+}

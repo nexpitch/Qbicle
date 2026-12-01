@@ -6,6 +6,15 @@ export interface Mail {
   to: string;
   subject: string;
   text: string;
+  /**
+   * Optioneel: dezelfde inhoud als eenvoudige HTML (alleen voor mail met een knop, zoals de weekmail).
+   * Geen afbeeldingen van buiten, geen tracking-pixels. De platte tekst blijft altijd mee gaan.
+   */
+  html?: string;
+  /** Optioneel: extra headers, bijv. List-Unsubscribe (RFC 8058) bij de weekmail. */
+  headers?: Record<string, string>;
+  /** Optioneel: Brevo-tag om soorten mail uit elkaar te houden (standaard qbicle-transactioneel). */
+  tag?: string;
 }
 
 export interface Mailer {

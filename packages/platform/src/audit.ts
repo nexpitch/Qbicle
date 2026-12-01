@@ -81,6 +81,7 @@ export type AuditAction =
   | 'koppeling.beta_toestemming'
   | 'koppeling.beta_ingetrokken'
   | 'bewaking.beoordeeld'
+  | 'datalek.afgehandeld'
   | 'meldkanaal.toegevoegd'
   | 'meldkanaal.verwijderd'
   | 'meldkanaal.gewijzigd'

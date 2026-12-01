@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import type { Child } from 'hono/jsx';
 import { poortscanAan } from '@qbicle/poortscan';
+import { datalekAan } from '@qbicle/platform';
 import { STATIC_VERSION } from './static-version.ts';
 
 const euroFmt = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
@@ -87,6 +88,7 @@ export function Layout(props: {
                 {org ? link(`/o/${org.id}/systemen`, 'Systemen', 'systemen') : null}
                 {org ? link(`/o/${org.id}/koppelingen`, 'Koppelingen', 'koppelingen') : null}
                 {org && poortscanAan() ? link(`/o/${org.id}/poortscan`, 'Poorten', 'poortscan') : null}
+                {org && datalekAan() ? link(`/o/${org.id}/datalekken`, 'Datalekken', 'datalekken') : null}
               </nav>
             ) : (
               <nav aria-label="Hoofdmenu">
