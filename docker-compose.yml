@@ -90,7 +90,7 @@ services:
     environment:
       QBICLE_M365_CLIENT_ID: ${QBICLE_M365_CLIENT_ID:-}
       QBICLE_M365_CLIENT_SECRET: ${QBICLE_M365_CLIENT_SECRET:-}
-    entrypoint: ["npx", "--no-install", "tsx", "packages/koppelingen/src/microsoft365/cli.ts"]
+    entrypoint: ["node_modules/.bin/tsx", "packages/koppelingen/src/microsoft365/cli.ts"]
 
   # Bewakingsagent: zet vastgelopen scans opnieuw in de wachtrij en doet voorstellen
   # in de cockpit. In productie elke 5 minuten; lokaal met de hand.

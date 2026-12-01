@@ -9,5 +9,5 @@ mkdir -p rapporten/weekmail
 chmod 777 rapporten rapporten/weekmail 2>/dev/null || true
 docker compose run --rm --build --no-deps -e QBICLE_MAIL_CONSOLE= \
   -v "$(pwd)/rapporten:/app/rapporten" \
-  --entrypoint npx web --no-install tsx packages/platform/src/weekmail-voorbeeld-cli.ts "$@"
+  --entrypoint node_modules/.bin/tsx web packages/platform/src/weekmail-voorbeeld-cli.ts "$@"
 echo "Open de map rapporten/weekmail en dubbelklik op een .html-bestand."
