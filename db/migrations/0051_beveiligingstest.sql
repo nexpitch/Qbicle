@@ -4,7 +4,7 @@
 -- nooit klantgegevens. Hier komt per ronde wat hij deed en vond, voor de
 -- cockpit (Techniek → Beveiliging) en het audit-spoor.
 
-CREATE TABLE security_test_run (
+CREATE TABLE IF NOT EXISTS security_test_run (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   started_at      timestamptz NOT NULL,
   finished_at     timestamptz NOT NULL,
@@ -19,10 +19,10 @@ CREATE TABLE security_test_run (
   -- Elk verzoek: methode, pad, status, duur. Nooit antwoorden of cookies.
   request_log     jsonb NOT NULL
 );
-CREATE INDEX security_test_run_started_idx ON security_test_run (started_at DESC);
+CREATE INDEX IF NOT EXISTS security_test_run_started_idx ON security_test_run (started_at DESC);
 
 -- Eén rij per bevinding (vingerafdruk = doel + controle + titel), over rondes heen.
-CREATE TABLE security_finding (
+CREATE TABLE IF NOT EXISTS security_finding (
   fingerprint     text PRIMARY KEY CHECK (fingerprint ~ '^[0-9a-f]{24}$'),
   target          text NOT NULL,
   check_id        text NOT NULL,
@@ -43,4 +43,4 @@ CREATE TABLE security_finding (
   -- Melding verstuurd (alleen kritiek/hoog, één keer per keer dat hij open gaat).
   alerted_at      timestamptz
 );
-CREATE INDEX security_finding_open_idx ON security_finding (severity) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS security_finding_open_idx ON security_finding (severity) WHERE resolved_at IS NULL;
