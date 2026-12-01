@@ -8,6 +8,7 @@ import { authorize, isUuid } from './organizations.ts';
 import { can } from './roles.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { NORMAAL_VENSTER, signalenVoorAsset, sorteerSignalen, waarnemingen, type Ernst, type FeitWaarde, type Feiten } from './bewaking-regels.ts';
+import { poortStand } from './poort-bewaking.ts';
 import { dreigingsnieuwsVoor, type Dreigingsnieuws } from './dreigingsnieuws.ts';
 
 export * from './bewaking-regels.ts';
@@ -408,6 +409,7 @@ export async function bewakingVoor(
     [organizationId],
   );
   const nieuws = await dreigingsnieuwsVoor(q, organizationId);
+  const poorten = await poortStand(q, organizationId);
   const nieuwsActief = Boolean(nieuws.stand && Date.now() - new Date(nieuws.stand).getTime() < 3 * 86400000);
   const nieuwsOpen = open.filter((s) => s.feit.startsWith('nieuws.')).length;
   const agents: BewakingAgent[] = [
@@ -436,11 +438,18 @@ export async function bewakingVoor(
       status: 'niet_actief', laatst: null, controles: 0, open: 0, ritme: 'Dagelijks',
       nodig: { tekst: 'Komt later. We kiezen eerst een bron waarvan de licentie dit gebruik toestaat.' },
     },
-    {
-      key: 'apparaten', naam: 'Apparaten en open poorten', wat: 'Nieuwe apparaten op je netwerk en diensten die vanaf internet bereikbaar zijn.',
-      status: 'niet_actief', laatst: null, controles: 0, open: 0, ritme: 'Dagelijks, via de Qbicle Connector of je router',
-      nodig: { tekst: 'Komt met de Qbicle Connector (maart). Poorten van buitenaf scannen we alleen met jouw schriftelijke opdracht; dat staat nog uit.', href: `${base}/koppelingen`, label: 'Naar koppelingen' },
-    },
+    poorten.laatst
+      ? {
+          key: 'apparaten', naam: 'Apparaten en open poorten', wat: 'Nieuwe apparaten op je netwerk en diensten die vanaf internet bereikbaar zijn.',
+          status: 'deels', laatst: poorten.laatst, controles: poorten.pogingen, open: poorten.open,
+          ritme: poorten.frequentie === 'wekelijks' ? 'Wekelijks, volgens je scanopdracht' : poorten.frequentie === 'maandelijks' ? 'Maandelijks, volgens je scanopdracht' : 'Volgens je scanopdracht',
+          nodig: { tekst: 'Open poorten bewaken we met je getekende scanopdracht. Apparaten op je netwerk komen met de Qbicle Connector (maart).', href: `${base}/poortscan`, label: 'Naar poortscan' },
+        }
+      : {
+          key: 'apparaten', naam: 'Apparaten en open poorten', wat: 'Nieuwe apparaten op je netwerk en diensten die vanaf internet bereikbaar zijn.',
+          status: 'niet_actief', laatst: null, controles: 0, open: 0, ritme: 'Dagelijks, via de Qbicle Connector of je router',
+          nodig: { tekst: 'Komt met de Qbicle Connector (maart). Poorten van buitenaf scannen we alleen met jouw schriftelijke opdracht; dat staat nog uit.', href: `${base}/koppelingen`, label: 'Naar koppelingen' },
+        },
   ];
 
   const now = opts.now ?? new Date();

@@ -1,4 +1,5 @@
 import {
+  SYSTEM_ACTOR,
   audit,
   findPlan,
   isNepProvider,
@@ -16,7 +17,7 @@ import {
   type Platform,
   type Queryable,
 } from '@qbicle/platform';
-import { createFollowupSuggestion } from './followups.ts';
+import { autoRemind, betaalherinneringAan, createFollowupSuggestion } from './followups.ts';
 
 /**
  * Incassobatches. Een agent (of geplande taak) zet de verlengingen klaar, een
@@ -147,6 +148,31 @@ function isRealDate(v: string): boolean {
  * Zet een nieuwe batch klaar met alle verlengingen die op of vóór de incassodatum
  * vervallen. Geeft undefined als er niets te incasseren is.
  */
+/** Zoveel dagen vooruit zet de dagelijkse agent een batch klaar (genoeg tijd om te controleren). */
+export const AUTO_DAYS_AHEAD = 5;
+
+/**
+ * Dagelijks automatisch klaarzetten (cockpit, elke ochtend; uit met QBICLE_INCASSO_KLAARZETTEN=uit).
+ * Zet alleen een concept klaar: valideren en indienen doet altijd een medewerker (Erik).
+ * - Niet als er al een batch wacht op controle (concept of gevalideerd): één tegelijk.
+ * - Hooguit één keer per dag (Nederlandse datum).
+ * Facturen ontstaan pas als een incasso betaald is (syncPayment), nooit bij klaarzetten.
+ */
+export async function autoPrepareRun(p: Platform, now = new Date()): Promise<{ runId: string; items: number } | 'wacht' | 'al_gedaan' | 'niets'> {
+  const open = await one(p.pool, `SELECT 1 FROM collection_run WHERE status IN ('concept', 'gevalideerd') LIMIT 1`);
+  if (open) return 'wacht';
+  const today = amsterdamDate(now);
+  const done = await one(
+    p.pool,
+    `SELECT 1 FROM collection_run WHERE source = 'agent' AND (created_at AT TIME ZONE 'Europe/Amsterdam')::date = $1::date LIMIT 1`,
+    [today],
+  );
+  if (done) return 'al_gedaan';
+  const date = amsterdamDate(new Date(now.getTime() + AUTO_DAYS_AHEAD * 86_400_000));
+  const r = await prepareRun(p, { collectionDate: date, source: 'agent' }, SYSTEM_ACTOR);
+  return r ? { runId: r.runId, items: r.items } : 'niets';
+}
+
 export async function prepareRun(
   p: Platform,
   input: { collectionDate: string; source?: 'medewerker' | 'agent' | 'systeem' },
@@ -516,6 +542,16 @@ async function pushToProvider(p: Platform, runId: string, actor: Actor): Promise
 }
 
 /**
+ * Alle ingediende batches van de huidige provider bijwerken. De cockpit doet dit elke 10 minuten
+ * zolang Mollie aan staat, zodat mislukte incasso's (en de betaalherinnering) niet wachten op een klik.
+ */
+export async function syncOpenRuns(p: Platform, actor: Actor): Promise<number> {
+  const runs = await many<{ id: string }>(p.pool, `SELECT id FROM collection_run WHERE status = 'ingediend' AND provider = $1`, [p.payments.name]);
+  for (const r of runs) await syncRun(p, r.id, actor);
+  return runs.length;
+}
+
+/**
  * Bij Mollie komt de uitkomst via de webhook (of bij lokaal testen zonder webhook: hier opgehaald).
  * Werkt alle ingediende regels van een batch bij, met de reden van de bank bij mislukken.
  */
@@ -661,6 +697,7 @@ export async function syncItem(p: Platform, itemId: string, actor: Actor, failur
       [it.run_id],
     );
   });
+  if (status === 'mislukt' && betaalherinneringAan()) await autoRemind(p, itemId);
   return status;
 }
 
