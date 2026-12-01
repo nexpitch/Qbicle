@@ -3,7 +3,7 @@ import { M365_TEST_NU, testRuwM365, type M365TestVariant } from '../microsoft365
 import { beoordeelAppsToegang, type AppsBron, type AppsToegangRuw, type AppsToegangUitkomst } from './beoordeel.ts';
 import { appsToegangUitWorkspace } from './google.ts';
 import { appsUitM365 } from './microsoft.ts';
-import { testAppsM365 } from './testmodus.ts';
+import { APPS_TEST_CLIENT, testAppsM365 } from './testmodus.ts';
 
 /**
  * Dezelfde voorbeelddata als de nagemaakte Graph en Google, direct als ruwe uitkomst (zonder netwerk),
@@ -15,7 +15,7 @@ export function testRuwAppsToegang(bron: AppsBron, variant: M365TestVariant = 'n
   const a = testAppsM365(variant === 'alles_goed');
   return {
     bron,
-    apps: appsUitM365(a.sps, a.grants, a.rollen, '00000000-0000-4000-8000-000000000abc'),
+    apps: appsUitM365(a.sps, a.grants, a.rollen, ['00000000-0000-4000-8000-000000000abc', APPS_TEST_CLIENT]),
     accounts: (m.gebruikers ?? []).map((u) => ({
       id: u.id,
       adres: u.userPrincipalName,

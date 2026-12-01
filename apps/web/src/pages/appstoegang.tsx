@@ -1,6 +1,6 @@
 /** @jsxImportSource hono/jsx */
-import type { AppsToegangUitkomst, LijstStand } from '@qbicle/koppelingen';
-import { Status } from '../layout.tsx';
+import type { AppsToegangUitkomst, KoppelingStand, LijstStand } from '@qbicle/koppelingen';
+import { FormError, Status } from '../layout.tsx';
 
 /**
  * Apps met toegang en vergeten accounts (vlag QBICLE_APPS_TOEGANG).
@@ -14,7 +14,51 @@ const STAND: Record<LijstStand, { kind: 'ok' | 'warn' | 'unk'; tekst: string }> 
   niet_gecontroleerd: { kind: 'unk', tekst: 'Niet gecontroleerd' },
 };
 
-export function AppsToegangKaart(props: { a: AppsToegangUitkomst }) {
+/**
+ * Microsoft 365: Apps met toegang vraagt een eigen toestemming voor de aparte app "Qbicle Apps met
+ * toegang" (alleen Directory.Read.All). Zo geeft de klant dit recht bewust en los van de koppeling,
+ * en kan hij het los stoppen. Drie standen: nog geen toestemming, wel toestemming maar nog niet
+ * gelezen, en gelezen (dan de kaart).
+ */
+export function AppsToegangM365(props: { orgId: string; s: KoppelingStand; link: string; mislukt?: boolean }) {
+  const api = `/api/v1/organisaties/${props.orgId}/koppelingen/microsoft365`;
+  if (props.s.appsToegang && props.s.appsToestemming) return <AppsToegangKaart a={props.s.appsToegang} api={api} />;
+  return (
+    <section class="card apps-toegang">
+      <h2>Apps met toegang en vergeten accounts</h2>
+      {props.mislukt ? <p class="melding crit">Microsoft gaf geen toestemming, of het was een andere Microsoft 365-omgeving. Log in met een globale beheerder van jullie eigen omgeving en probeer het opnieuw.</p> : null}
+      <p>Zie welke apps bij jullie mail en bestanden kunnen, en welke accounts er niet meer horen.</p>
+      {props.s.appsToestemming ? (
+        <form class="stack" data-api={`${api}/apps-controleren`}>
+          <FormError />
+          <div class="row">
+            <Status kind="ok">Toestemming gegeven</Status>
+            <button class="btn" type="submit" data-bezig="Bezig met lezen…">
+              Apps en accounts bekijken
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p class="row">
+            <a class="btn" href={props.link}>
+              Toestemming geven bij Microsoft
+            </a>
+          </p>
+          <p class="small">
+            Hiervoor is één extra leesrecht nodig, apart van de koppeling: de app “Qbicle Apps met toegang” krijgt alleen <b>Directory.Read.All</b>. Daarmee lezen we welke apps toegang kregen en met welke rechten. Nooit mail, bestanden of agenda’s, en wijzigen kan niet. Stoppen kan altijd: hier met één knop, en bij Microsoft door de app te verwijderen.
+          </p>
+          <details class="uitklap">
+            <summary>Waarom dit recht, en wat het nog meer toelaat</summary>
+            <p class="small">Microsoft geeft de lijst met apps die medewerkers zelf toelieten alleen vrij met Directory.Read.All. Dat recht laat technisch ook groepen, apparaten en contactpersonen in jullie directory lezen. Qbicle leest alleen de apps en hun toestemmingen; dat dwingt de code af en wordt in de externe pentest gecontroleerd. Bij een app tonen we alleen hoeveel mensen hem gebruiken, niet wie. Geef je dit recht niet, dan werkt de rest van de koppeling gewoon.</p>
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function AppsToegangKaart(props: { a: AppsToegangUitkomst; api?: string }) {
   const { a } = props;
   const waar = a.bron === 'microsoft365' ? 'Microsoft' : 'Google';
   return (
@@ -87,6 +131,21 @@ export function AppsToegangKaart(props: { a: AppsToegangUitkomst }) {
             </li>
           ))}
         </ul>
+      ) : null}
+      {props.api ? (
+        <div class="row">
+          <form data-api={`${props.api}/apps-controleren`}>
+            <FormError />
+            <button class="btn secondary" type="submit" data-bezig="Bezig met lezen…">
+              Opnieuw bekijken
+            </button>
+          </form>
+          <form data-api={`${props.api}/apps-stoppen`}>
+            <button class="btn secondary" type="submit">
+              Stoppen met Apps met toegang
+            </button>
+          </form>
+        </div>
       ) : null}
     </section>
   );

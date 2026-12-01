@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APPS_PADEN,
   APPS_RECHTEN,
+  APPS_TEST_CLIENT,
+  m365AppsTestClient,
   appsToegangAan,
   appsToegangUitWorkspace,
   appsUitM365,
@@ -33,6 +36,12 @@ describe('Apps met toegang: vlag', () => {
   it('staat standaard uit', () => {
     expect(appsToegangAan('org-1', {})).toBe(false);
     expect(appsToegangAan('org-1', { QBICLE_APPS_TOEGANG: 'uit' })).toBe(false);
+  });
+  it('in productie werkt "aan" pas na het akkoord van de jurist; bèta per organisatie wel', () => {
+    expect(appsToegangAan('org-1', { QBICLE_APPS_TOEGANG: 'aan', NODE_ENV: 'production' })).toBe(false);
+    expect(appsToegangAan('org-1', { QBICLE_APPS_TOEGANG: 'aan', NODE_ENV: 'production', QBICLE_APPS_TOEGANG_JURIST: 'ja' })).toBe(false);
+    expect(appsToegangAan('org-1', { QBICLE_APPS_TOEGANG: 'aan', NODE_ENV: 'production', QBICLE_APPS_TOEGANG_JURIST: 'akkoord-2027-01-20' })).toBe(true);
+    expect(appsToegangAan('org-1', { QBICLE_APPS_TOEGANG: 'org-1', NODE_ENV: 'production' })).toBe(true);
   });
   it('aan voor iedereen of per organisatie', () => {
     expect(appsToegangAan('org-1', { QBICLE_APPS_TOEGANG: 'aan' })).toBe(true);
@@ -78,12 +87,13 @@ describe('Apps met toegang: rechten in gewone taal', () => {
 
 describe('Apps met toegang: Microsoft 365 samenvoegen per app', () => {
   const { sps, grants, rollen } = testAppsM365();
-  const apps = appsUitM365(sps, grants, rollen, '00000000-0000-4000-8000-000000000abc');
+  const apps = appsUitM365(sps, grants, rollen, ['00000000-0000-4000-8000-000000000abc', APPS_TEST_CLIENT]);
   const app = (naam: string) => apps.find((a) => a.naam === naam)!;
 
   it('laat apps van Microsoft zelf en Qbicle weg', () => {
     expect(apps.map((a) => a.naam)).not.toContain('Microsoft Teams');
     expect(apps.map((a) => a.naam)).not.toContain('Qbicle');
+    expect(apps.map((a) => a.naam)).not.toContain('Qbicle Apps met toegang');
     expect(apps.map((a) => a.naam)).not.toContain('Microsoft Graph');
   });
   it('telt alleen het aantal mensen per app, nooit wie', () => {
@@ -193,9 +203,9 @@ describe('Apps met toegang: beoordelen', () => {
 
 describe('Apps met toegang: lezen via de nagemaakte Graph', () => {
   it('geeft hetzelfde als de teststand', async () => {
-    const c = m365TestClient();
-    const m = await leesM365(c, M365_TEST_NU);
-    const r = await leesM365AppsToegang(c, m, { eigenAppId: '00000000-0000-4000-8000-000000000abc' });
+    const m = await leesM365(m365TestClient(), M365_TEST_NU);
+    const r = await leesM365AppsToegang(m365AppsTestClient(), m, { eigenAppIds: ['00000000-0000-4000-8000-000000000abc', APPS_TEST_CLIENT] });
+    expect(r.teVeelRechten).toEqual([]);
     const verwacht = testRuwAppsToegang('microsoft365');
     const sorteer = (xs: { id: string; rechten: string[] }[] | null) => (xs ?? []).map((x) => ({ ...x, rechten: [...x.rechten].sort() })).sort((a, b) => a.id.localeCompare(b.id));
     expect(sorteer(r.apps)).toEqual(sorteer(verwacht.apps));
@@ -205,11 +215,32 @@ describe('Apps met toegang: lezen via de nagemaakte Graph', () => {
 
   it('leest alleen bij Graph, niets met mail of bestanden', async () => {
     const verzoeken: string[] = [];
-    const c = m365TestClient('normaal', verzoeken);
+    const c = m365AppsTestClient('normaal', verzoeken);
     await leesM365AppsToegang(c, { gebruikers: [], laatsteInlogBekend: true, fouten: {} });
     const graph = verzoeken.filter((u) => u.includes('graph.microsoft.com'));
     expect(graph.length).toBeGreaterThan(0);
-    for (const u of graph) expect(new URL(u).pathname).toMatch(/^\/v1\.0\/(servicePrincipals|oauth2PermissionGrants)/);
+    for (const u of graph) {
+      const x = new URL(u);
+      expect(APPS_PADEN.test(`${x.pathname.replace(/^\/v1\.0/, '')}${x.search}`)).toBe(true);
+      expect(x.searchParams.get('$select')).toBeTruthy(); // alleen de velden die we gebruiken
+    }
+  });
+
+  it('leesgrens: andere paden worden geweigerd', () => {
+    expect(APPS_PADEN.test('/servicePrincipals?$select=id')).toBe(true);
+    expect(APPS_PADEN.test('/servicePrincipals/sp-graph/appRoleAssignedTo?$top=999')).toBe(true);
+    expect(APPS_PADEN.test('/oauth2PermissionGrants?$top=999')).toBe(true);
+    for (const pad of ['/users?$select=id', '/groups', '/servicePrincipals/x/owners?$top=1', '/me/messages', '/devices']) expect(APPS_PADEN.test(pad)).toBe(false);
+  });
+
+  it('heeft de aparte app meer rechten dan Directory.Read.All, dan lezen we niets', async () => {
+    const verzoeken: string[] = [];
+    const r = await leesM365AppsToegang(m365AppsTestClient('te_veel_rechten', verzoeken), { gebruikers: [], laatsteInlogBekend: true, fouten: {} });
+    expect(r.apps).toBeNull();
+    expect(r.teVeelRechten).toEqual(['Directory.ReadWrite.All', 'Mail.Read']);
+    expect(r.fouten.apps).toContain('meer rechten dan nodig');
+    expect(verzoeken.filter((u) => u.includes('graph.microsoft.com'))).toEqual([]);
+    expect(beoordeelAppsToegang(r, M365_TEST_NU).apps.stand).toBe('niet_gecontroleerd');
   });
 
   it('zonder Directory.Read.All: applicatierechten wel, toestemmingen van medewerkers niet gecontroleerd', async () => {
@@ -219,8 +250,8 @@ describe('Apps met toegang: lezen via de nagemaakte Graph', () => {
       if (u.includes('/oauth2PermissionGrants')) return new Response(JSON.stringify({ error: { code: 'Authorization_RequestDenied' } }), { status: 403 });
       return basis(input, init);
     }) as typeof basis;
-    const c = new GraphClient({ tenantId: M365_TEST_TENANT, clientId: '00000000-0000-4000-8000-000000000abc', clientSecret: 'x', fetch, wacht: async () => {}, nu: () => M365_TEST_NU });
-    const r = await leesM365AppsToegang(c, { gebruikers: [], laatsteInlogBekend: true, fouten: {} }, { eigenAppId: '00000000-0000-4000-8000-000000000abc' });
+    const c = new GraphClient({ tenantId: M365_TEST_TENANT, clientId: APPS_TEST_CLIENT, clientSecret: 'x', fetch, wacht: async () => {}, nu: () => M365_TEST_NU });
+    const r = await leesM365AppsToegang(c, { gebruikers: [], laatsteInlogBekend: true, fouten: {} }, { eigenAppIds: [APPS_TEST_CLIENT, '00000000-0000-4000-8000-000000000abc'] });
     expect(r.appsDeels).toContain('Directory.Read.All');
     expect(r.apps!.map((a) => a.naam)).toEqual(['Back-up 365']);
     const u = beoordeelAppsToegang(r, M365_TEST_NU);
@@ -234,10 +265,10 @@ describe('Apps met toegang: lezen via de nagemaakte Graph', () => {
       if (u.includes('/servicePrincipals')) return new Response(JSON.stringify({ error: { code: 'Authorization_RequestDenied' } }), { status: 403 });
       return m365TestFetch()(input, init);
     }) as ReturnType<typeof m365TestFetch>;
-    const c = new GraphClient({ tenantId: M365_TEST_TENANT, clientId: 'c', clientSecret: 'x', fetch, wacht: async () => {}, nu: () => M365_TEST_NU });
+    const c = new GraphClient({ tenantId: M365_TEST_TENANT, clientId: APPS_TEST_CLIENT, clientSecret: 'x', fetch, wacht: async () => {}, nu: () => M365_TEST_NU });
     const r = await leesM365AppsToegang(c, { gebruikers: null, laatsteInlogBekend: false, fouten: { accounts: 'Niet gelezen.' } });
     expect(r.apps).toBeNull();
-    expect(r.fouten.apps).toContain('Application.Read.All');
+    expect(r.fouten.apps).toContain('Directory.Read.All');
     expect(beoordeelAppsToegang(r, M365_TEST_NU).accounts.stand).toBe('niet_gecontroleerd');
   });
 });
@@ -258,19 +289,35 @@ describe('Google: ingetrokken toestemmingen', () => {
 });
 
 describe('Apps met toegang: teststand', () => {
-  it('alleen met de vlag aan komt de kaart in de stand', () => {
+  it('Microsoft: pas na een eigen toestemming, voor dezelfde tenant; stoppen wist alles', () => {
     const org = 'org-apps';
+    const t = new KoppelingenTeststand();
+    t.starten(org, 'microsoft365', 'business', 'a@x.nl');
+    t.cloudGegevens(org, 'microsoft365', { tenant: M365_TEST_TENANT }, 'a@x.nl');
+    const s = t.testToestemming(org, 'microsoft365', 'gelukt');
+    expect(s.appsToegang).toBeUndefined();
+    expect(() => t.appsGelezen(org, testAppsToegang('microsoft365'), 'x')).toThrow('Geef eerst toestemming');
+    expect(() => t.appsToestemmingGegeven(org, '99999999-2222-4333-8444-555555555555', 'a@x.nl')).toThrow('andere Microsoft 365-omgeving');
+    expect(t.appsToestemmingGegeven(org, M365_TEST_TENANT, 'a@x.nl').logboek[0]!.tekst).toContain('Directory.Read.All');
+    expect(t.appsGelezen(org, testAppsToegang('microsoft365'), 'gelezen').appsToegang?.getal).toBeGreaterThan(0);
+    const gestopt = t.appsStoppen(org, 'a@x.nl');
+    expect(gestopt.appsToegang).toBeUndefined();
+    expect(gestopt.appsToestemming).toBeUndefined();
+    expect(gestopt.logboek[0]!.tekst).toContain('Qbicle Apps met toegang');
+  });
+
+  it('Google: met de vlag direct in de stand (geen extra recht nodig)', () => {
+    const org = 'org-apps-g';
     const prev = process.env.QBICLE_APPS_TOEGANG;
     try {
       const t = new KoppelingenTeststand();
       delete process.env.QBICLE_APPS_TOEGANG;
-      t.starten(org, 'microsoft365', 'business', 'a@x.nl');
-      expect(t.testToestemming(org, 'microsoft365', 'gelukt').appsToegang).toBeUndefined();
-      t.intrekken(org, 'microsoft365', 'a@x.nl');
+      t.starten(org, 'google-workspace', 'business', 'a@x.nl');
+      expect(t.testToestemming(org, 'google-workspace', 'gelukt').appsToegang).toBeUndefined();
+      t.intrekken(org, 'google-workspace', 'a@x.nl');
       process.env.QBICLE_APPS_TOEGANG = org;
-      t.starten(org, 'microsoft365', 'business', 'a@x.nl');
-      expect(t.testToestemming(org, 'microsoft365', 'gelukt').appsToegang?.getal).toBeGreaterThan(0);
-      expect(t.intrekken(org, 'microsoft365', 'a@x.nl').appsToegang).toBeUndefined();
+      t.starten(org, 'google-workspace', 'business', 'a@x.nl');
+      expect(t.testToestemming(org, 'google-workspace', 'gelukt').appsToegang?.bron).toBe('google-workspace');
     } finally {
       if (prev === undefined) delete process.env.QBICLE_APPS_TOEGANG;
       else process.env.QBICLE_APPS_TOEGANG = prev;

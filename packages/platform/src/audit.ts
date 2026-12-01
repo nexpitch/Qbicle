@@ -94,6 +94,9 @@ export type AuditAction =
   | `assistent.${string}`
   | 'koppeling.beta_toestemming'
   | 'koppeling.beta_ingetrokken'
+  | 'koppeling.apps_toegang_toestemming'
+  | 'koppeling.apps_toegang_gelezen'
+  | 'koppeling.apps_toegang_gestopt'
   | 'bewaking.beoordeeld'
   | 'datalek.afgehandeld'
   | 'stand.opgegeven'

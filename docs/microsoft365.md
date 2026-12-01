@@ -64,10 +64,18 @@ Wat we bewust **niet** vragen: alles met `Write`, `Mail.*`, `Files.*`, `Sites.*`
 `Calendars.*`, `MailboxSettings.Read`, `UserAuthenticationMethod.Read.All`, `Directory.Read.All`.
 Een test (`packages/koppelingen/test/microsoft365.test.ts`) faalt als zo'n recht in de lijst komt.
 
-Uitzondering in afwachting van Eriks keuze: de dienst *Apps met toegang en vergeten accounts*
-(vlag `QBICLE_APPS_TOEGANG`, standaard uit) heeft `Directory.Read.All` nodig om de toestemmingen van
-medewerkers te lezen. Zie [apps-met-toegang.md](apps-met-toegang.md). De zes rechten hierboven blijven
-de basis; met de vlag uit telt `Directory.Read.All` als te veel.
+**`Directory.Read.All` (besluit Erik 1-12-2026) zit níet in deze app**, maar in de aparte app
+"Qbicle Apps met toegang" voor de dienst *Apps met toegang en vergeten accounts* (vlag
+`QBICLE_APPS_TOEGANG`, standaard uit). De klant geeft dat recht apart en kan het apart stoppen.
+Krijgt deze app toch `Directory.Read.All`, dan staat de koppeling op "let op".
+
+| Recht | App | Waarvoor | Wat het technisch óók toelaat | Wat je mist zonder |
+|---|---|---|---|---|
+| `Directory.Read.All` | Qbicle Apps met toegang | Welke apps toegang kregen, met welke rechten, door hoeveel mensen | Groepen, apparaten, contactpersonen en de rest van de directory lezen (geen mail, bestanden, agenda's) | De lijst met apps die medewerkers zelf toelieten |
+
+**Final check door de jurist is verplicht vóór livegang** (Erik 1-12): in productie werkt
+`QBICLE_APPS_TOEGANG=aan` pas met `QBICLE_APPS_TOEGANG_JURIST=akkoord-JJJJ-MM-DD`. Borging en
+best practices: [apps-met-toegang.md](apps-met-toegang.md).
 
 **Wat we bewaren** (nu in het geheugen van de teststand; straks in de database, bouwplan stap 2):
 de tenant-ID, per controle de stand en één zin, en per bevinding hooguit 10 regels bewijs

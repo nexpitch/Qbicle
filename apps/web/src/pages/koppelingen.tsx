@@ -20,7 +20,7 @@ import { Controle, datum, FormError, Layout, PakketgrensKaart, Status, Waarom, t
 import type { Pakketgrens } from '@qbicle/platform';
 import { AwsKoppelen, AzureKoppelen, CloudAssetsKaart, CloudflareKoppelen, TokenKoppelen, type CloudKoppelInfo } from './cloud.tsx';
 import { M365ControlesKaart, M365Koppelen } from './microsoft365.tsx';
-import { AppsToegangKaart } from './appstoegang.tsx';
+import { AppsToegangKaart, AppsToegangM365 } from './appstoegang.tsx';
 
 /** Artikel in het helpcentrum per koppeling (de rest valt terug op 'waarom koppelen'). */
 const HELP_ARTIKEL: Partial<Record<string, string>> = { 'google-workspace': 'google-workspace-koppelen', microsoft365: 'microsoft-365-koppelen' };
@@ -719,7 +719,11 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
           </section>
 
           {actief && s.controles ? <M365ControlesKaart s={s} /> : null}
-          {actief && s.appsToegang ? <AppsToegangKaart a={s.appsToegang} /> : null}
+          {actief && k.id === 'microsoft365' && props.cloud?.appsToestemmingsLink ? (
+            <AppsToegangM365 orgId={org.id} s={s} link={props.cloud.appsToestemmingsLink} mislukt={props.cloud.appsMislukt} />
+          ) : actief && k.id !== 'microsoft365' && s.appsToegang ? (
+            <AppsToegangKaart a={s.appsToegang} />
+          ) : null}
 
           {actief ? (
             <section class="card">

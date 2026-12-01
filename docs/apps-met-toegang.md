@@ -35,16 +35,19 @@ van mail of bestanden is "breed", maar niet "meer dan nodig": dat hoort vaak bij
 
 - Microsoft zonder Entra ID P1: geen laatste inlog, dus vergeten accounts **niet gecontroleerd**
   (alleen gasten die nooit kwamen zien we wel).
-- Microsoft zonder `Directory.Read.All`: apps die medewerkers zelf toelieten zien we niet; de lijst
-  apps staat dan op **niet gecontroleerd** (tenzij er al een app is die meer vraagt dan nodig).
+- Microsoft zonder toestemming voor de aparte app: de kaart vraagt eerst om die toestemming; zonder
+  `Directory.Read.All` (bijv. ingetrokken) staat de lijst apps op **niet gecontroleerd**.
 - Google laat het logboek met toestemmingen alleen voor het laatste half jaar zien. Zonder
   bevindingen staat de lijst daarom op **niet gecontroleerd**, met die reden erbij.
 
 ## Aanzetten
 
 ```
-QBICLE_APPS_TOEGANG=aan                  # iedereen met een M365- of Google-koppeling
 QBICLE_APPS_TOEGANG=<organisatie-id>,... # alleen deze organisaties (bèta)
+QBICLE_APPS_TOEGANG=aan                  # iedereen; in productie alleen met:
+QBICLE_APPS_TOEGANG_JURIST=akkoord-2027-01-20   # datum schriftelijk akkoord jurist
+QBICLE_M365_APPS_CLIENT_ID=...           # aparte Entra-app, alleen Directory.Read.All
+QBICLE_M365_APPS_CLIENT_SECRET=...       # (liefst certificaat, zie Voor livegang)
 ```
 
 Uit (standaard): geen extra lezen en geen kaart. In de testmodus van de koppelingen toont de vlag de
@@ -52,7 +55,7 @@ voorbeeldkaart met nagemaakte data.
 
 ## Rechten (voor de jurist en de pentest)
 
-### Microsoft 365: één extra leesrecht
+### Microsoft 365: één extra leesrecht, in een aparte app
 
 Microsoft geeft de lijst met toestemmingen alleen vrij met een breder leesrecht dan we graag zouden
 willen (gecontroleerd op Microsoft Learn, 1-12-2026):
@@ -63,19 +66,61 @@ willen (gecontroleerd op Microsoft Learn, 1-12-2026):
 | `GET /servicePrincipals/{id}/appRoleAssignedTo` (applicatierechten op Graph, Exchange, SharePoint) | `Application.Read.All` |
 | `GET /oauth2PermissionGrants` (toestemmingen van medewerkers en beheerders) | `Directory.Read.All` |
 
-**Keuze bij Erik** (beslissingskaart in de thread, 1-12):
+**Besluit Erik 1-12-2026: `Directory.Read.All`**, goed geborgd volgens wat de markt doet, en vóór
+livegang een final check door de jurist.
 
-- **`Directory.Read.All` (advies)**: alle apps, ook die een medewerker zelf toeliet. Dat zijn in het
-  MKB de meeste risico-apps. Technisch mag het recht de hele directory lezen (groepen, apparaten,
-  contacten, apps); geen mail, bestanden of agenda's. Het staat in M365 bewust op de lijst "niet
-  vragen" (docs/microsoft365.md); met deze dienst wordt het een uitzondering, alleen als de vlag aan staat.
-- **`Application.Read.All` (smal)**: alleen apps met toegang tot de hele organisatie via een
-  applicatierecht. Apps die medewerkers zelf toelieten blijven "niet gecontroleerd".
+### Wat anderen doen (onderzocht 1-12-2026)
 
-De code werkt met allebei: zonder `Directory.Read.All` valt alleen de lijst gedelegeerde toestemmingen
-weg (eerlijk als niet gecontroleerd). Met de vlag aan telt het extra recht niet als "te veel rechten".
-Let op: rechten horen bij de Entra-app van Qbicle zelf. Voegt Erik het recht toe aan de app-registratie,
-dan moet elke klant opnieuw toestemming geven; klanten zonder nieuwe toestemming houden de zes rechten.
+| Aanbieder | Directory.Read.All? | Wat opvalt |
+|---|---|---|
+| Nudge Security (shadow IT, ons voorbeeld) | Ja | Plus Mail.Read voor alle mailboxen en schrijfrechten om toestemmingen in te trekken. Noemt het "read-only". |
+| Netskope | Ja | Beste uitleg: per recht het doel én "wat je mist als je het niet geeft". |
+| Check Point Harmony | Ja | 25 rechten, ook schrijfrechten; integratie stopt als de installerende beheerder vertrekt. |
+| Secureworks Taegis | Ja | Kleinste set, alleen lezen, per recht een toelichting. |
+| Augmentt (MSP) | Ja | Veel schrijfrechten, vraagt een globale beheerder als integratie-account. |
+
+Directory.Read.All is dus gangbaar. Wat níemand van hen beschrijft: certificaat, geverifieerde uitgever,
+bewaartermijn of toestemming per functie. Daar kan Qbicle zich onderscheiden. Microsoft zelf adviseert
+(Zero Trust, autorisatie): alleen nodige rechten, toestemming per functie op het moment dat de klant die
+functie gebruikt, geverifieerde uitgever, en voorwaarden en privacyverklaring op het toestemmingsscherm.
+
+### Hoe Qbicle dit recht borgt
+
+1. **Aparte app, eigen toestemming.** "Qbicle Apps met toegang" (`QBICLE_M365_APPS_CLIENT_ID` en
+   `_SECRET`) heeft alleen `Directory.Read.All`. De gewone M365-app houdt zijn zes rechten; als die
+   toch `Directory.Read.All` krijgt, staat de koppeling op "let op". De klant geeft dit recht pas als hij
+   de dienst aanzet (knop "Toestemming geven bij Microsoft" op de kaart), met uitleg wat het recht nog meer
+   toelaat en wat hij mist zonder.
+2. **Zelfde omgeving.** De toestemming telt alleen voor dezelfde tenant als de koppeling (HMAC-state per
+   organisatie, tenant moet gelijk zijn).
+3. **Te veel = niets lezen.** Heeft de aparte app meer rechten dan `Directory.Read.All`, dan lezen we niets
+   en zeggen we welke rechten weg moeten.
+4. **Leesgrens in de code.** De module mag alleen `/servicePrincipals` (met `appRoleAssignedTo`) en
+   `/oauth2PermissionGrants` opvragen, met `$select` op de velden die we gebruiken (`APPS_PADEN`, met test).
+   De accounts komen uit de gewone M365-app.
+5. **Gegevens minimaal.** Per app alleen het aantal mensen; ID's van mensen alleen om te tellen, niet bewaard.
+6. **Logboek.** Toestemming, elke uitlezing en stoppen komen in het audit-log
+   (`koppeling.apps_toegang_toestemming`, `_gelezen`, `_gestopt`) en in het logboek van de koppeling.
+7. **Stoppen kan altijd.** Knop "Stoppen met Apps met toegang" wist de uitkomst direct; het logboek zegt
+   welke app de klant bij Microsoft verwijdert om het recht in te trekken. Intrekken van de hele koppeling
+   wist ook dit.
+8. **Juristcheck verplicht.** In productie gaat `QBICLE_APPS_TOEGANG=aan` pas werken met
+   `QBICLE_APPS_TOEGANG_JURIST=akkoord-JJJJ-MM-DD` (datum van het schriftelijke akkoord). Tot die tijd
+   alleen bèta per organisatie-ID.
+
+### Voor livegang (verplicht)
+
+- [ ] **Final check jurist** (verplicht, Erik 1-12): Directory.Read.All, rechtentabel, toestemmingstekst
+      op de kaart, verwerkersovereenkomst (punten 86 t/m 89 in de juristlijst). Pas daarna
+      `QBICLE_APPS_TOEGANG_JURIST` zetten.
+- [ ] Externe pentest 12-16 januari loopt de leesgrens en de toestemmingsroute na.
+- [ ] Entra-app "Qbicle Apps met toegang" op Nexpitch BV, multi-tenant, alleen `Directory.Read.All`
+      (Application), met **certificaat** in plaats van clientgeheim.
+- [ ] **Geverifieerde uitgever** (Microsoft Partner Center, MPN-ID van Nexpitch BV) voor beide
+      Microsoft-apps: blauw vinkje op het toestemmingsscherm. Zonder dat kunnen klanten met strenge
+      toestemmingsregels de app niet goedkeuren.
+- [ ] Privacyverklaring en voorwaarden als links in de app-registratie (verschijnen op het toestemmingsscherm).
+- [ ] Testen in een echte tenant (Eriks Microsoft-tenant, vóór 8 december).
 
 ### Google Workspace: geen extra scope
 
@@ -92,8 +137,9 @@ meer mee. De Directory-API `tokens.list` zou een volledige lijst geven, maar vra
    ze niet. Een test bewaakt dat er geen gebruikers-ID's in de uitkomst komen.
 2. **Vergeten accounts wél bij naam**: dat is het doel (toegang intrekken bij vertrek, vraag van
    verzekeraars). Dezelfde lijst toont de M365-koppeling al bij controle 5.
-3. `Directory.Read.All`: verschil tussen wat we gebruiken (apps en toestemmingen) en wat het recht
-   toelaat (de hele directory). Moet in de verwerkersovereenkomst en de rechtentabel.
+3. `Directory.Read.All` (besluit Erik 1-12, **final check jurist verplicht vóór livegang**): verschil
+   tussen wat we gebruiken (apps en toestemmingen) en wat het recht toelaat (de hele directory). Moet in
+   de verwerkersovereenkomst, de rechtentabel en de toestemmingstekst op de kaart.
 4. Uit de namen van apps kan iets over een persoon blijken (bijvoorbeeld een app voor gezondheid of
    een vakbond die één medewerker toeliet). Advies: apps met 1 persoon wel tonen, maar zonder naam van
    die persoon; zo blijft het een organisatiegegeven.
@@ -111,7 +157,8 @@ meer mee. De Directory-API `tokens.list` zou een volledige lijst geven, maar vra
 - `packages/koppelingen/src/appstoegang/`: `rechten.ts` (rechten naar gewone taal), `beoordeel.ts`
   (puur, ook voor de teststand), `microsoft.ts` (lezen via Graph), `google.ts` (uit de Workspace-ronde),
   `vlag.ts`, `testmodus.ts` en `voorbeeld.ts` (nagemaakte data).
-- API: `POST /organisaties/:org/koppelingen/microsoft365/controleren` leest de apps na de
-  tenantverificatie als de vlag aan staat.
+- Toestemming: `GET /koppelingen/microsoft365-apps/terug` (eigen state, zelfde tenant, audit-log).
+- API: `POST .../koppelingen/microsoft365/apps-controleren` en `.../apps-stoppen`; `.../controleren`
+  leest de apps mee als de aparte toestemming er is.
 - Web: `apps/web/src/pages/appstoegang.tsx`, op de pagina van de koppeling.
 - Tests: `packages/koppelingen/test/appstoegang.test.ts`, `apps/web/test/microsoft365.test.ts`.
