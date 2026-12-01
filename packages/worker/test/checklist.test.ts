@@ -173,6 +173,22 @@ describe.skipIf(!hasDb)('checklist en scans', () => {
     expect(s.steps.every((st) => st.bezig.startsWith('We controleren'))).toBe(true);
   });
 
+  it('wat alleen het platform kan veranderen houdt "Bevestigd door scan" niet tegen', async () => {
+    const headers = { 'strict-transport-security': 'max-age=31536000', 'content-security-policy': "default-src 'self'; frame-ancestors 'none'" };
+    cfg = healthyConfig(D);
+    cfg.http![`https://${D}/`] = { status: 200, headers };
+    await scan();
+    const headerItem = async () => (await getChecklist(p, eigenaar.userId, org)).items.find((i) => i.key === 'website-headers');
+    expect((await headerItem())?.status).toBe('open');
+    // nosniff staat er nu; de site blijkt op Wix te draaien en mist een CSP die alleen Wix kan zetten.
+    cfg.http![`https://${D}/`] = { status: 200, headers: { 'strict-transport-security': 'max-age=31536000', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'x-wix-request-id': '1' } };
+    await scan();
+    const open = await many<{ finding_key: string; owner: string | null }>(
+      p.pool, `SELECT f.finding_key, f.owner FROM finding f JOIN asset a ON a.id = f.asset_id WHERE a.organization_id = $1 AND f.resolved_at IS NULL AND f.finding_key LIKE 'web.%'`, [org]);
+    expect(open).toContainEqual({ finding_key: 'web.csp_missing', owner: 'platform' });
+    expect((await headerItem())?.status).toBe('bevestigd');
+  });
+
   it('zonder afvinken opgelost = toch bevestigd door scan', async () => {
     await scan();
     cfg = healthyConfig(D);

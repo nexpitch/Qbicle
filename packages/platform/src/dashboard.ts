@@ -23,7 +23,7 @@ import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { notFound } from './errors.ts';
-import { websitePlatform, type WebsitePlatform } from './websiteplatform.ts';
+import { platformKeuzeUit, websitePlatform, type PlatformKeuze, type WebsitePlatform } from './websiteplatform.ts';
 import { authorize, isUuid } from './organizations.ts';
 
 /**
@@ -591,10 +591,12 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
   const profielRows = await many<{ asset_id: string; key: string; value: unknown; observed_at: Date }>(
     p.pool,
     `SELECT aa.asset_id, aa.key, aa.value, aa.observed_at FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id
-      WHERE a.organization_id = $1 AND aa.key = 'web.profiel' AND a.status = 'actief' AND a.type = 'website'`,
+      WHERE a.organization_id = $1 AND aa.key IN ('web.profiel', 'web.platform_klant') AND a.status = 'actief' AND a.type = 'website'`,
     [organizationId],
   );
-  const profielVan = new Map(profielRows.map((r) => [r.asset_id, webProfielUit([r])]));
+  const profielVan = new Map(profielRows.filter((r) => r.key === 'web.profiel').map((r) => [r.asset_id, webProfielUit([r])]));
+  // Wat de klant zelf over het platform opgaf, gaat voor op de herkenning.
+  const keuzeVan = new Map(profielRows.filter((r) => r.key === 'web.platform_klant').map((r) => [r.asset_id, platformKeuzeUit(r.value)]));
   // Inlogpagina's en waar we subdomeinen vonden (de scanner legt dat vast).
   const extraRows = await many<{ asset_id: string; key: string; value: Record<string, unknown> | null }>(
     p.pool,
@@ -619,7 +621,7 @@ export async function getDashboard(p: Platform, userId: string, organizationId: 
     .map((a) => ({
       ...(ookAls.has(a.id) ? { ookAls: ookAls.get(a.id)!.sort() } : {}),
       ...(mxVan.get(a.id) ? { mx: mxVan.get(a.id)! } : {}),
-      ...(a.type === 'website' ? { platform: websitePlatform(profielVan.get(a.id)) } : {}),
+      ...(a.type === 'website' ? { platform: websitePlatform(profielVan.get(a.id), keuzeVan.get(a.id)) } : {}),
       ...(inlogVan.get(a.id) ? { inlog: inlogVan.get(a.id)! } : {}),
       ...(viaVan.get(a.id) ? { gevondenVia: viaVan.get(a.id)! } : {}),
       id: a.id,
@@ -992,6 +994,8 @@ export interface AssetDetail {
   webProfiel: (WebProfiel & { gezienOp: Date }) | null;
   /** Wat de Qbicle-plug-in voor WordPress doorgeeft, beoordeeld (null als de plug-in niet gekoppeld is). */
   wordpress: (WpOverzicht & { ontvangenOp: Date }) | null;
+  /** Website: wat de klant zelf over het platform opgaf ("Klopt dat?"), of null. */
+  platformKeuze: PlatformKeuze | null;
   open: AssetFindingDetail[];
   closed: AssetFindingDetail[];
 }
@@ -1083,9 +1087,12 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       managed: a.managed,
       status: a.status,
       ...(mxUit(attributes.find((r) => r.key === 'mail.mx')?.value) ? { mx: mxUit(attributes.find((r) => r.key === 'mail.mx')?.value)! } : {}),
-      ...(a.type === 'website' ? { platform: websitePlatform(webProfielUit(attributes)) } : {}),
+      ...(a.type === 'website'
+        ? { platform: websitePlatform(webProfielUit(attributes), platformKeuzeUit(attributes.find((r) => r.key === 'web.platform_klant')?.value)) }
+        : {}),
     },
-    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
+    platformKeuze: a.type === 'website' ? platformKeuzeUit(attributes.find((r) => r.key === 'web.platform_klant')?.value) : null,
+    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris' && r.key !== 'web.platform_klant').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
     components: components.map((c) => ({ kind: c.kind, vendor: c.vendor, product: c.product, version: c.version, eolDate: c.eol_date })),
     webProfiel: webProfielUit(attributes),
     wordpress: wordpressUit(attributes, new Date(), opts.pgTermijn),

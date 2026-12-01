@@ -18,7 +18,7 @@ import type {
   SysteemRegister,
   TrendPoint,
 } from '@qbicle/platform';
-import { platformLabel, type WebsitePlatform } from '@qbicle/platform';
+import { PLATFORM_KEUZES, platformLabel, type PlatformKeuze, type WebsitePlatform } from '@qbicle/platform';
 import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, DEMO_DOMAIN, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
@@ -1208,10 +1208,74 @@ export function nagemaaktDomeinUitTitel(title: string): string | null {
   return /^(\S+) lijkt op /.exec(title)?.[1]?.toLowerCase() ?? null;
 }
 
+/**
+ * "Deze site draait op Wix. Klopt dat?" Eén zin, twee knoppen, een keuzelijst bij "Klopt niet".
+ * De keuze geldt per website en gaat voor op de herkenning. Daarna één regel met "Wijzigen".
+ */
+function PlatformVraag(props: { w: WebsitePlatform; keuze: PlatformKeuze | null; api: string; terug: string }) {
+  const { w, keuze } = props;
+  const lijst = (
+    <form class="row" data-api={props.api} data-next={props.terug}>
+      <FormError />
+      <input type="hidden" name="actie" value="keuze" />
+      <label class="sr-only" for="platform-keuze">
+        Waar draait de website?
+      </label>
+      <select id="platform-keuze" name="keuze" required>
+        <option value="">Kies…</option>
+        {PLATFORM_KEUZES.map((k) => (
+          <option value={k.key} selected={keuze?.keuze === k.key}>
+            {k.label}
+          </option>
+        ))}
+        {keuze ? <option value="herkennen">Weet ik niet, laat Qbicle het herkennen</option> : null}
+      </select>
+      <button class="btn secondary small-btn" type="submit">
+        Opslaan
+      </button>
+    </form>
+  );
+  if (keuze) {
+    return (
+      <details class="platform-vraag">
+        <summary class="small">Platform door jou opgegeven · Wijzigen</summary>
+        {lijst}
+      </details>
+    );
+  }
+  if (w.status !== 'herkend') {
+    return (
+      <div class="platform-vraag stack-sm">
+        <p class="small">Weet jij op welk platform deze website draait? Dan weten we beter wat jij zelf kunt doen.</p>
+        {lijst}
+      </div>
+    );
+  }
+  return (
+    <div class="platform-vraag stack-sm">
+      <form class="row" data-api={props.api} data-next={props.terug}>
+        <FormError />
+        <span class="small">
+          Deze site draait {w.zekerheid === 'waarschijnlijk' ? 'waarschijnlijk ' : ''}op {w.naam}. Klopt dat?
+        </span>
+        <button class="btn secondary small-btn" type="submit" name="actie" value="klopt">
+          Klopt
+        </button>
+      </form>
+      <details>
+        <summary class="btn secondary small-btn">Klopt niet</summary>
+        {lijst}
+      </details>
+    </div>
+  );
+}
+
 /** Eén zin over het platform en wie de updates doet, zonder gekleurd blok: het label staat al naast de naam. */
 function platformZin(w: WebsitePlatform): string {
   if (w.status !== 'herkend') return `${platformLabel(w)}. ${w.updates}`;
-  return `${w.zekerheid === 'waarschijnlijk' ? 'Draait waarschijnlijk op ' : 'Draait op '}${w.naam}${w.extra ? ` (${w.extra})` : ''}. ${w.updates}`;
+  const naam = w.naam === 'Eigen server' || w.naam === 'Hostingpartij' ? (w.naam === 'Eigen server' ? 'een eigen server' : 'een hostingpartij') : w.naam;
+  const waar = w.naam === 'Hostingpartij' ? 'Staat bij ' : w.zekerheid === 'waarschijnlijk' ? 'Draait waarschijnlijk op ' : 'Draait op ';
+  return `${waar}${naam}${w.extra ? ` (${w.extra})` : ''}. ${w.updates}`;
 }
 
 /**
@@ -1523,6 +1587,9 @@ export function AssetPage(
           <p class="small muted">
             {a.asset.platform ? `${platformZin(a.asset.platform)} ` : ''}Laatst bekeken {datumTijd(a.asset.lastSeen)}.
           </p>
+          {a.asset.platform && a.asset.platform.status !== 'niet-bekeken' ? (
+            <PlatformVraag w={a.asset.platform} keuze={a.platformKeuze} api={`/api/v1/organisaties/${org.id}/assets/${a.asset.id}/platform`} terug={`/o/${org.id}/assets/${a.asset.id}`} />
+          ) : null}
         </div>
       </section>
       <AssetTabs items={items} actief={actief} />

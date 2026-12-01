@@ -1,4 +1,4 @@
-import { ACTIONS, FALLBACK_WEIGHT, WEIGHTS, type ForWho } from '@qbicle/score';
+import { ACTIONS, FALLBACK_WEIGHT, PLATFORM_TELT_MEE, WEIGHTS, type ForWho } from '@qbicle/score';
 import type { Actor } from './audit.ts';
 import { audit } from './audit.ts';
 import type { Platform } from './context.ts';
@@ -69,7 +69,10 @@ export function actionKeyFor(findingKey: string): string {
 }
 
 /** Bevindingen met gewicht 0 zijn alleen ter informatie en horen bij geen enkele actie. */
-function countsForAction(findingKey: string): boolean {
+function countsForAction(findingKey: string, owner: string | null = null): boolean {
+  // Wat alleen het platform kan veranderen (Wix, Shopify ...) is geen taak, behalve
+  // certificaat en https (PLATFORM_TELT_MEE). Zo houdt het "Bevestigd door scan" niet tegen.
+  if (owner === 'platform' && !PLATFORM_TELT_MEE.has(findingKey)) return false;
   return (WEIGHTS[findingKey] ?? FALLBACK_WEIGHT).b > 0;
 }
 
@@ -285,16 +288,16 @@ async function loadTasks(q: Queryable, organizationId: string): Promise<{ tasks:
         WHERE l.organization_id = $1 ORDER BY l.at DESC, l.seq DESC LIMIT 500`,
       [organizationId],
     ),
-    many<{ finding_key: string; asset_id: string; type: string; value: string }>(
+    many<{ finding_key: string; owner: string | null; asset_id: string; type: string; value: string }>(
       q,
-      `SELECT f.finding_key, a.id AS asset_id, a.type, a.value FROM finding f JOIN asset a ON a.id = f.asset_id
+      `SELECT f.finding_key, f.owner, a.id AS asset_id, a.type, a.value FROM finding f JOIN asset a ON a.id = f.asset_id
         WHERE a.organization_id = $1 AND a.status = 'actief' AND f.resolved_at IS NULL AND f.accepted_at IS NOT NULL`,
       [organizationId],
     ),
   ]);
   const accepted: AcceptedByAction = new Map();
   for (const f of acc) {
-    if (!countsForAction(f.finding_key)) continue;
+    if (!countsForAction(f.finding_key, f.owner)) continue;
     const k = actionKeyFor(f.finding_key);
     const x = accepted.get(k) ?? { count: 0, assets: [] };
     x.count++;
@@ -453,13 +456,13 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
  * Gekoppeld via de sleutel van de bevinding (finding_key -> actie), nooit via tekst.
  */
 async function setAccepted(q: Queryable, organizationId: string, actionKey: string, userId: string | null, accept: boolean): Promise<number> {
-  const rows = await many<{ id: string; finding_key: string }>(
+  const rows = await many<{ id: string; finding_key: string; owner: string | null }>(
     q,
-    `SELECT f.id, f.finding_key FROM finding f JOIN asset a ON a.id = f.asset_id
+    `SELECT f.id, f.finding_key, f.owner FROM finding f JOIN asset a ON a.id = f.asset_id
       WHERE a.organization_id = $1 AND f.resolved_at IS NULL AND (f.accepted_at IS ${accept ? '' : 'NOT '}NULL)`,
     [organizationId],
   );
-  const ids = rows.filter((r) => countsForAction(r.finding_key) && actionKeyFor(r.finding_key) === actionKey).map((r) => r.id);
+  const ids = rows.filter((r) => countsForAction(r.finding_key, r.owner) && actionKeyFor(r.finding_key) === actionKey).map((r) => r.id);
   if (!ids.length) return 0;
   await q.query(
     accept
@@ -545,9 +548,9 @@ export async function verifyChecklistAfterScan(q: Queryable, organizationId: str
   );
   for (const g of geaccepteerd) await setAccepted(q, organizationId, g.action_key, null, true);
   const startedAt = scan?.started_at ?? new Date(0);
-  const findings = await many<{ finding_key: string; open: boolean; unresolved: boolean; seen_now: boolean; resolved_now: boolean }>(
+  const findings = await many<{ finding_key: string; owner: string | null; open: boolean; unresolved: boolean; seen_now: boolean; resolved_now: boolean }>(
     q,
-    `SELECT f.finding_key,
+    `SELECT f.finding_key, f.owner,
             (f.resolved_at IS NULL AND f.accepted_at IS NULL AND a.status = 'actief') AS open,
             (f.resolved_at IS NULL AND a.status = 'actief') AS unresolved,
             (f.resolved_at IS NULL AND f.last_scan_id = $2) AS seen_now,
@@ -558,7 +561,7 @@ export async function verifyChecklistAfterScan(q: Queryable, organizationId: str
   );
   const per = new Map<string, { open: number; unresolved: number; seenNow: boolean; resolvedNow: boolean }>();
   for (const f of findings) {
-    if (!countsForAction(f.finding_key)) continue;
+    if (!countsForAction(f.finding_key, f.owner)) continue;
     const k = actionKeyFor(f.finding_key);
     const x = per.get(k) ?? { open: 0, unresolved: 0, seenNow: false, resolvedNow: false };
     if (f.open) x.open++;

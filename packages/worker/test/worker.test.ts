@@ -105,6 +105,17 @@ describe.skipIf(!hasDb)('scan-worker', () => {
       p.pool, 'SELECT finding_key, owner, platform FROM finding ORDER BY finding_key');
     expect(rows.find((r) => r.finding_key === 'web.csp_missing')).toMatchObject({ owner: 'platform', platform: 'Wix' });
     expect(rows.find((r) => r.finding_key === 'dmarc.missing')).toMatchObject({ owner: 'zelf', platform: null });
+
+    // De klant zegt: geen Wix maar een eigen server. Dat gaat ook na de volgende scan voor.
+    const site = (await one<{ id: string }>(p.pool, `SELECT id FROM asset WHERE type = 'website'`))!.id;
+    await p.pool.query(
+      `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'web.platform_klant', $2, now(), 'opgegeven')`,
+      [site, JSON.stringify({ keuze: 'eigen-server', naam: 'een eigen server', soort: 'cloud' })],
+    );
+    await queue();
+    await drainQueue(ctx());
+    const na = await one<{ owner: string | null }>(p.pool, `SELECT owner FROM finding WHERE finding_key = 'web.csp_missing' AND resolved_at IS NULL`);
+    expect(na!.owner).toBe('it-partner');
   });
 
   it('bewaart verwante domeinen met bewijs bij het domein ("Hoort dit ook bij jullie?")', async () => {

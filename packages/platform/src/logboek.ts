@@ -132,6 +132,7 @@ const AUDIT_TEKST: Record<string, (d: Record<string, unknown>) => string> = {
   'domein.suggestie_afgewezen': (d) => `Suggestie ${s(d.domein)} hoort niet bij ons`,
   'domein.nagemaakt_beoordeeld': (d) => `Nagemaakt domein ${s(d.domein)} beoordeeld${s(d.oordeel) ? `: ${s(d.oordeel)}` : ''}`,
   'domein.nagemaakt_herzien': (d) => `Beoordeling van ${s(d.domein)} teruggezet`,
+  'website.platform_opgegeven': (d) => (d.keuze === 'herkennen' ? 'Platform van een website weer automatisch herkend' : `Platform van een website opgegeven: ${s(d.naam)}`),
   'bevinding.geaccepteerd': () => 'Een bevinding is geaccepteerd als risico',
   'systeem.toegevoegd': (d) => `Systeem ${s(d.naam)} toegevoegd`,
   'systeem.gewijzigd': (d) => `Systeem ${s(d.naam)} gewijzigd`,

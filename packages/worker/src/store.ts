@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { bewaakScan, many, one, pasNagemaaktOordelenToe, verifyChecklistAfterScan, type BewaakResultaat, type Feiten, type VerifyResult } from '@qbicle/platform';
+import { bewaakScan, herberekenEigenaren, many, one, pasNagemaaktOordelenToe, platformKeuzeVan, verifyChecklistAfterScan, type BewaakResultaat, type Feiten, type VerifyResult } from '@qbicle/platform';
 import { buildWebProfiles, fingerprint, mailAssetGroepen, type NagemaaktDomein, type ScanReport, type VerwantDomein } from '@qbicle/scanner';
 import { herinneringVoor, type Finding } from '@qbicle/score';
 
@@ -253,6 +253,13 @@ export async function storeScanReport(
        ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
       [assetId, JSON.stringify(prof), now],
     );
+  }
+
+  // Heeft de klant het platform zelf bevestigd of verbeterd, dan gaat dat voor op de herkenning:
+  // de eigenaar van de open bevindingen volgt die keuze.
+  for (const a of report.assets.filter((x) => x.type === 'website')) {
+    const assetId = assetIds.get(assetKey('website', a.value));
+    if (assetId && (await platformKeuzeVan(client, assetId))) await herberekenEigenaren(client, assetId);
   }
 
   // Inlogpagina's per website of subdomein, voor het overzicht "Wat we voor je bewaken".
