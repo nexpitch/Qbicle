@@ -736,6 +736,7 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .asset-status-getal span { display: block; font: var(--t-label); color: var(--muted); margin-top: 6px; }
 .asset-status-getal.lvl-crit { color: var(--st-crit); }
 .asset-status-getal.lvl-warn { color: var(--st-warn); }
+.asset-status-getal.lvl-unk { color: var(--st-unk); }
 .asset-status h2 { font-size: 1.2rem; line-height: 1.35; margin: 0; }
 .asset-status .btn { margin-top: 2px; }
 @media (max-width: 600px) { .asset-status { grid-template-columns: minmax(0, 1fr); gap: 12px; } .asset-status-getal { text-align: left; } }
@@ -892,3 +893,10 @@ select.pg-keuze { max-width: 13em; padding: 8px 10px; }
 .bron-shodan { margin: 0; }
 .foot-bron { margin-top: 6px; }
 .bron-shodan a { color: inherit; text-decoration: underline; }
+
+/* Internetaansluiting: lagen met status rechts */
+.aansluiting-lagen { list-style: none; margin: 0; padding: 0; }
+.aansluiting-lagen li { padding: 10px 0; border-top: 1px solid var(--line); align-items: flex-start; flex-wrap: nowrap; }
+.aansluiting-lagen li:first-child { border-top: 0; }
+.aansluiting-lagen li > div { min-width: 0; }
+.aansluiting-lagen .status { flex: none; }

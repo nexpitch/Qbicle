@@ -1,4 +1,9 @@
 import {
+  bevestigKantooradres,
+  controleerKantoorBereikbaarheid,
+  getKantooraansluiting,
+  kiesModem,
+  trekKantooradresIn,
   finishOidc,
   isOidcProvider,
   oidcMode,
@@ -319,6 +324,8 @@ const schemas = {
   eigenServer: z.object({ bevestigd: vink }),
   shodanToevoegen: z.object({ adressen: z.string().trim().min(1).max(4000), bevestigd: vink }),
   shodanBewijs: z.object({ methode: z.enum(SHODAN_METHODES) }),
+  kantooradres: z.object({ vastAlleenWij: vink.optional() }),
+  modemKeuze: z.object({ keuze: z.string().min(1).max(40) }),
   scanTekenen: z.object({
     naam: z.string().max(200),
     functie: z.string().max(200),
@@ -349,7 +356,7 @@ const schemas = {
   tokenControleren: z.object({ token: z.string().max(200) }),
 };
 
-function clientIp(c: Context, trustProxy: boolean): string | null {
+export function clientIp(c: Context, trustProxy: boolean): string | null {
   if (trustProxy) {
     // Alleen het laatste adres komt van onze eigen proxy; de rest stuurt de bezoeker zelf mee.
     const last = c.req.header('x-forwarded-for')?.split(',').pop()?.trim();
@@ -1098,6 +1105,24 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   });
   v1.post('/organisaties/:org/shodan/adressen/:id/verwijderen', requireUser, async (c) => {
     await verwijderShodanAdres(p, user(c), param(c, 'org'), param(c, 'id'));
+    return c.body(null, 204);
+  });
+
+  // Internetaansluiting herkennen (achter feature-vlag QBICLE_AANSLUITING) ------------
+  // Het adres komt altijd van de verbinding zelf (actor.ip), nooit uit de invoer.
+  v1.get('/organisaties/:org/aansluiting', requireUser, async (c) => c.json(await getKantooraansluiting(p, user(c).userId, param(c, 'org'))));
+  v1.post('/organisaties/:org/aansluiting/bevestigen', requireUser, async (c) => {
+    const input = await body(c, schemas.kantooradres);
+    return c.json(await bevestigKantooradres(p, user(c), param(c, 'org'), { vastAlleenWij: Boolean(input.vastAlleenWij) }));
+  });
+  v1.post('/organisaties/:org/aansluiting/modem', requireUser, async (c) => {
+    const { keuze } = await body(c, schemas.modemKeuze);
+    await kiesModem(p, user(c), param(c, 'org'), keuze);
+    return c.body(null, 204);
+  });
+  v1.post('/organisaties/:org/aansluiting/bereikbaarheid', requireUser, async (c) => c.json(await controleerKantoorBereikbaarheid(p, user(c), param(c, 'org'))));
+  v1.post('/organisaties/:org/aansluiting/intrekken', requireUser, async (c) => {
+    await trekKantooradresIn(p, user(c), param(c, 'org'));
     return c.body(null, 204);
   });
 

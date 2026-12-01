@@ -10,6 +10,7 @@
   "dependencies": {
     "@qbicle/inventory": "*",
     "@qbicle/koppelingen": "*",
+    "@qbicle/aansluiting": "*",
     "@qbicle/poortscan": "*",
     "@qbicle/shodan": "*",
     "@qbicle/scanner": "*",

@@ -96,6 +96,7 @@ export type AuditAction =
   // Poortscan met scanopdracht (achter feature-vlag).
   | `poortscan.${string}`
   | `shodan.${string}`
+  | `aansluiting.${string}`
   | `cockpit.${string}`
   | `ops.${string}`
   | `deal.${string}`;

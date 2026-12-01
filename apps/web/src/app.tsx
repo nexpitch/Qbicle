@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { createApi, SESSION_COOKIE, type ApiOptions } from '@qbicle/api/src/app.ts';
+import { clientIp, createApi, SESSION_COOKIE, type ApiOptions } from '@qbicle/api/src/app.ts';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
   awsSnelleLink,
@@ -25,6 +25,7 @@ import {
   getScanopdracht,
   listScanopdrachten,
   sterkBevestigdeDomeinen,
+  getKantooraansluiting,
   listSystemen,
   listCloudPartijen,
   getBilling,
@@ -132,6 +133,8 @@ import { shodanAan } from '@qbicle/shodan';
 import { ShodanPage, ShodanUitPage } from './pages/shodan.tsx';
 import { shodanPdf } from './shodanpdf.ts';
 import { shodanOverzicht, shodanRapport, shodanSuggesties } from '@qbicle/platform';
+import { aansluitingAan, bereikbaarheidAan, normaalIp, weergave } from '@qbicle/aansluiting';
+import { AansluitingKaart, AansluitingPage, AansluitingUitPage } from './pages/aansluiting.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
 import { MeldingenPage } from './pages/meldingen.tsx';
 import { StatusPage } from './pages/status.tsx';
@@ -741,6 +744,35 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const o = await getScanopdracht(p, ctx.s.user.id, ctx.org.id, c.req.param('id'));
     return c.html(<ScanopdrachtPage user={ctx.user} org={ctx.org} o={o} domeinVoorbeeld={await domeinVoorbeeld(ctx.org.id)} />);
   });
+  // Internetaansluiting herkennen (feature-vlag QBICLE_AANSLUITING) --------------------
+  app.get('/o/:org/aansluiting', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!aansluitingAan()) return c.html(<AansluitingUitPage user={ctx.user} org={ctx.org} />);
+    const k = await getKantooraansluiting(p, ctx.s.user.id, ctx.org.id);
+    const ip = clientIp(c, opts.trustProxy);
+    const w = weergave({
+      bevestiging: k ? { herkenning: k.herkenning, bevestigdAt: k.bevestigdAt, geldig: k.geldig } : null,
+      // "Van buiten" (Shodan, PR 109) en "van binnen" (routerkoppeling/Connector) worden hier
+      // aangesloten zodra die er zijn; tot dan eerlijk "niet gecontroleerd".
+      buiten: null,
+      binnen: null,
+      bereikbaar: k?.bereikbaar ?? null,
+      modemKeuze: k?.modemKeuze ?? null,
+      links: { buiten: null, binnen: `/o/${ctx.org.id}/koppelingen` },
+    });
+    return c.html(
+      <AansluitingPage
+        user={ctx.user}
+        org={ctx.org}
+        w={w}
+        k={k}
+        magBeheren={ctx.access.via === 'lid' && (await magBeheren(ctx.s.user.id, ctx.org.id))}
+        verbonden={ip ? normaalIp(ip) : null}
+        bereikbaarAan={bereikbaarheidAan()}
+      />,
+    );
+  });
   // Link uit de mail aan het RIPE-contact: geen inlog nodig.
   app.get('/scanadres-bevestigen', (c) => {
     c.header('Referrer-Policy', 'no-referrer');
@@ -792,7 +824,12 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         standen={standen}
         plan={await huidigPakket(ctx.org.id)}
         partijen={partijen}
-        meldingen={<MeldingenKaart orgId={ctx.org.id} info={info} />}
+        meldingen={
+          <>
+            {aansluitingAan() ? <AansluitingKaart orgId={ctx.org.id} /> : null}
+            <MeldingenKaart orgId={ctx.org.id} info={info} />
+          </>
+        }
       />,
     );
   });
