@@ -16,7 +16,8 @@ import {
 } from '@qbicle/koppelingen';
 import type { Child } from 'hono/jsx';
 import type { CloudPartijenOverzicht, GeregistreerdePartij } from '@qbicle/platform';
-import { Controle, datum, FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
+import { Controle, datum, FormError, Layout, PakketgrensKaart, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
+import type { Pakketgrens } from '@qbicle/platform';
 import { AwsKoppelen, AzureKoppelen, CloudAssetsKaart, CloudflareKoppelen, TokenKoppelen, type CloudKoppelInfo } from './cloud.tsx';
 import { M365ControlesKaart, M365Koppelen } from './microsoft365.tsx';
 
@@ -28,7 +29,7 @@ type Ctx = { user: PageUser; org: NavOrg };
 const tijd = (d: Date | string | null) =>
   d ? new Date(d).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Amsterdam' }) : '';
 
-export function KoppelingStatusBadge(props: { k: Koppeling; s: KoppelingStand | undefined; plan: string | null }) {
+export function KoppelingStatusBadge(props: { k: Koppeling; s: KoppelingStand | undefined; plan: string | null; grens?: Pakketgrens | null }) {
   const { k, s } = props;
   const status: KoppelingStatus = s?.status ?? 'niet_gekoppeld';
   if (status === 'actief') return <Status kind="ok">Actief</Status>;
@@ -37,6 +38,7 @@ export function KoppelingStatusBadge(props: { k: Koppeling; s: KoppelingStand | 
   if (status === 'fout') return <Status kind="crit">Werkt niet</Status>;
   if (status === 'ingetrokken') return <Status kind="unk">Ingetrokken</Status>;
   if (k.beschikbaarheid === 'binnenkort') return <Status kind="unk">{s?.interesse ? 'Binnenkort, we laten het weten' : 'Binnenkort'}</Status>;
+  if (props.grens) return <Status kind="unk">Niet in je pakket</Status>;
   if (!inPakket(k, props.plan)) return <Status kind="unk">In Business</Status>;
   return <Status kind="unk">Niet gekoppeld</Status>;
 }
@@ -250,7 +252,7 @@ function Testmodus() {
   );
 }
 
-export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null; partijen?: CloudPartijenOverzicht | undefined; meldingen?: Child }) {
+export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null; grens?: Pakketgrens | null; partijen?: CloudPartijenOverzicht | undefined; meldingen?: Child }) {
   const { org, plan } = props;
   const byId = new Map(props.standen.map((s) => [s.id, s]));
   const actief = props.standen.filter((s) => s.status === 'actief' || s.status === 'let_op').length;
@@ -265,6 +267,7 @@ export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
         </p>
       </div>
       {props.meldingen ?? null}
+      {props.grens ? <PakketgrensKaart grens={props.grens} /> : null}
 
       <Testmodus />
 
@@ -308,7 +311,7 @@ export function KoppelingenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
                 <a class={`card koppel-kaart${k.beschikbaarheid === 'binnenkort' ? ' later' : ''}`} href={`/o/${org.id}/koppelingen/${k.id}`}>
                   <div class="row between">
                     <h3>{k.naam}</h3>
-                    <KoppelingStatusBadge k={k} s={byId.get(k.id)} plan={plan} />
+                    <KoppelingStatusBadge k={k} s={byId.get(k.id)} plan={plan} grens={props.grens ?? null} />
                   </div>
                   <p class="small">{k.kort}</p>
                   <p class="meta">
@@ -502,7 +505,7 @@ function AnderePartijen(props: { orgId: string; o: CloudPartijenOverzicht }) {
   );
 }
 
-function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; beta?: boolean; cloud?: CloudKoppelInfo | undefined }) {
+function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: string | null; grens?: Pakketgrens | null; magWijzigen: boolean; beta?: boolean; cloud?: CloudKoppelInfo | undefined }) {
   const { orgId, k, s } = props;
   const base = `/api/v1/organisaties/${orgId}/koppelingen/${k.id}`;
   if (!props.magWijzigen) return <p class="small">Alleen een eigenaar of beheerder van je account kan koppelingen starten of intrekken.</p>;
@@ -520,6 +523,8 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
       </form>
     );
   }
+  // Qbicle Start: geen koppelingen. Een koppeling die al liep (na een overstap) kun je nog intrekken.
+  if (props.grens && (s.status === 'niet_gekoppeld' || s.status === 'ingetrokken')) return <PakketgrensKaart grens={props.grens} />;
   if (!inPakket(k, props.plan)) {
     return (
       <div class="stack">
@@ -641,7 +646,7 @@ function weergave(k: Koppeling, cloud: CloudKoppelInfo | undefined): Koppeling {
   };
 }
 
-export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingStand; plan: string | null; magWijzigen: boolean; domeinen?: string[] | undefined; beta?: boolean; cloud?: CloudKoppelInfo | undefined }) {
+export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingStand; plan: string | null; grens?: Pakketgrens | null; magWijzigen: boolean; domeinen?: string[] | undefined; beta?: boolean; cloud?: CloudKoppelInfo | undefined }) {
   const { org, s } = props;
   const k = weergave(props.k, props.cloud);
   const beta = Boolean(props.beta && k.beta);
@@ -654,7 +659,7 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
       <div class="intro">
         <div class="row">
           <h1>{k.naam}</h1>
-          <KoppelingStatusBadge k={k} s={s} plan={props.plan} />
+          <KoppelingStatusBadge k={k} s={s} plan={props.plan} grens={props.grens ?? null} />
           {beta ? <span class="beta-label">Bèta</span> : null}
         </div>
         <p class="lead">
@@ -709,7 +714,7 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
               <dt>Hoe lang duurt het</dt>
               <dd>{k.duur}</dd>
             </dl>
-            <Acties orgId={org.id} k={k} s={s} plan={props.plan} magWijzigen={props.magWijzigen} beta={beta} cloud={props.cloud} />
+            <Acties orgId={org.id} k={k} s={s} plan={props.plan} grens={props.grens ?? null} magWijzigen={props.magWijzigen} beta={beta} cloud={props.cloud} />
           </section>
 
           {actief && s.controles ? <M365ControlesKaart s={s} /> : null}

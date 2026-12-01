@@ -8,6 +8,7 @@ import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { hashToken } from './tokens.ts';
 import { hit, LIMITS } from './ratelimit.ts';
+import { eisFunctie } from './pakketfuncties.ts';
 
 /**
  * Koppeling met de Qbicle-plug-in voor WordPress (alleen-lezen, bèta in 1.0).
@@ -107,6 +108,7 @@ export async function wpKoppeling(p: Platform, userId: string, organizationId: s
  */
 export async function maakWpKoppelcode(p: Platform, actor: UserActor, organizationId: string, assetId: string, now = new Date()): Promise<{ code: string; verlooptOp: Date }> {
   await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
+  await eisFunctie(p, organizationId, 'wordpress');
   const site = await websiteVan(p, organizationId, assetId);
   await hit(p.pool, LIMITS.wpKoppelcodePerOrg, organizationId);
   const code = nieuweKoppelcode();

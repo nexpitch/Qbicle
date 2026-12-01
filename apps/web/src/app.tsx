@@ -82,7 +82,7 @@ import {
   listDomains,
   resolveAccess,
 } from '@qbicle/platform';
-import { Layout, euro } from './layout.tsx';
+import { Layout, NietInPakketPage, euro } from './layout.tsx';
 import { BasisAanmeldenPage, GratisCheckPage, GratisCheckResultaatPage } from './pages/gratischeck.tsx';
 import { WP_PLUGIN_DOWNLOAD } from './pages/wpplugin.tsx';
 import { zipMap } from './zip.ts';
@@ -146,7 +146,7 @@ import { ApparatenPage } from './pages/apparaten.tsx';
 import { connectorAan, listNetwerken } from '@qbicle/platform';
 import { MeldingenPage } from './pages/meldingen.tsx';
 import { DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
-import { audit as auditLog, datalekAan, datalekBronFromEnv, getDatalekken, getStand, weekmailAfmelden } from '@qbicle/platform';
+import { audit as auditLog, datalekAan, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
 import { StandPage } from './pages/stand.tsx';
 import { standPdf } from './standpdf.ts';
 import { StatusPage } from './pages/status.tsx';
@@ -470,7 +470,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const standen = koppelingen.lijst(ctx.org.id);
     const gekoppeld = standen.filter((k) => k.status === 'actief' || k.status === 'let_op').map((k) => k.id);
     const extra = [
-      koppelingenSectie(standen, await huidigPakket(ctx.org.id), `/o/${ctx.org.id}`),
+      koppelingenSectie(standen, await huidigPakket(ctx.org.id), `/o/${ctx.org.id}`, await pakketgrens(p, ctx.org.id, 'koppelingen')),
       systemenSectie(await listSystemen(p, ctx.s.user.id, ctx.org.id), `/o/${ctx.org.id}`),
     ];
     const checklist = await getChecklist(p, ctx.s.user.id, ctx.org.id, d.actions);
@@ -605,11 +605,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       for (const o of lijst) if (o.assetId === a.asset.id) for (const x of o.nagemaakt) nagemaakt.set(x.domein, { x, oordeel: oordelen.get(x.domein) });
     }
     // Qbicle-plug-in voor WordPress (bèta): alleen bij websites op WordPress, of als er al een koppeling is.
-    let wp: { k: WpKoppeling; magBeheren: boolean } | undefined;
+    let wp: { k: WpKoppeling; magBeheren: boolean; grens: Awaited<ReturnType<typeof pakketgrens>> } | undefined;
     if (a.asset.type === 'website') {
       const k = await wpKoppeling(p, ctx.s.user.id, ctx.org.id, a.asset.id);
       const opWordPress = Boolean(a.wordpress) || Boolean(a.webProfiel?.onderdelen.some((o) => o.key === 'wordpress'));
-      if (opWordPress || k.status !== 'geen') wp = { k, magBeheren: can(ctx.access, 'domeinen:beheren') };
+      if (opWordPress || k.status !== 'geen') wp = { k, magBeheren: can(ctx.access, 'domeinen:beheren'), grens: await pakketgrens(p, ctx.org.id, 'wordpress') };
     }
     return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} tab={c.req.query('tab') ?? (c.req.query('pg') ? 'persoonsgegevens' : undefined)} nagemaakt={nagemaakt} wp={wp} />);
   });
@@ -812,6 +812,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!connectorAan()) return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
+    const grens = await pakketgrens(p, ctx.org.id, 'servers');
+    if (grens) return c.html(<NietInPakketPage user={ctx.user} org={ctx.org} titel="Apparaten op kantoor" grens={grens} />);
     return c.html(<ApparatenPage user={ctx.user} org={ctx.org} o={await listNetwerken(p, ctx.s.user.id, ctx.org.id)} />);
   });
   // Register bedrijfskritische systemen ----------------------------------------------
@@ -850,6 +852,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     if (!poortscanAan()) return c.html(<PoortscanUitPage user={ctx.user} org={ctx.org} />);
+    const grens = await pakketgrens(p, ctx.org.id, 'servers');
+    if (grens) return c.html(<NietInPakketPage user={ctx.user} org={ctx.org} titel="Open poorten" grens={grens} />);
     return c.html(
       <PoortscanPage user={ctx.user} org={ctx.org} opdrachten={await listScanopdrachten(p, ctx.s.user.id, ctx.org.id)} magBeheren={await magBeheren(ctx.s.user.id, ctx.org.id)} />,
     );
@@ -875,6 +879,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     if (!aansluitingAan()) return c.html(<AansluitingUitPage user={ctx.user} org={ctx.org} />);
+    const grens = await pakketgrens(p, ctx.org.id, 'servers');
+    if (grens) return c.html(<NietInPakketPage user={ctx.user} org={ctx.org} titel="Internetaansluiting" grens={grens} />);
     const k = await getKantooraansluiting(p, ctx.s.user.id, ctx.org.id);
     const ip = clientIp(c, opts.trustProxy);
     const w = weergave({
@@ -911,6 +917,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     if (!shodanAan()) return c.html(<ShodanUitPage user={ctx.user} org={ctx.org} />);
+    const grens = await pakketgrens(p, ctx.org.id, 'servers');
+    if (grens) return c.html(<NietInPakketPage user={ctx.user} org={ctx.org} titel="Van buiten gezien" grens={grens} />);
     const o = await shodanOverzicht(p, ctx.s.user.id, ctx.org.id);
     const suggesties = o.magBeheren && o.heeftSterkDomein && o.adressen.length === 0 ? await shodanSuggesties(p, ctx.s.user.id, ctx.org.id) : [];
     return c.html(<ShodanPage user={ctx.user} org={ctx.org} o={o} suggesties={suggesties} />);
@@ -949,6 +957,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         org={ctx.org}
         standen={standen}
         plan={await huidigPakket(ctx.org.id)}
+        grens={await pakketgrens(p, ctx.org.id, 'koppelingen')}
         partijen={partijen}
         meldingen={
           <>
@@ -965,7 +974,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/koppelingen/meldingen', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    return c.html(<MeldkanalenPage user={ctx.user} org={ctx.org} info={await listMeldkanalen(p, ctx.s.user.id, ctx.org.id)} />);
+    return c.html(<MeldkanalenPage user={ctx.user} org={ctx.org} info={await listMeldkanalen(p, ctx.s.user.id, ctx.org.id)} grens={await pakketgrens(p, ctx.org.id, 'meldkanalen')} />);
   });
 
   // Ontvanger van een e-mailkanaal: eerst een pagina met een knop, zodat linkscanners in mailprogramma's
@@ -986,7 +995,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const actief = new Set(standen.filter((x) => x.status === 'actief' || x.status === 'let_op').map((x) => x.id));
     const o = await listCloudPartijen(p, ctx.user.id, ctx.org.id, actief).catch(() => null);
     const anders = o ? { herkend: o.suggesties.length, nietGecontroleerd: o.geregistreerd.filter((g) => g.controle !== 'via_koppeling').length } : undefined;
-    return c.html(<CloudKiezenPage user={ctx.user} org={ctx.org} standen={standen} plan={await huidigPakket(ctx.org.id)} anders={anders} />);
+    return c.html(<CloudKiezenPage user={ctx.user} org={ctx.org} standen={standen} plan={await huidigPakket(ctx.org.id)} grens={await pakketgrens(p, ctx.org.id, 'koppelingen')} anders={anders} />);
   });
 
   // Azure: Microsoft stuurt de beheerder na toestemming hierheen terug, met de tenant-ID.
@@ -1099,6 +1108,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         k={k}
         s={koppelingen.get(ctx.org.id, k.id)}
         plan={await huidigPakket(ctx.org.id)}
+        grens={k.beschikbaarheid === 'binnenkort' ? null : await pakketgrens(p, ctx.org.id, 'koppelingen')}
         magWijzigen={magWijzigen}
         domeinen={domeinen}
         beta={echteKoppelingAan(k.id, ctx.org.id)}

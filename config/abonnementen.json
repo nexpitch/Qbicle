@@ -1,27 +1,49 @@
 {
-  "_uitleg": "Prijzen en pakketten van Qbicle. Bedragen in euro's per maand, exclusief btw. Wijzig hier een prijs en herstart de app; bestaande abonnementen houden hun prijs tot ze verlengd of gewijzigd worden. De ankerprijs van MKB staat nog open (49 of 39): pas alleen 'perMaandBijJaar' en 'perMaandBijMaand' van 'mkb' aan.",
+  "_uitleg": "Prijzen en pakketten van Qbicle. Bedragen in euro's per maand, exclusief btw. Wijzig hier een prijs en herstart de app; bestaande abonnementen houden hun prijs tot ze verlengd of gewijzigd worden. De ankerprijs van MKB staat nog open (49 of 39): pas alleen 'perMaandBijJaar' en 'perMaandBijMaand' van 'mkb' aan. Start (29) moet goedkoper blijven dan MKB.",
   "btwPercentage": 21,
   "proefDagen": 14,
   "_opzegtermijn": "Opzegtermijn in maanden voor maand- en jaarabonnementen. Niet tijdig opgezegd = stilzwijgend verlengd met dezelfde periode (keuze Erik 27-11).",
   "opzegtermijnMaanden": 1,
   "_extraDomein": "Add-on: prijs per domein boven de limiet van het pakket, per maand excl. btw (keuze Erik 27-11).",
   "extraDomeinPerMaand": 5,
-  "_partnerCommissie": "Commissie voor IT-partners (keuze Erik 1-12): de klant betaalt zelf, de partner krijgt dit percentage van wat zijn klanten betalen (excl. btw). Uitbetalen kan zodra het openstaande saldo minstens 'uitbetalenVanaf' euro is; de partner uploadt dan een factuur in zijn partneraccount.",
-  "partnerCommissie": { "procent": 20, "uitbetalenVanaf": 450 },
+  "_partnerCommissie": "Commissie voor IT-partners (keuze Erik 1-12; drempel 1-12 verlaagd van 450 naar 150 vanwege Qbicle Start): de klant betaalt zelf, de partner krijgt dit percentage van wat zijn klanten betalen (excl. btw). Uitbetalen kan zodra het openstaande saldo minstens 'uitbetalenVanaf' euro is; de partner uploadt dan een factuur in zijn partneraccount.",
+  "partnerCommissie": { "procent": 20, "uitbetalenVanaf": 150 },
   "valuta": "EUR",
+  "_nietInbegrepen": "Onderdelen die een pakket of het basisaccount NIET heeft; de code dwingt dit af en toont dan één zin met één knop naar het goedkoopste pakket waarin het wel zit. Mogelijke waarden: koppelingen (Microsoft 365, Google, clouds), wordpress (plug-in), assistent (Vraag Qbicle), meldkanalen (Teams, Slack, webhook; e-mail mag altijd), itPartner (IT-partner meekijken), servers (IP-adressen, Shodan, poortscan, kantooraansluiting, Connector), datalekDetails (welke mailadressen; het aantal zie je altijd). Weglaten = alles inbegrepen. 'extraDomeinen': false = geen extra domeinen bijkopen, de domeinlimiet is hard.",
   "_basis": "Gratis basisaccount na de gratis check (Erik 1-12: 'basis gratis'). VOORSTEL, nog niet besloten: 1 domein, elke 30 dagen een controle, 3 hercontroles per maand, met getal en acties. controleElkeDagen 0 = alleen de eerste controle na bevestiging.",
   "basis": {
     "naam": "Qbicle Basis",
     "limieten": { "domeinen": 1, "gebruikers": 1, "itPartners": 1 },
     "controleElkeDagen": 30,
     "hercontrolesPerMaand": 3,
+    "nietInbegrepen": ["koppelingen", "wordpress", "assistent", "meldkanalen", "servers", "datalekDetails"],
     "functies": [
       "Eén domein: e-mail, website, certificaat en domeinnaam",
       "Urgentiescore en actielijst in gewone taal",
       "Elke maand een controle, en 3 keer per maand opnieuw controleren na een oplossing"
     ]
   },
+  "_start": "Instapabonnement (Erik 1-12-2026: 'instap abonnement van 29,- per maand en volgende stap wel de 49', 'duidelijk de functies beperken'). Start = volgen en gewaarschuwd worden voor 1 domein; alles wat binnen of achter de systemen kijkt zit vanaf MKB. Maandprijs €35 is een voorstel (zelfde verhouding als MKB 49/59).",
   "abonnementen": [
+    {
+      "id": "start",
+      "product": "mkb",
+      "naam": "Qbicle Start",
+      "kort": "Voor kleine bedrijven die willen weten waar ze staan en op tijd gewaarschuwd willen worden",
+      "voorWie": "1 tot 10 medewerkers",
+      "perMaandBijJaar": 29,
+      "perMaandBijMaand": 35,
+      "limieten": { "domeinen": 1, "gebruikers": 2, "itPartners": 1 },
+      "extraDomeinen": false,
+      "nietInbegrepen": ["koppelingen", "wordpress", "assistent", "meldkanalen", "servers", "datalekDetails"],
+      "functies": [
+        "Eén domein: e-mail, website, certificaat en domeinnaam",
+        "Elke week een controle van buitenaf, met urgentiescore en actielijst in gewone taal",
+        "Meteen een mail als er iets misgaat, en elke maandag de weekmail",
+        "Zo vaak opnieuw controleren als je wilt na een oplossing",
+        "Je IT-partner kijkt gratis mee"
+      ]
+    },
     {
       "id": "mkb",
       "product": "mkb",
@@ -32,11 +54,11 @@
       "perMaandBijMaand": 59,
       "limieten": { "domeinen": 3, "gebruikers": 5, "itPartners": 1 },
       "functies": [
-        "Al je internetgerichte systemen in één overzicht: domeinen, websites, e-mail, servers en clouddiensten",
-        "Wekelijkse controle en een korte actielijst in gewone taal",
-        "Bekende kwetsbaarheden met bronvermelding",
-        "Cookie- en toegankelijkheidscheck van je website",
-        "Maandrapport en je IT-partner kijkt gratis mee"
+        "Alles uit Start, voor 3 domeinen en 5 gebruikers (extra domein €5 per maand)",
+        "Ook je servers en IP-adressen in het overzicht",
+        "Koppelingen met Microsoft 365, Google Workspace en je cloud (alleen lezen)",
+        "Welke mailadressen in een datalek staan, en Vraag Qbicle voor uitleg",
+        "WordPress-plug-in en meldingen in Teams of Slack"
       ]
     },
     {

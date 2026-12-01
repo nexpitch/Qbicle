@@ -10,7 +10,8 @@ export type ErrorCode =
   | 'conflict'
   | 'te_veel_verzoeken'
   | 'verlopen'
-  | 'niet_geverifieerd';
+  | 'niet_geverifieerd'
+  | 'niet_in_pakket';
 
 const STATUS: Record<ErrorCode, number> = {
   niet_ingelogd: 401,
@@ -21,13 +22,23 @@ const STATUS: Record<ErrorCode, number> = {
   te_veel_verzoeken: 429,
   verlopen: 410,
   niet_geverifieerd: 403,
+  niet_in_pakket: 403,
 };
+
+/** Bij 'niet_in_pakket': naar welk pakket de klant kan overstappen, voor de knop onder de melding. */
+export interface Upgrade {
+  pakket: string;
+  naam: string;
+  knop: string;
+  url: string;
+}
 
 export class PlatformError extends Error {
   readonly status: number;
   constructor(
     readonly code: ErrorCode,
     message: string,
+    readonly upgrade?: Upgrade,
   ) {
     super(message);
     this.status = STATUS[code];
