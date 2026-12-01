@@ -1019,3 +1019,7 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
 }
 .pp-soort { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--fg); font-weight: 600; font-size: .78rem; }
 .pp-soort-gratis { border-style: dashed; color: var(--muted); }
+
+/* Knop die eruitziet als een link (terugzetten in Te doen). */
+.linkknop { background: none; border: 0; padding: 0; font: inherit; color: var(--link, var(--accent)); text-decoration: underline; cursor: pointer; }
+.linkknop.small { font-size: .85rem; }

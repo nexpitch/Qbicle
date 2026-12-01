@@ -162,9 +162,11 @@ import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
 import { KOPPELINGEN } from '@qbicle/koppelingen';
 import QRCode from 'qrcode';
 import { getCommissiefactuurBestand, getPartnerCommissie, getPartnerPortaal, openstaandeMfaSleutel, partnerportaalAan, partnerSessieNodig, portaalToegang } from '@qbicle/platform';
+import { isUuid, getPartnerLogboek, isPartnerLogPeriode, partnerLogboekCsv, type PartnerLogPeriode } from '@qbicle/platform';
 import { getJeItPartners, getPartnerAccount, getTeDoen, isAboBetaalwijze, isAboSortering, isAboStatusFilter, isKlantFilter, isKlantSortering, listGeblokkeerd } from '@qbicle/platform';
 import {
   AbonnementenPage,
+  PartnerLogboekPage,
   CommissiePage,
   KlantToevoegenPage,
   PartnerAccountPage,
@@ -450,6 +452,33 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       sortering: isAboSortering(q.sortering) ? q.sortering : 'naam',
     } as const;
     return c.html(<AbonnementenPage user={r.s.user} pp={await getPartnerPortaal(p, r.s, r.t.partner.id)} zoek={zoek} />);
+  });
+
+  // Logboek van het partnerteam: alle rollen, met dezelfde filters voor scherm en csv.
+  const logFilter = (q: Record<string, string>) => ({
+    zoek: (q.zoek ?? '').slice(0, 120),
+    klant: isUuid(q.klant ?? '') ? q.klant : 'alle',
+    wie: (q.wie ?? '').length > 0 && (q.wie ?? '').length <= 254 ? q.wie : 'alle',
+    periode: isPartnerLogPeriode(q.periode) ? (Number(q.periode) as PartnerLogPeriode) : 90,
+    volgorde: q.volgorde === 'oud' ? ('oud' as const) : ('nieuw' as const),
+  });
+  app.get('/p/:partner/logboek', async (c) => {
+    const r = await portaalPagina(c, '/logboek');
+    if ('redirect' in r) return r.redirect;
+    const f = logFilter(c.req.query());
+    const qs = new URLSearchParams(Object.entries(f).map(([k, v]) => [k, String(v)] as [string, string])).toString();
+    return c.html(<PartnerLogboekPage user={r.s.user} l={await getPartnerLogboek(p, r.s, r.t.partner.id, f)} f={f} query={`?${qs}`} />);
+  });
+  app.get('/p/:partner/logboek.csv', async (c) => {
+    const r = await portaalPagina(c, '/logboek');
+    if ('redirect' in r) return r.redirect;
+    const l = await getPartnerLogboek(p, r.s, r.t.partner.id, logFilter(c.req.query()));
+    const dag = new Date().toISOString().slice(0, 10);
+    return c.body(partnerLogboekCsv(l), 200, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="qbicle-partnerlogboek-${dag}.csv"`,
+      'cache-control': 'no-store',
+    });
   });
 
   // Commissie en Account: alleen de eigenaar van de partner (een IT-beheerder doet techniek, geen geld).

@@ -238,8 +238,16 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
             <form data-api={api}>
               <FormError />
               <input type="hidden" name="status" value="gedaan" />
-              <button class="btn" type="submit">
+              <button class="btn" type="submit" data-bevestig={`"${i.title}" afvinken? De volgende scan controleert of het echt is opgelost.`}>
                 Afvinken: dit is gedaan
+              </button>
+            </form>
+          ) : null}
+          {i.status === 'bezig' ? (
+            <form data-api={api}>
+              <input type="hidden" name="status" value="open" />
+              <button class="btn secondary" type="submit" data-bevestig="Terugzetten naar open? Dan staat niemand er meer als oppakker bij.">
+                Terugzetten
               </button>
             </form>
           ) : null}
@@ -252,6 +260,23 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
             </form>
           ) : null}
         </div>
+      ) : null}
+
+      {props.mag && i.status === 'gedaan' ? (
+        <details class="more">
+          <summary>Toch niet gedaan?</summary>
+          <form data-api={api} class="stack-sm">
+            <FormError />
+            <input type="hidden" name="status" value="bezig" />
+            <label>
+              Waarom? (komt in het logboek)
+              <textarea name="terugReden" rows={2} maxlength={500} required minlength={3} placeholder="Bijvoorbeeld: per ongeluk afgevinkt."></textarea>
+            </label>
+            <button class="btn secondary" type="submit">
+              Terugzetten
+            </button>
+          </form>
+        </details>
       ) : null}
 
       {props.mag && !klaar && i.status !== 'genegeerd' ? (
@@ -306,6 +331,12 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
                 </label>
               ))}
             </fieldset>
+            {i.status === 'gedaan' ? (
+              <label>
+                Reden als je afgevinkt terugzet (komt in het logboek)
+                <input type="text" name="terugReden" maxlength={500} />
+              </label>
+            ) : null}
             <label>
               Toewijzen aan
               <select name="assignedTo">

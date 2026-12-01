@@ -343,6 +343,8 @@ export interface TaskInput {
   days?: UitstelDagen;
   assignedTo?: ForWho | null;
   assigneeName?: string | null;
+  /** Verplicht bij terugzetten van afgevinkt naar open of opgepakt (Erik 1-12-2026: je kunt je vergissen); komt in het logboek. */
+  terugReden?: string | null;
 }
 
 const ACTION_KEY = /^[a-z0-9][a-z0-9-]{0,99}$/;
@@ -404,6 +406,11 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
     const assignedTo = input.assignedTo === undefined ? (cur?.assigned_to ?? null) : input.assignedTo;
     const assigneeName = input.assigneeName === undefined ? (cur?.assignee_name ?? null) : clean(input.assigneeName, 200);
     const statusChanged = to !== from;
+    const terug = statusChanged && from === 'gedaan' && (to === 'open' || to === 'bezig');
+    const terugReden = clean(input.terugReden, 500);
+    if (terug && (!terugReden || terugReden.length < 3)) {
+      throw new PlatformError('ongeldige_invoer', 'Schrijf kort op waarom het toch niet gedaan is. Dat komt in het logboek.');
+    }
 
     await q.query(
       `INSERT INTO action_task AS t (organization_id, action_key, status, note, reason, assigned_to, assignee_name, updated_by, updated_at,
@@ -451,7 +458,7 @@ export async function updateTask(p: Platform, actor: UserActor, organizationId: 
       );
     const uitstelTekst = () =>
       `${UITSTEL_REDEN_LABELS[reasonKind!]}, tot ${datumKort(reviewAt!)}. ${reason}`;
-    if (statusChanged) await log('status', to === 'genegeerd' && reviewAt ? uitstelTekst() : null, from, to);
+    if (statusChanged) await log('status', to === 'genegeerd' && reviewAt ? uitstelTekst() : terug ? `Teruggezet: ${terugReden}` : null, from, to);
     else if (to === 'genegeerd' && reviewAt) await log('status', `Verlengd. ${uitstelTekst()}`, from, to);
     if (note !== (cur?.note ?? null) && note) await log('notitie', note);
     if (assignedTo !== (cur?.assigned_to ?? null) || assigneeName !== (cur?.assignee_name ?? null)) {

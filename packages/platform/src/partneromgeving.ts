@@ -1,3 +1,4 @@
+import { ACTIONS } from '@qbicle/score';
 import { audit, listAudit, type Actor } from './audit.ts';
 import type { Session } from './auth.ts';
 import type { Platform } from './context.ts';
@@ -473,4 +474,98 @@ export async function bevestigItPartner(p: Platform, actor: UserActor, klantOrgI
     await audit(q, actor, { organizationId: klantOrgId, action: 'partner.bevestigd', subject: partnerOrgId, detail });
     await audit(q, actor, { organizationId: partnerOrgId, action: 'partner.bevestigd', subject: klantOrgId, detail });
   });
+}
+
+// ---------------------------------------------------------------------------
+// Logboek voor de partner (Erik 1-12-2026, compliance): wie van het partnerteam deed wanneer wat bij
+// welke klant. Bron is action_task_log met via_partner_org = deze partner; dat logboek is alleen-
+// toevoegen (migratie 0094). Iedere rol mag het zien: er staat geen geld in.
+
+export const PARTNERLOG_PERIODES = [7, 30, 90, 365] as const;
+export type PartnerLogPeriode = (typeof PARTNERLOG_PERIODES)[number];
+export const PARTNERLOG_MAX = 2000;
+
+export interface PartnerLogFilter {
+  zoek?: string;
+  klant?: string;
+  wie?: string;
+  periode?: PartnerLogPeriode;
+  volgorde?: 'nieuw' | 'oud';
+}
+export interface PartnerLogRegel {
+  at: Date;
+  klant: { id: string; naam: string };
+  actie: string;
+  wat: string;
+  toelichting: string | null;
+  wie: string | null;
+}
+export interface PartnerLogboek {
+  partner: { id: string; naam: string };
+  rol: Role;
+  regels: PartnerLogRegel[];
+  /** Aantal regels in de gekozen periode vóór zoeken en filteren op klant/medewerker. */
+  totaal: number;
+  afgekapt: boolean;
+  klanten: { id: string; naam: string }[];
+  medewerkers: string[];
+}
+
+const LOG_WAT: Record<string, string> = { open: 'Teruggezet naar open', bezig: 'Opgepakt', gedaan: 'Afgevinkt', genegeerd: 'Uitgesteld', bevestigd: 'Bevestigd' };
+function logWat(kind: string, from: string | null, to: string | null): string {
+  if (kind === 'notitie') return 'Notitie toegevoegd';
+  if (kind === 'toewijzing') return 'Toegewezen';
+  if (to === 'bezig' && from === 'gedaan') return 'Toch niet gedaan, weer opgepakt';
+  if (to === 'open' && from === 'gedaan') return 'Toch niet gedaan, terug naar open';
+  return (to && LOG_WAT[to]) ?? 'Bijgewerkt';
+}
+
+export function isPartnerLogPeriode(x: unknown): x is PartnerLogPeriode {
+  return (PARTNERLOG_PERIODES as readonly number[]).includes(Number(x));
+}
+
+export async function getPartnerLogboek(p: Platform, session: Sessie, partnerOrgId: string, f: PartnerLogFilter = {}, now = new Date()): Promise<PartnerLogboek> {
+  const t = await portaalToegang(p, session, partnerOrgId);
+  eisSterkeSessie(t);
+  const periode = f.periode ?? 90;
+  const sinds = new Date(now.getTime() - periode * 24 * 3600 * 1000);
+  const rows = await many<{ at: Date; org_id: string; org_naam: string; action_key: string; kind: string; from_status: string | null; to_status: string | null; text: string | null; email: string | null }>(
+    p.pool,
+    `SELECT l.at, l.organization_id AS org_id, o.name AS org_naam, l.action_key, l.kind, l.from_status, l.to_status, l.text, u.email
+       FROM action_task_log l JOIN organization o ON o.id = l.organization_id LEFT JOIN app_user u ON u.id = l.actor_user_id
+      WHERE l.via_partner_org = $1 AND l.at >= $2
+      ORDER BY l.at DESC, l.seq DESC LIMIT $3`,
+    [partnerOrgId, sinds, PARTNERLOG_MAX + 1],
+  );
+  const afgekapt = rows.length > PARTNERLOG_MAX;
+  const alle: PartnerLogRegel[] = rows.slice(0, PARTNERLOG_MAX).map((r) => ({
+    at: r.at,
+    klant: { id: r.org_id, naam: r.org_naam },
+    actie: ACTIONS[r.action_key]?.title ?? 'Bevinding laten beoordelen',
+    wat: logWat(r.kind, r.from_status, r.to_status),
+    toelichting: r.text,
+    wie: r.email,
+  }));
+  const klanten = [...new Map(alle.map((r) => [r.klant.id, r.klant])).values()].sort((a, b) => a.naam.localeCompare(b.naam, 'nl'));
+  const medewerkers = [...new Set(alle.map((r) => r.wie).filter((x): x is string => Boolean(x)))].sort();
+  const z = (f.zoek ?? '').trim().toLocaleLowerCase('nl');
+  let regels = alle.filter((r) => {
+    if (f.klant && f.klant !== 'alle' && r.klant.id !== f.klant) return false;
+    if (f.wie && f.wie !== 'alle' && r.wie !== f.wie) return false;
+    if (z && ![r.actie, r.wat, r.toelichting ?? '', r.klant.naam, r.wie ?? ''].some((x) => x.toLocaleLowerCase('nl').includes(z))) return false;
+    return true;
+  });
+  if (f.volgorde === 'oud') regels = regels.reverse();
+  return { partner: t.partner, rol: t.rol, regels, totaal: alle.length, afgekapt, klanten, medewerkers };
+}
+
+/** Csv voor export (puntkomma's, zoals Excel in Nederland verwacht). Formules worden onschadelijk gemaakt. */
+export function partnerLogboekCsv(l: PartnerLogboek): string {
+  const cel = (s: string) => {
+    const v = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    return /[;"\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  };
+  const kop = ['Wanneer', 'Klant', 'Actie', 'Wat', 'Toelichting', 'Wie'];
+  const regels = l.regels.map((r) => [r.at.toISOString(), r.klant.naam, r.actie, r.wat, r.toelichting ?? '', r.wie ?? ''].map(cel).join(';'));
+  return '﻿' + [kop.join(';'), ...regels].join('\r\n') + '\r\n';
 }

@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  getPartnerLogboek,
+  partnerLogboekCsv,
   acceptInvitation,
   accepteerPartnervoorwaarden,
   authenticate,
@@ -201,13 +203,36 @@ describe.skipIf(!hasDb)('partneromgeving: rollen, account, bevestiging en terugk
     expect(i.log[0]).toMatchObject({ who: 'joris@omgeving-it.nl', via: 'Omgeving IT', toStatus: 'gedaan' });
     expect((await getTeDoen(p, joris.s, msp)).wachtOpScan.some((r) => r.actie.key === actie.key)).toBe(true);
 
+    // Terugzetten van afgevinkt kan, maar alleen met een reden (Erik 1-12-2026: je kunt je vergissen).
+    await expect(updateTask(p, joris, klant, actie.key, { status: 'bezig' })).rejects.toMatchObject({ code: 'ongeldige_invoer' });
+    await updateTask(p, joris, klant, actie.key, { status: 'bezig', terugReden: 'Per ongeluk afgevinkt' });
+    i = (await getChecklist(p, piet.userId, klant)).items.find((x) => x.key === actie.key)!;
+    expect(i.log[0]).toMatchObject({ fromStatus: 'gedaan', toStatus: 'bezig', text: 'Teruggezet: Per ongeluk afgevinkt' });
+    await updateTask(p, joris, klant, actie.key, { status: 'open', assignedTo: null });
+    await updateTask(p, joris, klant, actie.key, { status: 'gedaan' });
+
+    // Logboek van de partner: alles wat het team deed, te filteren, ook voor de meekijker.
+    const lb = await getPartnerLogboek(p, mila.s, msp);
+    expect(lb.regels.map((r) => r.wat).slice(0, 5)).toEqual(['Afgevinkt', 'Toegewezen', 'Teruggezet naar open', 'Toch niet gedaan, weer opgepakt', 'Afgevinkt']);
+    expect(lb.regels[3]).toMatchObject({ klant: { naam: 'Drukkerij Omgeving' }, toelichting: 'Teruggezet: Per ongeluk afgevinkt', wie: 'joris@omgeving-it.nl' });
+    expect(lb.medewerkers).toEqual(['joris@omgeving-it.nl']);
+    expect((await getPartnerLogboek(p, mila.s, msp, { wie: 'sanne@omgeving-it.nl' })).regels).toHaveLength(0);
+    expect((await getPartnerLogboek(p, mila.s, msp, { zoek: 'ongeluk' })).regels).toHaveLength(1);
+    expect((await getPartnerLogboek(p, mila.s, msp, { volgorde: 'oud' })).regels[0]!.wat).toBe('Opgepakt');
+    const csv = partnerLogboekCsv(lb);
+    expect(csv.split('\r\n')[0]).toBe('\uFEFFWanneer;Klant;Actie;Wat;Toelichting;Wie');
+    expect(csv).toContain('Teruggezet: Per ongeluk afgevinkt');
+    // Alleen-toevoegen: losse wijzigingen of verwijderingen kunnen niet.
+    await expect(p.pool.query("UPDATE action_task_log SET text = 'anders' WHERE via_partner_org = $1", [msp])).rejects.toThrow(/alleen-toevoegen/);
+    await expect(p.pool.query('DELETE FROM action_task_log WHERE via_partner_org = $1', [msp])).rejects.toThrow(/alleen-toevoegen/);
+
     // De klant zelf: geen "via" meer bij zijn eigen wijziging.
-    await updateTask(p, piet, klant, actie.key, { status: 'bezig' });
+    await updateTask(p, piet, klant, actie.key, { status: 'bezig', terugReden: 'Toch nog niet klaar' });
     i = (await getChecklist(p, piet.userId, klant)).items.find((x) => x.key === actie.key)!;
     expect(i).toMatchObject({ updatedBy: 'piet@drukkerij-omgeving.nl', updatedVia: null });
 
     const log = await listAudit(p.pool, msp, { limit: 10 });
-    expect(log.filter((a) => a.action === 'partner.actie_bijgewerkt').map((a) => (a.detail as { naar: string }).naar)).toEqual(['gedaan', 'bezig']);
+    expect(log.filter((a) => a.action === 'partner.actie_bijgewerkt').map((a) => (a.detail as { naar: string }).naar)).toEqual(['gedaan', 'open', 'bezig', 'gedaan', 'bezig']);
   });
 
   it('nee = toegang stoppen; een klant die zelf toegang geeft, heeft meteen bevestigd', async () => {

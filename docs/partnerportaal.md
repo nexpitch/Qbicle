@@ -62,6 +62,13 @@ Advies: https://claude.ai/artifact/4dbMwVG8YCwUQAXDC16wtM. Migratie `0088_partne
 
 **Deel B (1.1):** link per actie voor webbouwers en hosting, jaarlijkse herbevestiging, rol Administratie, technici per klant, regel in de weekmail.
 
+### Abonnementen filteren, terugzetten en logboek (Erik 1-12-2026)
+
+- **Abonnementen**: zoeken op klantnaam, filter op pakket, status (betaald, proef, gratis basis, geen abonnement, klant beheert zelf) en betaalwijze (maand/jaar); sorteren op naam, pakket, bedrag of commissie. De eigenaar ziet een kolom "Jouw commissie p/m" (proef telt niet mee) en totalen van de selectie. GET-parameters: `zoek`, `pakket`, `status`, `betaalwijze`, `sortering`.
+- **Oppakken en afvinken omkeerbaar**: één hoofdknop per stap (open: Oppakken; opgepakt: Afvinken met bevestiging + Terugzetten; afgevinkt: "Toch niet gedaan?" met verplichte reden). Zo wisselen er geen knoppen van plek na een klik. Terugzetten van afgevinkt vraagt `terugReden` (min. 3 tekens) en komt als "Teruggezet: …" in het actielogboek. Ook op de actiepagina van de klant.
+- **Logboek** (`/p/:partner/logboek`, alle rollen): wie van het team wanneer wat bij welke klant deed, uit `action_task_log` met `via_partner_org`. Filter op klant, medewerker, periode (7/30/90/365 dagen), zoeken, volgorde; csv via `/p/:partner/logboek.csv` met dezelfde parameters (puntkomma, formules onschadelijk). Maximaal 2000 regels per periode.
+- **Alleen toevoegen** (migratie 0094): een trigger weigert losse UPDATE/DELETE op `action_task_log`; cascades (gebruiker of organisatie verwijderd) mogen wel, opruimen na de bewaartermijn kan met `SET qbicle.log_opruimen = 'aan'`. Bewaartermijn en privacy: juristpunt 68.
+
 ## Klant uitnodigen en koppelen
 
 1. **Partner maakt de klant aan** (`/p/<id>/klant-toevoegen`): bedrijfsnaam, pakket, optioneel e-mail van de eigenaar. Qbicle maakt de klant, de partner wordt beheerder met abonnementsrecht, de proef (14 dagen) start op het gekozen pakket en de eigenaar krijgt een uitnodiging.

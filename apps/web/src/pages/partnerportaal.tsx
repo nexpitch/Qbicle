@@ -8,6 +8,8 @@ import {
   type PartnerCommissie,
   zoekKlanten,
   zoekAbonnementen,
+  type PartnerLogboek,
+  type PartnerLogFilter,
   type AboBetaalwijze,
   type AboSortering,
   type AboStatusFilter,
@@ -38,7 +40,7 @@ type Partner = { id: string; naam: string; rol?: Role };
 const nav = (p: Partner) => ({ id: p.id, name: p.naam, eigenaar: p.rol === 'eigenaar' });
 
 /** Klanten: Stand, Te doen en Abonnementen (Erik 1-12-2026: klantenbeheer los van geld en account). */
-function KlantenNav(props: { base: string; actief: 'stand' | 'te-doen' | 'abonnementen'; teDoen?: number }) {
+function KlantenNav(props: { base: string; actief: 'stand' | 'te-doen' | 'abonnementen' | 'logboek'; teDoen?: number }) {
   const item = (key: typeof props.actief, href: string, label: string) => (
     <a href={href} aria-current={props.actief === key ? 'page' : undefined}>
       {label}
@@ -49,6 +51,7 @@ function KlantenNav(props: { base: string; actief: 'stand' | 'te-doen' | 'abonne
       {item('stand', props.base, 'Stand')}
       {item('te-doen', `${props.base}/te-doen`, props.teDoen ? `Te doen (${props.teDoen})` : 'Te doen')}
       {item('abonnementen', `${props.base}/abonnementen`, 'Abonnementen')}
+      {item('logboek', `${props.base}/logboek`, 'Logboek')}
     </nav>
   );
 }
@@ -400,26 +403,70 @@ function TeDoenRegel(props: { r: TeDoenActie }) {
         {wie ? <p class="small">{wie}</p> : <p class="small muted">{a.why}</p>}
       </div>
       <div class="pp-knoppen">
-        {r.magWerken && a.status !== 'gedaan' ? (
-          <form class="row nowrap" data-api={`/api/v1/organisaties/${r.klant.id}/acties/${a.key}`}>
-            <FormError />
-            <input type="hidden" name="assignedTo" value="it-partner" />
-            {a.status === 'open' ? (
-              <button class="btn secondary" type="submit" name="status" value="bezig">
-                Oppakken
-              </button>
-            ) : null}
-            <button class={a.status === 'open' ? 'btn secondary' : 'btn'} type="submit" name="status" value="gedaan">
-              Afvinken
-            </button>
-          </form>
-        ) : null}
+        {r.magWerken ? <ActieKnoppen api={`/api/v1/organisaties/${r.klant.id}/acties/${a.key}`} status={a.status} titel={a.title} klant={r.klant.naam} /> : null}
         <a class="small" href={`/o/${r.klant.id}/acties`}>
           Bekijk bij klant
         </a>
       </div>
     </li>
   );
+}
+
+/**
+ * Oppakken, afvinken en terugzetten (Erik 1-12-2026: "je kunt ook een fout maken").
+ * Eén hoofdknop per stap, nooit twee knoppen die na een klik van plek wisselen. Afvinken vraagt
+ * een bevestiging; terugzetten kan altijd, en van afgevinkt terug vraagt een reden voor het logboek.
+ */
+function ActieKnoppen(props: { api: string; status: string; titel: string; klant: string }) {
+  const { api, status } = props;
+  if (status === 'open') {
+    return (
+      <form class="row nowrap" data-api={api}>
+        <FormError />
+        <input type="hidden" name="assignedTo" value="it-partner" />
+        <button class="btn" type="submit" name="status" value="bezig">
+          Oppakken
+        </button>
+      </form>
+    );
+  }
+  if (status === 'bezig') {
+    return (
+      <div class="stack-xs">
+        <form class="row nowrap" data-api={api}>
+          <FormError />
+          <button class="btn" type="submit" name="status" value="gedaan" data-bevestig={`"${props.titel}" bij ${props.klant} afvinken? De volgende scan controleert of het echt is opgelost.`}>
+            Afvinken
+          </button>
+        </form>
+        <form data-api={api}>
+          <input type="hidden" name="assignedTo" value="" />
+          <button class="linkknop small" type="submit" name="status" value="open" data-bevestig="Terugzetten naar open? Dan pakt niemand dit meer op.">
+            Terugzetten
+          </button>
+        </form>
+      </div>
+    );
+  }
+  if (status === 'gedaan') {
+    return (
+      <details class="more">
+        <summary>Toch niet gedaan?</summary>
+        <form data-api={api} class="stack-xs">
+          <FormError />
+          <input type="hidden" name="status" value="bezig" />
+          <label>
+            Waarom? (komt in het logboek)
+            <textarea name="terugReden" rows={2} required minlength={3} maxlength={500} placeholder="Bijvoorbeeld: per ongeluk afgevinkt."></textarea>
+          </label>
+          <button class="btn secondary klein" type="submit">
+            Terugzetten
+          </button>
+        </form>
+      </details>
+    );
+  }
+  return null;
 }
 
 /**
@@ -1232,6 +1279,135 @@ export function PartnerOvereenkomstPage(props: { user: PageUser; a: PartnerAccou
         <p class="small muted">Alles wat jullie in Qbicle deden, nieuwste eerst. Het logboek kan niemand wijzigen.</p>
         {a.logboek.length ? <ul class="kort-lijst pp-log">{a.logboek.map(regel)}</ul> : <p class="small muted">Nog niets.</p>}
       </section>
+    </Layout>
+  );
+}
+
+const LOG_PERIODES: [number, string][] = [
+  [7, 'Laatste 7 dagen'],
+  [30, 'Laatste 30 dagen'],
+  [90, 'Laatste 90 dagen'],
+  [365, 'Laatste 12 maanden'],
+];
+
+/**
+ * Logboek van de partner: wie van het team deed wanneer wat bij welke klant. Alleen-toevoegen,
+ * te filteren op klant, medewerker en periode, en te downloaden als csv (met dezelfde filters).
+ */
+export function PartnerLogboekPage(props: { user: PageUser; l: PartnerLogboek; f: PartnerLogFilter; query: string }) {
+  const { l, f } = props;
+  const base = `/p/${l.partner.id}`;
+  const gefilterd = Boolean((f.zoek ?? '').trim() || (f.klant && f.klant !== 'alle') || (f.wie && f.wie !== 'alle'));
+  return (
+    <Layout title="Logboek" user={props.user} partner={nav({ ...l.partner, rol: l.rol })} active="partner">
+      <div class="intro row between">
+        <div>
+          <p class="eyebrow">{l.partner.naam}</p>
+          <h1>Logboek</h1>
+          <p class="lead">Wie van jullie team wanneer iets oppakte, afvinkte of terugzette, per klant. Niemand kan dit logboek wijzigen.</p>
+        </div>
+        <a class="btn secondary" href={`${base}/logboek.csv${props.query}`} download>
+          Download csv
+        </a>
+      </div>
+      <KlantenNav base={base} actief="logboek" />
+      <form class="pp-zoekbalk" method="get" action={`${base}/logboek`} role="search">
+        <label class="pp-zoek">
+          <span class="sr-only">Zoeken</span>
+          <input type="search" name="zoek" value={f.zoek ?? ''} placeholder="Zoek op actie, klant of naam" maxlength={120} autocomplete="off" />
+        </label>
+        <label>
+          <span class="sr-only">Klant</span>
+          <select name="klant" aria-label="Klant">
+            <option value="alle">Alle klanten</option>
+            {l.klanten.map((k) => (
+              <option value={k.id} selected={f.klant === k.id}>
+                {k.naam}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span class="sr-only">Medewerker</span>
+          <select name="wie" aria-label="Medewerker">
+            <option value="alle">Iedereen van het team</option>
+            {l.medewerkers.map((m) => (
+              <option value={m} selected={f.wie === m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span class="sr-only">Periode</span>
+          <select name="periode" aria-label="Periode">
+            {LOG_PERIODES.map(([v, t]) => (
+              <option value={String(v)} selected={(f.periode ?? 90) === v}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span class="sr-only">Volgorde</span>
+          <select name="volgorde" aria-label="Volgorde">
+            <option value="nieuw" selected={f.volgorde !== 'oud'}>
+              Nieuwste eerst
+            </option>
+            <option value="oud" selected={f.volgorde === 'oud'}>
+              Oudste eerst
+            </option>
+          </select>
+        </label>
+        <button class="btn secondary" type="submit">
+          Toon
+        </button>
+      </form>
+      {l.regels.length === 0 ? (
+        <section class="card empty-state">
+          <p>{l.totaal === 0 ? 'In deze periode heeft jullie team nog niets bij klanten bijgewerkt.' : 'Niets gevonden met deze filters.'}</p>
+          {gefilterd ? <a href={`${base}/logboek`}>Filter wissen</a> : null}
+        </section>
+      ) : (
+        <section class="card">
+          <p class="small muted" aria-live="polite">
+            {l.regels.length} van {l.totaal} gebeurtenissen
+            {gefilterd ? (
+              <>
+                {' · '}
+                <a href={`${base}/logboek`}>Filter wissen</a>
+              </>
+            ) : null}
+            {l.afgekapt ? ' · alleen de nieuwste worden getoond; kies een kortere periode' : ''}
+          </p>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Wanneer</th>
+                  <th>Klant</th>
+                  <th>Wat</th>
+                  <th>Wie</th>
+                </tr>
+              </thead>
+              <tbody>
+                {l.regels.map((r) => (
+                  <tr>
+                    <td class="nowrap">{datumTijd(r.at)}</td>
+                    <td class="break">{r.klant.naam}</td>
+                    <td>
+                      <b>{r.wat}</b>: {r.actie}
+                      {r.toelichting ? <span class="small muted"> · {r.toelichting}</span> : null}
+                    </td>
+                    <td class="break">{r.wie ?? <span class="muted">verwijderde gebruiker</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p class="small muted">Alleen wat jullie team via het partnerportaal deed. Wat de klant zelf doet, staat in het logboek van de klant.</p>
+        </section>
+      )}
     </Layout>
   );
 }

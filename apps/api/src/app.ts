@@ -350,6 +350,7 @@ const schemas = {
     // Een leeg keuzeveld in een formulier is "niemand".
     assignedTo: z.enum(['zelf', 'it-partner', 'webbouwer', 'hosting', '']).nullish(),
     assigneeName: z.string().max(200).nullish(),
+    terugReden: z.string().max(500).nullish(),
   }),
   signaalOordeel: z.object({ oordeel: z.enum(['verwacht', 'niet_herkend']) }),
   cloudPartij: z.object({
