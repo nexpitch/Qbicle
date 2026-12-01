@@ -4,6 +4,7 @@ import { many, one, withTransaction } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, cleanName, isUuid, type Organization } from './organizations.ts';
 import type { PartnerAccessLevel } from './roles.ts';
+import { geldendPakket, nietInPakketFout, pakketHeeft } from './pakketfuncties.ts';
 
 /**
  * IT-partners (MSP's) en adviseurs met meerdere klanten.
@@ -82,6 +83,21 @@ export async function grantPartnerAccess(
   // Abonnement beheren alleen samen met beheerderstoegang: een meekijkende partner wijzigt niets.
   const abonnement = input.access === 'beheerder' && input.abonnement === true;
   await withTransaction(p.pool, async (q) => {
+    await q.query('SELECT 1 FROM organization WHERE id = $1 FOR UPDATE', [clientOrgId]);
+    // Pakketgrens: de limiet itPartners van het pakket (of basisaccount); een pakket kan 'itPartner' ook helemaal uitsluiten.
+    const g = await geldendPakket(p, q, clientOrgId);
+    if (!pakketHeeft(g, 'itPartner')) throw nietInPakketFout(p, clientOrgId, g, 'itPartner');
+    const limiet = g.soort === 'pakket' ? g.plan.limieten.itPartners : g.soort === 'basis' ? g.basis.limieten.itPartners : null;
+    if (limiet !== null) {
+      const n = await one<{ n: number }>(
+        q,
+        'SELECT count(*)::int AS n FROM partner_access WHERE client_org_id = $1 AND partner_org_id <> $2 AND revoked_at IS NULL',
+        [clientOrgId, input.partnerOrgId],
+      );
+      if ((n?.n ?? 0) >= limiet) {
+        throw new PlatformError('conflict', `In ${g.naam} kijkt ${limiet === 1 ? 'één IT-partner' : `hooguit ${limiet} IT-partners`} mee. Haal eerst een partner weg of kies een groter pakket.`);
+      }
+    }
     // Bestaande toegang wordt vervangen (bijv. van lezer naar beheerder).
     await q.query(
       `UPDATE partner_access SET revoked_at = now(), revoked_by = $3

@@ -35,6 +35,8 @@ export interface WorkerContext {
    * Zonder deze functie slaan we dat over; null = logboek gaf geen antwoord.
    */
   ct?: (domein: string) => Promise<CtWaarneming | null>;
+  /** Subdomeinen uit Shodan DNS (achter vlag QBICLE_SHODAN_DNS). Alleen voor bevestigde domeinen. */
+  extraSubdomeinen?: (domein: string) => Promise<{ namen: string[] } | null>;
   /** Kluis met de webhook-adressen van Teams/Slack. Zonder: alleen mail. */
   kluis?: Kluis;
   /** Voor tests: fetch voor Teams/Slack. */
@@ -196,6 +198,7 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
         optOut: ctx.optOut,
         onCheck: (r) => progress.checkDone(r),
         ...(ctEenmaal ? { ct: ctEenmaal } : {}),
+        ...(ctx.extraSubdomeinen ? { extraSubdomeinen: ctx.extraSubdomeinen } : {}),
         ...(job.checkKeys ? { checks: checksFor(job) } : {}),
       }),
       ctx.timeoutMinutes,

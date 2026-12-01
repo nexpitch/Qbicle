@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { isNepProvider } from '@qbicle/platform';
+import { isNepProvider, isTestProvider } from '@qbicle/platform';
 import { z } from 'zod';
 import {
   adjustItem,
@@ -17,6 +17,7 @@ import {
   reopenRun,
   settleTestItem,
   submitRun,
+  syncRun,
   validateRun,
   type ItemStatus,
   type RunStatus,
@@ -104,7 +105,7 @@ export const incasso: CockpitModule = {
                 tone={failed30.rows[0].n || vervolg ? 'crit' : 'ok'}
                 href="/incasso/mislukt"
               />
-              <Kpi label="Betaalprovider" value={p.payments.name === 'nep' ? 'Testmodus' : 'Mollie'} sub={p.payments.name === 'nep' ? 'er gaat geen geld over' : undefined} />
+              <Kpi label="Betaalprovider" value={p.payments.name === 'nep' ? 'Testmodus' : p.payments.name === 'mollie_test' ? 'Mollie (test)' : 'Mollie'} sub={p.payments.testmodus ? 'er gaat geen geld over' : undefined} />
             </section>
             <div class="cols">
               <section class="card">
@@ -134,7 +135,7 @@ export const incasso: CockpitModule = {
                               <a href={`/incasso/${r.id}`}>
                                 <b>{datum(r.collection_date)}</b>
                               </a>
-                              {r.provider === 'nep' ? <span class="tag">test</span> : null}
+                              {isTestProvider(r.provider) ? <span class="tag">test</span> : null}
                             </td>
                             <td>
                               <Status kind={RUN_STATUS[r.status][1]}>{RUN_STATUS[r.status][0]}</Status>
@@ -243,7 +244,7 @@ export const incasso: CockpitModule = {
       return ctx.page(c, {
         title: `Incasso ${datum(run.collection_date)}`,
         active: 'incasso',
-        eyebrow: run.provider === 'nep' ? "Incasso's · testmodus, er gaat geen geld over" : "Incasso's",
+        eyebrow: isTestProvider(run.provider) ? "Incasso's · testmodus, er gaat geen geld over" : "Incasso's",
         actions: <Status kind={RUN_STATUS[run.status][1]}>{RUN_STATUS[run.status][0]}</Status>,
         children: (
           <>
@@ -280,7 +281,7 @@ export const incasso: CockpitModule = {
                 ) : null}
                 {run.status === 'gevalideerd' && magIndienen ? (
                   <>
-                    <form class="stack" data-api={`/api/incasso/${id}/indienen`} data-bevestig={`Nu ${run.included} incasso's indienen voor in totaal ${euro(run.total_incl_cents)}?${run.provider === 'nep' ? ' (testmodus)' : ''}`}>
+                    <form class="stack" data-api={`/api/incasso/${id}/indienen`} data-bevestig={`Nu ${run.included} incasso's indienen voor in totaal ${euro(run.total_incl_cents)}?${isTestProvider(run.provider) ? ' (testmodus)' : ''}`}>
                       <FormError />
                       <button class="btn wide big" type="submit">
                         Indienen: {run.included} incasso{run.included === 1 ? '' : "'s"}, {euro(run.total_incl_cents)}
@@ -292,6 +293,14 @@ export const incasso: CockpitModule = {
                       </button>
                     </form>
                   </>
+                ) : null}
+                {run.status === 'ingediend' && magIndienen && !isNepProvider(p.payments) ? (
+                  <form class="stack" data-api={`/api/incasso/${id}/bijwerken`}>
+                    <FormError />
+                    <button class="btn secondary wide" type="submit">
+                      Uitkomst ophalen bij Mollie
+                    </button>
+                  </form>
                 ) : null}
                 {(run.status === 'concept' || run.status === 'gevalideerd') && can(role, 'facturatie.beheren') ? (
                   <form data-api={`/api/incasso/${id}/annuleren`} data-bevestig="Deze batch annuleren? Er wordt niets ingediend.">
@@ -445,7 +454,16 @@ export const incasso: CockpitModule = {
     api.post('/incasso/:id/indienen', async (c) => {
       ctx.require(c, 'incasso.indienen');
       const r = await submitRun(p, idParam(c.req.param('id'), 'Deze incassobatch'), c.get('actor'));
-      return c.json({ ingediend: r.submitted, automatischUitgesloten: r.excluded });
+      return c.json({ ingediend: r.submitted, automatischUitgesloten: r.excluded, ...(r.pending ? { nogTeVersturen: r.pending } : {}) });
+    });
+    // Mollie: ontbrekende regels alsnog versturen (zelfde idempotentiesleutel) en de uitkomsten ophalen.
+    // Normaal komt de uitkomst via de webhook; lokaal zonder publiek adres via deze knop.
+    api.post('/incasso/:id/bijwerken', async (c) => {
+      ctx.require(c, 'incasso.indienen');
+      const id = idParam(c.req.param('id'), 'Deze incassobatch');
+      const r = await submitRun(p, id, c.get('actor'), { hervatten: true });
+      const s = await syncRun(p, id, c.get('actor'));
+      return c.json({ verstuurd: r.submitted, nogTeVersturen: r.pending, ...s });
     });
     api.post('/incasso/:id/annuleren', async (c) => {
       ctx.require(c, 'facturatie.beheren');

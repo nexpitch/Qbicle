@@ -38,6 +38,7 @@ import {
   settleTestPayment,
   startSubscription,
   syncPayment,
+  handlePaymentWebhook,
   updateBillingDetails,
   setVatDetails,
   recheckVatNumber,
@@ -84,6 +85,9 @@ import {
   logout,
   logoutEverywhere,
   authorize,
+  eisFunctie,
+  heeftFunctie,
+  type PakketFunctie,
   one,
   addSysteem,
   maakScanopdracht,
@@ -447,6 +451,11 @@ function param(c: Context, name: string): string {
 /** Paden die de WordPress-plug-in aanroept: zonder Origin-header en zonder cookie. */
 /** Ook de Qbicle Connector (server naar server, geen cookie; bewijs is de koppelcode of de sleutel). */
 const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht', '/api/v1/connector/koppelen', '/api/v1/connector/overzicht']);
+/**
+ * Webhook van de betaalprovider (Mollie): server naar server, als formulier (id=tr_...), zonder
+ * Origin of cookie. Veilig omdat we de inhoud niet vertrouwen: we halen de betaling zelf op bij Mollie.
+ */
+const BETAAL_WEBHOOK_PAD = '/api/v1/betalingen/webhook';
 
 export function createApi(p: Platform & { assistent?: Assistent | null }, opts: ApiOptions): Hono<Env> {
   const app = new Hono<Env>();
@@ -470,7 +479,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   // CSRF: wijzigende aanvragen alleen als JSON en vanaf onze eigen app.
   // Uitzondering: de WordPress-plug-in (server naar server, geen cookie; bewijs is de code of de sleutel).
   app.use('*', async (c, next) => {
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !WP_PLUGIN_PADEN.has(c.req.path)) {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !WP_PLUGIN_PADEN.has(c.req.path) && c.req.path !== BETAAL_WEBHOOK_PAD) {
       const origin = c.req.header('origin');
       if (!origin || !allowedOrigins.has(origin)) {
         return c.json({ fout: 'geen_toegang', bericht: 'Aanvraag van een onbekende herkomst geweigerd.' }, 403);
@@ -503,10 +512,20 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const s = c.get('session')!;
     return { ...c.get('actor'), userId: s.user.id, email: s.user.email };
   };
+  // Onderdelen die niet in elk pakket zitten (Qbicle Start, basisaccount; zie platform/pakketfuncties.ts).
+  // Eerst lezen-recht, zodat een buitenstaander niets over het pakket van een ander te weten komt.
+  const inPakket =
+    (f: PakketFunctie): MiddlewareHandler<Env> =>
+    async (c, next) => {
+      const org = c.req.param('org') ?? '';
+      await authorize(p.pool, user(c).userId, org, 'org:lezen');
+      await eisFunctie(p, org, f);
+      await next();
+    };
 
   app.onError((err, c) => {
     if (err instanceof PlatformError) {
-      return c.json({ fout: err.code, bericht: err.message }, err.status as 400);
+      return c.json({ fout: err.code, bericht: err.message, ...(err.upgrade ? { upgrade: err.upgrade } : {}) }, err.status as 400);
     }
     if (err instanceof MailError) {
       // Niet stil slikken: de gebruiker ziet dat er geen mail is gekomen, de reden staat in de
@@ -905,11 +924,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
 
   // Qbicle Connector (bèta, achter de vlag QBICLE_CONNECTOR=aan) -----------------------
   v1.get('/organisaties/:org/netwerken', requireUser, async (c) => c.json(await listNetwerken(p, user(c).userId, param(c, 'org'))));
-  v1.post('/organisaties/:org/netwerken', requireUser, async (c) =>
+  v1.post('/organisaties/:org/netwerken', requireUser, inPakket('servers'), async (c) =>
     c.json(await maakNetwerk(p, user(c), param(c, 'org'), await body(c, z.object({ naam: z.string().max(200) }))), 201),
   );
   v1.get('/organisaties/:org/netwerken/:net', requireUser, async (c) => c.json(await getNetwerk(p, user(c).userId, param(c, 'org'), param(c, 'net'))));
-  v1.post('/organisaties/:org/netwerken/:net/koppelcode', requireUser, async (c) =>
+  v1.post('/organisaties/:org/netwerken/:net/koppelcode', requireUser, inPakket('servers'), async (c) =>
     c.json(await nieuweNetwerkCode(p, user(c), param(c, 'org'), param(c, 'net')), 201),
   );
   v1.delete('/organisaties/:org/netwerken/:net', requireUser, async (c) => {
@@ -1107,6 +1126,20 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   );
 
   // Betalingen ----------------------------------------------------------------------
+  // Webhook van Mollie. Antwoord 200 ook bij een onbekend id (niets verklappen); bij een storing
+  // 503, zodat Mollie het later opnieuw probeert.
+  v1.post('/betalingen/webhook', async (c) => {
+    if (p.payments.name === 'nep') return c.body(null, 404);
+    const raw = (await c.req.text()).slice(0, 2000);
+    const id = new URLSearchParams(raw).get('id') ?? '';
+    try {
+      await handlePaymentWebhook(p, id);
+    } catch (err) {
+      console.error(`Betaalwebhook niet verwerkt: ${err instanceof Error ? err.message : 'onbekende fout'}`);
+      return c.body(null, 503);
+    }
+    return c.body(null, 200);
+  });
   // Status opvragen haalt ook de actuele stand bij de provider op (na terugkomen van de betaalpagina).
   v1.get('/betalingen/:pay', requireUser, async (c) => {
     const pay = await getPayment(p, user(c).userId, param(c, 'pay'));
@@ -1198,7 +1231,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
 
   // Poortscan met scanopdracht (achter feature-vlag QBICLE_POORTSCAN) ----------------
   v1.get('/organisaties/:org/poortscan', requireUser, async (c) => c.json(await listScanopdrachten(p, user(c).userId, param(c, 'org'))));
-  v1.post('/organisaties/:org/poortscan', requireUser, async (c) => {
+  v1.post('/organisaties/:org/poortscan', requireUser, inPakket('servers'), async (c) => {
     const input = await body(c, schemas.scanopdracht);
     return c.json(await maakScanopdracht(p, user(c), param(c, 'org'), input), 201);
   });
@@ -1232,7 +1265,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   // Shodan: passieve waarnemingen over eigen, bewezen adressen (feature-vlag QBICLE_SHODAN) ----
   // Geen zoekfunctie en geen Shodan-sleutel hier: alleen de worker praat met Shodan.
   v1.get('/organisaties/:org/shodan', requireUser, async (c) => c.json(await shodanOverzicht(p, user(c).userId, param(c, 'org'))));
-  v1.post('/organisaties/:org/shodan/adressen', requireUser, async (c) => {
+  v1.post('/organisaties/:org/shodan/adressen', requireUser, inPakket('servers'), async (c) => {
     const input = await body(c, schemas.shodanToevoegen);
     return c.json(await voegShodanAdressenToe(p, user(c), param(c, 'org'), input), 201);
   });
@@ -1255,7 +1288,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   // Internetaansluiting herkennen (achter feature-vlag QBICLE_AANSLUITING) ------------
   // Het adres komt altijd van de verbinding zelf (actor.ip), nooit uit de invoer.
   v1.get('/organisaties/:org/aansluiting', requireUser, async (c) => c.json(await getKantooraansluiting(p, user(c).userId, param(c, 'org'))));
-  v1.post('/organisaties/:org/aansluiting/bevestigen', requireUser, async (c) => {
+  v1.post('/organisaties/:org/aansluiting/bevestigen', requireUser, inPakket('servers'), async (c) => {
     const input = await body(c, schemas.kantooradres);
     return c.json(await bevestigKantooradres(p, user(c), param(c, 'org'), { vastAlleenWij: Boolean(input.vastAlleenWij) }));
   });
@@ -1300,7 +1333,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     await authorize(p.pool, user(c).userId, org, 'org:lezen');
     return c.json({ testmodus: true, pakket: await huidigPakket(org), koppelingen: koppelingen.lijst(org) });
   });
-  v1.post('/organisaties/:org/koppelingen/:koppeling/starten', requireUser, async (c) => {
+  v1.post('/organisaties/:org/koppelingen/:koppeling/starten', requireUser, inPakket('koppelingen'), async (c) => {
     const org = param(c, 'org');
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
@@ -1309,7 +1342,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     return c.json(viaKoppeling(() => koppelingen.starten(org, k, plan, user(c).email, { beta })));
   });
   // Gesloten bèta: toestemming van de klant, vastgelegd in het audit-log (versie van de tekst, wie, wanneer, IP).
-  v1.post('/organisaties/:org/koppelingen/:koppeling/beta-toestemming', requireUser, async (c) => {
+  v1.post('/organisaties/:org/koppelingen/:koppeling/beta-toestemming', requireUser, inPakket('koppelingen'), async (c) => {
     const org = param(c, 'org');
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
@@ -1324,14 +1357,14 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     });
     return c.json(stand);
   });
-  v1.post('/organisaties/:org/koppelingen/:koppeling/deellink', requireUser, async (c) => {
+  v1.post('/organisaties/:org/koppelingen/:koppeling/deellink', requireUser, inPakket('koppelingen'), async (c) => {
     const org = param(c, 'org');
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
     const link = viaKoppeling(() => koppelingen.deelLink(org, k, user(c).email));
     return c.json({ link: `${p.config.appOrigin}/it/${link.token}`, verlooptOp: link.verlooptOp });
   });
-  v1.post('/organisaties/:org/koppelingen/:koppeling/test-toestemming', requireUser, async (c) => {
+  v1.post('/organisaties/:org/koppelingen/:koppeling/test-toestemming', requireUser, inPakket('koppelingen'), async (c) => {
     const org = param(c, 'org');
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
@@ -1369,7 +1402,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     return c.body(JSON.stringify(sjabloon, null, 2) + '\n', 200, { 'content-type': 'application/json; charset=utf-8' });
   });
   // Eén knop "Controleren": in testmodus nagebootst, met de vlag aan echt bij AWS / Cloudflare / Microsoft.
-  v1.post('/organisaties/:org/koppelingen/aws/controleren', requireUser, async (c) => {
+  v1.post('/organisaties/:org/koppelingen/aws/controleren', requireUser, inPakket('koppelingen'), async (c) => {
     const org = param(c, 'org');
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
     const { rolArn, soort } = await body(c, schemas.awsControleren);
@@ -1386,7 +1419,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'aws', e.code === 'onverwacht' ? 'AWS gaf een onverwacht antwoord. Probeer het over een paar minuten opnieuw.' : e.message)));
     }
   });
-  v1.post('/organisaties/:org/koppelingen/cloudflare/controleren', requireUser, async (c) => {
+  v1.post('/organisaties/:org/koppelingen/cloudflare/controleren', requireUser, inPakket('koppelingen'), async (c) => {
     const org = param(c, 'org');
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
     const token = (await body(c, schemas.cloudflareControleren)).token.trim();
@@ -1404,7 +1437,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     }
   });
   // Hetzner, DigitalOcean (en later meer): zelfde patroon als Cloudflare. Token één keer gebruikt, niet bewaard.
-  v1.post('/organisaties/:org/koppelingen/:koppeling/token-controleren', requireUser, async (c) => {
+  v1.post('/organisaties/:org/koppelingen/:koppeling/token-controleren', requireUser, inPakket('koppelingen'), async (c) => {
     const org = param(c, 'org');
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
     const tc = vindTokenCloud(c.req.param('koppeling') ?? '');
@@ -1422,7 +1455,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, tc.id, e.message)));
     }
   });
-  v1.post('/organisaties/:org/koppelingen/azure/controleren', requireUser, async (c) => {
+  v1.post('/organisaties/:org/koppelingen/azure/controleren', requireUser, inPakket('koppelingen'), async (c) => {
     const org = param(c, 'org');
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
     const tenant = koppelingen.get(org, 'azure').cloud?.tenant;
@@ -1438,7 +1471,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   });
   // Microsoft 365: tenant komt alleen via de terugkeer van Microsoft (state gebonden aan de organisatie).
   // Daarna tenantverificatie op domein, te-veel-rechtencheck op het token en de vijf controles.
-  v1.post('/organisaties/:org/koppelingen/microsoft365/controleren', requireUser, async (c) => {
+  v1.post('/organisaties/:org/koppelingen/microsoft365/controleren', requireUser, inPakket('koppelingen'), async (c) => {
     const org = param(c, 'org');
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
     const tenant = koppelingen.get(org, 'microsoft365').cloud?.tenant;
@@ -1526,13 +1559,16 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   };
   v1.get('/organisaties/:org/assistent', requireUser, async (c) => {
     if (!p.assistent) return c.json({ beschikbaar: false });
+    // Niet in het pakket (Qbicle Start): de knop blijft weg, net als zonder assistent.
+    await authorize(p.pool, user(c).userId, param(c, 'org'), 'bevindingen:lezen');
+    if (!(await heeftFunctie(p, param(c, 'org'), 'assistent'))) return c.json({ beschikbaar: false });
     return c.json({ beschikbaar: true, ...(await assistentStatus(p.assistent, p, user(c).userId, param(c, 'org'))) });
   });
-  v1.post('/organisaties/:org/assistent/vraag', requireUser, async (c) => {
+  v1.post('/organisaties/:org/assistent/vraag', requireUser, inPakket('assistent'), async (c) => {
     const b = await body(c, assistentSchemas.vraag);
     return c.json(await stelVraag(assistent(), p, user(c), { organizationId: param(c, 'org'), vraag: b.vraag, geschiedenis: b.geschiedenis ?? [], plek: b.plek ?? null, assetId: b.assetId ?? null }));
   });
-  v1.post('/organisaties/:org/assistent/uitleg', requireUser, async (c) => {
+  v1.post('/organisaties/:org/assistent/uitleg', requireUser, inPakket('assistent'), async (c) => {
     const b = await body(c, assistentSchemas.uitleg);
     return c.json(await legUit(assistent(), p, user(c), { organizationId: param(c, 'org'), findingId: b.findingId }));
   });

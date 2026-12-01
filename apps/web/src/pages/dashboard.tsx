@@ -26,8 +26,9 @@ import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, 
 import { DomeinScanBlok } from './scan.tsx';
 import { OplosBlok } from './oplossen.tsx';
 import { ChecklistVoortgang } from './acties.tsx';
-import type { Checklist, Startgids } from '@qbicle/platform';
+import type { Checklist, Pakketgrens, Startgids } from '@qbicle/platform';
 import { StartgidsKaart } from './startgids.tsx';
+import { ShodanBron, VIA_SHODAN_DNS } from './bron.tsx';
 import { softwareSamenvatting, WebProfielSectie } from './webprofiel.tsx';
 import { AssetTabs, kiesTab, type AssetOnderdeel } from './assettabs.tsx';
 import { ToegankelijkheidSectie, toegankelijkheidTab } from './toegankelijkheid.tsx';
@@ -772,7 +773,9 @@ function assetUitlegBasis(a: { type: string; label: string; ookAls?: string[] | 
     case 'subdomein':
       return a.gevondenVia === 'certificaatlogboek'
         ? 'Een naam onder je domein, gevonden in de openbare certificaatlogboeken'
-        : 'Een naam onder je domein';
+        : a.gevondenVia === VIA_SHODAN_DNS
+          ? 'Een naam onder je domein, gevonden in openbare DNS-gegevens'
+          : 'Een naam onder je domein';
     case 'certificaat':
       return 'Het beveiligingscertificaat (slotje) van deze naam';
     case 'mailserver':
@@ -1056,7 +1059,7 @@ export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; soor
   const o = group ? dekkingVoor(d, props.gekoppeld ?? [], base).onderdelen.find((x) => x.key === group.key) : undefined;
   const list = group ? d.assets.filter((a) => a.group === group.key) : d.assets;
   return (
-    <Layout title="Assets" user={props.user} org={org} active="assets">
+    <Layout title="Assets" user={props.user} org={org} active="assets" bron={list.some((a) => a.gevondenVia === VIA_SHODAN_DNS) ? <ShodanBron /> : undefined}>
       <div class="intro">
         <p class="small">
           <a href={`${base}/overzicht`}>Overzicht</a> / Assets
@@ -1291,7 +1294,7 @@ export function AssetPage(
     uitleg?: string;
     tab?: string;
     nagemaakt?: Map<string, { x: NagemaaktDomein; oordeel?: NagemaaktBeoordeling }>;
-    wp?: { k: WpKoppeling; magBeheren: boolean };
+    wp?: { k: WpKoppeling; magBeheren: boolean; grens?: Pakketgrens | null };
   },
 ) {
   const { a, org } = props;
@@ -1381,7 +1384,7 @@ export function AssetPage(
         <>
           {w ? <WordPressPluginSectie w={w} /> : null}
           {w ? <WpSignalenSectie c={w.controles} op={w.ontvangenOp} /> : null}
-          {props.wp ? <WpKoppelSectie orgId={org.id} assetId={a.asset.id} site={a.asset.label} k={props.wp.k} magBeheren={props.wp.magBeheren} /> : null}
+          {props.wp ? <WpKoppelSectie orgId={org.id} assetId={a.asset.id} site={a.asset.label} k={props.wp.k} magBeheren={props.wp.magBeheren} grens={props.wp.grens ?? null} /> : null}
         </>
       ),
     });
@@ -1570,7 +1573,7 @@ export function AssetPage(
   }
 
   return (
-    <Layout title={a.asset.label} user={props.user} org={org} active="assets">
+    <Layout title={a.asset.label} user={props.user} org={org} active="assets" bron={a.asset.gevondenVia === VIA_SHODAN_DNS ? <ShodanBron /> : undefined}>
       <div class="intro">
         <p class="small">
           <a href={`${base}/overzicht`}>Overzicht</a> / <a href={`${base}/assets?soort=${a.asset.group}`}>{group?.label ?? 'Assets'}</a>
@@ -1846,7 +1849,7 @@ export function DomeinenPage(
       <WatIsVanOns domains={props.domains} ov={ov} />
       <div class="row between">
         <p class="small">
-          {ov.gebruikt} van {ov.limiet} domeinen in je pakket{ov.plan ? '' : ' (zonder abonnement)'}. Alleen bevestigde domeinen tellen mee · extra domein {euroKort(ov.extraDomeinCenten)} per maand
+          {ov.gebruikt} van {ov.limiet} domeinen in je pakket{ov.plan ? '' : ' (zonder abonnement)'}. Alleen bevestigde domeinen tellen mee{ov.extraDomeinenMogelijk ? ` · extra domein ${euroKort(ov.extraDomeinCenten)} per maand` : ''}
         </p>
       </div>
       {over ? (
@@ -2167,7 +2170,7 @@ export function WaarStaatDomeinPage(props: Ctx & { domainId: string; r: DnsHostR
 // Secties naast de assets ------------------------------------------------------------------
 
 /** Koppelingen als sectie op het overzicht: wat gekoppeld is, met status en bevindingen. */
-export function koppelingenSectie(standen: KoppelingStand[], plan: string | null, base: string): DashSection {
+export function koppelingenSectie(standen: KoppelingStand[], plan: string | null, base: string, grens: { zin: string; upgrade?: { knop: string; url: string } } | null = null): DashSection {
   const byId = new Map(standen.map((s) => [s.id, s]));
   const inGebruik = standen.filter((s) => s.status !== 'niet_gekoppeld' && s.status !== 'ingetrokken');
   const worst = (s: KoppelingStand): Level =>
@@ -2185,15 +2188,21 @@ export function koppelingenSectie(standen: KoppelingStand[], plan: string | null
     uitleg: 'Microsoft 365, cloud en router: de instellingen achter je systemen',
     count: inGebruik.length,
     level,
-    status: !inGebruik.length ? 'Nog niet gekoppeld' : aandacht ? 'Aandacht nodig' : 'Geen problemen gevonden',
+    status: !inGebruik.length ? (grens ? 'Niet in je pakket' : 'Nog niet gekoppeld') : aandacht ? 'Aandacht nodig' : 'Geen problemen gevonden',
     href: `${base}/koppelingen`,
-    knop: inGebruik.length ? { label: 'Bekijk', href: `${base}/koppelingen` } : { label: 'Koppeling kiezen', href: `${base}/koppelingen` },
+    knop: inGebruik.length
+      ? { label: 'Bekijk', href: `${base}/koppelingen` }
+      : grens?.upgrade
+        ? { label: grens.upgrade.knop, href: grens.upgrade.url }
+        : { label: 'Koppeling kiezen', href: `${base}/koppelingen` },
     toelichting: inGebruik.length
       ? inGebruik
           .map((s) => KOPPELINGEN.find((x) => x.id === s.id)?.naam)
           .filter(Boolean)
           .join(', ')
-      : 'Alleen-lezen koppelingen laten ons ook MFA, beheerders en openbare opslag zien.',
+      : grens
+        ? grens.zin
+        : 'Alleen-lezen koppelingen laten ons ook MFA, beheerders en openbare opslag zien.',
     eenheid: ['koppeling', 'koppelingen'],
   };
 }

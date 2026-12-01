@@ -88,10 +88,16 @@
     return { ok: res.ok, status: res.status, json: json };
   }
 
-  function showError(form, text) {
+  function showError(form, text, upgrade) {
     var box = form.querySelector('.form-fout');
     if (!box) { box = document.createElement('p'); box.className = 'form-fout'; box.setAttribute('role', 'alert'); form.prepend(box); }
     box.textContent = text;
+    // Niet in je pakket (Qbicle Start): één zin, één knop naar het pakket waarin het wel zit.
+    if (upgrade && upgrade.url && /^\/o\//.test(upgrade.url)) {
+      var a = document.createElement('a');
+      a.className = 'btn klein upgrade-knop'; a.href = upgrade.url; a.textContent = upgrade.knop || 'Pakket bekijken';
+      box.appendChild(a);
+    }
     box.hidden = false;
   }
 
@@ -223,8 +229,8 @@
         if (r.status === 401) { blijft = true; location.href = inlogPad(); return; }
         if (bezigIn) bezigIn.hidden = true;
         var tekst = r.json.bericht || 'Er ging iets mis. Probeer het opnieuw.';
-        if (box) toonControle(box, { stand: 'fout', titel: 'De controle lukte niet.', tekst: tekst });
-        else showError(form, tekst);
+        if (box && !r.json.upgrade) toonControle(box, { stand: 'fout', titel: 'De controle lukte niet.', tekst: tekst });
+        else { if (box) box.hidden = true; showError(form, tekst, r.json.upgrade); }
         return;
       }
       if (box && r.json.controle) {

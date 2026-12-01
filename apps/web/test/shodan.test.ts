@@ -128,6 +128,7 @@ describe.skipIf(!hasDb)('Van buiten gezien (Shodan) in de klantomgeving', () => 
       waarneming: w,
       waarnemingBevestigdAt: new Date(),
       historie: [],
+      sindsWanneer: null,
     }));
     const pdf = Buffer.from(
       shodanPdf({

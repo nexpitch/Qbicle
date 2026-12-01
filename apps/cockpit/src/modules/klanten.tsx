@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { checkVatNumber, EU_VAT_FORMATS, invoicePlanName, PlatformError, vatStatus } from '@qbicle/platform';
+import { checkVatNumber, EU_VAT_FORMATS, invoicePlanName, isTestProvider, PlatformError, vatStatus } from '@qbicle/platform';
 import { z } from 'zod';
 import { can } from '../core/roles.ts';
 import { addNote, getOrganizationDetail, listNotes, listOrganizations, orgTimeline, SUB_FILTERS, type SubFilter } from '../core/customers.ts';
@@ -422,7 +422,7 @@ export const klanten: CockpitModule = {
                           <tr>
                             <td>
                               {p.description}
-                              {p.provider === 'nep' ? <span class="tag">test</span> : null}
+                              {isTestProvider(p.provider) ? <span class="tag">test</span> : null}
                             </td>
                             <td>
                               <PayStatusFull status={p.status} refundedAt={p.refunded_at} />

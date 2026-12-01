@@ -3,6 +3,7 @@
 # Zie docs/shodan-dekking.md voor de testopzet.
 #
 #   bash scripts/shodan-dekking.sh mijn-ip                 zoekt je eigen huidige internetadres op
+#   bash scripts/shodan-dekking.sh 81.205.239.45           zoekt één of meer losse adressen op
 #   bash scripts/shodan-dekking.sh adressen.csv            zoekt elk adres in het bestand op
 #   bash scripts/shodan-dekking.sh adressen.csv --scan toestemming.csv
 #                                                          vraagt daarna een scan aan, ALLEEN voor adressen
@@ -64,22 +65,40 @@ soort_adres() {
 }
 
 # --- invoer ---
-[[ $# -ge 1 ]] || { sed -n '2,20p' "$0"; exit 1; }
-INVOER="$1"; shift
+uitleg() {
+  cat >&2 <<'TEKST'
+Zo gebruik je het script:
+  bash scripts/shodan-dekking.sh mijn-ip                  je eigen huidige internetadres
+  bash scripts/shodan-dekking.sh 81.205.239.45            één of meer losse adressen (spatie ertussen)
+  bash scripts/shodan-dekking.sh adressen.csv             een bestand met per regel: adres,label
+Scannen (actief) alleen met: --scan toestemming.csv erachter en QBICLE_SHODAN_SCAN=aan ervoor.
+TEKST
+}
+[[ $# -ge 1 ]] || { uitleg; exit 1; }
+INVOER=()
+while [[ $# -gt 0 && "$1" != "--scan" ]]; do INVOER+=("$1"); shift; done
 SCANBESTAND=""
 if [[ "${1:-}" == "--scan" ]]; then
   SCANBESTAND="${2:-}"; [[ -n "$SCANBESTAND" && -f "$SCANBESTAND" ]] || fout "Geef een toestemmingsbestand: --scan toestemming.csv"
 fi
+(( ${#INVOER[@]} > 0 )) || { uitleg; exit 1; }
 
-LIJST="$TMP/adressen"
-if [[ "$INVOER" == "mijn-ip" ]]; then
-  haal /tools/myip
-  [[ "$STATUS" == 200 ]] || fout "Kon je eigen adres niet ophalen (Shodan gaf $STATUS)."
-  echo "$(tr -d '" \n' < "$TMP/body"),mijn aansluiting" > "$LIJST"
-else
-  [[ -f "$INVOER" ]] || fout "Bestand $INVOER bestaat niet."
-  grep -vE '^\s*(#|$)' "$INVOER" | tr -d '\r' > "$LIJST" || true
-fi
+LIJST="$TMP/adressen"; : > "$LIJST"
+for arg in "${INVOER[@]}"; do
+  if [[ "$arg" == "mijn-ip" ]]; then
+    haal /tools/myip
+    [[ "$STATUS" == 200 ]] || fout "Kon je eigen adres niet ophalen (Shodan gaf $STATUS)."
+    echo "$(tr -d '" \n' < "$TMP/body"),mijn aansluiting" >> "$LIJST"
+  elif [[ -f "$arg" ]]; then
+    grep -vE '^\s*(#|$)' "$arg" | tr -d '\r' >> "$LIJST" || true
+  elif [[ "$arg" =~ ^[0-9.]+$ ]]; then
+    [[ "$(soort_adres "$arg")" != ongeldig ]] || fout "$arg is geen geldig IPv4-adres (vier getallen van 0 tot 255, met punten ertussen)."
+    echo "$arg,los adres" >> "$LIJST"
+  else
+    echo "Ik herken '$arg' niet: het is geen IPv4-adres, geen bestaand bestand en niet 'mijn-ip'." >&2
+    uitleg; exit 1
+  fi
+done
 [[ -s "$LIJST" ]] || fout "Geen adressen gevonden."
 
 # --- abonnement ---
@@ -170,7 +189,7 @@ while IFS=, read -r ip org van datum bewijs; do
     echo "  overgeslagen $ip: toestemming onvolledig"; continue
   fi
   [[ "$(soort_adres "$ip")" == openbaar ]] || { echo "  overgeslagen $ip: geen openbaar adres"; continue; }
-  cut -d, -f1 "$LIJST" | tr -d ' ' | grep -qxF "$ip" || { echo "  overgeslagen $ip: staat niet in $INVOER"; continue; }
+  cut -d, -f1 "$LIJST" | tr -d ' ' | grep -qxF "$ip" || { echo "  overgeslagen $ip: staat niet in de opgegeven adressen"; continue; }
   echo "$ip,$org,$van,$datum,$bewijs" >> "$TE_SCANNEN"
 done < "$SCANBESTAND"
 AANTAL="$(wc -l < "$TE_SCANNEN" | tr -d ' ')"

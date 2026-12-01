@@ -3,6 +3,7 @@
   "limieten": {
     "gratis": { "scans_maand": 4, "api_dag": 200, "ai_tokens_maand": 50000, "ai_kosten_maand": 0.5 },
     "proef": { "scans_maand": 20, "api_dag": 1000, "ai_tokens_maand": 300000, "ai_kosten_maand": 2 },
+    "start": { "scans_maand": 20, "api_dag": 1000, "ai_tokens_maand": 0, "ai_kosten_maand": 0 },
     "mkb": { "scans_maand": 40, "api_dag": 2000, "ai_tokens_maand": 1000000, "ai_kosten_maand": 5 },
     "business": { "scans_maand": 200, "api_dag": 10000, "ai_tokens_maand": 5000000, "ai_kosten_maand": 25 }
   },

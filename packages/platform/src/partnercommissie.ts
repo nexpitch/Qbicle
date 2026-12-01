@@ -14,11 +14,13 @@ import { rank } from './roles.ts';
  * - Commissie ontstaat per klantfactuur, voor de partner die op het moment van de factuur
  *   toegang had tot die klant (bij meer partners: de partner met de oudste toegang). Eén factuur
  *   geeft hooguit één keer commissie (unieke invoice_id), dus berekenen mag vaak en is idempotent.
- * - Uitbetalen vanaf een openstaand saldo (nu €450): de eigenaar van de partner uploadt een
+ * - Uitbetalen vanaf een openstaand saldo (nu €150, config/abonnementen.json): de eigenaar van de partner uploadt een
  *   factuur (pdf) voor precies het openstaande bedrag. De regels worden dan aan die factuur
  *   gekoppeld. Qbicle keurt goed of af (afgewezen = terug naar openstaand) en zet hem op betaald
  *   nadat het geld via de bank is overgemaakt. Qbicle betaalt hier zelf niets uit.
  * - Testfacturen (testbetalingen) tellen alleen buiten productie mee, gemarkeerd als test.
+ * - Teruggeboekte betalingen (storno) geven geen commissie; nog niet uitbetaalde commissie
+ *   vervalt bij de terugboeking (betaalwebhook.ts).
  */
 
 type UserActor = Actor & { userId: string };
@@ -44,6 +46,8 @@ export async function berekenCommissie(p: Platform, q: Queryable = p.pool, partn
         AND ($2::boolean OR NOT i.test)
         AND ($3::uuid IS NULL OR pa.partner_org_id = $3::uuid)
         AND NOT EXISTS (SELECT 1 FROM partner_commissie c WHERE c.invoice_id = i.id)
+        -- Teruggeboekt (storno): niet betaald, dus geen commissie.
+        AND NOT EXISTS (SELECT 1 FROM payment pm WHERE pm.id = i.payment_id AND pm.charged_back_at IS NOT NULL)
       ORDER BY i.id, pa.created_at
      ON CONFLICT (invoice_id) DO NOTHING`,
     [p.catalog.partnerCommissie.procent, testTelt(), partnerOrgId ?? null],

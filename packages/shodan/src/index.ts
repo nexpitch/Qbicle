@@ -5,3 +5,4 @@ export * from './waarneming.ts';
 export * from './client.ts';
 export * from './samenvatting.ts';
 export * from './eigendom.ts';
+export * from './historie.ts';

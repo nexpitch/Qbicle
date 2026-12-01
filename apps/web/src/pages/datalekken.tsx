@@ -20,6 +20,16 @@ export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekO
     stand = { kind: 'unk', getal: '–', eenheid: 'niet gecontroleerd', label: 'Niet gecontroleerd', zin: 'We zoeken alleen naar adressen van domeinen die bewezen van jullie zijn.', knop: { tekst: 'Domein bevestigen', href: `${base}/domeinen` } };
   } else if (!gecontroleerd.length) {
     stand = { kind: 'unk', getal: '–', eenheid: 'niet gecontroleerd', label: 'Nog niet gecontroleerd', zin: 'De eerste controle staat ingepland. Niet gecontroleerd is niet hetzelfde als geen lekken.' };
+  } else if (o.grens && o.open > 0) {
+    // Qbicle Start: wel het getal, niet welke adressen. Eén zin, één knop naar het grotere pakket.
+    stand = {
+      kind: 'warn',
+      getal: String(o.open),
+      eenheid: o.open === 1 ? 'adres in een datalek' : 'adressen in een datalek',
+      label: 'Let op',
+      zin: o.grens.zin,
+      ...(o.grens.upgrade ? { knop: { tekst: o.grens.upgrade.knop, href: o.grens.upgrade.url } } : {}),
+    };
   } else if (open.length) {
     const inlog = open.some((a) => a.inlog);
     stand = {
