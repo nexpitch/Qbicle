@@ -146,6 +146,8 @@ import { ApparatenPage } from './pages/apparaten.tsx';
 import { connectorAan, listNetwerken } from '@qbicle/platform';
 import { MeldingenPage } from './pages/meldingen.tsx';
 import { DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
+import { MailNamensJouPage, MailNamensJouUitPage } from './pages/mailnamensjou.tsx';
+import { dmarcAan, getMailNamensJou } from '@qbicle/platform';
 import { audit as auditLog, datalekAan, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
 import { StandPage } from './pages/stand.tsx';
 import { standPdf } from './standpdf.ts';
@@ -1163,6 +1165,16 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const o = await getDatalekken(p, ctx.s.user.id, ctx.org.id, datalekBronFromEnv());
     const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
     return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} />);
+  });
+
+  // Mail namens jou (vlag QBICLE_DMARC, standaard uit; docs/mail-namens-jou.md) ----------------
+  app.get('/o/:org/mail-namens-jou', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    if (!dmarcAan()) return c.html(<MailNamensJouUitPage user={ctx.user} org={ctx.org} />);
+    const o = await getMailNamensJou(p, ctx.s.user.id, ctx.org.id);
+    const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
+    return c.html(<MailNamensJouPage user={ctx.user} org={ctx.org} o={o} magBeoordelen={mag} />);
   });
 
   // Mijn stand: pagina met één knop, en de pdf zelf (kleine versie van het deelbare bewijs) -------
