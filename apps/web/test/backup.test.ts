@@ -91,7 +91,7 @@ describe.skipIf(!hasDb)('back-up-bewijs: pagina, API en pdf', () => {
     await p.pool.query(`UPDATE backup_melding SET gemeld_op = now() - interval '5 days' WHERE organization_id = $1`, [org]);
     const html = await (await web.request(`/o/${org}/backup`, { headers: { cookie } })).text();
     expect(html).toContain('bw-crit');
-    expect(html).toContain('Al 5 dagen geen geslaagde back-up van Server dagelijks.');
+    expect(html).toContain('Al 5 dagen geen melding van een geslaagde back-up van Server dagelijks.');
     expect(html).toContain('Stuur naar mijn IT-partner');
   });
 

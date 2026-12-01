@@ -104,19 +104,26 @@ describe('back-up-bewijs: oordeel', () => {
   it('al 4 dagen niets gelukt: rood, met de taak erbij', () => {
     const o = beoordeelBackups([m('server', 'mislukt', 10), m('server', 'mislukt', 34), m('server', 'geslaagd', 100)], NU);
     expect(o).toMatchObject({ niveau: 'crit', getal: '4', eenheid: 'dagen geen back-up', label: 'Back-up mislukt' });
-    expect(o.zin).toBe('Al 4 dagen geen geslaagde back-up van server.');
+    expect(o.zin).toBe('Al 4 dagen geen melding van een geslaagde back-up van server.');
+  });
+
+  it('niets meer gemeld: rood, maar we zeggen niet dat de back-up mislukte', () => {
+    const o = beoordeelBackups([m('Server', 'geslaagd', 100), m('Server', 'geslaagd', 124)], NU);
+    expect(o).toMatchObject({ niveau: 'crit', label: 'Geen back-up gemeld' });
+    expect(o.zin).toBe('Al 4 dagen geen melding van een geslaagde back-up van Server.');
   });
 
   it('nog nooit gelukt: rood', () => {
     const o = beoordeelBackups([m('Server', 'mislukt', 5)], NU);
     expect(o).toMatchObject({ niveau: 'crit', getal: '0' });
-    expect(o.zin).toContain('Nog geen geslaagde back-up');
+    expect(o.zin).toContain('Nog geen melding van een geslaagde back-up');
   });
 
   it('laatste poging mislukt maar vorige nacht goed: let op', () => {
     const o = beoordeelBackups([m('Server', 'mislukt', 1), m('Server', 'geslaagd', 20)], NU);
     expect(o.niveau).toBe('warn');
     expect(o.zin).toContain('laatste poging van Server mislukte');
+    expect(o.zin).not.toMatch(/nog wel goed/);
   });
 
   it('met waarschuwing gelukt: telt als back-up, maar let op', () => {

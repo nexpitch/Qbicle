@@ -44,7 +44,9 @@ export function StandPage(props: { user: PageUser; org: NavOrg; s: Stand; magOpg
               <p class="small">{z.tekst}</p>
               {z.vraag === 'backup' && backupAan(org.id) ? (
                 <p class="small row">
-                  {s.backup ? `Qbicle controleert dit ook zelf: ${s.backup.zin}` : 'Qbicle kan dit ook zelf controleren, met de meldingen van je back-uppakket.'}
+                  {s.backup
+                    ? `Qbicle ziet de meldingen van je back-uppakket: ${s.backup.zin} Waar de back-up staat en of terugzetten werkt, zien we niet: dat blijft jouw antwoord.`
+                    : 'Qbicle kan ook zelf zien of je back-up lukt, met de meldingen van je back-uppakket.'}
                   <a class="btn secondary klein" href={`/o/${org.id}/backup`}>
                     {s.backup ? 'Bekijk back-up' : 'Laat Qbicle het controleren'}
                   </a>

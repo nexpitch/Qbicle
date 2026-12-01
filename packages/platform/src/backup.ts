@@ -264,19 +264,19 @@ export function beoordeelTaak(meldingen: BackupMelding[], now: Date): TaakStand 
   let zin: string;
   if (!laatsteGeslaagd) {
     niveau = 'crit';
-    zin = `Nog geen geslaagde back-up gezien van ${naam}.`;
+    zin = `Nog geen melding van een geslaagde back-up van ${naam}.`;
   } else {
     const sinds = (now.getTime() - laatsteGeslaagd.getTime()) / UUR;
     const d = duur(now.getTime() - laatsteGeslaagd.getTime()).tekst;
     if (sinds > t.rood) {
       niveau = 'crit';
-      zin = `Al ${d} geen geslaagde back-up van ${naam}.`;
+      zin = `Al ${d} geen melding van een geslaagde back-up van ${naam}.`;
     } else if (sinds > t.letOp) {
       niveau = 'warn';
-      zin = `${d} geen geslaagde back-up van ${naam}. Normaal is dat korter.`;
+      zin = `${d} geen melding van een geslaagde back-up van ${naam}. Normaal komt die vaker.`;
     } else if (laatste.status === 'mislukt') {
       niveau = 'warn';
-      zin = `De laatste poging van ${naam} mislukte. De back-up van ${d} geleden is nog wel goed.`;
+      zin = `De laatste poging van ${naam} mislukte. De back-up van ${d} geleden is volgens de melding wel gelukt.`;
     } else if (geslaagd[0]!.status === 'waarschuwing') {
       niveau = 'warn';
       zin = `${naam} lukte ${d} geleden, maar met een waarschuwing. Laat je IT-partner kijken wat er overgeslagen is.`;
@@ -331,7 +331,8 @@ export function beoordeelBackups(meldingen: BackupMelding[], now = new Date()): 
       niveau: 'crit',
       getal: sinds ? sinds.getal : '0',
       eenheid: sinds ? `${sinds.eenheid} geen back-up` : 'geslaagde back-ups',
-      label: 'Back-up mislukt',
+      // Mislukt alleen als het pakket dat meldde. Kwam er niets, dan weten we niet waarom (ook de mail kan haperen).
+      label: ergste.laatsteMelding.status === 'mislukt' ? 'Back-up mislukt' : 'Geen back-up gemeld',
       zin: ergste.zin,
       laatsteGeslaagd: oudsteGeslaagd,
     };
