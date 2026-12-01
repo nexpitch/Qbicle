@@ -1,4 +1,8 @@
-# Koppelingen voor andere websiteplatforms (advies, 1-12-2026)
+# Koppelingen voor andere websiteplatforms (besluit, 1-12-2026)
+
+**Besluit Erik 1-12-2026:** geen generieke plug-in of snippet. Alleen de WordPress-plug-in; andere platforms van buiten.
+Voor gehoste platforms (Wix, Shopify en dergelijke) eventueel in 1.1 drie vragen (tweestapsverificatie, beheerders,
+apps met toegang). Joomla/Drupal alleen als bètaklanten erom vragen; maatwerk via de Connector.
 
 Vraag van Erik: hebben we naast de WordPress-plug-in ook generieke plug-ins of koppelingen nodig? Kort antwoord:
 **nee, niet in 1.0**. Een plug-in is alleen zinvol waar de klant of webbouwer de software zelf bijwerkt. Bij gehoste
