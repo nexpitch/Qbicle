@@ -65,8 +65,11 @@ scanopdracht nodig, en telt `dns` niet. Hier sturen wij niets naar het adres; we
   "tijdelijk vol", niet het totaal). Per organisatie hooguit `QBICLE_SHODAN_MAX_PER_ORG` (standaard 64).
 - **InternetDB** alleen live via `https://internetdb.shodan.io/{ip}` als aanvulling bij "geen gegevens"
   (`QBICLE_SHODAN_INTERNETDB=aan`). Nooit een lokale kopie (daarvoor is een aparte licentie nodig).
-- Wat we niet gebruiken: zoeken (`/shodan/host/search`), scans aanvragen (`/shodan/scan`), Shodan Monitor, CVEDB
+- Wat we niet gebruiken: zoeken (`/shodan/host/search`), scans aanvragen (`/shodan/scan`), CVEDB
   (commercieel alleen met Enterprise-licentie), het certificaatlogboek van Shodan.
+- **Shodan Monitor** (vlag `QBICLE_SHODAN_MONITOR`, standaard uit): gebouwd 1-12-2026 (optie A), zie
+  [bewaking.md](bewaking.md). Shodan kan gemonitorde adressen vaker zelf scannen; dat valt onder de regel
+  voor actief scannen, dus de vlag blijft uit tot de jurist akkoord geeft (zelfde punt als scan-op-verzoek).
 
 ## Subdomeinen en historie (achter eigen vlag)
 

@@ -11,6 +11,9 @@ import { geldigDomein, vanShodanDns, vanShodanHistorie, type HostHistorie } from
  *   GET https://api.shodan.io/dns/domain/{domein}  subdomeinen van een bevestigd domein (1 querycredit, alleen pagina 1)
  *   GET https://api.shodan.io/shodan/host/{ip}?history=true  eenmalig de historie van een gevolgd adres
  *
+ *   Shodan Monitor (vlag QBICLE_SHODAN_MONITOR): POST/DELETE /shodan/alert, PUT .../trigger, POST /notifier,
+ *     PUT .../notifier/{id}. Alleen met adressen waarvan de klant beheer heeft aangetoond.
+ *
  * Bewust NIET: zoeken (/shodan/host/search), scans aanvragen (/shodan/scan), of een
  * lokale kopie van InternetDB. Er is geen algemene zoekfunctie: de client vraagt alleen
  * naar losse openbare adressen, en de platformlaag geeft alleen adressen door waarvan de
@@ -36,9 +39,23 @@ export interface ShodanBron {
   dnsDomein?(domein: string): Promise<{ namen: string[]; meer: boolean }>;
   /** Historie van één adres. Alleen voor adressen waarvan de klant beheer heeft aangetoond. */
   hostHistorie?(ip: string): Promise<HostHistorie | null>;
+  /** Shodan Monitor: melding per organisatie voor de eigen, bevestigde adressen. */
+  monitor?: MonitorApi;
 }
 
-export type ShodanVerzoekSoort = 'host' | 'internetdb' | 'api-info' | 'dns' | 'historie';
+export interface MonitorApi {
+  maakAlert(naam: string, ips: string[]): Promise<string>;
+  wijzigAlert(id: string, ips: string[]): Promise<void>;
+  verwijderAlert(id: string): Promise<void>;
+  zetTriggers(id: string, triggers: string[]): Promise<void>;
+  maakWebhook(url: string): Promise<string>;
+  koppelNotifier(alertId: string, notifierId: string): Promise<void>;
+}
+
+/** Waarop Shodan Monitor een seintje geeft. */
+export const MONITOR_TRIGGERS = ['new_service', 'open_database', 'iot', 'vulnerable', 'industrial_control_system'];
+
+export type ShodanVerzoekSoort = 'host' | 'internetdb' | 'api-info' | 'dns' | 'historie' | 'monitor';
 
 export type ShodanFoutCode = 'geen_sleutel' | 'sleutel_geweigerd' | 'te_snel' | 'storing' | 'ongeldig_adres';
 
@@ -96,11 +113,17 @@ export function shodanClient(opties: ShodanClientOpties = {}): ShodanBron {
   const f = opties.fetch ?? fetch;
   const tempo = opties.tempo ?? gedeeldTempo;
 
-  async function haal(soort: ShodanVerzoekSoort, url: string): Promise<{ status: number; json: unknown }> {
+  async function haal(soort: ShodanVerzoekSoort, url: string, init: { method?: string; body?: string; type?: string } = {}): Promise<{ status: number; json: unknown }> {
     await tempo.wacht();
     let res: Response;
     try {
-      res = await f(url, { headers: { accept: 'application/json', 'user-agent': 'Qbicle/1.0' }, signal: AbortSignal.timeout(20_000), redirect: 'error' });
+      res = await f(url, {
+        method: init.method ?? 'GET',
+        headers: { accept: 'application/json', 'user-agent': 'Qbicle/1.0', ...(init.type ? { 'content-type': init.type } : {}) },
+        ...(init.body !== undefined ? { body: init.body } : {}),
+        signal: AbortSignal.timeout(20_000),
+        redirect: 'error',
+      });
     } catch {
       await opties.geteld?.(soort, false);
       // Nooit de url in een melding: daar staat de sleutel in.
@@ -121,7 +144,57 @@ export function shodanClient(opties: ShodanClientOpties = {}): ShodanBron {
     return new ShodanFout('storing', `Shodan gaf een fout (${status}).`);
   }
 
+  const metSleutel = () => {
+    if (!sleutel) throw new ShodanFout('geen_sleutel', 'Er is geen Shodan-sleutel ingesteld (SHODAN_API_KEY).');
+    return encodeURIComponent(sleutel);
+  };
+  const veiligId = (id: string) => {
+    if (!/^[A-Za-z0-9]{1,64}$/.test(id)) throw new ShodanFout('storing', 'Ongeldig id van Shodan.');
+    return id;
+  };
+  const alleenOpenbaar = (ips: string[]) => {
+    for (const ip of ips) controleer(ip);
+    return ips;
+  };
+  const monitor: MonitorApi = {
+    async maakAlert(naam, ips) {
+      const r = await haal('monitor', `https://api.shodan.io/shodan/alert?key=${metSleutel()}`, {
+        method: 'POST', type: 'application/json', body: JSON.stringify({ name: naam.slice(0, 60), filters: { ip: alleenOpenbaar(ips) }, expires: 0 }),
+      });
+      const id = (r.json as { id?: unknown } | null)?.id;
+      if (r.status !== 200 || typeof id !== 'string') throw fout(r.status === 200 ? 500 : r.status);
+      return veiligId(id);
+    },
+    async wijzigAlert(id, ips) {
+      const r = await haal('monitor', `https://api.shodan.io/shodan/alert/${veiligId(id)}?key=${metSleutel()}`, {
+        method: 'POST', type: 'application/json', body: JSON.stringify({ filters: { ip: alleenOpenbaar(ips) } }),
+      });
+      if (r.status !== 200) throw fout(r.status);
+    },
+    async verwijderAlert(id) {
+      const r = await haal('monitor', `https://api.shodan.io/shodan/alert/${veiligId(id)}?key=${metSleutel()}`, { method: 'DELETE' });
+      if (r.status !== 200 && r.status !== 404) throw fout(r.status);
+    },
+    async zetTriggers(id, triggers) {
+      const t = triggers.filter((x) => /^[a-z_]{1,40}$/.test(x)).join(',');
+      const r = await haal('monitor', `https://api.shodan.io/shodan/alert/${veiligId(id)}/trigger/${t}?key=${metSleutel()}`, { method: 'PUT' });
+      if (r.status !== 200) throw fout(r.status);
+    },
+    async maakWebhook(url) {
+      const body = new URLSearchParams({ provider: 'webhook', description: 'Qbicle bewaking', url }).toString();
+      const r = await haal('monitor', `https://api.shodan.io/notifier?key=${metSleutel()}`, { method: 'POST', type: 'application/x-www-form-urlencoded', body });
+      const id = (r.json as { id?: unknown } | null)?.id;
+      if (r.status !== 200 || typeof id !== 'string') throw fout(r.status === 200 ? 500 : r.status);
+      return veiligId(id);
+    },
+    async koppelNotifier(alertId, notifierId) {
+      const r = await haal('monitor', `https://api.shodan.io/shodan/alert/${veiligId(alertId)}/notifier/${veiligId(notifierId)}?key=${metSleutel()}`, { method: 'PUT' });
+      if (r.status !== 200) throw fout(r.status);
+    },
+  };
+
   return {
+    monitor,
     async host(ip) {
       controleer(ip);
       if (!sleutel) throw new ShodanFout('geen_sleutel', 'Er is geen Shodan-sleutel ingesteld (SHODAN_API_KEY).');

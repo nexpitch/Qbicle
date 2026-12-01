@@ -1,12 +1,13 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { basisPakket, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, domeinenVoorDatalekcheck, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurWeekmails, type Mailer } from '@qbicle/platform';
+import { basisPakket, bewakingRitme, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, domeinenVoorDatalekcheck, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurWeekmails, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
 import { DEFAULT_PLANNER, planScans } from './planner.ts';
 import { drainQueue, heartbeat, newWorkerId, type WorkerContext } from './worker.ts';
 import { drainDealQueue } from './deals.ts';
+import { runBereikbaarheid } from './bereikbaarheid.ts';
 import { shodanClient, shodanDnsAan, shodanSleutel } from '@qbicle/shodan';
 import { shodanSubdomeinen, telShodanVerzoek } from '@qbicle/platform';
 
@@ -20,7 +21,9 @@ import { shodanSubdomeinen, telShodanVerzoek } from '@qbicle/platform';
  * Instellingen (omgeving): QBICLE_SCAN_INTERVAL_DAGEN (7), QBICLE_SCAN_TIMEOUT_MINUTEN (10),
  * QBICLE_WORKER_PAUZE_SECONDEN (60, plannen),
  * QBICLE_WORKER_WACHTRIJ_SECONDEN (3, hoe vaak de wachtrij bekeken wordt), QBICLE_DOH_URL, QBICLE_SCANNER_INFO_URL, QBICLE_OPTOUT_FILE,
- * QBICLE_NIEUWS_UIT=1 (geen dagelijkse ronde dreigingsnieuws), QBICLE_NVD_API_KEY (sneller NVD ophalen),
+ * QBICLE_BEWAKING_RITME=dagelijks (geen uurronde, geen bereikbaarheid elke 5 minuten; standaard 'snel'),
+ * QBICLE_BEREIKBAARHEID_UIT=1 (geen bereikbaarheid elke 5 minuten),
+ * QBICLE_NIEUWS_UIT=1 (geen ronde dreigingsnieuws), QBICLE_NVD_API_KEY (sneller NVD ophalen),
  * QBICLE_CT_UIT=1 (geen openbare certificaatlogboeken voor subdomeinen en bewaking),
  * QBICLE_WEEKMAIL=uit (geen weekmail "Maandag één ding"; standaard aan, maandag vanaf 07:00),
  * QBICLE_DATALEK=aan + QBICLE_HIBP_API_KEY (datalekcheck; standaard uit, zie docs/datalekcheck.md).
@@ -95,6 +98,12 @@ async function checkDomains(): Promise<void> {
   await pruneGratisChecks({ pool }).catch(() => 0);
 }
 
+/** Websites elke 5 minuten: alleen bij het snelle ritme. */
+async function bereikbaarheid(): Promise<void> {
+  if (bewakingRitme() !== 'snel' || process.env.QBICLE_BEREIKBAARHEID_UIT === '1') return;
+  await runBereikbaarheid(ctx);
+}
+
 async function nieuws(): Promise<void> {
   if (process.env.QBICLE_NIEUWS_UIT === '1' || !(await nieuwsNodig(pool))) return;
   await runDreigingsnieuws(ctx);
@@ -150,6 +159,7 @@ try {
       lastPlan = Date.now();
       await safely('Plannen', plan);
       await safely('DNS-controle', checkDomains);
+      await safely('Bereikbaarheid', bereikbaarheid);
       await safely('Dreigingsnieuws', nieuws);
       await safely('Datalekcheck', datalekken);
       await safely('Weekmail', weekmail);

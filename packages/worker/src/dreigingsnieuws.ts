@@ -1,19 +1,22 @@
 import type pg from 'pg';
-import { haalDreigingenOp, many, one, toetsDreigingen, webBronnen, type NieuwsBronnen, type ToetsResultaat } from '@qbicle/platform';
+import { haalDreigingenOp, many, nieuwsIntervalUur, one, toetsDreigingen, webBronnen, type NieuwsBronnen, type ToetsResultaat } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
 import { meldKanalen, type WorkerContext } from './worker.ts';
 
 /**
- * Dagelijkse ronde "Raakt dit nieuws jou?": KEV en EPSS ophalen, alle klanten
+ * Ronde "Raakt dit nieuws jou?" (elk uur of elke dag, zie nieuwsIntervalUur): KEV en EPSS ophalen, alle klanten
  * toetsen, en wie geraakt kan zijn één mail sturen. Draait in de worker naast de scans.
  */
 
 /** Vaste sleutel voor het slot: twee workers halen nooit tegelijk op. */
 const NIEUWS_LOCK = 0x51b1c1f;
-/** Hoe vaak: elke ~20 uur, zodat het ritme niet elke dag een paar minuten verschuift. */
+/**
+ * Hoe vaak: elk uur bij het snelle ritme (standaard, 1-12-2026), anders elke ~20 uur zodat het
+ * ritme niet elke dag een paar minuten verschuift. NVD halen we alleen op voor nieuwe lekken.
+ */
 export const NIEUWS_INTERVAL_UUR = 20;
 
-export async function nieuwsNodig(pool: pg.Pool, now = new Date(), intervalUur = NIEUWS_INTERVAL_UUR): Promise<boolean> {
+export async function nieuwsNodig(pool: pg.Pool, now = new Date(), intervalUur = nieuwsIntervalUur()): Promise<boolean> {
   const r = await one<{ opgehaald_at: Date | null }>(pool, `SELECT opgehaald_at FROM kennis_bron WHERE bron = 'kev'`);
   return !r?.opgehaald_at || now.getTime() - new Date(r.opgehaald_at).getTime() >= intervalUur * 3600000;
 }

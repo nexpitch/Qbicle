@@ -1,0 +1,189 @@
+import type pg from 'pg';
+import { BEREIKBAAR_FOUTEN_VOOR_MELDING, BEREIKBAAR_MINUTEN, many, one } from '@qbicle/platform';
+import { meldSignalen, type WorkerContext } from './worker.ts';
+
+/**
+ * Websites bereikbaar: elke 5 minuten één verzoek naar de homepage van elke website van
+ * een klant met abonnement, zoals een bezoeker dat doet. Geen inloggen, niets uitproberen.
+ *
+ * - "Bereikbaar" = er komt binnen 15 seconden een antwoord dat geen serverfout (5xx) is.
+ *   Een doorverwijzing of 401/403 telt als bereikbaar: de site antwoordt.
+ * - Pas na BEREIKBAAR_FOUTEN_VOOR_MELDING keer op rij mis wordt het een signaal
+ *   ("Direct nakijken"), zodat één hapering geen alarm geeft. Werkt het weer, dan is het
+ *   signaal vanzelf hersteld.
+ * - Alleen websites van bevestigde domeinen die niet op de opt-outlijst staan.
+ */
+
+/** Vaste sleutel voor het slot: twee workers controleren nooit tegelijk. */
+const BEREIK_LOCK = 0x51b1c20;
+const TIMEOUT_MS = 15_000;
+const TEGELIJK = 8;
+
+export interface BereikDoel {
+  assetId: string;
+  organizationId: string;
+  url: string;
+  domein: string;
+}
+
+export interface BereikUitkomst {
+  ok: boolean;
+  status: number | null;
+  ms: number;
+  fout: string | null;
+}
+
+/** Welke websites zijn aan de beurt (laatste controle langer dan `minuten` geleden of nooit). */
+export async function bereikDoelen(q: pg.Pool | pg.PoolClient, now = new Date(), minuten = BEREIKBAAR_MINUTEN, optOut?: Set<string>): Promise<BereikDoel[]> {
+  const rows = await many<{ asset_id: string; organization_id: string; value: string; domein: string }>(
+    q,
+    `SELECT a.id AS asset_id, a.organization_id, a.value, d.name AS domein
+       FROM asset a JOIN domain d ON d.id = a.domain_id
+       LEFT JOIN website_bereikbaarheid b ON b.asset_id = a.id
+      WHERE a.type = 'website' AND a.visibility <> 'alleen-ct'
+        AND d.verified_at IS NOT NULL
+        AND a.last_seen > $1::timestamptz - interval '14 days'
+        AND NOT EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name)
+        AND EXISTS (SELECT 1 FROM subscription sub WHERE sub.organization_id = a.organization_id
+                     AND sub.status IN ('proef', 'actief', 'achterstallig', 'opgezegd'))
+        AND (b.laatst_at IS NULL OR b.laatst_at < $1::timestamptz - make_interval(secs => $2 * 60 - 20))
+      ORDER BY b.laatst_at NULLS FIRST
+      LIMIT 2000`,
+    [now, minuten],
+  );
+  return rows
+    .filter((r) => /^https?:\/\//.test(r.value) && !optOut?.has(r.domein))
+    .map((r) => ({ assetId: r.asset_id, organizationId: r.organization_id, url: r.value, domein: r.domein }));
+}
+
+/** Eén controle: HEAD, en GET als de server HEAD niet kent. */
+export async function controleerBereikbaar(url: string, f: typeof fetch = fetch, klok = () => Date.now()): Promise<BereikUitkomst> {
+  const start = klok();
+  const vraag = (method: 'HEAD' | 'GET') =>
+    f(url, { method, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'user-agent': 'Qbicle-bereikbaarheid/1.0 (+https://www.qbicle.nl/scanner)' } });
+  try {
+    let res = await vraag('HEAD');
+    if (res.status === 405 || res.status === 501) res = await vraag('GET');
+    await res.body?.cancel().catch(() => undefined);
+    const ok = res.status < 500 || res.status === 0;
+    return { ok, status: res.status, ms: klok() - start, fout: ok ? null : `De server gaf een fout (${res.status}).` };
+  } catch (err) {
+    const naam = err instanceof Error ? err.name : '';
+    const oorzaak = err instanceof Error && err.cause instanceof Error ? err.cause.message : '';
+    const fout =
+      naam === 'TimeoutError' || naam === 'AbortError'
+        ? 'Geen antwoord binnen 15 seconden.'
+        : /cert|ssl|tls/i.test(oorzaak)
+          ? 'Het certificaat klopt niet; bezoekers krijgen een waarschuwing.'
+          : /ENOTFOUND|EAI_AGAIN/i.test(oorzaak)
+            ? 'Het adres is niet te vinden (DNS).'
+            : 'De website gaf geen antwoord.';
+    return { ok: false, status: null, ms: klok() - start, fout };
+  }
+}
+
+export interface BereikRonde {
+  overgeslagen?: boolean;
+  gecontroleerd: number;
+  neer: number;
+  gemeld: number;
+  hersteld: number;
+}
+
+/** Slaat één uitkomst op en maakt of sluit het signaal. Geeft terug wat er te melden is. */
+export async function bewaarBereikbaarheid(
+  q: pg.Pool | pg.PoolClient,
+  doel: BereikDoel,
+  u: BereikUitkomst,
+  now = new Date(),
+): Promise<{ melden?: { id: string; ernst: 'crit'; titel: string }; hersteld: boolean }> {
+  const r = await one<{ fouten_op_rij: number }>(
+    q,
+    `INSERT INTO website_bereikbaarheid AS b (asset_id, organization_id, laatst_at, ok, status, ms, fout, fouten_op_rij, sinds, controles_24u, mislukt_24u, teller_sinds)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $4 THEN 0 ELSE 1 END, $3, 1, CASE WHEN $4 THEN 0 ELSE 1 END, $3)
+     ON CONFLICT (asset_id) DO UPDATE SET
+       laatst_at = EXCLUDED.laatst_at, ok = EXCLUDED.ok, status = EXCLUDED.status, ms = EXCLUDED.ms, fout = EXCLUDED.fout,
+       fouten_op_rij = CASE WHEN EXCLUDED.ok THEN 0 ELSE b.fouten_op_rij + 1 END,
+       sinds = CASE WHEN EXCLUDED.ok = b.ok THEN b.sinds ELSE EXCLUDED.laatst_at END,
+       controles_24u = CASE WHEN b.teller_sinds < EXCLUDED.laatst_at - interval '24 hours' THEN 1 ELSE b.controles_24u + 1 END,
+       mislukt_24u = CASE WHEN b.teller_sinds < EXCLUDED.laatst_at - interval '24 hours' THEN (CASE WHEN EXCLUDED.ok THEN 0 ELSE 1 END)
+                          ELSE b.mislukt_24u + (CASE WHEN EXCLUDED.ok THEN 0 ELSE 1 END) END,
+       teller_sinds = CASE WHEN b.teller_sinds < EXCLUDED.laatst_at - interval '24 hours' THEN EXCLUDED.laatst_at ELSE b.teller_sinds END
+     RETURNING fouten_op_rij`,
+    [doel.assetId, doel.organizationId, now, u.ok, u.status, u.ms, u.fout?.slice(0, 200) ?? null],
+  );
+  const host = doel.url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  if (u.ok) {
+    const h = await q.query(
+      `UPDATE bewaking_signaal SET status = 'vanzelf_hersteld', afgehandeld_at = $2
+        WHERE asset_id = $1 AND feit = 'web.bereikbaar' AND status IN ('nieuw', 'niet_herkend')`,
+      [doel.assetId, now],
+    );
+    return { hersteld: (h.rowCount ?? 0) > 0 };
+  }
+  if ((r?.fouten_op_rij ?? 0) < BEREIKBAAR_FOUTEN_VOOR_MELDING) return { hersteld: false };
+  const titel = `${host} is niet bereikbaar`;
+  const s = await one<{ id: string; nieuw: boolean }>(
+    q,
+    `INSERT INTO bewaking_signaal AS x (organization_id, asset_id, feit, ernst, titel, uitleg, wat_nu, voor, na, created_at)
+     VALUES ($1, $2, 'web.bereikbaar', 'crit', $3, $4, $5, 'true', 'false', $6)
+     ON CONFLICT (asset_id, feit) WHERE status IN ('nieuw', 'niet_herkend') DO UPDATE SET uitleg = EXCLUDED.uitleg
+     RETURNING id, (xmax = 0) AS nieuw`,
+    [
+      doel.organizationId,
+      doel.assetId,
+      titel,
+      `We konden ${host} ${r!.fouten_op_rij} keer op rij niet openen, met ${BEREIKBAAR_MINUTEN} minuten ertussen. ${u.fout ?? ''} Bezoekers en klanten lopen hier nu waarschijnlijk ook tegenaan.`.trim(),
+      'Bel of mail je webbouwer of hostingpartij. Werkt de website weer, dan zie je dat hier vanzelf binnen een paar minuten.',
+      now,
+    ],
+  );
+  // Alleen de eerste keer melden; daarna blijft hij gewoon open staan tot hij weer werkt.
+  return { melden: s?.nieuw ? { id: s.id, ernst: 'crit', titel } : undefined, hersteld: false };
+}
+
+/** Eén ronde: alle websites die aan de beurt zijn, met een paar tegelijk. */
+export async function runBereikbaarheid(ctx: WorkerContext, opts: { fetch?: typeof fetch; now?: Date } = {}): Promise<BereikRonde> {
+  const client = await ctx.pool.connect();
+  try {
+    const lock = await one<{ ok: boolean }>(client, 'SELECT pg_try_advisory_lock($1) AS ok', [BEREIK_LOCK]);
+    if (!lock?.ok) return { overgeslagen: true, gecontroleerd: 0, neer: 0, gemeld: 0, hersteld: 0 };
+    try {
+      const now = opts.now ?? new Date();
+      const doelen = await bereikDoelen(client, now, BEREIKBAAR_MINUTEN, ctx.optOut);
+      const res: BereikRonde = { gecontroleerd: 0, neer: 0, gemeld: 0, hersteld: 0 };
+      const melden = new Map<string, { domein: string; m: { id: string; ernst: 'crit'; titel: string }[] }>();
+      let i = 0;
+      const werker = async () => {
+        while (i < doelen.length) {
+          const d = doelen[i++]!;
+          const u = await controleerBereikbaar(d.url, opts.fetch);
+          const b = await bewaarBereikbaarheid(ctx.pool, d, u, opts.now ?? new Date());
+          res.gecontroleerd++;
+          if (!u.ok) res.neer++;
+          if (b.hersteld) res.hersteld++;
+          if (b.melden) {
+            res.gemeld++;
+            const e = melden.get(d.organizationId) ?? { domein: d.domein, m: [] };
+            e.m.push(b.melden);
+            melden.set(d.organizationId, e);
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(TEGELIJK, doelen.length) }, werker));
+      for (const [org, e] of melden) {
+        await meldSignalen(ctx, org, e.m, {
+          titel: e.m.length === 1 ? e.m[0]!.titel : `${e.m.length} websites zijn niet bereikbaar`,
+          inleiding: 'We konden dit een paar keer op rij niet openen:',
+          slot: 'Bel of mail je webbouwer of hostingpartij. Werkt het weer, dan zie je dat in Qbicle vanzelf.',
+        });
+      }
+      if (res.neer || res.hersteld) ctx.log?.(`Bereikbaarheid: ${res.gecontroleerd} websites, ${res.neer} niet bereikbaar, ${res.gemeld} gemeld, ${res.hersteld} weer bereikbaar.`);
+      return res;
+    } finally {
+      await client.query('SELECT pg_advisory_unlock($1)', [BEREIK_LOCK]);
+    }
+  } finally {
+    client.release();
+  }
+}

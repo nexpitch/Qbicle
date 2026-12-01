@@ -5,7 +5,7 @@ internetgerichte assets van een klant. Afwijkingen worden een signaal in gewone 
 klant nu moet doen. Het werkt op de wekelijkse volledige scan plus een korte **dagelijkse ronde**
 (zie hieronder), allebei passief en van buitenaf.
 
-## Ritme: elke dag een korte ronde
+## Ritme: elke dag een korte ronde (en vaker, zie hieronder)
 
 - **Dagelijks** zet de planner per bevestigd domein met abonnement een korte ronde in de wachtrij
   (`trigger = 'bewaking'`, `check_keys = BEWAKING_CHECKS`): mailservers, SPF, DMARC, DKIM, DNSSEC en
@@ -18,6 +18,54 @@ klant nu moet doen. Het werkt op de wekelijkse volledige scan plus een korte **d
 - Wat de klant zelf start (scan, hercontrole) gaat in de wachtrij voor; daarna volledige scans, dan
   de rondes.
 - Uitzetten (alleen wekelijks): `QBICLE_BEWAKING_DAGELIJKS=0` voor worker én web.
+
+## Vaker meekijken (besluit Erik 1-12-2026, optie A)
+
+Standaard staat het ritme op **snel** (`QBICLE_BEWAKING_RITME`, voor worker én web):
+
+| Wat | Hoe vaak | Signaal na |
+|---|---|---|
+| Websites bereikbaar (homepage, één verzoek zoals een bezoeker) | Elke 5 minuten | 2 keer op rij niet bereikbaar (10 minuten) |
+| Mail, domein en certificaten (MX, SPF, DMARC, DKIM, DNSSEC, CAA, certificaat) | Elk uur | Eerste afwijking |
+| Dreigingsnieuws (actief misbruikte lekken) | Elk uur | Eerste match |
+| Nieuwe open poort op een bevestigd internetadres | Zodra Shodan Monitor het ziet (minuten tot uren) | Direct |
+| Korte dagelijkse ronde en volledige scan | Dagelijks en wekelijks | Zoals hierboven |
+
+- `QBICLE_BEWAKING_RITME=dagelijks` zet het terug naar alleen de dagelijkse ronde;
+  `QBICLE_BEWAKING_DAGELIJKS=0` naar alleen wekelijks. `QBICLE_BEREIKBAARHEID_UIT=1` zet alleen de
+  5-minutencontrole uit.
+- **Websites**: alleen websites van bevestigde domeinen met abonnement, niet op de opt-outlijst.
+  HEAD (GET als de server HEAD niet kent), 15 seconden wachttijd, 8 tegelijk. Een doorverwijzing of
+  401/403 telt als bereikbaar. Werkt de site weer, dan sluit het signaal vanzelf. Per website één rij
+  (`website_bereikbaarheid`), geen geschiedenis per 5 minuten.
+- **Uurronde**: zelfde wachtrij als de dagelijkse ronde (`reason = 'uurlijks'`), alleen de
+  `UUR_CHECKS`, niet als er de laatste 55 minuten al iets voor dat domein liep. Licht: DNS-vragen en
+  één TLS-verbinding per domein.
+- **Shodan Monitor** (`QBICLE_SHODAN_MONITOR=aan`, naast `QBICLE_SHODAN=aan`): per organisatie één
+  melding bij Shodan met precies de adressen die we ook verversen (klant bevestigd, geldig bewijs).
+  Geen namen van klanten bij Shodan, alleen een willekeurig kenmerk. Het seintje komt binnen op
+  `POST /api/v1/shodan/monitor/<geheim>`; we vertrouwen de inhoud niet, we zetten het adres alleen
+  vooraan in de rij en halen het zelf op. Een nieuwe open poort wordt een signaal op het adres
+  (`bewaking_signaal.adres_id`): urgent bij "deuren" als RDP (3389), SMB (445) en databases, anders
+  aandacht. De Shodan-worker houdt de meldingen bij (elke 2 minuten).
+- **Niet in 1.0**: verkeer ("ongewoon veel verkeer op een adres"). Dat kan alleen van binnenuit of
+  via logboeken: Cloudflare-koppeling, router en Connector, gepland voor **1.1** (maart). De
+  pagina zegt dat eerlijk ("niet bewaakt"), nooit "in orde".
+
+### Aanzetten (stappen voor Erik)
+
+1. Na het mergen: `git pull`, klantomgeving herstarten (migratie 0089 draait vanzelf), daarna
+   `db/rollen/app-rol.sql` opnieuw draaien.
+2. Websites elke 5 minuten en de uurronde staan dan meteen aan (ritme snel). Niet gewenst in de test?
+   Zet `QBICLE_BEWAKING_RITME=dagelijks` in `.env`.
+3. Shodan Monitor: **pas na akkoord jurist** (Shodan kan gemonitorde adressen vaker zelf scannen, dat
+   valt onder de regel voor actief scannen) en als de webhook van buiten bereikbaar is:
+   - kies een lang geheim: `openssl rand -hex 24`;
+   - zet in `.env`: `QBICLE_SHODAN_MONITOR=aan` en
+     `QBICLE_SHODAN_WEBHOOK_URL=https://<ons-domein>/api/v1/shodan/monitor/<geheim>`;
+   - herstart de Shodan-worker: `docker compose --profile shodan up -d shodan`.
+4. Capaciteit: Shodan Monitor telt mee in de 5.120 adressen van het Freelancer-abonnement; we melden
+   alleen adressen die we toch al volgen.
 
 ## Eén getal, één zin, één knop
 
@@ -89,16 +137,21 @@ Zo blijft de dekking eerlijk: "niet gecontroleerd" is nooit "rustig".
 
 | Agent | Status in deze versie |
 |---|---|
-| Mail en domein, Certificaten, Websites en software | Actief, elke dag kort en elke week volledig, van buitenaf |
+| Websites bereikbaar | Actief, elke 5 minuten (ritme snel) |
+| Mail en domein, Certificaten | Actief, elk uur kort, elke dag en week volledig, van buitenaf |
+| Websites en software | Actief, elke dag kort en elke week volledig |
+| Dreigingsnieuws | Actief, elk uur (ritme snel) |
 | Nieuwe websites en certificaten | Actief: hoofddomein, www en openbare certificaatlogboeken |
+| Open poorten op je internetadressen | Actief met Shodan Monitor (vlag), anders bij elke verversing van het adres |
 | Aanmeldingen en beheer (M365/Google) | Nog niet actief, koppeling nodig |
 | Gelekte wachtwoorden | Nog niet actief, licentie bron eerst |
-| Apparaten en open poorten | Nog niet actief: komt met de Connector (1.1). Poortscans alleen met opdracht, vlag uit tot jurist akkoord |
+| Verkeer en apparaten binnen je netwerk | Nog niet actief: komt met Cloudflare, router en Connector (1.1) |
 
 ## Grenzen
 
 Alleen wat de passieve scan ziet: DNS, één TLS-verbinding, de homepage. Geen poortscans, geen
-inlogpogingen, nooit kwetsbaarheden uitproberen. Shodan wordt niet gebruikt.
+inlogpogingen, nooit kwetsbaarheden uitproberen. Open poorten zien we alleen via Shodan (wat Shodan
+zelf al waarnam), voor adressen die de klant als eigen heeft bevestigd.
 
 ## Lokaal bekijken
 
