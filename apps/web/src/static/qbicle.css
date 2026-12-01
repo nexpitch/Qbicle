@@ -584,3 +584,16 @@ a.as-bron { color: var(--accent); }
 .tile.dek-deels.lvl-warn::before, .tile.dek-deels.lvl-crit::before { background: repeating-linear-gradient(135deg, var(--st-warn-dot) 0 3px, transparent 3px 6px); }
 .stand-tekst p.stand-voor { display: block; margin: 0; }
 .tile-pijl { margin-left: 6px; }
+/* Mail namens jou (DMARC): drie stappen naar weigeren. */
+.dmarc-stappen { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; counter-reset: stap; }
+.dmarc-stappen li { counter-increment: stap; font-size: .85rem; padding: 6px 8px; border-radius: var(--r-label); border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); }
+.dmarc-stappen li::before { content: counter(stap) ". "; font-weight: 700; }
+.dmarc-stappen li.klaar { border-color: var(--st-ok-dot); background: var(--st-ok-bg); color: var(--st-ok); }
+.dmarc-stappen li.nu { border-color: var(--accent); color: var(--fg); font-weight: 600; }
+.dmarc-record { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); margin: 0; }
+.dmarc-afzender { grid-template-columns: 16px minmax(0, 1fr) auto; }
+.dmarc-afzender .row { justify-content: flex-start; gap: 8px; }
+.dmarc-afzender form { display: inline-flex; flex-direction: column; gap: 6px; margin: 0; }
+.dmarc-afzender .form-fout[hidden] { display: none; }
+@media (max-width: 560px) { .dmarc-afzender { grid-template-columns: 16px minmax(0, 1fr); } .dmarc-afzender > .status { grid-column: 2; justify-self: start; } }
+@media (max-width: 560px) { .dmarc-stappen { grid-template-columns: 1fr; } }
