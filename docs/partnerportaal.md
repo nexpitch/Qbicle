@@ -67,6 +67,8 @@ Ontwerpregels: één getal, één zin, één knop. "Niet gecontroleerd" is nooit
 
 De klant betaalt zelf aan Qbicle. De partner krijgt **20%** van wat zijn klanten betalen, excl. btw. **Uitbetalen kan vanaf €450** openstaande commissie: de partner uploadt dan zelf een factuur in zijn partneraccount. Beide getallen staan in `config/abonnementen.json` (`partnerCommissie.procent` en `partnerCommissie.uitbetalenVanaf`).
 
+**Aandachtspunt Qbicle Start (€29, 1-12-2026)**: de commissie is dan €5,80 per maand per klant. Een partner met alleen Start-klanten haalt de drempel van €450 pas na zo'n 78 klantmaanden. Daarom staat bij "Klant toevoegen" MKB standaard aangevinkt (het eerste pakket zonder beperkingen). Open keuze voor Erik: vaste commissie per Start-klant, of de drempel lager.
+
 **Hoe commissie ontstaat.** Per betaalde klantfactuur (bedrag excl. btw groter dan 0) één commissieregel, voor de partner die op het moment van die factuur toegang had tot de klant. Hebben twee partners toegang, dan krijgt de partner met de oudste toegang de commissie. Een factuur van vóór de toegang telt niet mee. Eén klantfactuur geeft hooguit één keer commissie. Het percentage wordt per regel vastgelegd, zodat een latere wijziging oude commissie niet verandert. Een jaarbetaling telt in één keer mee, in de maand van de factuur. Testbetalingen tellen alleen buiten productie mee en zijn dan als test gemarkeerd.
 
 **Scherm `/p/<id>/commissie`** (beheerders en eigenaar; lezers zien geen bedragen):

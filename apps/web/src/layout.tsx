@@ -196,6 +196,36 @@ export function FormError() {
   return <p class="form-fout" role="alert" hidden></p>;
 }
 
+/**
+ * Een onderdeel zit niet in het pakket (Qbicle Start, basisaccount): één zin, één knop
+ * (ontwerpregel). Zin en knop komen uit platform/pakketfuncties.ts, zodat scherm en API
+ * hetzelfde zeggen.
+ */
+/** Een hele pagina (bijv. Servers en IP-adressen) die niet in het pakket zit. */
+export function NietInPakketPage(props: { user: PageUser; org: NavOrg; titel: string; grens: { zin: string; upgrade?: { knop: string; url: string } } }) {
+  return (
+    <Layout title={props.titel} user={props.user} org={props.org}>
+      <section class="stack">
+        <h1>{props.titel}</h1>
+        <PakketgrensKaart grens={props.grens} />
+      </section>
+    </Layout>
+  );
+}
+
+export function PakketgrensKaart(props: { grens: { zin: string; upgrade?: { knop: string; url: string } } }) {
+  return (
+    <div class="melding pakketgrens row between" role="note">
+      <p>{props.grens.zin}</p>
+      {props.grens.upgrade ? (
+        <a class="btn" href={props.grens.upgrade.url}>
+          {props.grens.upgrade.knop}
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
 export function Status(props: { kind: 'ok' | 'warn' | 'crit' | 'unk' | 'info'; children: Child }) {
   return (
     <span class={`status st-${props.kind}`}>

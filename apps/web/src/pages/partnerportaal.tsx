@@ -51,6 +51,11 @@ function PartnerKop(props: { partner: Partner; titel: string; terug?: boolean })
   );
 }
 
+/** Standaard voor een nieuwe klant: het eerste pakket met alles erin (MKB), niet het instappakket. */
+function standaardPakket(c: { plans: { id: string; nietInbegrepen: unknown[] }[] }): string | undefined {
+  return (c.plans.find((x) => x.nietInbegrepen.length === 0) ?? c.plans[0])?.id;
+}
+
 export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; now?: Date; commissie?: { openstaandCenten: number; drempelCenten: number; procent: number } | undefined }) {
   const { pp } = props;
   const t = pp.totalen;
@@ -202,9 +207,9 @@ export function KlantToevoegenPage(props: { user: PageUser; partner: Partner; ca
           </label>
           <fieldset class="stack-sm">
             <legend class="veldlabel">Pakket</legend>
-            {props.catalog.plans.map((pl, i) => (
+            {props.catalog.plans.map((pl) => (
               <label class="radio">
-                <input type="radio" name="pakket" value={pl.id} checked={i === 0} />
+                <input type="radio" name="pakket" value={pl.id} checked={pl.id === standaardPakket(props.catalog)} />
                 <span>
                   <b>{pl.naam}</b> · {euroKort(pl.maandprijsCenten.jaar)} p/m bij jaarbetaling <span class="muted">({pl.voorWie})</span>
                 </span>

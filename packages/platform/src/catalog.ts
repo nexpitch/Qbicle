@@ -19,6 +19,37 @@ export interface Limits {
   itPartners: number;
 }
 
+/**
+ * Onderdelen die een pakket kan uitsluiten (config/abonnementen.json: "nietInbegrepen").
+ * Qbicle Start (Erik, 1-12-2026: "duidelijk de functies beperken voor 29,- per maand") en het
+ * gratis basisaccount sluiten deze uit; MKB en Business hebben alles. De code dwingt het af in
+ * platform en API (zie pakketfuncties.ts), de teksten hieronder staan in de upgrade-melding.
+ */
+export const PAKKET_FUNCTIES = ['koppelingen', 'wordpress', 'assistent', 'meldkanalen', 'itPartner', 'servers', 'datalekDetails'] as const;
+export type PakketFunctie = (typeof PAKKET_FUNCTIES)[number];
+
+/** Naam van het onderdeel in gewone taal, als onderwerp van een zin ("... zit niet in Qbicle Start"). */
+export const FUNCTIE_NAAM: Record<PakketFunctie, string> = {
+  koppelingen: 'Koppelen met Microsoft 365, Google of je cloud',
+  wordpress: 'De WordPress-plug-in',
+  assistent: 'Vraag Qbicle',
+  meldkanalen: 'Meldingen in Teams, Slack of via een webhook',
+  itPartner: 'Je IT-partner laten meekijken',
+  servers: 'Servers en IP-adressen bewaken',
+  datalekDetails: 'Zien welke mailadressen in een datalek staan',
+};
+
+/** Korte naam voor opsommingen ("Niet in Qbicle Start: koppelingen, de WordPress-plug-in en ..."). */
+export const FUNCTIE_KORT: Record<PakketFunctie, string> = {
+  koppelingen: 'koppelingen met Microsoft 365, Google en je cloud',
+  wordpress: 'de WordPress-plug-in',
+  assistent: 'Vraag Qbicle',
+  meldkanalen: 'meldingen in Teams en Slack',
+  itPartner: 'meekijken door je IT-partner',
+  servers: 'servers en IP-adressen',
+  datalekDetails: 'welke mailadressen in een datalek staan',
+};
+
 export interface Plan {
   id: string;
   product: Exclude<Product, 'audit'>;
@@ -28,6 +59,10 @@ export interface Plan {
   /** Prijs per maand excl. btw in centen, per betaalinterval. */
   maandprijsCenten: Record<BillingInterval, number>;
   limieten: Limits;
+  /** Mag je domeinen boven de limiet bijkopen (add-on)? Bij false is de limiet hard (Qbicle Start). */
+  extraDomeinen: boolean;
+  /** Onderdelen die niet in dit pakket zitten; leeg = alles. */
+  nietInbegrepen: PakketFunctie[];
   functies: string[];
   aanbevolen: boolean;
 }
@@ -60,6 +95,8 @@ export interface BasisPakket {
   controleElkeDagen: number;
   /** Hercontroles ("Opnieuw controleren" na een oplossing) per 30 dagen per organisatie. */
   hercontrolesPerMaand: number;
+  /** Onderdelen die niet in het basisaccount zitten (zelfde sleutels als bij een pakket). */
+  nietInbegrepen: PakketFunctie[];
   functies: string[];
 }
 
@@ -68,6 +105,7 @@ export const STANDAARD_BASIS: BasisPakket = {
   limieten: { domeinen: 1, gebruikers: 1, itPartners: 1 },
   controleElkeDagen: 30,
   hercontrolesPerMaand: 3,
+  nietInbegrepen: [...PAKKET_FUNCTIES],
   functies: ['Eén domein', 'Urgentiescore en actielijst', 'Elke maand een controle'],
 };
 
@@ -120,6 +158,12 @@ function strings(v: unknown, path: string): string[] {
   if (!Array.isArray(v)) fail(`${path} moet een lijst zijn`);
   return v.map((x, i) => str(x, `${path}[${i}]`));
 }
+function functies(v: unknown, path: string): PakketFunctie[] {
+  if (v === undefined) return [];
+  const lijst = strings(v, path);
+  for (const f of lijst) if (!(PAKKET_FUNCTIES as readonly string[]).includes(f)) fail(`${path}: onbekend onderdeel "${f}" (kies uit ${PAKKET_FUNCTIES.join(', ')})`);
+  return [...new Set(lijst)] as PakketFunctie[];
+}
 
 /** Leest en controleert de catalogus. Een fout in het bestand stopt het opstarten met een duidelijke melding. */
 export function parseCatalog(raw: unknown): Catalog {
@@ -146,6 +190,8 @@ export function parseCatalog(raw: unknown): Catalog {
       voorWie: str(x.voorWie, `${p}.voorWie`),
       maandprijsCenten: { jaar: euros(x.perMaandBijJaar, `${p}.perMaandBijJaar`), maand: euros(x.perMaandBijMaand, `${p}.perMaandBijMaand`) },
       limieten: { domeinen: int(l.domeinen, `${p}.limieten.domeinen`), gebruikers: int(l.gebruikers, `${p}.limieten.gebruikers`), itPartners: int(l.itPartners, `${p}.limieten.itPartners`) },
+      extraDomeinen: x.extraDomeinen !== false,
+      nietInbegrepen: functies(x.nietInbegrepen, `${p}.nietInbegrepen`),
       functies: strings(x.functies, `${p}.functies`),
       aanbevolen: x.aanbevolen === true,
     };
@@ -178,6 +224,7 @@ export function parseCatalog(raw: unknown): Catalog {
         },
         controleElkeDagen: int(b.controleElkeDagen, 'basis.controleElkeDagen'),
         hercontrolesPerMaand: int(b.hercontrolesPerMaand, 'basis.hercontrolesPerMaand'),
+        nietInbegrepen: functies(b.nietInbegrepen, 'basis.nietInbegrepen'),
         functies: strings(b.functies, 'basis.functies'),
       }
     : undefined;
