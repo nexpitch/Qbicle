@@ -6,6 +6,9 @@ FROM node:22-alpine
 # Beveiligingsupdates van Alpine meenemen die nog niet in de node-image zitten (bijv. OpenSSL).
 RUN apk upgrade --no-cache
 
+# Beveiligingsupdates van Alpine (bijv. openssl) meenemen, ook als het node-image nog niet is bijgewerkt.
+RUN apk upgrade --no-cache
+
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/scanner/package.json packages/scanner/
