@@ -5,7 +5,7 @@ import { beoordeelWp, wpSource } from './kennis/wordpress-org.ts';
 import { sharedVulnDb } from './kennis/index.ts';
 import { beoordeel, vulnsFor, type DetectedSoftware } from './software.ts';
 import { beoordeelSignalen, type WpSignalenIn, type WpSignalenOverzicht } from './wp-signalen.ts';
-import { beoordeelPersoonsgegevens, type PgOverzicht, type WpPersoonsgegevensIn } from './wp-persoonsgegevens.ts';
+import { beoordeelPersoonsgegevens, type PgOverzicht, type PgTermijnen, type WpPersoonsgegevensIn } from './wp-persoonsgegevens.ts';
 
 /**
  * Wat de Qbicle-plug-in voor WordPress (alleen-lezen) één keer per dag doorstuurt, en hoe we dat
@@ -127,7 +127,7 @@ const lekkenVoor = (inv: WpInventaris, soort: WpLekIn['soort'], slug: string, ve
   (inv.lekken ?? []).filter((l) => l.soort === soort && l.slug === slug && compareVersions(versie, l.opgelostIn) < 0);
 
 /** Beoordeelt WordPress, PHP, database, plug-ins en thema's zoals de plug-in ze doorgeeft. */
-export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = sharedVulnDb(), pgTermijn = 12): WpOverzicht {
+export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = sharedVulnDb(), pgTermijnen: PgTermijnen = {}): WpOverzicht {
   const regels: WpRegel[] = [];
   const nodig: (WpNodig & { volgorde: number })[] = [];
 
@@ -319,7 +319,7 @@ export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = s
     autoUpdatesKern: inv.autoUpdatesKern ?? null,
     aantal: { plugins: inv.plugins.length, uit: inv.plugins.filter((p) => !p.actief).length, themas: inv.themas.length },
     controles: beoordeelSignalen(inv.signalen, inv.plugins, now),
-    persoonsgegevens: inv.persoonsgegevens ? beoordeelPersoonsgegevens(inv.persoonsgegevens, pgTermijn) : null,
+    persoonsgegevens: inv.persoonsgegevens ? beoordeelPersoonsgegevens(inv.persoonsgegevens, pgTermijnen, now) : null,
   };
 }
 

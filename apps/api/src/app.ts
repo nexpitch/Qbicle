@@ -130,7 +130,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { setStartgidsStap, setWebsitePlatform } from '@qbicle/platform';
-import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht } from '@qbicle/platform';
+import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
 import {
@@ -785,6 +785,9 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   );
   v1.post('/organisaties/:org/assets/:asset/wordpress/koppelcode', requireUser, async (c) =>
     c.json(await maakWpKoppelcode(p, user(c), param(c, 'org'), param(c, 'asset')), 201),
+  );
+  v1.put('/organisaties/:org/assets/:asset/wordpress/bewaartermijnen', requireUser, async (c) =>
+    c.json(await zetWpBewaartermijnen(p, user(c), param(c, 'org'), param(c, 'asset'), await body(c, z.record(z.string(), z.unknown())))),
   );
   v1.delete('/organisaties/:org/assets/:asset/wordpress', requireUser, async (c) => {
     await trekWpKoppelingIn(p, user(c), param(c, 'org'), param(c, 'asset'));

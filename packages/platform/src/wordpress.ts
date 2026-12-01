@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WpInventaris, WpOnderdeelIn, WpSignalenIn } from '@qbicle/scanner';
-import { schoonPersoonsgegevens } from '@qbicle/scanner';
+import { beoordeelInventaris, bewaartermijnBericht, PG_MAX_MAANDEN, PG_SOORTEN, schoonPersoonsgegevens, schoonTermijnen, wpInventarisUit, type PgSoort, type PgTermijnen } from '@qbicle/scanner';
 import { audit, SYSTEM_ACTOR, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { one, withTransaction } from './db.ts';
@@ -135,6 +135,80 @@ export async function trekWpKoppelingIn(p: Platform, actor: UserActor, organizat
     // Het laatste overzicht blijft niet staan: zonder koppeling is het niet meer actueel.
     await q.query(`DELETE FROM asset_attribute WHERE asset_id = $1 AND key = 'wp.inventaris'`, [site.id]);
     await audit(q, actor, { organizationId, action: 'wordpress.ingetrokken', subject: site.id, detail: { website: site.value } });
+  });
+}
+
+/**
+ * Bewaartermijnen per sectie (soort gegevens) uit het formulier op de websitepagina: per soort een aantal met eenheid
+ * (maanden of jaar), of "bewaren" (niet opschonen). Velden: aantal_<soort>, eenheid_<soort>, bewaren_<soort>.
+ */
+export function termijnenUitFormulier(raw: Record<string, unknown>): { termijnen: PgTermijnen; weg: string[] } {
+  const uit: PgTermijnen = {};
+  const weg: string[] = [];
+  for (const soort of Object.keys(PG_SOORTEN) as PgSoort[]) {
+    if (!(`aantal_${soort}` in raw) && !(`bewaren_${soort}` in raw)) continue;
+    if (raw[`bewaren_${soort}`]) {
+      if (PG_SOORTEN[soort].standaard === null) weg.push(soort);
+      else uit[soort] = null;
+      continue;
+    }
+    const n = Number(String(raw[`aantal_${soort}`] ?? '').replace(',', '.'));
+    const maanden = Math.round(raw[`eenheid_${soort}`] === 'jaar' ? n * 12 : n);
+    if (!Number.isFinite(n) || maanden < 1 || maanden > PG_MAX_MAANDEN) {
+      throw new PlatformError('ongeldige_invoer', `Vul bij ${PG_SOORTEN[soort].label} een termijn in van 1 maand tot ${PG_MAX_MAANDEN / 12} jaar, of kies "Niet opschonen".`);
+    }
+    // Gelijk aan de standaard: niets vastleggen, dan volgt de site later een betere standaard vanzelf.
+    if (maanden === PG_SOORTEN[soort].standaard) weg.push(soort);
+    else uit[soort] = maanden;
+  }
+  // Per formulier: form_<bron>__<id> = "sectie" (termijn van de sectie), "bewaren" of een aantal maanden.
+  for (const [k, v] of Object.entries(raw)) {
+    const m = /^form_([a-z0-9]+)__([A-Za-z0-9_-]{1,64})$/.exec(k);
+    if (!m) continue;
+    const sleutel = `form:${m[1]}:${m[2]}`;
+    if (v === 'sectie') weg.push(sleutel);
+    else if (v === 'bewaren') uit[sleutel] = null;
+    else {
+      const maanden = Number(v);
+      if (!Number.isInteger(maanden) || maanden < 1 || maanden > PG_MAX_MAANDEN) throw new PlatformError('ongeldige_invoer', 'Kies per formulier een geldige bewaartermijn.');
+      uit[sleutel] = maanden;
+    }
+  }
+  if (!schoonTermijnen(uit)) throw new PlatformError('ongeldige_invoer', 'Onbekend formulier of onderdeel.');
+  return { termijnen: uit, weg };
+}
+
+/** Slaat de bewaartermijnen voor deze website op; met maakBericht ook het verzoek aan de webbouwer (mailto-link). */
+export async function zetWpBewaartermijnen(
+  p: Platform,
+  actor: UserActor,
+  organizationId: string,
+  assetId: string,
+  raw: Record<string, unknown>,
+  now = new Date(),
+): Promise<{ termijnen: PgTermijnen; mailto: string | null }> {
+  await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
+  const site = await websiteVan(p, organizationId, assetId);
+  const { termijnen: nieuw, weg } = termijnenUitFormulier(raw);
+  return withTransaction(p.pool, async (q) => {
+    const oud = await one<{ value: { termijnen?: unknown } }>(q, `SELECT value FROM asset_attribute WHERE asset_id = $1 AND key = 'wp.bewaartermijnen' FOR UPDATE`, [site.id]);
+    const termijnen: PgTermijnen = { ...(schoonTermijnen(oud?.value?.termijnen) ?? {}), ...nieuw };
+    for (const k of weg) delete termijnen[k];
+    await q.query(
+      `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+       VALUES ($1, 'wp.bewaartermijnen', $2, $3, 'opgegeven')
+       ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+      [site.id, JSON.stringify({ versie: 1, termijnen }), now],
+    );
+    await audit(q, actor, { organizationId, action: 'wordpress.bewaartermijnen_gewijzigd', subject: site.id, detail: { website: site.value, termijnen } });
+    let mailto: string | null = null;
+    if (raw.actie === 'webbouwer') {
+      const inv = await one<{ value: unknown }>(q, `SELECT value FROM asset_attribute WHERE asset_id = $1 AND key = 'wp.inventaris'`, [site.id]);
+      const pg = inv ? beoordeelInventaris(wpInventarisUit(inv.value)!, now, undefined, termijnen).persoonsgegevens : null;
+      const bericht = pg ? bewaartermijnBericht(kaleHost(site.value) ?? site.value, pg) : null;
+      if (bericht) mailto = `mailto:?subject=${encodeURIComponent(bericht.onderwerp)}&body=${encodeURIComponent(bericht.tekst)}`;
+    }
+    return { termijnen, mailto };
   });
 }
 

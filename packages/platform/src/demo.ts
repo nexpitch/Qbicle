@@ -180,22 +180,41 @@ const YOAST_NIEUWSTE = wpSnapshot()?.plugins['wordpress-seo']?.versie ?? '26.4';
  * Wat de Qbicle-plug-in voor WordPress zou doorgeven voor de voorbeeldwebsite (de plug-in is nog in ontwikkeling).
  * "Voorbeeld Galerij" en het lek daarin zijn verzonnen, zodat het scherm laat zien hoe een bekend lek eruitziet.
  */
-/** Voorbeeld: aantallen per jaar, met "ouder dan" grof afgeleid (jaren helemaal vóór de grens). */
-function demoBron(bron: PgBronKey, perJaarTerug: number[], opschonen?: number | null): PgBronIn {
-  const nu = new Date().getUTCFullYear();
-  const perJaar: Record<string, number> = {};
+/** Voorbeeld: aantallen per jaar terug (index 0 = dit jaar), gelijk verdeeld over de maanden tot nu. */
+function demoMaanden(perJaarTerug: number[]): Record<string, number> {
+  const nu = new Date();
+  const uit: Record<string, number> = {};
   perJaarTerug.forEach((n, i) => {
-    if (n) perJaar[String(nu - i)] = n;
+    const jaar = nu.getUTCFullYear() - i;
+    const maanden = i === 0 ? nu.getUTCMonth() + 1 : 12;
+    for (let m = 1; m <= maanden; m++) {
+      const v = Math.floor(n / maanden) + (m <= n % maanden ? 1 : 0);
+      if (v) uit[`${jaar}-${String(m).padStart(2, '0')}`] = v;
+    }
   });
-  const ouder = (jaren: number) => perJaarTerug.reduce((s, n, i) => s + (i >= jaren ? n : 0), 0);
-  const eerste = Math.max(...perJaarTerug.map((n, i) => (n ? i : 0)));
-  return {
-    bron,
-    perJaar,
-    oudste: `${nu - eerste}-03-14`,
-    ouderDan: { '6': ouder(1) + Math.round(perJaarTerug[0]! / 3), '12': ouder(1), '24': ouder(2), '84': ouder(7) },
-    ...(opschonen !== undefined ? { opschonen } : {}),
-  };
+  return uit;
+}
+
+const somPerJaar = (perMaand: Record<string, number>) => {
+  const uit: Record<string, number> = {};
+  for (const [m, n] of Object.entries(perMaand)) uit[m.slice(0, 4)] = (uit[m.slice(0, 4)] ?? 0) + n;
+  return uit;
+};
+const eersteDag = (perMaand: Record<string, number>) => `${Object.keys(perMaand).sort()[0]}-03`;
+
+function demoBron(bron: PgBronKey, perJaarTerug: number[], extra: Partial<PgBronIn> = {}): PgBronIn {
+  const perMaand = demoMaanden(perJaarTerug);
+  return { bron, perJaar: somPerJaar(perMaand), perMaand, oudste: eersteDag(perMaand), ...extra };
+}
+
+function demoFormulieren(bron: PgBronKey, forms: { id: string; naam: string; pagina?: string; perJaarTerug: number[] }[]): PgBronIn {
+  const formulieren = forms.map((f) => {
+    const perMaand = demoMaanden(f.perJaarTerug);
+    return { id: f.id, naam: f.naam, ...(f.pagina ? { pagina: f.pagina } : {}), perMaand, oudste: eersteDag(perMaand) };
+  });
+  const alles: Record<string, number> = {};
+  for (const f of formulieren) for (const [m, n] of Object.entries(f.perMaand)) alles[m] = (alles[m] ?? 0) + n;
+  return { bron, perJaar: somPerJaar(alles), perMaand: alles, oudste: eersteDag(alles), formulieren };
 }
 
 export function demoWpInventaris(site: string, now = new Date()): WpInventaris {
@@ -203,9 +222,16 @@ export function demoWpInventaris(site: string, now = new Date()): WpInventaris {
   return {
     persoonsgegevens: {
       bronnen: [
-        demoBron('flamingo', [64, 131, 118, 97, 88, 71, 40, 22]),
-        demoBron('elementor', [210, 186, 95]),
-        demoBron('woocommerce', [412, 530, 488, 301, 260, 199, 140, 96, 41], null),
+        demoFormulieren('elementor', [
+          { id: '3f9a2c1', naam: 'Contactformulier', pagina: 'Contact', perJaarTerug: [120, 140, 95] },
+          { id: '7b21e04', naam: 'Sollicitatie', pagina: 'Werken bij', perJaarTerug: [40, 26, 0] },
+          { id: 'c04d9aa', naam: 'Offerte aanvragen', pagina: 'Offerte', perJaarTerug: [50, 20, 0] },
+        ]),
+        demoFormulieren('flamingo', [{ id: '12', naam: 'Contact (oud)', perJaarTerug: [0, 0, 0, 97, 88, 71, 40, 22] }]),
+        demoFormulieren('eigen', [{ id: 'offertes_oud', naam: 'wp_offertes_oud', pagina: 'gevonden in de database · kolommen: e-mail, naam, telefoon', perJaarTerug: [0, 0, 0, 60, 45] }]),
+        demoBron('wpmailsmtp', [900, 300]),
+        demoBron('mailpoet', [140, 210, 180, 90], { perMaand: demoMaanden([4, 22, 31, 18]) }),
+        demoBron('woocommerce', [412, 530, 488, 301, 260, 199, 140, 96, 41], { opschonen: null }),
         demoBron('gebruikers', [88, 120, 104, 77, 60, 31]),
         demoBron('reacties', [3, 12, 25, 48, 30, 16, 9]),
       ],
