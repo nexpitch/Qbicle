@@ -1,4 +1,5 @@
 import { audit, type Actor } from './audit.ts';
+import { backupBewijsVoorStand, type BackupOordeel } from './backup.ts';
 import type { Platform } from './context.ts';
 import { assetLabel, getDashboard, type Dashboard } from './dashboard.ts';
 import { many, one } from './db.ts';
@@ -68,6 +69,11 @@ export interface Stand {
     opgelostBinnenTermijn: number;
     opgelost: number;
   };
+  /**
+   * Back-up-bewijs uit doorgestuurde back-upmails (vlag QBICLE_BACKUP). Null = niet gecontroleerd:
+   * dan blijft back-up alleen "Opgegeven door jou".
+   */
+  backup: BackupOordeel | null;
   zelfopgave: { vraag: ZelfopgaveVraag; titel: string; tekst: string; antwoord: ZelfopgaveAntwoord | null; toelichting: string | null; door: string | null; op: Date | null }[];
 }
 
@@ -103,6 +109,7 @@ export async function getStand(p: Pick<Platform, 'pool'>, userId: string, organi
     organisatie: org.name,
     gemaakt: now,
     dashboard: d,
+    backup: await backupBewijsVoorStand(p.pool, organizationId, now),
     updates: {
       regels,
       open: regels.filter((r) => !r.opgelost).length,
