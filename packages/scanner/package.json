@@ -14,7 +14,7 @@
     "@qbicle/devices": "*",
     "@qbicle/score": "*",
     "parse5": "^7.3.0",
-    "tldts": "^7.0.19"
+    "tldts": "^7.6.2"
   },
   "scripts": {
     "meetset": "tsx meetset/cli.ts"
