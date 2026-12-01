@@ -158,7 +158,7 @@ import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
 import { KOPPELINGEN } from '@qbicle/koppelingen';
 import QRCode from 'qrcode';
 import { getCommissiefactuurBestand, getPartnerCommissie, getPartnerPortaal, openstaandeMfaSleutel, partnerportaalAan, partnerSessieNodig, portaalToegang } from '@qbicle/platform';
-import { getJeItPartners, getPartnerAccount, getTeDoen, listGeblokkeerd } from '@qbicle/platform';
+import { getJeItPartners, getPartnerAccount, getTeDoen, isKlantFilter, isKlantSortering, listGeblokkeerd } from '@qbicle/platform';
 import {
   AbonnementenPage,
   CommissiePage,
@@ -418,7 +418,14 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const r = await portaalPagina(c, '');
     if ('redirect' in r) return r.redirect;
     const pp = await getPartnerPortaal(p, r.s, r.t.partner.id);
-    return c.html(<PartnerPortaalPage user={r.s.user} pp={pp} />);
+    const q = c.req.query();
+    const zoek = {
+      zoek: (q.zoek ?? '').slice(0, 120),
+      filter: isKlantFilter(q.filter) ? q.filter : 'alle',
+      soort: /^[a-z0-9-]{1,40}$/.test(q.soort ?? '') ? q.soort! : 'alle',
+      sortering: isKlantSortering(q.sortering) ? q.sortering : 'urgentie',
+    } as const;
+    return c.html(<PartnerPortaalPage user={r.s.user} pp={pp} zoek={zoek} />);
   });
 
   app.get('/p/:partner/te-doen', async (c) => {

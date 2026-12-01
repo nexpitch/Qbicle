@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { basisPakket, controleerPdf, loadCatalog, parseCatalog, partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
+import { onderdelenVoor, soortKlant, zoekKlanten, basisPakket, controleerPdf, loadCatalog, parseCatalog, partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
 
 const k = (x: Partial<PortaalKlant>): PortaalKlant => ({
   id: x.naam ?? 'x',
@@ -8,6 +8,9 @@ const k = (x: Partial<PortaalKlant>): PortaalKlant => ({
   abonnementBeheren: true,
   gratisBasis: false,
   bevestigd: true,
+  onderdelen: [],
+  soort: 'mkb',
+  soortNaam: 'MKB',
   urgentie: null,
   band: null,
   stand: 'rustig',
@@ -72,5 +75,43 @@ describe('commissie: regels', () => {
     expect(() => controleerPdf(Buffer.from('<html>').toString('base64'))).toThrow(/pdf/);
     expect(() => controleerPdf('')).toThrow(/pdf/);
     expect(() => controleerPdf(Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(5 * 1024 * 1024)]).toString('base64'))).toThrow(/5 MB/);
+  });
+});
+
+describe('klantenlijst: onderdelen, zoeken, filteren en sorteren', () => {
+  const g = (key: string, count: number, withIssues: number, level: string) => ({ key, count, withIssues, level });
+  it('vijf onderdelen; niets in beeld of niet gecontroleerd is nooit groen', () => {
+    const o = onderdelenVoor([g('domeinen', 2, 0, 'ok'), g('websites', 1, 1, 'warn'), g('mail', 1, 1, 'crit'), g('servers', 0, 0, 'ok'), g('cloud', 2, 0, 'ok'), g('netwerk', 0, 0, 'ok'), g('apparaten', 0, 0, 'ok')], true);
+    expect(o.map((x) => [x.key, x.stand])).toEqual([
+      ['websites', 'warn'],
+      ['mail', 'crit'],
+      ['servers', 'leeg'],
+      ['cloud', 'ok'],
+      ['netwerk', 'leeg'],
+    ]);
+    expect(o[0]).toMatchObject({ aantal: 3, metProblemen: 1 });
+    expect(onderdelenVoor([g('cloud', 2, 0, 'ok')], false).every((x) => x.stand === 'onbekend')).toBe(true);
+    expect(onderdelenVoor(null, true).every((x) => x.stand === 'onbekend')).toBe(true);
+  });
+  it('zoekt op naam, filtert op stand en sorteert', () => {
+    const lijst = [
+      k({ naam: 'Zonnetje', stand: 'rustig', urgentie: 5, openActies: 0, laatsteControle: new Date('2026-12-01') }),
+      k({ naam: 'Bakker', stand: 'niet_gecontroleerd', laatsteControle: new Date('2026-11-19'), bevestigd: false }),
+      k({ naam: 'Apotheek', stand: 'urgent', urgentie: 80, openActies: 3, laatsteControle: new Date('2026-12-01'), gratisBasis: true }),
+    ];
+    expect(zoekKlanten(lijst, {}).map((x) => x.naam)).toEqual(['Apotheek', 'Bakker', 'Zonnetje']);
+    expect(zoekKlanten(lijst, { sortering: 'naam' }).map((x) => x.naam)).toEqual(['Apotheek', 'Bakker', 'Zonnetje']);
+    expect(zoekKlanten(lijst, { sortering: 'controle' })[0]!.naam).toBe('Bakker');
+    expect(zoekKlanten(lijst, { sortering: 'acties' })[0]!.naam).toBe('Apotheek');
+    expect(zoekKlanten(lijst, { zoek: 'ZON' }).map((x) => x.naam)).toEqual(['Zonnetje']);
+    expect(zoekKlanten(lijst, { filter: 'urgent' }).map((x) => x.naam)).toEqual(['Apotheek']);
+    expect(zoekKlanten(lijst, { filter: 'niet_gecontroleerd' }).map((x) => x.naam)).toEqual(['Bakker']);
+    expect(zoekKlanten(lijst, { filter: 'onbevestigd' }).map((x) => x.naam)).toEqual(['Bakker']);
+    expect(zoekKlanten(lijst, { filter: 'gratis' }).map((x) => x.naam)).toEqual(['Apotheek']);
+    const metSoort = lijst.map((x) => ({ ...x, ...soortKlant(x) }));
+    expect(metSoort.map((x) => x.soortNaam)).toEqual(['Geen abonnement', 'Geen abonnement', 'Gratis']);
+    expect(zoekKlanten(metSoort, { soort: 'gratis' }).map((x) => x.naam)).toEqual(['Apotheek']);
+    expect(zoekKlanten(metSoort, { sortering: 'soort' })[0]!.naam).toBe('Apotheek');
+    expect(soortKlant({ gratisBasis: false, abonnementZichtbaar: false, pakket: null, abonnementStatus: null }).soortNaam).toBe('Onbekend');
   });
 });

@@ -32,6 +32,98 @@ export const MAX_KLANTEN_OP_SCHERM = 200;
 
 export type KlantStand = 'urgent' | 'aandacht' | 'rustig' | 'niet_gecontroleerd' | 'geen_toegang';
 
+/**
+ * Stand per onderdeel (Erik 1-12-2026: per klant in één blik zien waar het rood, oranje of groen is).
+ * 'leeg' = niets van dit onderdeel in beeld; 'onbekend' = niet gecontroleerd. Geen van beide is groen.
+ */
+export type OnderdeelStand = 'crit' | 'warn' | 'ok' | 'leeg' | 'onbekend';
+export type OnderdeelKey = 'websites' | 'mail' | 'servers' | 'cloud' | 'netwerk';
+
+export const PORTAAL_ONDERDELEN: { key: OnderdeelKey; label: string; groepen: string[] }[] = [
+  { key: 'websites', label: 'Websites', groepen: ['domeinen', 'websites'] },
+  { key: 'mail', label: 'E-mail', groepen: ['mail'] },
+  { key: 'servers', label: 'Servers', groepen: ['servers'] },
+  { key: 'cloud', label: 'Cloud', groepen: ['cloud'] },
+  { key: 'netwerk', label: 'Netwerk', groepen: ['netwerk', 'apparaten'] },
+];
+
+export interface PortaalOnderdeel {
+  key: OnderdeelKey;
+  label: string;
+  stand: OnderdeelStand;
+  /** Assets in dit onderdeel, en hoeveel daarvan iets vragen. */
+  aantal: number;
+  metProblemen: number;
+}
+
+/** Puur: van de groepen van het dashboard naar vijf onderdelen voor het portaal. */
+export function onderdelenVoor(
+  groepen: { key: string; count: number; withIssues: number; level: string }[] | null,
+  gecontroleerd: boolean,
+): PortaalOnderdeel[] {
+  return PORTAAL_ONDERDELEN.map((o) => {
+    const gs = (groepen ?? []).filter((g) => o.groepen.includes(g.key));
+    const aantal = gs.reduce((t, g) => t + g.count, 0);
+    const metProblemen = gs.reduce((t, g) => t + g.withIssues, 0);
+    let stand: OnderdeelStand;
+    if (!groepen || !gecontroleerd) stand = 'onbekend';
+    else if (aantal === 0) stand = 'leeg';
+    else if (gs.some((g) => g.count && g.level === 'crit')) stand = 'crit';
+    else if (gs.some((g) => g.count && g.level === 'warn')) stand = 'warn';
+    else if (gs.some((g) => g.count && g.level === 'unk')) stand = 'onbekend';
+    else stand = 'ok';
+    return { key: o.key, label: o.label, stand, aantal, metProblemen };
+  });
+}
+
+export type KlantSortering = 'urgentie' | 'naam' | 'controle' | 'acties' | 'soort';
+
+/** Soort klant uit het abonnement: Gratis, Start, MKB, Business/Corporate, Geen abonnement of Onbekend. */
+export function soortKlant(k: Pick<PortaalKlant, 'gratisBasis' | 'abonnementZichtbaar' | 'pakket' | 'abonnementStatus'>): { soort: string; soortNaam: string } {
+  if (k.gratisBasis) return { soort: 'gratis', soortNaam: 'Gratis' };
+  if (!k.abonnementZichtbaar) return { soort: 'onbekend', soortNaam: 'Onbekend' };
+  if (!k.pakket || !k.abonnementStatus || k.abonnementStatus === 'beeindigd') return { soort: 'geen', soortNaam: 'Geen abonnement' };
+  return { soort: k.pakket.id, soortNaam: k.pakket.naam.replace(/^Qbicle /, '') };
+}
+const SOORT_VOLGORDE = ['gratis', 'start', 'mkb', 'business', 'corporate'];
+const soortRang = (s: string) => (SOORT_VOLGORDE.includes(s) ? SOORT_VOLGORDE.indexOf(s) : s === 'geen' ? 90 : s === 'onbekend' ? 99 : 50);
+export type KlantFilter = 'alle' | 'urgent' | 'aandacht' | 'niet_gecontroleerd' | 'rustig' | 'onbevestigd' | 'gratis';
+
+export function isKlantSortering(x: unknown): x is KlantSortering {
+  return x === 'urgentie' || x === 'naam' || x === 'controle' || x === 'acties' || x === 'soort';
+}
+export function isKlantFilter(x: unknown): x is KlantFilter {
+  return ['alle', 'urgent', 'aandacht', 'niet_gecontroleerd', 'rustig', 'onbevestigd', 'gratis'].includes(String(x));
+}
+
+/** Zoeken (naam), filteren en sorteren. Puur, zodat het ook bij 200 klanten zonder database-rondjes kan. */
+export function zoekKlanten(klanten: PortaalKlant[], opts: { zoek?: string; filter?: KlantFilter; soort?: string; sortering?: KlantSortering }): PortaalKlant[] {
+  const z = (opts.zoek ?? '').trim().toLocaleLowerCase('nl');
+  const f = opts.filter ?? 'alle';
+  const lijst = klanten.filter((k) => {
+    if (z && !k.naam.toLocaleLowerCase('nl').includes(z)) return false;
+    if (opts.soort && opts.soort !== 'alle' && k.soort !== opts.soort) return false;
+    if (f === 'alle') return true;
+    if (f === 'onbevestigd') return !k.bevestigd;
+    if (f === 'gratis') return k.gratisBasis;
+    if (f === 'niet_gecontroleerd') return k.stand === 'niet_gecontroleerd' || k.stand === 'geen_toegang';
+    return k.stand === f;
+  });
+  switch (opts.sortering ?? 'urgentie') {
+    case 'naam':
+      return [...lijst].sort((a, b) => a.naam.localeCompare(b.naam, 'nl'));
+    case 'controle':
+      // Langst niet gecontroleerd eerst: daar moet je het eerst naar kijken.
+      return [...lijst].sort((a, b) => (a.laatsteControle?.getTime() ?? 0) - (b.laatsteControle?.getTime() ?? 0) || a.naam.localeCompare(b.naam, 'nl'));
+    case 'soort':
+      return [...lijst].sort((a, b) => soortRang(a.soort) - soortRang(b.soort) || VOLGORDE[a.stand] - VOLGORDE[b.stand] || a.naam.localeCompare(b.naam, 'nl'));
+    case 'acties':
+      return [...lijst].sort((a, b) => b.openActies - a.openActies || a.naam.localeCompare(b.naam, 'nl'));
+    default:
+      return sorteerKlanten(lijst);
+  }
+}
+
 export interface PortaalKlant {
   id: string;
   naam: string;
@@ -53,6 +145,11 @@ export interface PortaalKlant {
   gratisBasis: boolean;
   /** De eigenaar van de klant heeft bevestigd dat dit zijn IT-partner is. */
   bevestigd: boolean;
+  /** Stand per onderdeel (websites, e-mail, servers, cloud, netwerk). */
+  onderdelen: PortaalOnderdeel[];
+  /** Soort klant voor label en filter (Erik 1-12-2026): 'gratis', een pakket-id, 'geen' of 'onbekend'. */
+  soort: string;
+  soortNaam: string;
   /** Mag deze medewerker het abonnement zien? (Een meekijkende partner niet.) */
   abonnementZichtbaar: boolean;
   abonnementStatus: string | null;
@@ -170,7 +267,7 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
     ]);
     const sub = b?.abonnement ?? null;
     const plan = sub ? findPlan(p.catalog, sub.plan) : undefined;
-    const basis = {
+    const basis0 = {
       id: l.client_org_id,
       naam: l.name,
       toegang: l.access,
@@ -183,8 +280,9 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
       proefTot: sub?.status === 'proef' ? sub.trialEndsAt : null,
       maandprijsCenten: geldZichtbaar && sub && sub.status !== 'beeindigd' ? sub.monthlyPriceCents : null,
     };
+    const basis = { ...basis0, ...soortKlant(basis0) };
     if (!d) {
-      const k = { ...basis, urgentie: null, band: null, stand: 'geen_toegang' as const, openActies: 0, laatsteControle: null, nieuwDezeWeek: 0, opgelostDezeWeek: 0 };
+      const k = { ...basis, onderdelen: onderdelenVoor(null, false), urgentie: null, band: null, stand: 'geen_toegang' as const, openActies: 0, laatsteControle: null, nieuwDezeWeek: 0, opgelostDezeWeek: 0 };
       return { ...k, dezeWeek: zinDezeWeek(k) };
     }
     const gecontroleerd = d.lastScanAt !== null && d.lastScanAt > weekGeleden;
@@ -192,6 +290,7 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
     const stand: KlantStand = !gecontroleerd ? 'niet_gecontroleerd' : d.level === 'crit' ? 'urgent' : openActies > 0 ? 'aandacht' : 'rustig';
     const k = {
       ...basis,
+      onderdelen: onderdelenVoor(d.groups, gecontroleerd && d.hasData),
       urgentie: d.hasData ? d.urgency : null,
       band: d.hasData ? d.band.label : null,
       stand,

@@ -103,6 +103,8 @@ describe.skipIf(!hasDb)('partneromgeving: rollen, account, bevestiging en terugk
     const eig = await getPartnerPortaal(p, sanne.s, msp);
     expect(eig.geldZichtbaar).toBe(true);
     expect(eig.klanten[0]!.maandprijsCenten).toBeGreaterThan(0);
+    expect(eig.klanten[0]).toMatchObject({ soort: 'mkb', soortNaam: 'MKB' });
+    expect(eig.klanten[0]!.onderdelen.map((o) => o.key)).toEqual(['websites', 'mail', 'servers', 'cloud', 'netwerk']);
     for (const u of [joris, mila]) {
       const pp = await getPartnerPortaal(p, u.s, msp);
       expect(pp.geldZichtbaar).toBe(false);

@@ -993,3 +993,29 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
 .pp-rollen dd { margin: 0; }
 .it-partner .it-partner-regel + .it-partner-regel { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
 .it-partner p { margin: 4px 0; }
+
+/* Klantenlijst: zoeken, filteren en stand per onderdeel (Erik 1-12-2026). */
+.pp-zoekbalk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 10px; }
+.pp-zoekbalk .pp-zoek { flex: 1 1 240px; }
+.pp-zoekbalk input[type="search"] { width: 100%; }
+.pp-legenda { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 12px; }
+.pp-klant-rij { grid-template-columns: 64px minmax(0, 1fr) auto auto; }
+.pp-onderdelen { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 64px); gap: 6px; }
+.pp-od { display: inline-flex; align-items: center; gap: 4px; font-size: .78rem; }
+.pp-onderdelen .pp-od { flex-direction: column; justify-content: center; gap: 2px; padding: 6px 2px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); text-align: center; }
+.pp-od-icoon { font-size: .9rem; line-height: 1; font-weight: 700; }
+.pp-od-crit { color: var(--st-crit); } .pp-onderdelen .pp-od-crit { background: var(--st-crit-bg); border-color: #EBC3C8; }
+.pp-od-warn { color: var(--st-warn); } .pp-onderdelen .pp-od-warn { background: var(--st-warn-bg); border-color: #F0DDBB; }
+.pp-od-ok { color: var(--st-ok); } .pp-onderdelen .pp-od-ok { background: var(--st-ok-bg); border-color: #C7E6D6; }
+.pp-od-leeg, .pp-od-onbekend { color: var(--muted); }
+.pp-onderdelen .pp-od-onbekend { border-style: dashed; }
+@media (max-width: 1000px) {
+  .pp-klant-rij { grid-template-columns: 56px minmax(0, 1fr) auto; }
+  .pp-klant-rij .pp-onderdelen { grid-column: 2 / -1; grid-row: 2; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .pp-klant-rij { grid-template-columns: 48px minmax(0, 1fr); }
+  .pp-klant-rij .pp-onderdelen { grid-column: 1 / -1; grid-row: auto; }
+}
+.pp-soort { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--fg); font-weight: 600; font-size: .78rem; }
+.pp-soort-gratis { border-style: dashed; color: var(--muted); }

@@ -6,8 +6,13 @@ import {
   type Catalog,
   type PartnerAccount,
   type PartnerCommissie,
+  zoekKlanten,
+  type KlantFilter,
+  type KlantSortering,
+  type OnderdeelStand,
   type PartnerPortaal,
   type PortaalKlant,
+  type PortaalOnderdeel,
   type Role,
   type TeDoen,
   type TeDoenActie,
@@ -117,8 +122,11 @@ function standaardPakket(c: { plans: { id: string; nietInbegrepen: unknown[] }[]
   return (c.plans.find((x) => x.nietInbegrepen.length === 0) ?? c.plans[0])?.id;
 }
 
-export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; now?: Date }) {
+export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; now?: Date; zoek?: { zoek?: string; filter?: KlantFilter; soort?: string; sortering?: KlantSortering } }) {
   const { pp } = props;
+  const lijst = zoekKlanten(pp.klanten, props.zoek ?? {});
+  // Alleen de soorten die echt voorkomen, in vaste volgorde.
+  const soorten = [...new Map(pp.klanten.map((k) => [k.soort, k.soortNaam])).entries()];
   const t = pp.totalen;
   const base = `/p/${pp.partner.id}`;
   const onbevestigd = pp.klanten.filter((k) => !k.bevestigd).length;
@@ -183,32 +191,93 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
           </p>
         </section>
       ) : (
-        <ol class="pp-lijst" aria-label="Je klanten, zwaarste eerst">
-          {pp.klanten.map((k) => {
-            const st = STAND[k.stand];
-            const getal = k.stand === 'niet_gecontroleerd' || k.stand === 'geen_toegang' ? null : k.urgentie;
-            return (
-              <li class={`pp-klant lvl-${st.kind}`} data-klant={k.id}>
-                <div class={`pp-getal pp-${st.kind}`} aria-label={getal === null ? st.tekst : `Urgentie ${getal} van 100`}>
-                  {getal === null ? <span class="pp-vraag">?</span> : getal}
-                </div>
-                <div class="pp-tekst">
-                  <h2 class="break">{k.naam}</h2>
-                  <p class="pp-zin">{k.dezeWeek}</p>
-                  <p class="small muted pp-meta">
-                    <Status kind={st.kind}>{st.tekst}</Status>
-                    <span>{k.laatsteControle ? `Gecontroleerd ${controleTijd(k.laatsteControle, props.now)}` : 'Nog geen controle'}</span>
-                    {k.openActies ? <span>{k.openActies === 1 ? '1 open actie' : `${k.openActies} open acties`}</span> : null}
-                    {k.bevestigd ? null : <span>Klant moet nog bevestigen</span>}
-                  </p>
-                </div>
-                <a class="btn secondary pp-knop" href={`/o/${k.id}/overzicht`}>
-                  Openen
-                </a>
-              </li>
-            );
-          })}
-        </ol>
+        <>
+          <form class="pp-zoekbalk" method="get" action={base} role="search">
+            <label class="pp-zoek">
+              <span class="sr-only">Zoek een klant</span>
+              <input type="search" name="zoek" value={props.zoek?.zoek ?? ''} placeholder="Zoek een klant" maxlength={120} autocomplete="off" />
+            </label>
+            <label>
+              <span class="sr-only">Toon</span>
+              <select name="filter" aria-label="Toon">
+                {FILTERS.map(([v, l]) => (
+                  <option value={v} selected={(props.zoek?.filter ?? 'alle') === v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span class="sr-only">Soort klant</span>
+              <select name="soort" aria-label="Soort klant">
+                <option value="alle">Alle soorten</option>
+                {soorten.map(([v, l]) => (
+                  <option value={v} selected={props.zoek?.soort === v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span class="sr-only">Sorteer op</span>
+              <select name="sortering" aria-label="Sorteer op">
+                {SORTERINGEN.map(([v, l]) => (
+                  <option value={v} selected={(props.zoek?.sortering ?? 'urgentie') === v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button class="btn secondary" type="submit">
+              Toon
+            </button>
+          </form>
+          <OnderdeelLegenda />
+          {lijst.length === 0 ? (
+            <p class="melding small">
+              Geen klanten gevonden. <a href={base}>Toon alle klanten</a>
+            </p>
+          ) : (
+            <ol class="pp-lijst" aria-label={`Je klanten (${lijst.length})`}>
+              {lijst.map((k) => {
+                const st = STAND[k.stand];
+                const getal = k.stand === 'niet_gecontroleerd' || k.stand === 'geen_toegang' ? null : k.urgentie;
+                return (
+                  <li class={`pp-klant pp-klant-rij lvl-${st.kind}`} data-klant={k.id}>
+                    <div class={`pp-getal pp-${st.kind}`} aria-label={getal === null ? st.tekst : `Urgentie ${getal} van 100`}>
+                      {getal === null ? <span class="pp-vraag">?</span> : getal}
+                    </div>
+                    <div class="pp-tekst">
+                      <h2 class="break">{k.naam}</h2>
+                      <p class="pp-zin">{k.dezeWeek}</p>
+                      <p class="small muted pp-meta">
+                        <Status kind={st.kind}>{st.tekst}</Status>
+                        <span class={`pp-soort pp-soort-${k.soort}`}>{k.soortNaam}</span>
+                        <span>{k.laatsteControle ? `Gecontroleerd ${controleTijd(k.laatsteControle, props.now)}` : 'Nog geen controle'}</span>
+                        {k.openActies ? <span>{k.openActies === 1 ? '1 open actie' : `${k.openActies} open acties`}</span> : null}
+                        {k.bevestigd ? null : <span>Klant moet nog bevestigen</span>}
+                      </p>
+                    </div>
+                    <ul class="pp-onderdelen" aria-label={`Stand per onderdeel bij ${k.naam}`}>
+                      {k.onderdelen.map((o) => (
+                        <li class={`pp-od pp-od-${o.stand}`} title={onderdeelTitel(o)}>
+                          <span class="pp-od-icoon" aria-hidden="true">
+                            {OD[o.stand].icoon}
+                          </span>
+                          <span class="pp-od-naam">{o.label}</span>
+                          <span class="sr-only">: {onderdeelTitel(o)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <a class="btn secondary pp-knop" href={`/o/${k.id}/overzicht`}>
+                      Openen
+                    </a>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </>
       )}
       {pp.meerDanScherm ? <p class="small muted">Je ziet de eerste {pp.klanten.length} klanten. Zoeken en bladeren komen in een volgende versie.</p> : null}
 
@@ -236,6 +305,53 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
         Je partner-ID voor bestaande klanten: <code class="mono-wrap">{pp.partner.id}</code>. Een klant kan je toegang altijd zelf stoppen.
       </p>
     </Layout>
+  );
+}
+
+const FILTERS: [KlantFilter, string][] = [
+  ['alle', 'Alle klanten'],
+  ['urgent', 'Urgent'],
+  ['aandacht', 'Aandacht'],
+  ['niet_gecontroleerd', 'Niet gecontroleerd'],
+  ['rustig', 'Rustig'],
+  ['onbevestigd', 'Moet nog bevestigen'],
+  ['gratis', 'Gratis basis'],
+];
+const SORTERINGEN: [KlantSortering, string][] = [
+  ['urgentie', 'Urgentie, zwaarste eerst'],
+  ['naam', 'Naam, A tot Z'],
+  ['controle', 'Langst niet gecontroleerd'],
+  ['acties', 'Meeste open acties'],
+  ['soort', 'Soort klant'],
+];
+
+/** Kleur én vorm én tekst: nooit alleen kleur (toegankelijk bij kleurenblindheid). */
+const OD: Record<OnderdeelStand, { icoon: string; tekst: string }> = {
+  crit: { icoon: '◆', tekst: 'urgent' },
+  warn: { icoon: '▲', tekst: 'aandacht' },
+  ok: { icoon: '●', tekst: 'in orde' },
+  leeg: { icoon: '–', tekst: 'niets in beeld' },
+  onbekend: { icoon: '?', tekst: 'niet gecontroleerd' },
+};
+
+function onderdeelTitel(o: PortaalOnderdeel): string {
+  const t = `${o.label}: ${OD[o.stand].tekst}`;
+  if (o.stand === 'leeg' || o.stand === 'onbekend') return t;
+  return o.metProblemen ? `${t} (${o.metProblemen} van ${o.aantal} vragen aandacht)` : `${t} (${o.aantal})`;
+}
+
+function OnderdeelLegenda() {
+  return (
+    <p class="small muted pp-legenda">
+      {(['crit', 'warn', 'ok', 'leeg', 'onbekend'] as OnderdeelStand[]).map((s) => (
+        <span class={`pp-od pp-od-${s}`}>
+          <span class="pp-od-icoon" aria-hidden="true">
+            {OD[s].icoon}
+          </span>
+          {OD[s].tekst.replace(/^./, (c) => c.toUpperCase())}
+        </span>
+      ))}
+    </p>
   );
 }
 
