@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  setVatDetails,
   changePlan,
   checkoutSubscription,
   checkVatNumber,
@@ -225,11 +226,11 @@ describe.skipIf(!hasDb)('btw verlegd voor EU-klanten buiten NL', () => {
   it('registreren met land en btw-nummer: meteen gecontroleerd', async () => {
     await registerSignup(
       p,
-      { email: 'nieuw@bedrijf.be', organizationName: 'Bedrijf BE', plan: 'mkb', interval: 'jaar', country: 'BE', vatNumber: 'BE 0111.222.333' },
+      { email: 'nieuw@bedrijf.be', organizationName: 'Bedrijf BE', plan: 'mkb', interval: 'jaar', country: 'BE', vatNumber: 'BE 0111.222.333', akkoord: true },
       { userId: null, ip: '198.51.100.9' },
     );
     await expect(
-      registerSignup(p, { email: 'fout@bedrijf.be', organizationName: 'Fout', plan: 'mkb', country: 'BE', vatNumber: 'DE123456789' }, { userId: null }),
+      registerSignup(p, { email: 'fout@bedrijf.be', organizationName: 'Fout', plan: 'mkb', country: 'BE', vatNumber: 'DE123456789', akkoord: true }, { userId: null }),
     ).rejects.toMatchObject({ code: 'ongeldige_invoer' });
     const token = extractToken(p.mailer.last('nieuw@bedrijf.be')!.text, 'qbl_')!;
     const r = await login(p, token, { userId: null });
@@ -238,5 +239,27 @@ describe.skipIf(!hasDb)('btw verlegd voor EU-klanten buiten NL', () => {
     expect(d).toMatchObject({ land: 'BE', btwNummer: 'BE0111222333' });
     expect(d.btw.laatsteControle).toMatchObject({ status: 'geldig', source: 'registratie' });
     expect((await getBilling(p, r.session.user.id, done!.organizationId)).btw.verlegd).toBe(true);
+  });
+
+  it('afrekenen: land en btw-nummer pas bij betalen; tarief gewijzigd betekent eerst opnieuw tonen', async () => {
+    // Proef zonder land: standaard Nederland, gewoon btw.
+    const org = (await createOrganization(p, eigenaar, { name: `Proef ${++n}`, kind: 'klant' })).id;
+    await startSubscription(p, eigenaar, org, { plan: 'mkb', interval: 'maand' });
+    expect(await getBillingDetails(p, eigenaar.userId, org)).toMatchObject({ land: 'NL', btwNummer: null });
+
+    // Zelfde gegevens: niets gewijzigd.
+    expect(await setVatDetails(p, eigenaar, org, { land: 'NL', btwNummer: null })).toMatchObject({ gewijzigd: false, tariefGewijzigd: false });
+    // Ander EU-land zonder nummer: land gewijzigd, tarief blijft.
+    expect(await setVatDetails(p, eigenaar, org, { land: 'BE', btwNummer: null })).toMatchObject({ gewijzigd: true, tariefGewijzigd: false });
+    // Met geldig nummer: VIES-controle en 0%.
+    const v = await setVatDetails(p, eigenaar, org, { land: 'BE', btwNummer: 'BE 0222.333.444' });
+    expect(v).toMatchObject({ gewijzigd: true, tariefGewijzigd: true, btw: { verlegd: true } });
+    // Fout formaat: duidelijke melding, niets opgeslagen.
+    await expect(setVatDetails(p, eigenaar, org, { land: 'BE', btwNummer: 'NL123456789B01' })).rejects.toMatchObject({ code: 'ongeldige_invoer' });
+    expect(await getBillingDetails(p, eigenaar.userId, org)).toMatchObject({ land: 'BE', btwNummer: 'BE0222333444' });
+    // Overige factuurgegevens blijven staan.
+    await updateBillingDetails(p, eigenaar, org, { naam: 'Proef BV', land: 'BE', btwNummer: 'BE0222333444', adres: 'Straat 1' });
+    await setVatDetails(p, eigenaar, org, { land: 'NL', btwNummer: null });
+    expect(await getBillingDetails(p, eigenaar.userId, org)).toMatchObject({ naam: 'Proef BV', adres: 'Straat 1', land: 'NL', btwNummer: null });
   });
 });

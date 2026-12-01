@@ -1,7 +1,7 @@
 import { mailDienstVoor, mailHostsVan, nagemaaktUitleg, type Dashboard, type NagemaaktBeoordeling, type NagemaaktOverzicht } from '@qbicle/platform';
 import type { NagemaaktDomein } from '@qbicle/scanner';
 import { beoordeelMailbescherming, samenvattingMailbescherming, type MailbeschermingRegel } from '@qbicle/koppelingen';
-import { datum, datumTijd, FormError } from '../layout.tsx';
+import { datum, datumTijd, FormError, Waarom } from '../layout.tsx';
 
 /**
  * E-mailbescherming (30-11): drie vragen in gewone taal.
@@ -162,7 +162,10 @@ export function MailbeschermingSectie(props: { d: Pick<Dashboard, 'assets' | 'ma
   return (
     <section class="card mailbescherming" aria-labelledby="mb-kop">
       <h2 id="mb-kop">E-mailbescherming</h2>
-      <p class="small">Qbicle leest geen mail. We kijken of de bescherming van je maildienst aan staat, en of iemand zich voordoet als jou.</p>
+      <p class="small">
+        Qbicle leest geen mail. We kijken of de bescherming van je maildienst aan staat, en of iemand zich voordoet als jou.{' '}
+        <Waarom artikel="e-mailbescherming">Waarom is dit belangrijk?</Waarom>
+      </p>
 
       <div class="mb-blok">
         <h3>1. Je maildienst</h3>

@@ -1,5 +1,6 @@
 import type { AssetDetail, WpKoppeling } from '@qbicle/platform';
 import { bewaartermijnBericht, perSoort, PG_SOORTEN, termijnTekst } from '@qbicle/scanner';
+import { Uitklapgroep } from './assettabs.tsx';
 import { Controle, datum, datumTijd, Status } from '../layout.tsx';
 
 /**
@@ -75,15 +76,15 @@ function Groep(props: { titel: string; regels: Regel[] }) {
   if (!props.regels.length) return null;
   const order: Record<Kind, number> = { crit: 0, warn: 1, ok: 2, unk: 3 };
   const regels = [...props.regels].sort((a, b) => order[regelKind(a)] - order[regelKind(b)] || Number(b.actief !== false) - Number(a.actief !== false));
+  // Wat nodig is, staat al in het lijstje erboven; de volledige lijsten blijven dicht.
   return (
-    <div class="stack-sm">
-      <h3>{props.titel}</h3>
+    <Uitklapgroep titel={props.titel} kinds={regels.map(regelKind)} open={false}>
       <ul class="list">
         {regels.map((r) => (
           <Rij r={r} />
         ))}
       </ul>
-    </div>
+    </Uitklapgroep>
   );
 }
 

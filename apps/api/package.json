@@ -12,6 +12,7 @@
     "@qbicle/koppelingen": "*",
     "@qbicle/ops": "*",
     "@qbicle/platform": "*",
+    "@qbicle/poortscan": "*",
     "hono": "^4.13.22",
     "zod": "^4.6.7",
     "@qbicle/assistent": "*"

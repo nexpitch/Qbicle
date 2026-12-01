@@ -4,6 +4,7 @@ import { PRODUCTS, productByKey } from './kennis/software.ts';
 import { beoordeelWp, wpSource } from './kennis/wordpress-org.ts';
 import { sharedVulnDb } from './kennis/index.ts';
 import { beoordeel, vulnsFor, type DetectedSoftware } from './software.ts';
+import { beoordeelSignalen, type WpSignalenIn, type WpSignalenOverzicht } from './wp-signalen.ts';
 import { beoordeelPersoonsgegevens, type PgOverzicht, type PgTermijnen, type WpPersoonsgegevensIn } from './wp-persoonsgegevens.ts';
 
 /**
@@ -32,6 +33,8 @@ export interface WpInventaris {
   autoUpdatesKern?: boolean;
   plugins: WpOnderdeelIn[];
   themas: WpOnderdeelIn[];
+  /** Extra controles: back-ups, instellingen, tweestap, AVG-verzoeken, privacy (plug-in 0.3+, zie wp-signalen.ts). */
+  signalen?: WpSignalenIn;
   /** Bekende lekken uit de lekbron (Wordfence/WPScan/Patchstack, nog te kiezen). */
   lekken?: WpLekIn[];
   /** Persoonsgegevens die de site zelf bewaart: alleen aantallen per jaar, nooit inhoud. */
@@ -96,6 +99,8 @@ export interface WpOverzicht {
   nodig: WpNodig[];
   autoUpdatesKern: boolean | null;
   aantal: { plugins: number; uit: number; themas: number };
+  /** Extra controles via de plug-in (zie wp-signalen.ts). */
+  controles: WpSignalenOverzicht;
   /** Persoonsgegevens per bron en per jaar (null als de plug-in dit nog niet stuurt). */
   persoonsgegevens: PgOverzicht | null;
 }
@@ -313,6 +318,7 @@ export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = s
     nodig: nodig.sort((a, b) => a.volgorde - b.volgorde).map(({ volgorde: _, ...n }) => n),
     autoUpdatesKern: inv.autoUpdatesKern ?? null,
     aantal: { plugins: inv.plugins.length, uit: inv.plugins.filter((p) => !p.actief).length, themas: inv.themas.length },
+    controles: beoordeelSignalen(inv.signalen, inv.plugins, now),
     persoonsgegevens: inv.persoonsgegevens ? beoordeelPersoonsgegevens(inv.persoonsgegevens, pgTermijnen, now) : null,
   };
 }

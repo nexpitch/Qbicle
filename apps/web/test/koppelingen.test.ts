@@ -22,7 +22,7 @@ describe.skipIf(!hasDb)('koppelingen (testmodus)', () => {
   beforeAll(async () => {
     p = await createTestPlatform();
     web = createWeb(p, { secureCookies: true, trustProxy: false });
-    await json('/api/v1/registratie', { email: 'kop@test.nl', organisatie: 'Koppel BV', pakket: 'mkb', interval: 'jaar' }, '');
+    await json('/api/v1/registratie', { email: 'kop@test.nl', organisatie: 'Koppel BV', pakket: 'mkb', interval: 'jaar', akkoord: 'aan' }, '');
     const token = extractToken(p.mailer.last('kop@test.nl')!.text, 'qbl_')!;
     const login = await json('/api/v1/auth/inloggen', { token }, '');
     org = ((await login.json()) as any).registratie.organizationId;
@@ -71,6 +71,9 @@ describe.skipIf(!hasDb)('koppelingen (testmodus)', () => {
     expect(detail).toContain('Kopieer mail');
     expect(detail.match(/class="mini-scherm"/g)?.length).toBe(5);
     expect(detail).toContain('geen schermafbeeldingen');
+    // Persoonlijk: zonder bevestigd domein eerst verifiëren; nooit privé-Gmail.
+    expect(detail).toContain('Koppel de Google Workspace van jullie domein');
+    expect(detail).toContain('@gmail.com');
     expect(detail).not.toMatch(/<details[^>]*open/);
     const base = `/api/v1/organisaties/${org}/koppelingen/google-workspace`;
     expect((await json(`${base}/starten`, {})).status).toBe(200);
@@ -112,5 +115,43 @@ describe.skipIf(!hasDb)('koppelingen (testmodus)', () => {
     expect(html).toContain('Serverhuis Zwolle');
     expect(html).toContain('Niet gecontroleerd');
     expect(html).not.toMatch(/Leaseweb[^<]*<\/b>\s*<span[^>]*>In orde/);
+  });
+  it('bèta: alleen met vlag voor deze organisatie; toestemming eerst, vastgelegd in het logboek', async () => {
+    const base = `/api/v1/organisaties/${org}/koppelingen/google-cloud`;
+    // vlag uit: geen bèta, toestemming geven kan niet
+    let html = await (await page(`/o/${org}/koppelingen/google-workspace`)).text();
+    expect(html).not.toContain('beta-label');
+    expect((await json(`/api/v1/organisaties/${org}/koppelingen/google-workspace/beta-toestemming`, { versie: 'x', akkoord: 'ja' })).status).toBe(409);
+    const oud = { a: process.env.QBICLE_ECHTE_KOPPELINGEN, b: process.env.QBICLE_ECHTE_KOPPELINGEN_ORGS };
+    process.env.QBICLE_ECHTE_KOPPELINGEN = 'google-workspace';
+    process.env.QBICLE_ECHTE_KOPPELINGEN_ORGS = org;
+    try {
+      const wb = `/api/v1/organisaties/${org}/koppelingen/google-workspace`;
+      await json(`${wb}/intrekken`, {}); // eerder in testmodus gestart
+      html = await (await page(`/o/${org}/koppelingen/google-workspace`)).text();
+      expect(html).toContain('beta-label');
+      expect(html).toContain('Toestemming voor de bèta');
+      expect(html).toContain('name="akkoord"');
+      // zonder vinkje of met oude tekst: geweigerd
+      expect((await json(`${wb}/beta-toestemming`, { versie: 'google-workspace-beta-2026-11-30' })).status).toBe(400);
+      expect((await json(`${wb}/beta-toestemming`, { versie: 'oud', akkoord: 'ja' })).status).toBe(409);
+      // starten zonder toestemming: geweigerd
+      expect((await json(`${wb}/starten`, {})).status).toBe(409);
+      const ok = await json(`${wb}/beta-toestemming`, { versie: 'google-workspace-beta-2026-11-30', akkoord: 'ja' });
+      expect(ok.status).toBe(200);
+      const audit = await p.pool.query(`select detail from audit_log where organization_id = $1 and action = 'koppeling.beta_toestemming'`, [org]);
+      expect(audit.rows[0].detail).toMatchObject({ versie: 'google-workspace-beta-2026-11-30', email: 'kop@test.nl' });
+      html = await (await page(`/o/${org}/koppelingen/google-workspace`)).text();
+      expect(html).toContain('Toestemming voor de bèta gegeven door kop@test.nl');
+      expect((await json(`${wb}/starten`, {})).status).toBe(200);
+      await json(`${wb}/intrekken`, {});
+      const weg = await p.pool.query(`select 1 from audit_log where organization_id = $1 and action = 'koppeling.beta_ingetrokken'`, [org]);
+      expect(weg.rowCount).toBe(1);
+      // vlag geldt per koppeling: Google Cloud blijft testmodus
+      expect((await json(`${base}/beta-toestemming`, { versie: 'google-cloud-beta-2026-11-30', akkoord: 'ja' })).status).toBe(409);
+    } finally {
+      process.env.QBICLE_ECHTE_KOPPELINGEN = oud.a ?? '';
+      process.env.QBICLE_ECHTE_KOPPELINGEN_ORGS = oud.b ?? '';
+    }
   });
 });

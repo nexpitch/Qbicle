@@ -1,0 +1,148 @@
+name: Beveiliging
+
+# Geautomatiseerde beveiligingscontroles van Qbicle zelf (zie docs/security/baseline.md):
+# - SAST: Semgrep met eigen regels (blokkerend) en de standaardsets (rapport)
+# - afhankelijkheden: npm audit (blokkerend bij hoog/kritiek in productiecode)
+# - geheimen: gitleaks over de hele geschiedenis (blokkerend)
+# - container: Trivy op de image (blokkerend bij te verhelpen hoog/kritiek) en op Dockerfile/compose
+# - DAST: eigen beveiligingstest (packages/pentest) + OWASP ZAP baseline tegen een verse,
+#   lege stack in deze runner. Nooit tegen productie of klantdata.
+# Elke nacht opnieuw, zodat nieuwe kwetsbaarheden in bestaande afhankelijkheden ook opvallen.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beveiliging-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install semgrep==1.187.0
+      - name: Eigen regels (blokkerend)
+        run: semgrep scan --config .semgrep/qbicle.yml --error --metrics=off --exclude node_modules
+      - name: Standaardregels TypeScript/JavaScript/geheimen (rapport)
+        run: |
+          semgrep scan --config p/typescript --config p/javascript --config p/nodejsscan --config p/secrets \
+            --metrics=off --exclude node_modules --exclude '**/test/**' --sarif --output semgrep.sarif || true
+          semgrep scan --config p/typescript --config p/javascript --config p/nodejsscan --config p/secrets \
+            --metrics=off --exclude node_modules --exclude '**/test/**' --severity ERROR || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: semgrep
+          path: semgrep.sarif
+          if-no-files-found: ignore
+
+  afhankelijkheden:
+    name: Afhankelijkheden (npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Productiecode (blokkerend bij hoog of kritiek)
+        run: npm audit --omit=dev --audit-level=high
+      - name: Alles inclusief ontwikkeltools (rapport)
+        run: npm audit || true
+      - name: Lockfile-integriteit (alleen het npm-register, met integriteitshash)
+        run: |
+          node -e '
+            const l = require("./package-lock.json");
+            const bad = Object.entries(l.packages).filter(([k, v]) => k.includes("node_modules/") && !v.link && (!v.resolved?.startsWith("https://registry.npmjs.org/") || !v.integrity));
+            if (bad.length) { console.error("Pakketten buiten het npm-register of zonder integriteit:", bad.map(([k]) => k)); process.exit(1); }
+            console.log("Lockfile in orde:", Object.keys(l.packages).length, "pakketten");
+          '
+
+  geheimen:
+    name: Geheimen (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Hele geschiedenis scannen
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 \
+            detect --source /repo --config /repo/.gitleaks.toml --redact --verbose --no-banner
+
+  container:
+    name: Container (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t qbicle:ci .
+      - name: Image (blokkerend bij te verhelpen hoog of kritiek)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.57.1 \
+            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress qbicle:ci
+      - name: Dockerfile en compose (rapport)
+        run: |
+          docker run --rm -v "$PWD:/src" aquasec/trivy:0.57.1 config --severity MEDIUM,HIGH,CRITICAL /src || true
+
+  dast:
+    name: DAST (eigen beveiligingstest + ZAP)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Verse stack starten (lege database, testbetalingen, mail naar de log)
+        env:
+          QBICLE_MAIL_CONSOLE: aan
+        run: |
+          docker compose up -d db
+          docker compose --profile tools run --rm migrate
+          docker compose --profile web --profile cockpit up -d --build web cockpit
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:3000/api/v1/gezond >/dev/null && curl -fsS -o /dev/null http://localhost:3100/inloggen && break
+            sleep 3
+          done
+          curl -fsS http://localhost:3000/api/v1/gezond
+      - name: Eigen beveiligingstest (scope config/pentest-scope.json, omgeving ci)
+        run: npm run pentest -- --omgeving ci --trigger ci --uit rapport --faal-bij hoog
+      - name: OWASP ZAP baseline (passief)
+        run: |
+          mkdir -p zap && chmod 777 zap
+          for doel in http://localhost:3000/inloggen http://localhost:3100/inloggen; do
+            naam=$(echo "$doel" | sed 's|http://localhost:||; s|/.*||')
+            docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:2.15.0 \
+              zap-baseline.py -t "$doel" -I -r "zap-$naam.html" -J "zap-$naam.json" || true
+          done
+      - name: Logs bij een fout
+        if: failure()
+        run: docker compose --profile web --profile cockpit logs --tail 200
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dast-rapport
+          path: |
+            rapport/
+            zap/
+          if-no-files-found: ignore

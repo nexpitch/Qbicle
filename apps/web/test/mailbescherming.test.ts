@@ -11,7 +11,7 @@ const ORIGIN = 'https://app.qbicle.test';
 async function setup(p: any, web: any, email: string, D: string, mxFail: boolean, pakket = 'mkb') {
   const post = (path: string, body: unknown, cookie = '') =>
     web.request(path, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
-  await post('/api/v1/registratie', { email, organisatie: D, pakket, interval: 'maand' });
+  await post('/api/v1/registratie', { email, organisatie: D, pakket, interval: 'maand', akkoord: 'aan' });
   const login = await post('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last(email)!.text, 'qbl_')! });
   const org = ((await login.json()) as any).registratie.organizationId;
   const cookie = login.headers.get('set-cookie')!.split(';')[0]!;

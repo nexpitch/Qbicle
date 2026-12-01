@@ -264,6 +264,7 @@ describe.skipIf(!hasDb)('domeinverificatie en scans', () => {
 
     await expect(removeDomain(p, anna, org, d.id, { bevestiging: '' })).rejects.toMatchObject({ code: 'ongeldige_invoer' });
     await expect(removeDomain(p, anna, org, d.id, { bevestiging: 'weg-ermee.com' })).rejects.toMatchObject({ code: 'ongeldige_invoer' });
+    await expect(removeDomain(p, anna, org, d.id, { bevestiging: 'weg-ermee' })).rejects.toMatchObject({ code: 'ongeldige_invoer', message: 'Dit klopt nog niet. Typ de volledige naam: weg-ermee.nl' });
     const r = await removeDomain(p, anna, org, d.id, { bevestiging: ' Weg-Ermee.nl ' });
     expect(r.gearchiveerd).toBe(1);
     await expect(getDomain(p, anna.userId, org, d.id)).rejects.toMatchObject({ code: 'niet_gevonden' });

@@ -1,4 +1,4 @@
-import type { DnssecStatus, HttpResponse, Net, TlsInfo } from '../src/net.ts';
+import type { DnssecStatus, HttpResponse, LegacyTls, Net, TlsInfo } from '../src/net.ts';
 import { NetError } from '../src/net.ts';
 
 /**
@@ -16,10 +16,14 @@ export interface FakeNetConfig {
   txt?: Record<string, string[] | Error>;
   mx?: Record<string, { exchange: string; priority: number }[]>;
   caa?: Record<string, { tag: string; value: string; critical: number }[]>;
+  /** Nameservers per zone (optioneel; zonder: geen NS-antwoord). */
+  ns?: Record<string, string[]>;
   addresses?: Record<string, string[] | Error>;
   ptr?: Record<string, string[]>;
   dnssec?: Record<string, DnssecStatus | null>;
   tls?: Record<string, TlsInfo | Error>;
+  /** Oude TLS-versies per host; standaard geweigerd. */
+  tlsLegacy?: Record<string, Partial<LegacyTls>>;
   http?: Record<string, Partial<HttpResponse> | Error>;
 }
 
@@ -38,6 +42,7 @@ export function fakeNet(cfg: FakeNetConfig): Net & { requests: string[] } {
     resolveTxt: (n) => val(cfg.txt?.[follow(n)], []),
     resolveMx: (n) => val(cfg.mx?.[follow(n)], []),
     resolveCaa: (n) => val(cfg.caa?.[follow(n)], []),
+    resolveNs: (n) => val(cfg.ns?.[n], []),
     resolveAddresses: (n) => val(cfg.addresses?.[follow(n)], []),
     resolveCname: async (n) => (cfg.cname?.[n] ? [cfg.cname[n]!] : []),
     reverse: (ip) => val(cfg.ptr?.[ip], []),
@@ -47,6 +52,10 @@ export function fakeNet(cfg: FakeNetConfig): Net & { requests: string[] } {
       const v = cfg.tls?.[host];
       if (!v) return Promise.reject(new NetError('ECONNREFUSED', 'geen tls'));
       return val(v, v as TlsInfo);
+    },
+    tlsLegacy: async (host) => {
+      requests.push(`tls-oud:${host}`);
+      return { 'TLSv1': false, 'TLSv1.1': false, ...(cfg.tlsLegacy?.[host] ?? {}) };
     },
     httpGet: (url) => {
       requests.push(`get:${url}`);

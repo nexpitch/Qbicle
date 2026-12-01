@@ -28,7 +28,10 @@ describe.skipIf(!hasDb)('web-app', () => {
     const html = await res.text();
     expect(html).toContain('Qbicle MKB');
     expect(html).toContain('Qbicle Business');
-    expect(html).toContain('Qbicle Audit Quick Scan');
+    // Qbicle Audit is een apart product: een gewone klant ziet het hier niet.
+    expect(html).not.toContain('Qbicle Audit');
+    expect(html).not.toContain('prod-audit');
+    expect(await (await web.request('/aanmelden?product=audit')).text()).not.toContain('Qbicle Audit');
     expect(res.headers.get('content-security-policy')).toContain("script-src 'self'");
     expect(html).not.toMatch(/fonts\.googleapis|style="/);
   });
@@ -56,7 +59,7 @@ describe.skipIf(!hasDb)('web-app', () => {
   });
 
   it('hele route: registreren, inloggen, welkom, testbetaling, factuur', async () => {
-    expect((await json('/api/v1/registratie', { email: 'web@test.nl', organisatie: 'Web BV', pakket: 'mkb', interval: 'maand' })).status).toBe(202);
+    expect((await json('/api/v1/registratie', { email: 'web@test.nl', organisatie: 'Web BV', pakket: 'mkb', interval: 'maand', akkoord: 'aan' })).status).toBe(202);
     const token = extractToken(p.mailer.last('web@test.nl')!.text, 'qbl_')!;
     const login = await json('/api/v1/auth/inloggen', { token });
     const body = (await login.json()) as any;
@@ -75,6 +78,32 @@ describe.skipIf(!hasDb)('web-app', () => {
     expect(done).toContain('je betaling is gelukt');
     const abo = await (await web.request(`/o/${org}/abonnement`, { headers: { cookie } })).text();
     expect(abo).toMatch(/TEST-\d{4}-\d{6}/);
+    // MKB per maand: geen knop voor factuur, wel uitleg dat het bij Corporate jaar kan.
+    expect(abo).not.toContain('Liever op factuur betalen?');
+    expect(abo).toContain('Betalen op factuur kan bij een jaarcontract van Qbicle Business');
+    const factAanvraag = await json(`/api/v1/organisaties/${org}/betaalwijze/factuur-aanvragen`, { toelichting: 'Wij werken met inkoopordernummers' }, cookie);
+    expect(factAanvraag.status).toBe(409);
+    expect(await factAanvraag.text()).toContain("jaarcontract");
+
+    // Aan de slag op het overzicht: één getal, de volgende stap open, en zelf af te vinken.
+    const ov = await (await web.request(`/o/${org}/overzicht`, { headers: { cookie } })).text();
+    expect(ov).toContain('Aan de slag');
+    expect(ov).toMatch(/0 van \d stappen klaar/);
+    expect(ov).toContain('Voeg je domein toe');
+    expect(ov).not.toContain('Hier komt je overzicht');
+    const stap = (key: string, status: string) =>
+      web.request(`/api/v1/organisaties/${org}/startgids/${key}`, {
+        method: 'PUT',
+        headers: { origin: ORIGIN, 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ status }),
+      });
+    expect((await stap('kantoor-koppelen', 'overgeslagen')).status).toBe(204);
+    expect(await (await web.request(`/o/${org}/overzicht`, { headers: { cookie } })).text()).toMatch(/1 van \d stappen klaar/);
+    expect((await stap('bestaat-niet', 'gedaan')).status).toBe(404);
+    expect((await stap('kantoor-koppelen', 'iets')).status).toBe(400);
+    expect((await stap('verborgen', 'overgeslagen')).status).toBe(204);
+    expect(await (await web.request(`/o/${org}/overzicht`, { headers: { cookie } })).text()).not.toContain('stappen klaar');
+    expect((await stap('verborgen', '')).status).toBe(204);
 
     // Account: gegevens, contactpersonen en gebruikers op één plek.
     const acc = await (await web.request(`/o/${org}/account`, { headers: { cookie } })).text();
@@ -116,20 +145,67 @@ describe.skipIf(!hasDb)('web-app', () => {
     expect((await web.request(`/o/${org}/abonnement`)).status).toBe(302);
   });
 
-  it('btw verlegd: Belgisch bedrijf met geldig btw-nummer betaalt 0% en krijgt een factuur met "btw verlegd"', async () => {
-    const reg = await json('/api/v1/registratie', { email: 'gent@test.be', organisatie: 'Gent BV', pakket: 'mkb', interval: 'maand', land: 'BE', btwNummer: 'BE0123456789' });
+  it('registratie vraagt geen land of btw-nummer; de proef toont prijzen excl. btw zonder uitleg over verleggen', async () => {
+    const html = await (await web.request('/aanmelden')).text();
+    expect(html).not.toContain('name="btwNummer"');
+    expect(html).not.toContain('name="land"');
+    expect(html).not.toContain('verleg');
+    expect(html).not.toContain('VIES');
+    expect(html).toContain('Prijzen exclusief btw.');
+
+    // Een oude client die nog land en btw-nummer meestuurt: die worden genegeerd, het account staat op Nederland.
+    expect((await json('/api/v1/registratie', { email: 'proef@test.be', organisatie: 'Proef BV', pakket: 'mkb', interval: 'maand', land: 'BE', btwNummer: 'BE0123456789', akkoord: 'aan' })).status).toBe(202);
+    const login = await json('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('proef@test.be')!.text, 'qbl_')! });
+    const org = ((await login.json()) as any).registratie.organizationId as string;
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const det = (await (await web.request(`/api/v1/organisaties/${org}/factuurgegevens`, { headers: { cookie } })).json()) as any;
+    expect(det).toMatchObject({ land: 'NL', btwNummer: null });
+    expect(p.vies.calls.some((c: any) => c.vatNumber === '0123456789')).toBe(false);
+
+    const abo = await (await web.request(`/o/${org}/abonnement`, { headers: { cookie } })).text();
+    expect(abo).toContain('excl. btw op');
+    expect(abo).not.toContain('verleg');
+    expect(abo).toContain(`href="/o/${org}/abonnement/afrekenen"`);
+    const welkom = await (await web.request(`/o/${org}/welkom`, { headers: { cookie } })).text();
+    expect(welkom).toContain(`href="/o/${org}/abonnement/afrekenen"`);
+
+    // Afrekenstap: land staat standaard op Nederland, het bedrag met 21% btw staat er vóór het betalen.
+    const afr = await (await web.request(`/o/${org}/abonnement/afrekenen`, { headers: { cookie } })).text();
+    expect(afr).toContain('Controleer en betaal');
+    expect(afr).toContain('<option value="NL" selected="">Nederland</option>');
+    expect(afr).toContain('name="btwNummer"');
+    expect(afr).toContain('21%: €');
+    expect(afr).toContain('Akkoord, naar betalen');
+  });
+
+  it('btw verlegd: Belgisch bedrijf vult land en btw-nummer in bij afrekenen, ziet 0% en krijgt een factuur met "btw verlegd"', async () => {
+    const reg = await json('/api/v1/registratie', { email: 'gent@test.be', organisatie: 'Gent BV', pakket: 'mkb', interval: 'maand', akkoord: 'aan' });
     expect(reg.status, await reg.clone().text()).toBe(202);
     const login = await json('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('gent@test.be')!.text, 'qbl_')! });
     const org = ((await login.json()) as any).registratie.organizationId as string;
     const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
 
+    // Eerste keer afrekenen met land en btw-nummer: het tarief verandert, dus eerst terug naar de afrekenpagina.
+    const eerst = await json(`/api/v1/organisaties/${org}/abonnement/afrekenen`, { land: 'BE', btwNummer: 'BE 0123.456.789' }, cookie);
+    expect(eerst.status, await eerst.clone().text()).toBe(200);
+    const eerstJson = (await eerst.json()) as any;
+    expect(eerstJson).toMatchObject({ herberekend: true, betaalpagina: `/o/${org}/abonnement/afrekenen?herberekend=1` });
+    expect(eerstJson.betaling).toBeUndefined();
+    const afr = await (await web.request(`/o/${org}/abonnement/afrekenen?herberekend=1`, { headers: { cookie } })).text();
+    expect(afr).toContain('Btw opnieuw berekend');
+    expect(afr).toContain('Btw verlegd, 0%');
+    expect(afr).toContain('<option value="BE" selected="">');
+    expect(afr).toContain('value="BE0123456789"');
+
     const acc = await (await web.request(`/o/${org}/account`, { headers: { cookie } })).text();
     expect(acc).toContain('Btw verlegd');
     expect(acc).toContain('geldig volgens VIES');
-    const abo = await (await web.request(`/o/${org}/abonnement`, { headers: { cookie } })).text();
-    expect(abo).toContain('Btw verlegd, 0%');
 
-    const pay = (await (await json(`/api/v1/organisaties/${org}/abonnement/betalen`, {}, cookie)).json()) as any;
+    // Tweede keer, niets gewijzigd: door naar betalen.
+    const payRes = await json(`/api/v1/organisaties/${org}/abonnement/afrekenen`, { land: 'BE', btwNummer: 'BE0123456789' }, cookie);
+    expect(payRes.status).toBe(201);
+    const pay = (await payRes.json()) as any;
+    expect(pay.herberekend).toBe(false);
     expect(pay.betaling).toMatchObject({ vatCents: 0, vatCode: 'eu_verlegd' });
     expect(await (await web.request(`/betalen/test/${pay.betaling.id}`, { headers: { cookie } })).text()).toContain('btw verlegd (0%)');
     await json(`/api/v1/betalingen/${pay.betaling.id}/test-uitkomst`, { uitkomst: 'betaald' }, cookie);
@@ -158,7 +234,7 @@ describe.skipIf(!hasDb)('web-app', () => {
   it('WordPress-plug-in koppelen: code maken, wacht op installatie, gekoppeld, echte gegevens, ontkoppelen', async () => {
     process.env.QBICLE_DEMODATA = 'aan';
     try {
-      expect((await json('/api/v1/registratie', { email: 'wpk@test.nl', organisatie: 'WPK BV', pakket: 'business', interval: 'jaar' })).status).toBe(202);
+      expect((await json('/api/v1/registratie', { email: 'wpk@test.nl', organisatie: 'WPK BV', pakket: 'business', interval: 'jaar', akkoord: 'aan' })).status).toBe(202);
       const login = await json('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('wpk@test.nl')!.text, 'qbl_')! });
       const org = ((await login.json()) as any).registratie.organizationId as string;
       const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
@@ -172,6 +248,10 @@ describe.skipIf(!hasDb)('web-app', () => {
 
       let html = await get(pagina);
       expect(html).toContain('Qbicle-plug-in voor WordPress');
+      // Voorbeelddata: de zes controles, met een open AVG-verzoek als risico.
+      expect(html).toContain('2 van de 6 in orde, 1 met voorrang.');
+      expect(html).toContain('data-wp-controle="avg"');
+      expect(html).toContain('WP File Manager staat uit');
       expect(html).toContain('data-wp-koppel="geen"');
       expect(html).toContain('href="/downloads/qbicle-wordpress.zip"');
       expect(html).toContain('Stuur naar je webbouwer');
@@ -228,7 +308,12 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toContain('plug-in 0.1.0');
       expect(html).toContain('Akismet Anti-spam');
       expect(html).not.toContain('Dit is voorbeelddata');
-      expect(html).not.toContain('Persoonsgegevens op je website');
+      // Oude plug-in zonder extra controles: eerlijk niet gecontroleerd.
+      expect(html).toContain('Controles via de plug-in');
+      expect(html).toContain('0 van de 6 in orde');
+      // Nog geen persoonsgegevens van de plug-in: eerlijk "niet gecontroleerd", geen tabel.
+      expect(html).not.toContain('data-persoonsgegevens');
+      expect(html).toContain('De plug-in geeft nog niet door welke persoonsgegevens');
 
       const del = await web.request(`/api/v1/organisaties/${org}/assets/${rows[0]!.id}/wordpress`, {
         method: 'DELETE',
@@ -249,7 +334,7 @@ describe.skipIf(!hasDb)('web-app', () => {
   it('dashboard: lege staat, voorbeelddata, assets, detail per asset en domeinen', async () => {
     process.env.QBICLE_DEMODATA = 'aan';
     try {
-      expect((await json('/api/v1/registratie', { email: 'dash@test.nl', organisatie: 'Dash BV', pakket: 'business', interval: 'jaar' })).status).toBe(202);
+      expect((await json('/api/v1/registratie', { email: 'dash@test.nl', organisatie: 'Dash BV', pakket: 'business', interval: 'jaar', akkoord: 'aan' })).status).toBe(202);
       const login = await json('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('dash@test.nl')!.text, 'qbl_')! });
       const org = ((await login.json()) as any).registratie.organizationId as string;
       const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
@@ -302,6 +387,16 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(acties).toContain('acties gedaan');
       expect(acties).toContain('Zo los je het op');
       expect(acties).not.toMatch(/style="/);
+      // Logboek: nieuwste eerst, per dag, tijden met seconden, filter, zoeken en CSV.
+      expect(acties).toContain(`href="/o/${org}/logboek"`);
+      const logboek = await (await get(`/o/${org}/logboek`)).text();
+      expect(logboek).toContain('Nieuwste eerst');
+      expect(logboek).toMatch(/<time class="log-tijd"[^>]*>\d{2}:\d{2}:\d{2}<\/time>/);
+      expect(logboek).toContain(`href="/o/${org}/logboek?soort=scans"`);
+      expect(logboek).toContain('name="zoek"');
+      const csv = await get(`/o/${org}/logboek/export.csv`);
+      expect(csv.headers.get('content-type')).toContain('text/csv');
+      expect(await csv.text()).toContain('Tijdstip;Eerste keer;Aantal;Soort;Wie;Wat');
       expect(html).toContain('id="tegel-koppelingen"');
       // Scanring: één boog per onderdeel; niet gecontroleerd is nooit groen.
       const ring = html.match(/<div class="ring">.*?<\/svg>/s)![0];
@@ -326,7 +421,14 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(vpn).toBeTruthy();
       const detail = await get(vpn![1]!);
       expect(detail.status).toBe(200);
-      expect(await detail.text()).toContain('Bevindingen');
+      // Assetpagina: één status bovenaan (getal, zin, knop), onderdelen als tabbladen; details pas na een klik.
+      const dt = await detail.text();
+      expect(dt).toContain('class="card asset-status"');
+      expect(dt).toContain('Belangrijkst nu:');
+      expect(dt).toMatch(/role="tab"[^>]*aria-selected="true"/);
+      expect(dt).toContain('id="paneel-gegevens"');
+      expect((await get(`${vpn![1]!}?tab=gegevens`)).status).toBe(200);
+      expect(await (await get(`${vpn![1]!}?tab=gegevens`)).text()).toMatch(/id="tab-gegevens"[^>]*aria-selected="true"/);
 
       // Kop van het overzicht: één zin met één link, geen lijst met domeinnamen of "en 1 meer".
       const kop = html.match(/<p class="kop-domeinen">.*?<\/p>/s)![0];
@@ -334,6 +436,15 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(kop).toContain(`href="/o/${org}/domeinen"`);
       expect(kop).not.toContain('voorbeeldbedrijf.example');
       expect(html).not.toMatch(/en \d+ meer<\/p>/);
+      // Voorbeelddata staat tussen eigen gegevens: bovenaan gezegd, met één knop om weg te halen.
+      expect(html).toContain('Je ziet voorbeelddata.');
+      expect(html).toContain('Voorbeelddata weghalen');
+      // De hoofdactie zegt waarom hij bovenaan staat en wat elk onderdeel is.
+      expect(html).toMatch(/Belangrijkste actie, 1 van \d+|Je enige actie/);
+      expect(html).toMatch(/Staat bovenaan van je \d+ acties|Dit is je enige open actie/);
+      expect(html).toContain('Urgentie van alles samen');
+      // Voorbeelddata heeft geen urgente actie: dan geen "Direct oppakken" bij het getal.
+      expect(html).not.toMatch(/class="stand-band"[^]*?Direct oppakken[^]*?class="ring-uitleg"/);
       const domHtml = await (await get(`/o/${org}/domeinen`)).text();
       expect(domHtml).toContain('voorbeeldbedrijf.example');
       // Domeinoverzicht bovenaan: per domein status en wat aandacht nodig heeft.
@@ -354,6 +465,7 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(beheer).toContain('dit kun je niet ongedaan maken');
       expect(beheer).toMatch(/assets gaan naar het archief/);
       expect(beheer).toContain('data-method="DELETE"');
+      expect(beheer).toContain('data-typ-bevestig="voorbeeldbedrijf.example"');
       expect(beheer).not.toMatch(/style="/);
       const del = (bevestiging: string) =>
         web.request(`/api/v1/organisaties/${org}/domeinen/${demoId}`, {

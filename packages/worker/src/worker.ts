@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type pg from 'pg';
-import { many, one, withTransaction, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
+import { ctFeiten, datumKort, many, meldViaKanalen, one, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
-import { CHECKS, DomainNotFoundError, OptOutError, scanDomain, type Check, type CheckResult, type Net, type ScanReport } from '@qbicle/scanner';
-import { WEIGHTS, type HerinneringDagen } from '@qbicle/score';
+import { CHECKS, DomainNotFoundError, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
+import { ACTIONS, WEIGHTS } from '@qbicle/score';
 import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from './store.ts';
 
 /**
@@ -12,7 +12,7 @@ import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from 
  * draait de passieve scanner en slaat het resultaat op.
  *
  * Scangrenzen: alleen de bestaande scanner (niveau 0 en 1: DNS, één TLS-verbinding,
- * de homepage en security.txt). Geen poortscans, geen kwetsbaarheden uitproberen.
+ * de homepage en security.txt) en openbare certificaatlogboeken. Geen poortscans, geen kwetsbaarheden uitproberen.
  * Actief scannen van een netwerk vraagt een getekende scanopdracht en zit hier
  * bewust niet in. Een domein wordt alleen gescand als het op dat moment nog
  * bevestigd is en niet op de opt-outlijst staat.
@@ -30,6 +30,15 @@ export interface WorkerContext {
   mailer?: Mailer;
   /** Adres van de klantomgeving, voor de link in de mail. */
   appOrigin?: string;
+  /**
+   * Openbare certificaatlogboeken voor de bewaking (nieuwe namen en uitgevers onder het domein).
+   * Zonder deze functie slaan we dat over; null = logboek gaf geen antwoord.
+   */
+  ct?: (domein: string) => Promise<CtWaarneming | null>;
+  /** Kluis met de webhook-adressen van Teams/Slack. Zonder: alleen mail. */
+  kluis?: Kluis;
+  /** Voor tests: fetch voor Teams/Slack. */
+  kanaalFetch?: typeof fetch;
   /** Voor tests: een andere scanner. */
   scan?: typeof scanDomain;
   log?: (msg: string) => void;
@@ -39,12 +48,17 @@ export function newWorkerId(): string {
   return `${hostname().slice(0, 60)}:${process.pid}:${randomBytes(3).toString('hex')}`;
 }
 
-/** Pakt de oudste scan uit de wachtrij; twee workers pakken nooit dezelfde. */
+/**
+ * Pakt de volgende scan uit de wachtrij; twee workers pakken nooit dezelfde. Wat de
+ * klant zelf start (scan of hercontrole) gaat voor, daarna volledige scans (ook de eerste),
+ * en als laatste de dagelijkse bewakingsrondes, zodat niemand
+ * achter de dagelijkse bewaking hoeft te wachten.
+ */
 export async function claimNextScan(pool: pg.Pool, workerId: string): Promise<ScanJob | null> {
   const r = await one<{ id: string; domain_id: string; domain_name: string; organization_id: string; max_level: number; attempts: number; check_keys: string[] | null }>(
     pool,
     `WITH next AS (
-       SELECT id FROM scan WHERE status = 'wachtrij' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
+       SELECT id FROM scan WHERE status = 'wachtrij' ORDER BY (trigger = 'handmatig') DESC, (check_keys IS NULL) DESC, created_at FOR UPDATE SKIP LOCKED LIMIT 1
      )
      UPDATE scan s SET status = 'bezig', started_at = now(), finished_at = NULL, claimed_by = $1
        FROM next, domain d
@@ -155,16 +169,24 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
   const log = ctx.log ?? (() => {});
   try {
     // Opnieuw controleren op het moment van scannen: bevestiging kan vervallen zijn.
-    const d = await one<{ verified_at: Date | null; opted_out: boolean; herinnering_dagen: HerinneringDagen | null }>(
+    const d = await one<{ verified_at: Date | null; opted_out: boolean }>(
       ctx.pool,
-      `SELECT d.verified_at, EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name) AS opted_out, o.herinnering_dagen
-         FROM domain d JOIN organization o ON o.id = d.organization_id WHERE d.id = $1`,
+      `SELECT d.verified_at, EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name) AS opted_out
+         FROM domain d WHERE d.id = $1`,
       [job.domainId],
     );
     if (!d?.verified_at) throw new ExpectedScanError('Het domein is niet (meer) bevestigd als van deze klant. We scannen het niet.');
     if (d.opted_out || ctx.optOut?.has(job.domainName)) throw new ExpectedScanError('Voor dit domein is gevraagd het niet te scannen.');
 
     const run = ctx.scan ?? scanDomain;
+    // Certificaatlogboek één keer per scan opvragen: voor subdomeinen (scanner) én voor de bewaking.
+    const ctCache = new Map<string, Promise<CtWaarneming | null>>();
+    const ctEenmaal = ctx.ct
+      ? (dom: string) => {
+          if (!ctCache.has(dom)) ctCache.set(dom, ctx.ct!(dom).catch(() => null));
+          return ctCache.get(dom)!;
+        }
+      : undefined;
     const progress = new ProgressWriter(ctx.pool, job);
     await progress.start();
     const report: ScanReport = await withTimeout(
@@ -173,17 +195,21 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
         maxLevel: job.maxLevel,
         optOut: ctx.optOut,
         onCheck: (r) => progress.checkDone(r),
-        herinneringDagen: d.herinnering_dagen ?? {},
+        ...(ctEenmaal ? { ct: ctEenmaal } : {}),
         ...(job.checkKeys ? { checks: checksFor(job) } : {}),
       }),
       ctx.timeoutMinutes,
     );
+    // Buiten de transactie: een trage of haperende zoekdienst houdt de database niet vast.
+    const ct = ctEenmaal ? await ctEenmaal(organizationalDomain(job.domainName) ?? job.domainName) : null;
     await progress.saving();
-    const result = await withTransaction(ctx.pool, (client) => storeScanReport(client, job, report));
+    const result = await withTransaction(ctx.pool, (client) => storeScanReport(client, job, report, { domeinFeiten: ctFeiten(ct) }));
     log(`${job.checkKeys ? 'Hercontrole' : 'Scan'} ${job.domainName} klaar: urgentie ${result.urgency}, ${result.nieuw} nieuw, ${result.opgelost} opgelost.`);
     if (result.eerste) await mailFirstScan(ctx, job, result);
+    else if (result.bewaking.melden.length) await mailSignalen(ctx, job, result);
     if (result.herinneringen.length) await mailHerinneringen(ctx, job, result.herinneringen);
     if (result.nagemaaktVeranderd?.length) await mailNagemaaktVeranderd(ctx, job, result.nagemaaktVeranderd);
+    if (result.uitstel?.uitstelVerlopen.length || result.uitstel?.uitstelBijnaVerlopen.length) await mailUitstel(ctx, job, result.uitstel);
     return { status: 'klaar', result };
   } catch (err) {
     if (err instanceof StaleScanError) {
@@ -212,7 +238,7 @@ async function mailFirstScan(ctx: WorkerContext, job: ScanJob, r: StoreResult): 
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
-      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') ORDER BY u.email LIMIT 10`,
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND u.meldingen_mail ORDER BY u.email LIMIT 10`,
     [job.organizationId],
   );
   const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/overzicht`;
@@ -250,7 +276,10 @@ async function mailHerinneringen(ctx: WorkerContext, job: ScanJob, items: StoreR
        UNION
        SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
         WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder')
-     ) x ORDER BY email LIMIT 10`,
+     ) x
+     -- Eén schakelaar per gebruiker: wie meldingen per mail uitzette, krijgt ze ook niet als contactpersoon.
+     WHERE NOT EXISTS (SELECT 1 FROM app_user o WHERE o.email = x.email AND NOT o.meldingen_mail)
+     ORDER BY email LIMIT 10`,
     [job.organizationId],
   );
   const origin = ctx.appOrigin ?? 'http://localhost:3000';
@@ -265,11 +294,46 @@ async function mailHerinneringen(ctx: WorkerContext, job: ScanJob, items: StoreR
           text:
             `${h.detail}\n\n` +
             `In Qbicle staat het bij je acties, met de stappen om het op te lossen:\n${link}\n\n` +
-            'Je krijgt deze herinnering omdat Qbicle vervaldatums voor je bijhoudt. Hoeveel dagen van tevoren stel je in bij Account, Herinneringen.',
+            'Je krijgt deze herinnering omdat Qbicle vervaldatums voor je bijhoudt: alles wat binnen twee weken verloopt, zetten we bij je acties. Geen mail meer over meldingen? Zet het uit bij Meldingen (het belletje).',
         });
       } catch {
         // LoggingMailer legt de fout al vast in de cockpit.
       }
+    }
+  }
+}
+
+/**
+ * Uitgestelde acties: 14 dagen voor de einddatum één herinnering, en een melding als het
+ * uitstel voorbij is en de actie weer meetelt. Naar de eigenaren en beheerders.
+ */
+async function mailUitstel(ctx: WorkerContext, job: ScanJob, u: StoreResult['uitstel']): Promise<void> {
+  if (!ctx.mailer) return;
+  const to = await many<{ email: string }>(
+    ctx.pool,
+    `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') ORDER BY u.email LIMIT 10`,
+    [job.organizationId],
+  );
+  const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/acties`;
+  const titel = (k: string) => ACTIONS[k]?.title ?? 'Bevinding laten beoordelen';
+  const delen: string[] = [];
+  if (u.uitstelBijnaVerlopen.length) {
+    delen.push(
+      'Dit uitstel loopt binnenkort af:\n' +
+        u.uitstelBijnaVerlopen.map((x) => `- ${x.title}: tot ${datumKort(x.tot)}`).join('\n') +
+        '\nDaarna telt het weer mee in je urgentie. Verleng het met een reden, of pak het op.',
+    );
+  }
+  if (u.uitstelVerlopen.length) {
+    delen.push('Het uitstel is voorbij, dit telt weer mee:\n' + u.uitstelVerlopen.map((k) => `- ${titel(k)}`).join('\n'));
+  }
+  const subject = u.uitstelVerlopen.length ? 'Uitgestelde acties tellen weer mee' : 'Uitgestelde acties lopen binnenkort af';
+  for (const { email } of to) {
+    try {
+      await ctx.mailer.send({ to: email, subject, text: `${delen.join('\n\n')}\n\nBekijk je acties:\n${link}` });
+    } catch {
+      // LoggingMailer legt de fout al vast in de cockpit.
     }
   }
 }
@@ -280,7 +344,7 @@ async function mailNagemaaktVeranderd(ctx: WorkerContext, job: ScanJob, lijst: {
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
-      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') ORDER BY u.email LIMIT 10`,
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND u.meldingen_mail ORDER BY u.email LIMIT 10`,
     [job.organizationId],
   );
   const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/assets?soort=mail`;
@@ -301,6 +365,62 @@ async function mailNagemaaktVeranderd(ctx: WorkerContext, job: ScanJob, lijst: {
   }
 }
 
+/**
+ * Bewaking: er is iets veranderd dat de klant moet zien. Eén mail per scan, ook
+ * als er meer signalen zijn. Normale veranderingen (info) mailen we nooit.
+ */
+async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): Promise<void> {
+  const melden = r.bewaking.melden;
+  await meldKanalen(ctx, job.organizationId, {
+    ernst: melden.some((m) => m.ernst === 'crit') ? 'crit' : 'warn',
+    titel: `Er is iets veranderd aan ${job.domainName}`,
+    regels: melden.map((m) => m.titel),
+    link: `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/bewaking`,
+  });
+  if (!ctx.mailer) return;
+  const to = await many<{ email: string }>(
+    ctx.pool,
+    `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
+      WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND u.meldingen_mail ORDER BY u.email LIMIT 10`,
+    [job.organizationId],
+  );
+  const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/bewaking`;
+  const urgent = melden.some((m) => m.ernst === 'crit');
+  const subject = urgent
+    ? `Belangrijk: er is iets veranderd aan ${job.domainName} dat je moet nakijken`
+    : `Er is iets veranderd aan ${job.domainName}`;
+  const regels = melden.slice(0, 5).map((m) => `- ${m.ernst === 'crit' ? '[Direct nakijken] ' : ''}${m.titel}`).join('\n');
+  const meer = melden.length > 5 ? `\n- en nog ${melden.length - 5} meer` : '';
+  let verstuurd = false;
+  for (const { email } of to) {
+    try {
+      await ctx.mailer.send({
+        to: email,
+        subject,
+        text:
+          `Bij de controle van ${job.domainName} zagen we iets anders dan normaal:\n\n${regels}${meer}\n\n` +
+          `Was dit een bewuste wijziging van jou, je IT-partner of webbouwer? Klik dan op "Dit klopt". ` +
+          `Herken je het niet, klik dan op "Dit herken ik niet" en volg de stappen.\n\n${link}`,
+      });
+      verstuurd = true;
+    } catch {
+      // LoggingMailer legt de fout al vast in de cockpit.
+    }
+  }
+  if (verstuurd) {
+    await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [melden.map((m) => m.id)]);
+  }
+}
+
+/** Meldkanalen (Teams, Slack, e-mail IT-partner, webhook), naast de mail. Fouten komen bij het kanaal te staan en stoppen de worker niet. */
+export async function meldKanalen(ctx: WorkerContext, organizationId: string, m: Parameters<typeof meldViaKanalen>[3]): Promise<void> {
+  if (!ctx.kluis) return;
+  try {
+    await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, m, { fetch: ctx.kanaalFetch, mailer: ctx.mailer });
+  } catch (err) {
+    ctx.log?.(`Teams/Slack-melding mislukt: ${err instanceof Error ? err.message : err}`);
+  }
+}
 export async function heartbeat(pool: pg.Pool, workerId: string, delta: { klaar?: number; mislukt?: number } = {}): Promise<void> {
   await pool.query(
     `INSERT INTO worker_heartbeat AS h (worker_id, scans_klaar, scans_mislukt) VALUES ($1, $2, $3)

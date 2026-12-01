@@ -11,6 +11,7 @@
   "dependencies": {
     "@qbicle/ops": "*",
     "@qbicle/platform": "*",
+    "@qbicle/poortscan": "*",
     "@qbicle/scanner": "*",
     "@qbicle/score": "*",
     "pg": "^8.23.1"

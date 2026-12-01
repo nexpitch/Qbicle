@@ -33,10 +33,12 @@ const LABELS: Record<string, string> = {
   'cockpit.incasso_vervolg_mail_mislukt': 'Mail vervolgactie niet verstuurd',
   'contactpersoon.gewijzigd': 'Contactpersoon gewijzigd',
   'herinneringen.gewijzigd': 'Herinneringen gewijzigd',
+  'startgids.stap': 'Stap in Aan de slag bijgewerkt',
   'contactpersoon.verwijderd': 'Contactpersoon verwijderd',
   'mandaat.afgegeven': 'Machtiging voor incasso afgegeven',
   'mandaat.ingetrokken': 'Machtiging voor incasso ingetrokken',
   'betaalwijze.factuur_aangevraagd': 'Betalen op factuur aangevraagd',
+  'betaalwijze.terug_naar_incasso': 'Factuur teruggezet naar incasso (pakket of termijn gewijzigd)',
   'uitnodiging.ingetrokken': 'Uitnodiging ingetrokken',
   'partner.klant_aangemaakt': 'Partner heeft klant aangemaakt',
   'partner.toegang_verleend': 'Partnertoegang verleend',
@@ -44,6 +46,7 @@ const LABELS: Record<string, string> = {
   'domein.verificatie_mislukt': 'Domeinverificatie mislukt',
   'domein.verificatiemail_verstuurd': 'Verificatiemail voor domein verstuurd',
   'domein.verificatie_vervallen': 'Domeinverificatie vervallen',
+  'domein.verplaatst': 'Domein verplaatst naar andere organisatie',
   'domein.verwijderd': 'Domein verwijderd',
   'registratie.aangevraagd': 'Registratie aangevraagd',
   'audit_opdracht.aangemaakt': 'Qbicle Audit-opdracht aangemaakt',
@@ -75,6 +78,7 @@ const LABELS: Record<string, string> = {
   'betaling.status': 'Betaalstatus gewijzigd',
   'factuur.uitgegeven': 'Factuur uitgegeven',
   'factuurgegevens.gewijzigd': 'Factuurgegevens gewijzigd',
+  'ops.beveiliging_geaccepteerd': 'Beveiligingsbevinding bewust geaccepteerd',
 };
 
 /** Leesbare naam van een audit-actie (onbekende acties: de technische naam). */

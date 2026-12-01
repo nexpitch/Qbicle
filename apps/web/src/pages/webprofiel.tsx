@@ -1,5 +1,6 @@
 import type { AssetDetail } from '@qbicle/platform';
 import { Controle, datum, datumTijd, Status } from '../layout.tsx';
+import { Uitklapgroep } from './assettabs.tsx';
 
 /**
  * Sectie "Software en server" op de detailpagina van een website: wat draait er,
@@ -113,15 +114,30 @@ function Groep(props: { titel: string; items: Onderdeel[]; eigenServer?: boolean
   const order: Record<Kind, number> = { crit: 0, warn: 1, unk: 3, ok: 2 };
   const items = [...props.items].sort((a, b) => order[onderdeelKind(a)] - order[onderdeelKind(b)]);
   return (
-    <div class="stack-sm">
-      <h3>{props.titel}</h3>
+    <Uitklapgroep titel={props.titel} kinds={items.map(onderdeelKind)}>
       <ul class="list">
         {items.map((o) => (
           <Regel o={o} eigenServer={props.eigenServer} viaPlugin={!o.versie ? props.viaPlugin?.[o.key] : undefined} />
         ))}
       </ul>
-    </div>
+    </Uitklapgroep>
   );
+}
+
+/**
+ * Eén regel voor het tabblad "Software en server": dezelfde telling als UpdatesControle.
+ * Niet te beoordelen is nooit "in orde".
+ */
+export function softwareSamenvatting(profiel: Profiel, viaPlugin?: Record<string, string>): { kind: 'crit' | 'warn' | 'ok' | 'niet'; tekst: string } {
+  const lijst = profiel.onderdelen.filter((o) => o.versie || !viaPlugin?.[o.key]);
+  const n = lijst.length;
+  const kinds = lijst.map(onderdeelKind);
+  const crit = kinds.filter((k) => k === 'crit').length;
+  const aandacht = kinds.filter((k) => k === 'crit' || k === 'warn').length;
+  const onbekend = kinds.filter((k) => k === 'unk').length;
+  if (!n || onbekend === n) return { kind: 'niet', tekst: 'Niet te beoordelen' };
+  if (aandacht) return { kind: crit ? 'crit' : 'warn', tekst: `${aandacht} ${aandacht === 1 ? 'update' : 'updates'} nodig` };
+  return onbekend ? { kind: 'ok', tekst: `Geen updates nodig, ${onbekend} niet te beoordelen` } : { kind: 'ok', tekst: 'Geen updates nodig' };
 }
 
 /** Altijd een expliciete uitkomst met tijdstip, ook als er niets bij te werken is. */
@@ -211,7 +227,7 @@ export function WordPressKaart(props: { p: Profiel }) {
       <p class="small">
         Met de Qbicle-plug-in voor WordPress zien we dat wel. Hij kijkt alleen mee en verandert niets. Kun je zelf inloggen in WordPress,
         dan installeer je hem in een paar minuten. Anders stuur je je webbouwer een kant-en-klaar verzoek. Hoe: zie{' '}
-        <a href="#wpk-kop">Qbicle-plug-in voor WordPress</a>.
+        <a href="?tab=wordpress#wpk-kop">Qbicle-plug-in voor WordPress</a>.
       </p>
     </div>
   );

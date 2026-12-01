@@ -217,7 +217,8 @@ function demoFormulieren(bron: PgBronKey, forms: { id: string; naam: string; pag
   return { bron, perJaar: somPerJaar(alles), perMaand: alles, oudste: eersteDag(alles), formulieren };
 }
 
-export function demoWpInventaris(site: string): WpInventaris {
+export function demoWpInventaris(site: string, now = new Date()): WpInventaris {
+  const dagenTerug = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString();
   return {
     persoonsgegevens: {
       bronnen: [
@@ -250,7 +251,21 @@ export function demoWpInventaris(site: string): WpInventaris {
       { slug: 'elementor-pro', naam: 'Elementor Pro', versie: '3.30.0', actief: true, update: '3.33.0' },
       { slug: 'wordpress-seo', naam: 'Yoast SEO', versie: YOAST_NIEUWSTE, actief: true, autoUpdate: true },
       { slug: 'voorbeeld-galerij', naam: 'Voorbeeld Galerij', versie: '1.2.0', actief: false },
+      { slug: 'updraftplus', naam: 'UpdraftPlus', versie: '1.25.8', actief: true },
+      { slug: 'complianz-gdpr', naam: 'Complianz', versie: '7.4.2', actief: true },
+      { slug: 'wp-file-manager', naam: 'WP File Manager', versie: '8.0.2', actief: false },
     ],
+    signalen: {
+      versie: 1,
+      instellingen: { registratieOpen: false, standaardRol: 'subscriber', debugZichtbaar: false, bestandseditor: true, beheerders: 4, gebruikerAdmin: false },
+      tweestap: { plugins: [], beheerders: 4, beheerdersMet: 0 },
+      avg: { open: 1, ouderDan30Dagen: 1, oudste: dagenTerug(41) },
+      privacy: { ingesteld: true, gepubliceerd: true, bijgewerkt: '2025-09-14T10:00:00.000Z' },
+      backup: {
+        bronnen: [{ plugin: 'updraftplus', laatste: dagenTerug(1), gelukt: true, extern: true }],
+        bestanden: [{ plek: 'updraft', aantal: 6, openbaar: false }],
+      },
+    },
     themas: [
       { slug: 'astra', naam: 'Astra', versie: '4.11.1', actief: true },
       { slug: 'twentytwentyfour', naam: 'Twenty Twenty-Four', versie: '1.3', actief: false },
