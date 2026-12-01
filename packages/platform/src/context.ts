@@ -88,6 +88,8 @@ export interface Platform {
   webhookAan?: boolean;
   /** RIPE/RDAP, reverse DNS en webbestand voor de poortscan. Zonder: de echte bronnen. */
   ipbron?: IpBron;
+  /** Reverse DNS (PTR) voor de afzenders in DMARC-rapporten. Zonder: de DNS van het systeem. */
+  ptr?: (ip: string) => Promise<string[]>;
   /** Openbare bronnen voor het herkennen van de kantooraansluiting (RDAP, PTR, ASN); in tests vervangen. */
   aansluitingBron?: AansluitingBron;
   /** Alleen voor tests: vervangt de TCP-handdruk van de bereikbaarheidscheck. */

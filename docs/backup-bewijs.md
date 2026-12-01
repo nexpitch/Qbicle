@@ -45,7 +45,7 @@ De patronen volgen de bekende formaten van de pakketten, maar zijn **nog niet ge
 - `QBICLE_BACKUP=aan`: voor iedereen.
 - `QBICLE_BACKUP=<org-id>,<org-id>`: alleen deze organisaties (bèta).
 
-Uit betekent: geen menu-item, de pagina zegt "staat nog niet aan", de API geeft 404, binnenkomende back-upmails worden genegeerd en niet bewaard, en de pdf blijft zoals hij was. Het ontvangstsysteem zelf heeft een eigen vlag (`QBICLE_ONTVANGST`).
+Uit betekent: geen menu-item, de pagina zegt "staat nog niet aan", de API geeft 404, binnenkomende back-upmails worden genegeerd en niet bewaard, en de pdf blijft zoals hij was. Het ontvangstsysteem zelf heeft een eigen vlag (`QBICLE_ONTVANGST`) en geheim (`QBICLE_ONTVANGST_GEHEIM`, zie docs/ontvangst.md); beide moeten aan staan voordat er mail binnenkomt. De verwerker wordt geregistreerd met `registreerBackup()` in `apps/api/src/app.ts`.
 
 ## Privacy en bewaren
 

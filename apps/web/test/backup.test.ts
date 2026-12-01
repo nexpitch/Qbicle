@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { bewaarBackupMelding, extractToken, gebruikOntvangstAdres } from '@qbicle/platform';
+import { bewaarBackupMelding, extractToken, gebruikOntvangstAdres, many, ontvangstAdres, registreerBackup, verwerkInkomend } from '@qbicle/platform';
+import { leesMime } from '@qbicle/ontvangst';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../../packages/platform/test/support/db.ts';
 import { createWeb } from '../src/app.tsx';
 
@@ -93,5 +94,39 @@ describe.skipIf(!hasDb)('back-up-bewijs: pagina, API en pdf', () => {
     expect(html).toContain('bw-crit');
     expect(html).toContain('Al 5 dagen geen geslaagde back-up van Server dagelijks.');
     expect(html).toContain('Stuur naar mijn IT-partner');
+  });
+
+  it('een Veeam-mail via het ontvangstadres wordt een melding, zonder de tekst', async () => {
+    const env = { ...process.env };
+    process.env.QBICLE_ONTVANGST = 'aan';
+    process.env.QBICLE_ONTVANGST_GEHEIM = 'test-geheim-dat-lang-genoeg-is-1234567890';
+    process.env.QBICLE_BACKUP = org;
+    try {
+      gebruikOntvangstAdres(null);
+      const adres = (await ontvangstAdres(p.pool, org, 'backup')).adres;
+      const mime = [
+        'From: Veeam <veeam@kapsalon-fien.nl>',
+        `To: ${adres}`,
+        'Subject: [Failed] Nachtelijke back-up (1 VM)',
+        'Message-ID: <e2e-1@veeam>',
+        `Date: ${new Date().toUTCString()}`,
+        'Content-Type: text/plain; charset=utf-8',
+        '',
+        'Server SRV-FIEN-01 kon niet worden opgeslagen.',
+        '',
+      ].join('\r\n');
+      // Via het gedeelde ontvangstsysteem (zelfde pad als de webhook na het lezen van het bericht).
+      registreerBackup();
+      const u = await verwerkInkomend(p, leesMime(Buffer.from(mime)));
+      expect(u.map((x) => x.status)).toEqual(['verwerkt']);
+      const rijen = await many<Record<string, unknown>>(p.pool, `SELECT * FROM backup_melding WHERE bericht_id LIKE '%e2e-1%'`);
+      expect(rijen).toHaveLength(1);
+      expect(rijen[0]).toMatchObject({ status: 'mislukt', taak: 'Nachtelijke', pakket: 'veeam' });
+      expect(JSON.stringify(rijen)).not.toContain('SRV-FIEN-01');
+      const html = await (await web.request(`/o/${org}/backup`, { headers: { cookie } })).text();
+      expect(html).toContain(adres);
+    } finally {
+      process.env = env;
+    }
   });
 });

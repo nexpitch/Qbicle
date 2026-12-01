@@ -1,5 +1,6 @@
 import type { Platform } from './context.ts';
 import { many, one, type Queryable } from './db.ts';
+import { ontvangstAan, ontvangstAdres, registreerVerwerker, type VerwerkResultaat } from './ontvangst.ts';
 import { authorize } from './organizations.ts';
 
 /**
@@ -407,11 +408,26 @@ export function backupBerichtVoorPartner(adres: string, organisatie: string): { 
 // Het ontvangstadres komt uit het gedeelde ontvangstsysteem (packages/ontvangst, thread "Mail namens jou").
 
 type AdresBron = (q: Queryable, organizationId: string) => Promise<string>;
-let adresBron: AdresBron | null = null;
+const standaardBron: AdresBron = async (q, organizationId) => (ontvangstAan() ? (await ontvangstAdres(q, organizationId, 'backup')).adres : null) as string;
+let adresBron: AdresBron = standaardBron;
 
-/** Het ontvangstsysteem meldt zich hier aan, zodat platform niet van dat pakket afhangt. */
+/** Alleen voor tests: een vast adres in plaats van het ontvangstsysteem. Null = terug naar standaard. */
 export function gebruikOntvangstAdres(fn: AdresBron | null): void {
-  adresBron = fn;
+  adresBron = fn ?? standaardBron;
+}
+
+/** De verwerker voor backup-<token>@...: doet niets zolang QBICLE_BACKUP uit staat. */
+export async function verwerkBackupBericht(
+  bericht: { berichtId: string; van: string; onderwerp: string; tekst: string; datum: Date },
+  ctx: { platform: Pick<Platform, 'pool'>; organisatieId: string },
+): Promise<VerwerkResultaat> {
+  const r = await bewaarBackupMelding(ctx.platform.pool, { ...bericht, organisatieId: ctx.organisatieId });
+  if (r.status === 'verwerkt' && r.herkenning?.status === 'onbekend') return { status: 'verwerkt', reden: 'niet herkend als back-upmelding' };
+  return r.reden ? { status: r.status, reden: r.reden } : { status: r.status };
+}
+
+export function registreerBackup(): void {
+  registreerVerwerker('backup', verwerkBackupBericht);
 }
 
 /**
@@ -420,8 +436,8 @@ export function gebruikOntvangstAdres(fn: AdresBron | null): void {
  */
 export async function backupAdres(p: Pick<Platform, 'pool'>, userId: string, organizationId: string): Promise<string | null> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:accepteren');
-  if (!backupAan(organizationId) || !adresBron) return null;
-  return adresBron(p.pool, organizationId);
+  if (!backupAan(organizationId)) return null;
+  return (await adresBron(p.pool, organizationId)) || null;
 }
 
 /** Of deze gebruiker het adres mag zien (voor de pagina: anders "vraag een beheerder"). */
