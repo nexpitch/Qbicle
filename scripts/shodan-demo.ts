@@ -9,7 +9,7 @@
 import { serve } from '@hono/node-server';
 import { SecretBox } from '@qbicle/devices';
 import { bevestigShodanEigenAdres, extractToken, one, shodanOverzicht, SYSTEM_ACTOR, voegShodanAdressenToe, type IpBron } from '@qbicle/platform';
-import { geenGegevens, vanShodanHost, type ShodanBron, type Waarneming } from '@qbicle/shodan';
+import { geenGegevens, vanShodanHistorie, vanShodanHost, type ShodanBron, type Waarneming } from '@qbicle/shodan';
 import { shodanRonde } from '../packages/worker/src/shodan.ts';
 import { createTestPlatform } from '../packages/platform/test/support/db.ts';
 import { createWeb } from '../apps/web/src/app.tsx';
@@ -19,6 +19,7 @@ import { stepAt, totpCode } from '../apps/cockpit/src/core/totp.ts';
 
 process.env.QBICLE_SHODAN = 'aan';
 process.env.QBICLE_SHODAN_IP_LIMIET ??= '5120';
+process.env.QBICLE_SHODAN_HISTORIE = 'aan';
 const D = 'korenschoof.nl';
 const ORIGIN = 'https://app.qbicle.test';
 const p = await createTestPlatform();
@@ -69,7 +70,19 @@ const antwoorden = new Map<string, Waarneming>([['81.204.1.10', kantoorVoor], ['
 const shodan: ShodanBron = {
   host: async (ip) => antwoorden.get(ip) ?? geenGegevens('shodan'),
   internetDb: async () => geenGegevens('internetdb'),
-  apiInfo: async () => ({ plan: 'freelancer', queryCredits: 9_870, scanCredits: 5_120, monitoredIps: 0, limietQueryCredits: 10_000, limietScanCredits: 5_120, limietMonitoredIps: 5_120 }),
+  apiInfo: async () => ({ plan: 'freelancer', queryCredits: 2_600, scanCredits: 5_120, monitoredIps: 0, limietQueryCredits: 10_000, limietScanCredits: 5_120, limietMonitoredIps: 5_120 }),
+  // Historie (eenmalig): RDP staat er al sinds maart 2024, de webserver sinds 2022.
+  hostHistorie: async (ip) =>
+    ip === '81.204.1.10'
+      ? vanShodanHistorie({
+          data: [
+            { port: 3389, transport: 'tcp', timestamp: '2024-03-02T10:00:00', product: 'Remote Desktop Protocol' },
+            { port: 443, transport: 'tcp', timestamp: '2022-06-14T08:00:00', product: 'nginx', version: '1.14.0' },
+            { port: 443, transport: 'tcp', timestamp: '2026-11-30T08:00:00', product: 'nginx', version: '1.18.0' },
+            { port: 5900, transport: 'tcp', timestamp: '2026-11-29T22:00:00', product: 'VNC' },
+          ],
+        })
+      : null,
 };
 // Eerste ronde, daarna terugzetten alsof die twee weken geleden was; dan de tweede ronde met een verandering.
 await shodanRonde({ pool: p.pool, mailer: p.mailer, shodan, ipbron: p.ipbron });
@@ -79,7 +92,7 @@ antwoorden.set('81.204.1.10', kantoorNa);
 await shodanRonde({ pool: p.pool, mailer: p.mailer, shodan, ipbron: p.ipbron });
 await p.pool.query(`UPDATE shodan_adres SET laatst_opgehaald_at = now() - interval '3 hours' WHERE laatst_opgehaald_at IS NOT NULL`);
 // Verzoeken voor de teller in de cockpit.
-await p.pool.query(`INSERT INTO shodan_verzoek_dag (dag, soort, ok, fout) VALUES (current_date, 'host', 3, 0), (current_date - 1, 'host', 2140, 4), (current_date - 2, 'host', 2133, 1) ON CONFLICT DO NOTHING`);
+await p.pool.query(`INSERT INTO shodan_verzoek_dag (dag, soort, ok, fout) VALUES (current_date, 'host', 3, 0), (current_date - 1, 'host', 2140, 4), (current_date - 2, 'host', 2133, 1), (current_date, 'dns', 41, 0) ON CONFLICT DO NOTHING`);
 
 // DEMO_VULLING=3700: zoveel extra gevolgde adressen bij andere (verzonnen) klanten, om de gele waarschuwing te laten zien.
 const vulling = Number(process.env.DEMO_VULLING ?? 0);

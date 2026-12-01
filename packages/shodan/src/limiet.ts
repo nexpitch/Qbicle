@@ -53,6 +53,32 @@ export function limietStand(inGebruik: number, limiet: number, d: Drempels = STA
   return { inGebruik, limiet, resterend, procent, niveau, zin };
 }
 
+/**
+ * Stand van de querycredits deze maand (subdomeinen via DNS en historie kosten credits;
+ * een gewone adresopvraag niet). Zelfde drempels als de IP-limiet. Vanaf rood vragen we
+ * geen nieuwe credits meer aan, zodat er altijd een reserve over blijft.
+ */
+export function creditStand(gebruikt: number, limiet: number, d: Drempels = STANDAARD_DREMPELS): LimietStand {
+  const resterend = Math.max(0, limiet - gebruikt);
+  const fractie = limiet > 0 ? gebruikt / limiet : 1;
+  const procent = Math.min(100, Math.round(fractie * 100));
+  const niveau: LimietNiveau = fractie >= 1 ? 'vol' : fractie >= d.rood ? 'rood' : fractie >= d.geel ? 'geel' : 'ok';
+  const zin =
+    niveau === 'vol'
+      ? `Querycredits op: ${gebruikt} van ${limiet} deze maand. Subdomeinen en historie halen we pas weer op na de eerste van de maand.`
+      : niveau === 'rood'
+        ? `${procent}% van de querycredits gebruikt. We vragen geen nieuwe meer aan tot de eerste van de maand; overweeg Small Business (200.000 per maand).`
+        : niveau === 'geel'
+          ? `${procent}% van de querycredits gebruikt, nog ${resterend} deze maand.`
+          : `${resterend} van ${limiet} querycredits vrij deze maand.`;
+  return { inGebruik: gebruikt, limiet, resterend, procent, niveau, zin };
+}
+
+/** Mogen we nog een credit uitgeven? Alleen onder de rode drempel. */
+export function creditVrij(stand: LimietStand): boolean {
+  return stand.niveau === 'ok' || stand.niveau === 'geel';
+}
+
 /** Past er nog `erbij` bij? */
 export function pastErbij(inGebruik: number, erbij: number, limiet: number): boolean {
   return inGebruik + erbij <= limiet;

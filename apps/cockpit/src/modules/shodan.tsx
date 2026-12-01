@@ -1,6 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import { shodanGebruik, type ShodanGebruik } from '@qbicle/platform';
-import { drempels, shodanAan, type LimietNiveau } from '@qbicle/shodan';
+import { drempels, shodanAan, shodanDnsAan, shodanHistorieAan, type LimietNiveau } from '@qbicle/shodan';
 import { Meter } from '../charts.tsx';
 import { getal } from '../core/ops.ts';
 import { datumTijd, Kpi, Status } from '../layout.tsx';
@@ -14,17 +14,52 @@ import type { CockpitModule } from '../module.ts';
  */
 const TOON: Record<LimietNiveau, 'ok' | 'warn' | 'crit'> = { ok: 'ok', geel: 'warn', rood: 'crit', vol: 'crit' };
 const LABEL: Record<LimietNiveau, string> = { ok: 'Ruim binnen de limiet', geel: 'Geel: plan opschalen', rood: 'Rood: nu opschalen', vol: 'Vol' };
+const LABEL_CREDITS: Record<LimietNiveau, string> = { ok: 'Ruim voldoende', geel: 'Geel: let op', rood: 'Rood: geen nieuwe aanvragen', vol: 'Op deze maand' };
 
 /** Banner voor bovenaan het overzicht en de gebruikspagina; niets als alles ruim binnen de limiet is. */
 export function ShodanAlert(props: { g: ShodanGebruik }) {
-  const { limiet } = props.g;
-  if (limiet.niveau === 'ok') return null;
+  const { limiet, credits } = props.g;
   return (
-    <p class={`banner b-${TOON[limiet.niveau]}`} role="status">
-      <Status kind={TOON[limiet.niveau]}>Shodan-limiet {limiet.procent}%</Status>
-      <span>{limiet.zin}</span>
-      <a href="/shodan">Bekijk</a>
-    </p>
+    <>
+      {limiet.niveau !== 'ok' ? (
+        <p class={`banner b-${TOON[limiet.niveau]}`} role="status">
+          <Status kind={TOON[limiet.niveau]}>Shodan-limiet {limiet.procent}%</Status>
+          <span>{limiet.zin}</span>
+          <a href="/shodan">Bekijk</a>
+        </p>
+      ) : null}
+      {credits.niveau !== 'ok' ? (
+        <p class={`banner b-${TOON[credits.niveau]}`} role="status">
+          <Status kind={TOON[credits.niveau]}>Shodan-querycredits {credits.procent}%</Status>
+          <span>{credits.zin}</span>
+          <a href="/shodan">Bekijk</a>
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** Querycredits deze maand: subdomeinen (1 per domein per week) en historie (eenmalig per adres). */
+export function ShodanCreditKaart(props: { g: ShodanGebruik }) {
+  const { g } = props;
+  const d = drempels();
+  return (
+    <section class="card" aria-labelledby="shodan-credits-kop">
+      <div class="card-head">
+        <h2 id="shodan-credits-kop">Querycredits deze maand</h2>
+        <Status kind={TOON[g.credits.niveau]}>{LABEL_CREDITS[g.credits.niveau]}</Status>
+      </div>
+      <p class="kpi-value">
+        {getal(g.credits.inGebruik)} <span class="small muted">van {getal(g.credits.limiet)}</span>
+      </p>
+      <Meter pct={g.credits.procent} tone={TOON[g.credits.niveau]} label={`${g.credits.procent}% van de querycredits gebruikt`} />
+      <p class="small">{g.credits.zin}</p>
+      <p class="small muted">
+        Subdomeinen: {getal(g.dnsMaand)} opvragingen deze maand ({getal(g.domeinenMetDns)} domeinen bewaard, hooguit één credit per domein per week){shodanDnsAan() ? '' : ', staat uit'}. Historie:{' '}
+        {getal(g.historieMaand)} deze maand{shodanHistorieAan() ? '' : ', staat uit'}. Geel vanaf {Math.round(d.geel * 100)}%; vanaf {Math.round(d.rood * 100)}% vragen we geen nieuwe
+        credits meer aan. Nieuwe credits op de eerste van de maand.
+      </p>
+    </section>
   );
 }
 
@@ -71,9 +106,11 @@ export const shodan: CockpitModule = {
               <Kpi label="Opgehaald" value={getal(g.actief)} sub={`bij ${getal(g.organisaties)} klanten`} />
               <Kpi label="Verzoeken vandaag" value={getal(g.verzoekenVandaag)} sub="hooguit 1 per seconde" />
               <Kpi label="Verzoeken deze maand" value={getal(g.verzoekenMaand)} sub={g.foutenMaand ? `${getal(g.foutenMaand)} mislukt` : 'geen fouten'} tone={g.foutenMaand ? 'warn' : 'ok'} />
+              <Kpi label="Querycredits" value={getal(g.credits.inGebruik)} sub={`van ${getal(g.credits.limiet)} (${g.credits.procent}%)`} tone={TOON[g.credits.niveau]} />
             </section>
             <div class="cols">
               <ShodanLimietKaart g={g} />
+              <ShodanCreditKaart g={g} />
               <section class="card">
                 <div class="card-head">
                   <h2>Stand</h2>
@@ -86,7 +123,10 @@ export const shodan: CockpitModule = {
                   <ul class="feed">
                     {g.meldingen.map((m) => (
                       <li>
-                        <b>{m.dag}</b> <span>{m.niveau}: {getal(m.inGebruik)} van {getal(m.limiet)}</span>
+                        <b>{m.dag}</b>{' '}
+                        <span>
+                          {m.soort === 'credits' ? 'querycredits' : 'IP-adressen'} {m.niveau}: {getal(m.inGebruik)} van {getal(m.limiet)}
+                        </span>
                       </li>
                     ))}
                   </ul>

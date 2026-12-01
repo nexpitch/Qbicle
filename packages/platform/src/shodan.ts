@@ -13,6 +13,10 @@ import {
   type Soort,
 } from '@qbicle/poortscan';
 import {
+  creditLimiet,
+  creditStand,
+  creditVrij,
+  DNS_GELDIG_DAGEN,
   drempels,
   ipLimiet,
   limietStand,
@@ -23,12 +27,16 @@ import {
   samenvatting,
   SHODAN_UITLEG,
   shodanAan,
+  shodanDnsAan,
   shodanMethodes,
   shodanRegel,
   type LimietStand,
   type Samenvatting,
   type ShodanMethode,
   type ShodanRegel,
+  type HostHistorie,
+  type ShodanBron,
+  type ShodanVerzoekSoort,
   type Verschil,
   type Waarneming,
 } from '@qbicle/shodan';
@@ -85,10 +93,13 @@ interface AdresRow {
   laatst_opgehaald_at: Date | null;
   laatste_fout: string | null;
   created_at: Date;
+  historie: HostHistorie | null;
+  historie_opgehaald_at: Date | null;
 }
 
 const ADRES_COLS = `id, organization_id, host(adres) AS adres, soort, partij, regel, bron, klant_bevestigd_at, eigen_adres_bevestigd,
-  bewijs_code, bewijs_methode, bewijs_at, bewijs_detail, frequentie, volgende_op, laatst_opgehaald_at, laatste_fout, created_at`;
+  bewijs_code, bewijs_methode, bewijs_at, bewijs_detail, frequentie, volgende_op, laatst_opgehaald_at, laatste_fout, created_at,
+  historie, historie_opgehaald_at`;
 
 export interface ShodanHistorie {
   opgehaaldAt: Date;
@@ -122,6 +133,8 @@ export interface ShodanAdres {
   /** Wanneer Shodan dit laatst bevestigde (ook als er niets veranderde). */
   waarnemingBevestigdAt: Date | null;
   historie: ShodanHistorie[];
+  /** Historie volgens Shodan (eenmalig opgehaald): per poort sinds wanneer hij van buiten te zien is. */
+  sindsWanneer: HostHistorie | null;
 }
 
 export interface ShodanOverzicht {
@@ -288,6 +301,7 @@ export async function shodanOverzicht(p: Platform, userId: string, organizationI
       waarneming: laatste?.gegevens ?? null,
       waarnemingBevestigdAt: laatste?.laatst_bevestigd_at ?? null,
       historie: eigen.map((w) => ({ opgehaaldAt: w.opgehaald_at, laatstBevestigdAt: w.laatst_bevestigd_at, zin: w.verschil_zin, verschil: w.verschil })),
+      sindsWanneer: r.historie,
     };
   });
   const telt = adressen.filter((a) => a.regel !== 'uitsluiten');
@@ -492,7 +506,7 @@ export async function verwijderShodanAdres(p: Platform, actor: UserActor, organi
 
 // --- Teller en limiet (intern, voor worker en cockpit) ------------------------------------
 
-export async function telShodanVerzoek(q: Queryable, soort: 'host' | 'internetdb' | 'api-info', ok: boolean): Promise<void> {
+export async function telShodanVerzoek(q: Queryable, soort: ShodanVerzoekSoort, ok: boolean): Promise<void> {
   await q.query(
     `INSERT INTO shodan_verzoek_dag (dag, soort, ok, fout) VALUES ((now() AT TIME ZONE 'Europe/Amsterdam')::date, $1, $2, $3)
      ON CONFLICT (dag, soort) DO UPDATE SET ok = shodan_verzoek_dag.ok + EXCLUDED.ok, fout = shodan_verzoek_dag.fout + EXCLUDED.fout`,
@@ -510,11 +524,16 @@ export interface ShodanGebruik {
   foutenMaand: number;
   api: { gegevens: Record<string, unknown>; opgehaaldAt: Date } | null;
   laatsteRonde: Date | null;
-  meldingen: { dag: string; niveau: string; inGebruik: number; limiet: number }[];
+  meldingen: { dag: string; soort: 'ip' | 'credits'; niveau: string; inGebruik: number; limiet: number }[];
+  /** Querycredits deze maand (subdomeinen en historie). */
+  credits: LimietStand;
+  dnsMaand: number;
+  historieMaand: number;
+  domeinenMetDns: number;
 }
 
 export async function shodanGebruik(q: Queryable): Promise<ShodanGebruik> {
-  const [inGebruik, telling, verzoeken, api, laatste, meldingen] = await Promise.all([
+  const [inGebruik, telling, verzoeken, api, laatste, meldingen, credits, extra] = await Promise.all([
     shodanAdressenInGebruik(q),
     one<{ actief: string; orgs: string }>(
       q,
@@ -531,9 +550,16 @@ export async function shodanGebruik(q: Queryable): Promise<ShodanGebruik> {
     ),
     one<{ gegevens: Record<string, unknown>; opgehaald_at: Date }>(q, `SELECT gegevens, opgehaald_at FROM shodan_api_stand WHERE id = 1`),
     one<{ t: Date | null }>(q, `SELECT max(laatst_opgehaald_at) AS t FROM shodan_adres`),
-    many<{ dag: string; niveau: string; in_gebruik: number; limiet: number }>(
+    many<{ dag: string; soort: 'ip' | 'credits'; niveau: string; in_gebruik: number; limiet: number }>(
       q,
-      `SELECT dag::text, niveau, in_gebruik, limiet FROM shodan_limiet_melding ORDER BY created_at DESC LIMIT 10`,
+      `SELECT dag::text, soort, niveau, in_gebruik, limiet FROM shodan_limiet_melding ORDER BY created_at DESC LIMIT 10`,
+    ),
+    shodanCredits(q),
+    one<{ dns: string; historie: string; domeinen: string }>(
+      q,
+      `SELECT coalesce((SELECT sum(ok + fout) FROM shodan_verzoek_dag WHERE soort = 'dns' AND dag >= date_trunc('month', now() AT TIME ZONE 'Europe/Amsterdam')::date), 0)::text AS dns,
+              coalesce((SELECT sum(ok + fout) FROM shodan_verzoek_dag WHERE soort = 'historie' AND dag >= date_trunc('month', now() AT TIME ZONE 'Europe/Amsterdam')::date), 0)::text AS historie,
+              (SELECT count(*) FROM shodan_dns_domein)::text AS domeinen`,
     ),
   ]);
   return {
@@ -545,7 +571,11 @@ export async function shodanGebruik(q: Queryable): Promise<ShodanGebruik> {
     foutenMaand: Number(verzoeken?.fouten ?? 0),
     api: api ? { gegevens: api.gegevens, opgehaaldAt: api.opgehaald_at } : null,
     laatsteRonde: laatste?.t ?? null,
-    meldingen: meldingen.map((m) => ({ dag: m.dag, niveau: m.niveau, inGebruik: m.in_gebruik, limiet: m.limiet })),
+    meldingen: meldingen.map((m) => ({ dag: m.dag, soort: m.soort, niveau: m.niveau, inGebruik: m.in_gebruik, limiet: m.limiet })),
+    credits,
+    dnsMaand: Number(extra?.dns ?? 0),
+    historieMaand: Number(extra?.historie ?? 0),
+    domeinenMetDns: Number(extra?.domeinen ?? 0),
   };
 }
 
@@ -561,7 +591,7 @@ export async function meldShodanLimiet(p: Pick<Platform, 'pool' | 'mailer'>, env
   const r = await p.pool.query(
     `INSERT INTO shodan_limiet_melding (dag, niveau, in_gebruik, limiet)
      SELECT (now() AT TIME ZONE 'Europe/Amsterdam')::date, $1, $2, $3
-      WHERE NOT EXISTS (SELECT 1 FROM shodan_limiet_melding WHERE niveau = $1 AND created_at > now() - interval '7 days')
+      WHERE NOT EXISTS (SELECT 1 FROM shodan_limiet_melding WHERE soort = 'ip' AND niveau = $1 AND created_at > now() - interval '7 days')
      ON CONFLICT DO NOTHING`,
     [stand.niveau, stand.inGebruik, stand.limiet],
   );
@@ -577,6 +607,95 @@ export async function meldShodanLimiet(p: Pick<Platform, 'pool' | 'mailer'>, env
   return stand.niveau;
 }
 
+/**
+ * Querycredits deze maand. Twee bronnen, we nemen de hoogste: onze eigen telling van verzoeken die
+ * credits kosten (subdomeinen en historie; we tellen historie voor de zekerheid mee tot de meting
+ * zegt dat het gratis is), en wat Shodan zelf meldt via /api-info als die stand van deze maand is.
+ */
+export async function shodanCredits(q: Queryable, env: NodeJS.ProcessEnv = process.env): Promise<LimietStand> {
+  const [eigen, api] = await Promise.all([
+    one<{ n: string }>(
+      q,
+      `SELECT coalesce(sum(ok + fout), 0)::text AS n FROM shodan_verzoek_dag
+        WHERE soort IN ('dns', 'historie') AND dag >= date_trunc('month', now() AT TIME ZONE 'Europe/Amsterdam')::date`,
+    ),
+    one<{ gegevens: Record<string, unknown>; deze_maand: boolean }>(
+      q,
+      `SELECT gegevens, date_trunc('month', opgehaald_at AT TIME ZONE 'Europe/Amsterdam') = date_trunc('month', now() AT TIME ZONE 'Europe/Amsterdam') AS deze_maand
+         FROM shodan_api_stand WHERE id = 1`,
+    ),
+  ]);
+  const getal = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const apiLimiet = getal(api?.gegevens.limietQueryCredits);
+  const apiOver = getal(api?.gegevens.queryCredits);
+  const limiet = env.QBICLE_SHODAN_CREDITS ? creditLimiet(env) : (apiLimiet ?? creditLimiet(env));
+  const volgensApi = api?.deze_maand && apiLimiet !== null && apiOver !== null ? Math.max(0, apiLimiet - apiOver) : 0;
+  return creditStand(Math.max(Number(eigen?.n ?? 0), volgensApi), limiet, drempels(env));
+}
+
+/** Waarschuwing bij het naderen van de querycredits: hooguit één per niveau per week, mail en cockpit. */
+export async function meldShodanCredits(p: Pick<Platform, 'pool' | 'mailer'>, env: NodeJS.ProcessEnv = process.env): Promise<LimietStand['niveau'] | null> {
+  const stand = await shodanCredits(p.pool, env);
+  if (stand.niveau === 'ok') return null;
+  const r = await p.pool.query(
+    `INSERT INTO shodan_limiet_melding (dag, soort, niveau, in_gebruik, limiet)
+     SELECT (now() AT TIME ZONE 'Europe/Amsterdam')::date, 'credits', $1, $2, $3
+      WHERE NOT EXISTS (SELECT 1 FROM shodan_limiet_melding WHERE soort = 'credits' AND niveau = $1 AND created_at > now() - interval '7 days')
+     ON CONFLICT DO NOTHING`,
+    [stand.niveau, stand.inGebruik, stand.limiet],
+  );
+  if (!r.rowCount) return null;
+  const naar = (env.QBICLE_SHODAN_MELDING_AAN ?? '').trim();
+  if (naar) {
+    await p.mailer.send({
+      to: naar,
+      subject: `${stand.niveau === 'geel' ? 'Let op' : 'Actie nodig'}: Shodan-querycredits ${stand.procent}% gebruikt`,
+      text: `${stand.zin}\n\nGebruikt: ${stand.inGebruik} van ${stand.limiet} querycredits deze maand (subdomeinen en historie).\nZie de cockpit, onderdeel Shodan.`,
+    });
+  }
+  return stand.niveau;
+}
+
+/**
+ * Subdomeinen van een bevestigd domein uit Shodan DNS, als tweede bron naast crt.sh.
+ * Hooguit één querycredit per domein per week (we bewaren de lijst), alleen onder de rode
+ * creditdrempel, en alleen voor domeinen die bij een klant bevestigd zijn. Gaat er iets mis,
+ * dan de laatst bewaarde lijst (of niets): de scan gaat altijd door.
+ */
+export async function shodanSubdomeinen(
+  q: Queryable,
+  bron: Pick<ShodanBron, 'dnsDomein'>,
+  domein: string,
+  opts: { nu?: Date; env?: NodeJS.ProcessEnv; log?: (m: string) => void } = {},
+): Promise<{ namen: string[] } | null> {
+  const env = opts.env ?? process.env;
+  if (!shodanDnsAan(env) || !bron.dnsDomein) return null;
+  const d = domein.trim().toLowerCase().replace(/\.$/, '');
+  const bevestigd = await one<{ ok: boolean }>(q, `SELECT EXISTS (SELECT 1 FROM domain WHERE lower(name) = $1 AND verified_at IS NOT NULL) AS ok`, [d]);
+  if (!bevestigd?.ok) return null;
+  const nu = opts.nu ?? new Date();
+  const bewaard = await one<{ namen: string[]; opgehaald_at: Date }>(q, `SELECT namen, opgehaald_at FROM shodan_dns_domein WHERE domein = $1`, [d]);
+  if (bewaard && nu.getTime() - bewaard.opgehaald_at.getTime() < DNS_GELDIG_DAGEN * 86_400_000) return { namen: bewaard.namen };
+  if (!creditVrij(await shodanCredits(q, env))) return bewaard ? { namen: bewaard.namen } : null;
+  try {
+    const r = await bron.dnsDomein(d);
+    await q.query(
+      `INSERT INTO shodan_dns_domein (domein, namen, meer, opgehaald_at) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (domein) DO UPDATE SET namen = EXCLUDED.namen, meer = EXCLUDED.meer, opgehaald_at = EXCLUDED.opgehaald_at`,
+      [d, r.namen, r.meer, nu],
+    );
+    return { namen: r.namen };
+  } catch (err) {
+    opts.log?.(`Shodan DNS voor ${d} mislukt: ${err instanceof Error ? err.message : String(err)}`);
+    return bewaard ? { namen: bewaard.namen } : null;
+  }
+}
+
+/** Historie van een gevolgd adres bewaren (samenvatting per poort). */
+export async function bewaarShodanHistorie(q: Queryable, adresId: string, h: HostHistorie | null, nu: Date): Promise<void> {
+  await q.query(`UPDATE shodan_adres SET historie = $2, historie_opgehaald_at = $3 WHERE id = $1`, [adresId, h ? JSON.stringify(h) : null, nu]);
+}
+
 // --- Voor de worker ----------------------------------------------------------------------
 
 export interface TeVerversen {
@@ -588,6 +707,8 @@ export interface TeVerversen {
   frequentie: 'dagelijks' | 'wekelijks';
   bewijsMethode: ShodanMethode | null;
   bewijsDetail: Record<string, unknown> | null;
+  /** Historie al eens opgehaald? Dan niet nog eens (we houden hem daarna zelf bij). */
+  historieOpgehaaldAt: Date | null;
 }
 
 /** Adressen waarvan de verversing aan de beurt is en waarvoor alle voorwaarden kloppen (behalve de herhaalde dns/ptr-controle). */
@@ -615,6 +736,7 @@ export async function shodanTeVerversen(q: Queryable, nu: Date, max: number): Pr
       frequentie: r.frequentie,
       bewijsMethode: r.bewijs_methode,
       bewijsDetail: r.bewijs_detail,
+      historieOpgehaaldAt: r.historie_opgehaald_at,
     });
   }
   return uit;
