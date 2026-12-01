@@ -146,6 +146,11 @@ services:
       QBICLE_BEWAKING_DAGELIJKS: ${QBICLE_BEWAKING_DAGELIJKS:-1}
       # Contrast van de voorpagina meten in een headless browser (toegankelijkheidscheck). Zet op 'uit' om over te slaan.
       QBICLE_BROWSER_CHECKS: ${QBICLE_BROWSER_CHECKS:-aan}
+      # Vlaggen uit .env (leeg = uit). Weekmail staat standaard aan; QBICLE_WEEKMAIL=uit zet hem uit.
+      QBICLE_WEEKMAIL: ${QBICLE_WEEKMAIL:-}
+      QBICLE_DATALEK: ${QBICLE_DATALEK:-}
+      QBICLE_DATALEK_BRON: ${QBICLE_DATALEK_BRON:-}
+      QBICLE_HIBP_API_KEY: ${QBICLE_HIBP_API_KEY:-}
       # Lokale testopstelling: zonder Brevo-sleutel gaat de mail "eerste scan klaar" naar de log.
       NODE_ENV: development
       BREVO_API_KEY: ${BREVO_API_KEY:-}
@@ -301,6 +306,11 @@ services:
       # Qbicle Connector (bèta): pagina Apparaten aan, plus de testsleutel voor scanopdrachten (scripts/connector-test.sh).
       QBICLE_CONNECTOR: ${QBICLE_CONNECTOR:-}
       QBICLE_CONNECTOR_TEKENSLEUTEL: ${QBICLE_CONNECTOR_TEKENSLEUTEL:-}
+      # Vlaggen voor functies in bèta (leeg = uit), aan te zetten in .env, bijv. QBICLE_PARTNERPORTAAL=aan.
+      QBICLE_PARTNERPORTAAL: ${QBICLE_PARTNERPORTAAL:-}
+      QBICLE_DATALEK: ${QBICLE_DATALEK:-}
+      QBICLE_AANSLUITING: ${QBICLE_AANSLUITING:-}
+      QBICLE_POORTSCAN: ${QBICLE_POORTSCAN:-}
       # 'aan' = mail (inloglinks) in het Terminal-venster in plaats van via Brevo.
       QBICLE_MAIL_CONSOLE: ${QBICLE_MAIL_CONSOLE:-}
       BREVO_API_KEY: ${BREVO_API_KEY:-}
@@ -370,6 +380,8 @@ services:
       QBICLE_MOLLIE: ${QBICLE_MOLLIE:-}
       MOLLIE_API_KEY: ${MOLLIE_API_KEY:-}
       QBICLE_MOLLIE_WEBHOOK_ORIGIN: ${QBICLE_MOLLIE_WEBHOOK_ORIGIN:-}
+      QBICLE_BETAALHERINNERING: ${QBICLE_BETAALHERINNERING:-}
+      QBICLE_INCASSO_KLAARZETTEN: ${QBICLE_INCASSO_KLAARZETTEN:-}
       # Versleuteling van MFA-geheimen; zonder waarde lokaal een vaste ontwikkelsleutel.
       QBICLE_SECRETS_KEYS: ${QBICLE_SECRETS_KEYS:-}
       BREVO_API_KEY: ${BREVO_API_KEY:-}

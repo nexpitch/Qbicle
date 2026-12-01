@@ -3,6 +3,14 @@
 # Scannen: docker run --rm qbicle-scanner voorbeeld.nl
 # API:     zie de service 'api' in docker-compose.yml
 FROM node:22-alpine
+# Beveiligingsupdates van Alpine meenemen die nog niet in de node-image zitten (bijv. OpenSSL).
+RUN apk upgrade --no-cache
+
+# Beveiligingsupdates van Alpine (bijv. openssl) meenemen, ook als het node-image nog niet is bijgewerkt.
+RUN apk upgrade --no-cache
+
+# Beveiligingsupdates van Alpine (bijv. openssl) direct meenemen, ook als de node-image nog niet is bijgewerkt.
+RUN apk upgrade --no-cache
 
 # Chromium voor de contrastmeting van de toegankelijkheidscheck (worker, QBICLE_BROWSER_CHECKS=aan).
 # Alle verkeer van de browser gaat door de eigen uitgaande proxy in packages/compliance.
