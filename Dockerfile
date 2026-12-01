@@ -17,6 +17,7 @@ COPY packages/koppelingen/package.json packages/koppelingen/
 COPY packages/assistent/package.json packages/assistent/
 COPY packages/poortscan/package.json packages/poortscan/
 COPY packages/shodan/package.json packages/shodan/
+COPY packages/aansluiting/package.json packages/aansluiting/
 COPY packages/worker/package.json packages/worker/
 COPY packages/help/package.json packages/help/
 COPY packages/pentest/package.json packages/pentest/
