@@ -413,6 +413,14 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(acties).toContain('Checklist');
       expect(acties).toContain('acties gedaan');
       expect(acties).toContain('Zo los je het op');
+      // Ingedeeld in groepen met teller, en te wisselen naar "per wie het oplost".
+      expect(acties).toContain('Per onderdeel');
+      expect(acties).toContain('class="groep-teller"');
+      const perWie = await (await get(`/o/${org}/acties?indeling=wie`)).text();
+      expect(perWie).toContain(`href="/o/${org}/acties?indeling=wie" aria-selected="true"`);
+      const perTegel = await (await get(`/o/${org}/acties?onderdeel=websites&urgentie=onzin`)).text();
+      expect(perTegel).toMatch(/\d+ acties? bij Websites en certificaten\./);
+      expect(perTegel).toContain('Filter wissen');
       expect(acties).not.toMatch(/style="/);
       // Logboek: nieuwste eerst, per dag, tijden met seconden, filter, zoeken en CSV.
       expect(acties).toContain(`href="/o/${org}/logboek"`);

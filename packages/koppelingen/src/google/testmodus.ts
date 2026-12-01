@@ -43,6 +43,17 @@ const TOKENS = [
     actor: { email: 'boekhouding@voorbeeld.nl' },
     events: [{ name: 'authorize', parameters: [{ name: 'client_id', value: '333.apps.googleusercontent.com' }, { name: 'app_name', value: 'PDF Tools Online' }, { name: 'scope', multiValue: ['https://www.googleapis.com/auth/drive'] }] }],
   },
+  // Toegestaan en later weer ingetrokken: telt niet mee.
+  {
+    id: { time: dagenTerug(40) },
+    actor: { email: 'sanne@voorbeeld.nl' },
+    events: [{ name: 'authorize', parameters: [{ name: 'client_id', value: '444.apps.googleusercontent.com' }, { name: 'app_name', value: 'Oude Planner' }, { name: 'scope', multiValue: ['https://www.googleapis.com/auth/calendar'] }] }],
+  },
+  {
+    id: { time: dagenTerug(10) },
+    actor: { email: 'sanne@voorbeeld.nl' },
+    events: [{ name: 'revoke', parameters: [{ name: 'client_id', value: '444.apps.googleusercontent.com' }, { name: 'app_name', value: 'Oude Planner' }] }],
+  },
 ];
 
 const POLICIES = [
@@ -144,7 +155,7 @@ export function testFetch(variant: TestVariant = 'normaal'): Fetch {
         return json(200, { users: GEBRUIKERS.slice(4) });
       }
       if (pad.endsWith('/domains')) return json(200, { domains: DOMEINEN });
-      if (pad.includes('/applications/token')) return json(200, { items: TOKENS });
+      if (pad.includes('/applications/token')) return json(200, { items: TOKENS.filter((t) => t.events.some((e) => e.name === (url.searchParams.get('eventName') ?? e.name))) });
     }
     if (url.hostname === 'cloudidentity.googleapis.com') return json(200, { policies: POLICIES });
     if (url.hostname === 'cloudresourcemanager.googleapis.com' && pad.endsWith(':testIamPermissions')) {
