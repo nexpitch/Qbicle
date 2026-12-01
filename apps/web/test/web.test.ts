@@ -366,12 +366,31 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toContain('Binnenkort verlopen');
       expect(html).toMatch(/Verloopt over \d+ dagen/);
       expect(html).toContain(`href="/o/${org}/acties"`);
-      // Kerncijfer dekking zegt wat het telt en klikt door naar de lijst met dezelfde aantallen (Erik 30-11).
+      // Kerncijfers = de open acties per urgentie, samen het getal; elk blok klikt door naar Acties met hetzelfde filter (Erik 1-12).
       const kc = html.match(/<ul class="kerncijfers".*?<\/ul>/s)![0];
-      expect(kc).toContain('onderdelen volledig gecontroleerd');
-      expect(kc).toContain(`href="/o/${org}/dekking"`);
-      const getal = kc.match(/<b[^>]*>(\d+)\/(\d+)<\/b>/)!;
+      expect(kc).toContain(`href="/o/${org}/acties?urgentie=crit"`);
+      expect(kc).toContain(`href="/o/${org}/acties?urgentie=warn"`);
+      expect(kc).toContain(`href="/o/${org}/acties?urgentie=info"`);
+      expect(kc).toContain('href="#veranderd"');
+      const perUrgentie = [...kc.matchAll(/<b>(\d+)<\/b>/g)].map((m) => Number(m[1]));
+      const openActies = Number(html.match(/Je <a href="[^"]+">(\d+) open acties?<\/a>, samen goed voor de (\d+)/)![1]);
+      expect(perUrgentie.slice(0, 3).reduce((x, y) => x + y, 0)).toBe(openActies);
+      // De hoofdactie zegt wat hij met het getal doet.
+      expect(html).toMatch(/Lost je dit op, dan daalt je urgentie van <b>\d+<\/b> naar <b>\d+<\/b>/);
+      // Dekking: één klikbaar getal boven de tegels, dat doorklikt naar de lijst met dezelfde aantallen (Erik 30-11).
+      const kc2 = html.match(/<a class="alles-dekking".*?<\/a>/s)![0];
+      expect(kc2).toContain('onderdelen volledig gecontroleerd');
+      expect(kc2).toContain(`href="/o/${org}/dekking"`);
+      const getal = kc2.match(/<b[^>]*>(\d+)\/(\d+)<\/b>/)!;
       expect(getal[2]).toBe('7');
+      // De lange uitleg-alinea is weg: de tegel zelf is gearceerd en de legenda zegt het in één regel.
+      expect(html).not.toContain('Je beeld is nog niet compleet');
+      expect(html).toContain('Gearceerd is nooit');
+      // Tegels: de hele tegel opent het onderdeel; het aantal open acties opent Acties gefilterd op dat onderdeel.
+      const tegelDom = html.match(/id="tegel-domeinen".*?<\/article>/s)![0];
+      expect(tegelDom).toContain(`href="/o/${org}/assets?soort=domeinen"`);
+      expect(tegelDom).toMatch(new RegExp(`class="tile-acties[^"]*" href="/o/${org}/acties\\?onderdeel=domeinen"`));
+      expect(html).toMatch(/<article class="tile[^"]*dek-(deels|niet)/);
       const dekking = await (await get(`/o/${org}/dekking`)).text();
       expect(dekking).toContain(`${getal[1]} van de 7 onderdelen volledig gecontroleerd`);
       expect(dekking.match(/<article class="card dekking-kaart/g)?.length).toBe(7);
@@ -398,12 +417,11 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(csv.headers.get('content-type')).toContain('text/csv');
       expect(await csv.text()).toContain('Tijdstip;Eerste keer;Aantal;Soort;Wie;Wat');
       expect(html).toContain('id="tegel-koppelingen"');
-      // Scanring: één boog per onderdeel; niet gecontroleerd is nooit groen.
+      // Ring: één meter met één betekenis (urgentie); de dekking per onderdeel staat op de tegels.
       const ring = html.match(/<div class="ring">.*?<\/svg>/s)![0];
-      expect(ring.match(/class="ring-boog/g)?.length).toBe(7);
-      expect(ring).toMatch(/aria-label="Urgentie \d+ van 100/);
-      expect(ring).toContain('E-mail: Gedeeltelijk');
-      expect(ring).not.toMatch(/ring-boog lvl-ok[^>]*>\s*<title>[^<]*(Gedeeltelijk|Niet gecontroleerd)/);
+      expect(ring.match(/class="ring-meter/g)?.length).toBe(1);
+      expect(ring).toMatch(/aria-label="Urgentie \d+ van 100: [^"]+Hoe hoger, hoe eerder je iets moet doen\."/);
+      expect(ring).not.toContain('ring-boog');
       // Mail via Microsoft 365, alleen DNS bekeken: gedeeltelijk, met de juiste koppeling als knop.
       const mail = html.match(/id="tegel-mail".*?<\/article>/s)![0];
       expect(mail).toContain('Gedeeltelijk');
@@ -456,9 +474,9 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toContain('Je ziet voorbeelddata.');
       expect(html).toContain('Voorbeelddata weghalen');
       // De hoofdactie zegt waarom hij bovenaan staat en wat elk onderdeel is.
-      expect(html).toMatch(/Belangrijkste actie, 1 van \d+|Je enige actie/);
+      expect(html).toMatch(/Dit verlaagt je urgentie het meest|Belangrijkste actie, 1 van \d+|Je enige actie/);
       expect(html).toMatch(/Staat bovenaan van je \d+ acties|Dit is je enige open actie/);
-      expect(html).toContain('Urgentie van alles samen');
+      expect(html).toMatch(/Hoe hoger, hoe eerder je iets moet doen\. Dit getal komt uit je \d+ open acties\./);
       // Voorbeelddata heeft geen urgente actie: dan geen "Direct oppakken" bij het getal.
       expect(html).not.toMatch(/class="stand-band"[^]*?Direct oppakken[^]*?class="ring-uitleg"/);
       const domHtml = await (await get(`/o/${org}/domeinen`)).text();

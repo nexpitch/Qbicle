@@ -99,6 +99,8 @@ export type AuditAction =
   | 'koppeling.apps_toegang_gestopt'
   | 'bewaking.beoordeeld'
   | 'datalek.afgehandeld'
+  | 'dmarc.afzender_beoordeeld'
+  | 'ontvangst.adres_vernieuwd'
   | 'stand.opgegeven'
   | 'stand.gedownload'
   | 'meldkanaal.toegevoegd'

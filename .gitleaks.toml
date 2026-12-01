@@ -25,5 +25,7 @@ paths = [
 ]
 regexes = [
   '''qbs_A{43}''',
+  # Tekenset voor ontvangstadressen (geen geheim); stond in commit d4f58f2 van 1-12-2026.
+  '''abcdefghijklmnopqrstuvwxyz0123456789''',
   '''xkeysib-\.\.\.''',
 ]
