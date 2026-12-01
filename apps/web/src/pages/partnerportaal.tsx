@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { Catalog, PartnerPortaal, PortaalKlant } from '@qbicle/platform';
+import type { Catalog, PartnerCommissie, PartnerPortaal, PortaalKlant, UitbetalingStatus } from '@qbicle/platform';
 import { raw } from 'hono/html';
 import { controleTijd, datum, datumTijd, euroKort, FormError, Layout, Status, type PageUser } from '../layout.tsx';
 
@@ -51,7 +51,7 @@ function PartnerKop(props: { partner: Partner; titel: string; terug?: boolean })
   );
 }
 
-export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; now?: Date }) {
+export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; now?: Date; commissie?: { openstaandCenten: number; drempelCenten: number; procent: number } | undefined }) {
   const { pp } = props;
   const t = pp.totalen;
   const base = `/p/${pp.partner.id}`;
@@ -137,17 +137,29 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
       {pp.meerDanScherm ? <p class="small muted">Je ziet de eerste {pp.klanten.length} klanten. Zoeken en bladeren komen in een volgende versie.</p> : null}
 
       <div class="grid pp-onder">
-        <section class="card">
-          <h2>Abonnementen</h2>
-          <p class="groot-getal">
-            {euroKort(t.maandprijsCenten)}
-            <span class="kpi-unit"> per maand</span>
-          </p>
-          <p class="small">
-            Lijstprijs van {t.metAbonnement} {t.metAbonnement === 1 ? 'abonnement' : 'abonnementen'}, excl. btw. <b>Voorbeeldbedrag:</b> partnerprijzen en wie factureert, kiezen we nog.
-          </p>
-          <p class="small muted">Pakket wijzigen of opzeggen doe je per klant via de link bij het pakket. Betalen doet de klant zelf.</p>
-        </section>
+        {props.commissie ? (
+          <section class="card">
+            <h2>Je commissie</h2>
+            <p class="groot-getal">
+              {euroKort(props.commissie.openstaandCenten)}
+              <span class="kpi-unit"> openstaand</span>
+            </p>
+            <p class="small">
+              {props.commissie.procent}% van wat je klanten betalen, excl. btw.{' '}
+              {props.commissie.openstaandCenten >= props.commissie.drempelCenten
+                ? 'Je kunt een factuur indienen.'
+                : `Uitbetalen kan vanaf ${euroKort(props.commissie.drempelCenten)}; nog ${euroKort(props.commissie.drempelCenten - props.commissie.openstaandCenten)} te gaan.`}
+            </p>
+            <a class="btn secondary" href={`${base}/commissie`}>
+              Commissie bekijken
+            </a>
+          </section>
+        ) : (
+          <section class="card">
+            <h2>Abonnementen</h2>
+            <p class="small">{t.metAbonnement} van je klanten hebben een abonnement. De klant betaalt zelf aan Qbicle.</p>
+          </section>
+        )}
         <section class="card">
           <h2>Laatst gedaan</h2>
           {pp.logboek.length === 0 ? (
@@ -282,6 +294,166 @@ export function PartnerMfaPage(props: {
           </form>
         ) : null}
         <p class="small muted">Telefoon kwijt? Neem contact op met Qbicle via Help. We zetten tweestapsverificatie dan opnieuw voor je klaar na een controle.</p>
+      </section>
+    </Layout>
+  );
+}
+
+const UIT_STATUS: Record<UitbetalingStatus, { kind: 'ok' | 'warn' | 'crit' | 'info' | 'unk'; tekst: string }> = {
+  ingediend: { kind: 'info', tekst: 'Ingediend' },
+  goedgekeurd: { kind: 'warn', tekst: 'Goedgekeurd, wordt betaald' },
+  afgewezen: { kind: 'crit', tekst: 'Afgewezen' },
+  betaald: { kind: 'ok', tekst: 'Betaald' },
+};
+
+const maandNaam = (periode: string) =>
+  new Date(`${periode}T12:00:00Z`).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric', timeZone: 'Europe/Amsterdam' });
+
+/**
+ * Commissie van de partner (Erik 1-12-2026): 20% van wat klanten betalen, uitbetalen vanaf €450
+ * via een factuur die de eigenaar van de partner hier uploadt. Qbicle keurt goed en betaalt via de bank.
+ */
+export function CommissiePage(props: { user: PageUser; c: PartnerCommissie }) {
+  const { c } = props;
+  const base = `/p/${c.partner.id}`;
+  const nogTeGaan = Math.max(0, c.drempelCenten - c.openstaandCenten);
+  return (
+    <Layout title="Commissie" user={props.user} partner={{ id: c.partner.id, name: c.partner.naam }} active="partner">
+      <PartnerKop partner={c.partner} titel="Je commissie" terug />
+      <p class="lead">
+        Je krijgt {c.procent}% van wat je klanten aan Qbicle betalen, excl. btw. Uitbetalen kan vanaf {euroKort(c.drempelCenten)} openstaand.
+      </p>
+      {c.bevatTest ? <p class="melding">Dit zijn testbetalingen. In de echte omgeving tellen alleen echte betalingen mee.</p> : null}
+
+      <div class="kpis pp-kpis">
+        <div class={`kpi kpi-main${nogTeGaan === 0 && c.openstaandCenten > 0 ? '' : ' lvl-warn'}`}>
+          <span class="kpi-label">Openstaand</span>
+          <span class="kpi-value">{euroKort(c.openstaandCenten)}</span>
+          <span class="small muted">{nogTeGaan > 0 ? `nog ${euroKort(nogTeGaan)} tot uitbetalen` : 'klaar om te factureren'}</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Onderweg</span>
+          <span class="kpi-value">{euroKort(c.onderwegCenten)}</span>
+          <span class="small muted">ingediend of goedgekeurd</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Uitbetaald</span>
+          <span class="kpi-value">{euroKort(c.uitbetaaldCenten)}</span>
+          <span class="small muted">totaal</span>
+        </div>
+      </div>
+
+      <section class="card narrow-wide">
+        <h2>Factuur indienen</h2>
+        {c.magIndienen ? (
+          <form class="stack" data-api={`/api/v1/partners/${c.partner.id}/commissie/facturen`} data-next={`${base}/commissie`}>
+            <FormError />
+            <p>
+              Maak een factuur aan Nexpitch BV (handelsnaam Qbicle) voor <b>{euroKort(c.openstaandCenten)}</b> excl. btw, met als omschrijving "Partnercommissie Qbicle". Upload
+              hem hier als pdf.
+            </p>
+            <label class="veldlabel">
+              Je factuurnummer
+              <input name="factuurnummer" required maxlength={60} autocomplete="off" />
+            </label>
+            <label class="veldlabel">
+              Factuur (pdf, tot 5 MB)
+              <input name="bestand" type="file" accept="application/pdf,.pdf" required data-base64 />
+            </label>
+            <button class="btn" type="submit" data-bezig="Uploaden…">
+              Factuur indienen
+            </button>
+          </form>
+        ) : !c.isEigenaar ? (
+          <p class="small">De eigenaar van je partneraccount dient de factuur in.</p>
+        ) : (
+          <p class="small">
+            {c.openstaandCenten > 0
+              ? `Je kunt een factuur indienen zodra er ${euroKort(c.drempelCenten)} openstaat. Nu: ${euroKort(c.openstaandCenten)}.`
+              : 'Er staat nog geen commissie open. Die ontstaat zodra een klant van je betaalt.'}
+          </p>
+        )}
+      </section>
+
+      {c.uitbetalingen.length ? (
+        <section class="card">
+          <h2>Je facturen</h2>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Ingediend</th>
+                  <th>Factuurnummer</th>
+                  <th class="num">Bedrag excl. btw</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {c.uitbetalingen.map((u) => (
+                  <tr>
+                    <td class="nowrap">{datum(u.ingediendOp)}</td>
+                    <td>
+                      <a href={`${base}/commissie/facturen/${u.id}.pdf`}>{u.factuurnummer}</a>
+                      {u.test ? <span class="small muted"> (test)</span> : null}
+                    </td>
+                    <td class="num">{euroKort(u.bedragCenten)}</td>
+                    <td>
+                      <Status kind={UIT_STATUS[u.status].kind}>{UIT_STATUS[u.status].tekst}</Status>
+                      {u.betaaldOp ? <span class="small muted"> op {datum(u.betaaldOp)}</span> : null}
+                      {u.notitie ? <p class="small muted">{u.notitie}</p> : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
+      <section class="card">
+        <h2>Per maand en per klant</h2>
+        {c.maanden.length === 0 ? (
+          <p class="small muted">Nog geen commissie. Die ontstaat per betaalde factuur van een klant van je.</p>
+        ) : (
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Maand</th>
+                  <th>Klant</th>
+                  <th class="num">Klant betaalde</th>
+                  <th class="num">Jouw commissie</th>
+                </tr>
+              </thead>
+              <tbody>
+                {c.maanden.flatMap((m) => [
+                  ...m.klanten.map((k, i) => (
+                    <tr>
+                      <td class="nowrap">{i === 0 ? maandNaam(m.periode) : ''}</td>
+                      <td>
+                        {k.naam}
+                        {k.facturen > 1 ? <span class="small muted"> ({k.facturen} facturen)</span> : null}
+                      </td>
+                      <td class="num">{euroKort(k.basisCenten)}</td>
+                      <td class="num">{euroKort(k.bedragCenten)}</td>
+                    </tr>
+                  )),
+                  <tr class="pp-maandtotaal">
+                    <td></td>
+                    <td>
+                      <b>Totaal {maandNaam(m.periode)}</b>
+                    </td>
+                    <td></td>
+                    <td class="num">
+                      <b>{euroKort(m.totaalCenten)}</b>
+                    </td>
+                  </tr>,
+                ])}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p class="small muted">Commissie telt per betaalde klantfactuur, in de maand van die factuur. Een jaarbetaling telt dus in één keer mee.</p>
       </section>
     </Layout>
   );

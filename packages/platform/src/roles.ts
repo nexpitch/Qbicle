@@ -85,7 +85,7 @@ const MATRIX: Record<Role, ReadonlySet<Permission>> = {
 
 /**
  * Rechten die je nooit via een IT-partner krijgt, ook niet als beheerder.
- * Betalen ('abonnement:beheren') hoort hier tot Erik kiest wie er betaalt (docs/partnerportaal.md).
+ * Betalen ('abonnement:beheren') hoort hier: de klant betaalt zelf, de partner krijgt commissie (Erik, 1-12-2026).
  */
 const NEVER_VIA_PARTNER: ReadonlySet<Permission> = new Set<Permission>(['partners:beheren', 'klanten:beheren', 'abonnement:beheren']);
 

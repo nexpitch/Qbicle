@@ -1339,8 +1339,8 @@ export async function changePlan(
     }
 
     if (preview.soort === 'upgrade' && access.via === 'partner') {
-      // Wie betaalt bij een partner (partner op één factuur of de klant zelf) kiest Erik nog.
-      // Tot dan rondt de eigenaar van de klant een bijbetaling zelf af.
+      // De klant betaalt zelf, de partner krijgt commissie (Erik, 1-12-2026). Een bijbetaling
+      // rondt dus de eigenaar van de klant af; een partner betaalt nooit namens de klant.
       throw new PlatformError(
         'geen_toegang',
         `Deze upgrade vraagt nu een bijbetaling van ${(preview.bijbetalingExclCents / 100).toFixed(2).replace('.', ',')} euro excl. btw. Die rondt de eigenaar van de klant af.`,

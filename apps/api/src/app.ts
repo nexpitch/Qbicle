@@ -118,6 +118,8 @@ import {
   klantToevoegen,
   partnerSessieNodig,
   startMfaInstellen,
+  getPartnerCommissie,
+  dienCommissiefactuurIn,
   ROLES,
   startEmailVerification,
   verifyDomainByDns,
@@ -240,6 +242,12 @@ const schemas = {
     eigenaarEmail: z.string().max(254).nullish(),
   }),
   mfaCode: z.object({ code: z.string().max(12) }),
+  commissiefactuur: z.object({
+    factuurnummer: z.string().max(60),
+    // Base64 van een pdf van hooguit 5 MB (de controle zelf zit in het platform).
+    bestand: z.string().max(7_100_000),
+    bestandnaam: z.string().max(200).nullish(),
+  }),
   addDomain: z.object({ name: z.string().max(300) }),
   emailVerify: z.object({ address: z.string().max(320), eigenAdres: z.string().max(320).optional() }),
   scan: z.object({ maxLevel: z.union([z.literal(0), z.literal(1)]).optional() }),
@@ -691,6 +699,22 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/partners/:partner/klanten', requireUser, async (c) => {
     const input = await body(c, schemas.klantToevoegen);
     return c.json(await klantToevoegen(p, user(c), c.get('session')!, param(c, 'partner'), input), 201);
+  });
+
+  v1.get('/partners/:partner/commissie', requireUser, async (c) => {
+    const r = await getPartnerCommissie(p, c.get('session')!, param(c, 'partner'));
+    return c.json(r);
+  });
+  v1.post('/partners/:partner/commissie/facturen', requireUser, async (c) => {
+    const input = await body(c, schemas.commissiefactuur);
+    return c.json(
+      await dienCommissiefactuurIn(p, user(c), c.get('session')!, param(c, 'partner'), {
+        factuurnummer: input.factuurnummer,
+        bestandBase64: input.bestand,
+        bestandsnaam: input.bestandnaam ?? null,
+      }),
+      201,
+    );
   });
 
   // IT-partners en klanten ------------------------------------------------------------

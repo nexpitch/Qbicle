@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
+import { controleerPdf, parseCatalog, partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
 
 const k = (x: Partial<PortaalKlant>): PortaalKlant => ({
   id: x.naam ?? 'x',
@@ -46,5 +46,20 @@ describe('partnerportaal: regels', () => {
     expect(partnerportaalAan('a', { QBICLE_PARTNERPORTAAL: 'aan' })).toBe(true);
     expect(partnerportaalAan('a', { QBICLE_PARTNERPORTAAL: 'b, a' })).toBe(true);
     expect(partnerportaalAan('c', { QBICLE_PARTNERPORTAAL: 'b, a' })).toBe(false);
+  });
+});
+
+describe('commissie: regels', () => {
+  it('percentage en drempel uit config/abonnementen.json, standaard 20% en €450', () => {
+    const basis = { btwPercentage: 21, abonnementen: [{ id: 'mkb', product: 'mkb', naam: 'M', kort: 'k', voorWie: 'v', perMaandBijJaar: 49, perMaandBijMaand: 59, limieten: { domeinen: 3, gebruikers: 5, itPartners: 1 }, functies: [] }] };
+    expect(parseCatalog(basis).partnerCommissie).toEqual({ procent: 20, uitbetaalDrempelCenten: 45_000 });
+    expect(parseCatalog({ ...basis, partnerCommissie: { procent: 15, uitbetalenVanaf: 250 } }).partnerCommissie).toEqual({ procent: 15, uitbetaalDrempelCenten: 25_000 });
+    expect(() => parseCatalog({ ...basis, partnerCommissie: { procent: 120 } })).toThrow(/procent/);
+  });
+  it('alleen echte pdf\'s tot 5 MB', () => {
+    expect(controleerPdf(Buffer.from('%PDF-1.4 test').toString('base64')).length).toBeGreaterThan(0);
+    expect(() => controleerPdf(Buffer.from('<html>').toString('base64'))).toThrow(/pdf/);
+    expect(() => controleerPdf('')).toThrow(/pdf/);
+    expect(() => controleerPdf(Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(5 * 1024 * 1024)]).toString('base64'))).toThrow(/5 MB/);
   });
 });

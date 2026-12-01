@@ -23,7 +23,7 @@ Ontwerpregels: één getal, één zin, één knop. "Niet gecontroleerd" is nooit
 - **Bovenaan drie getallen:** klanten die urgent zijn (met het totaal aan open acties eronder), klanten die deze week niet gecontroleerd zijn, en het aantal klanten.
 - **Per klant één regel:** de urgentie (0-100), één zin over deze week ("1 nieuw punt, 3 opgelost deze week", "Deze week niet gecontroleerd", "Nog nooit gecontroleerd"), het label (Urgent, Aandacht, Rustig, Niet gecontroleerd), het pakket en één knop **Openen** (naar het gewone klantoverzicht).
 - **Volgorde:** urgent, dan niet gecontroleerd, dan aandacht, dan rustig; binnen een groep de hoogste urgentie eerst. Een klant zonder controle in de afgelopen 7 dagen krijgt geen getal maar een vraagteken.
-- **Abonnementen:** som van de lijstprijzen per maand, duidelijk gemarkeerd als **voorbeeldbedrag** (partnerprijzen en facturatie zijn nog niet gekozen).
+- **Je commissie** (alleen beheerders en eigenaar): openstaand saldo en hoeveel er nog nodig is tot uitbetaling, met een knop naar het commissiescherm. Een lezer ziet geen bedragen.
 - **Laatst gedaan:** de laatste zes acties uit het logboek van de partner (wie, wat, bij welke klant).
 
 ## Rollen en rechten
@@ -38,7 +38,7 @@ Ontwerpregels: één getal, één zin, één knop. "Niet gecontroleerd" is nooit
 - Nieuw recht `abonnement:wijzigen` (pakket kiezen, up-/downgraden, opzeggen, opzegging intrekken). `abonnement:beheren` betekent nu alleen nog **betalen**, betaalwijze, machtiging en factuurgegevens, en blijft in `NEVER_VIA_PARTNER`.
 - Via een partner geldt `abonnement:wijzigen` alleen als de klant het toestond (`partner_access.abonnement_beheren`), de partnermedewerker beheerder is en de vlag aan staat. Maakt de partner de klant zelf aan, dan staat het aan. Een bestaande klant geeft het expliciet mee bij "partner toegang geven" (alleen samen met beheerderstoegang).
 - De bestaande regels gelden ongewijzigd: upgrade direct naar rato, downgrade na de betaalde periode, opzegtermijn 1 maand, factuur alleen bij Corporate met een jaarcontract.
-- **Een upgrade met bijbetaling via een partner wordt geweigerd** ("die rondt de eigenaar van de klant af") tot Erik kiest wie er betaalt. Tijdens de proef is er geen bijbetaling, dus daar werkt het wel.
+- **De klant betaalt altijd zelf** (Erik, 1-12-2026). Een upgrade met bijbetaling via een partner wordt daarom geweigerd ("die rondt de eigenaar van de klant af"). Tijdens de proef is er geen bijbetaling, dus daar werkt het wel.
 - Een lopend abonnement vervangen via `startSubscription` kan een partner niet; dat gaat altijd via "pakket wijzigen".
 
 ## Klant uitnodigen en koppelen
@@ -61,17 +61,60 @@ Ontwerpregels: één getal, één zin, één knop. "Niet gecontroleerd" is nooit
 4. Partner probeert te betalen, machtiging in te trekken of factuurgegevens te wijzigen bij een klant.
 5. Open redirect via `?terug=` op `/p/:partner/beveiliging`.
 6. Klant trekt toegang in: verdwijnt de klant direct, ook uit totalen en sessies die al open stonden?
+7. Commissie: andere partner leest commissie of downloadt een geüploade factuur (`/p/:partner/commissie/facturen/:id.pdf`), lezer of beheerder dient een factuur in, upload van een niet-pdf of te groot bestand, twee keer indienen voor hetzelfde saldo (race).
 
-## Open voor Erik (niet in code beslist)
+## Commissie (Erik, 1-12-2026)
 
-1. **Wie betaalt:** de partner op één factuur met marge (wederverkoop), of de klant zelf met commissie voor de partner. Advies: begin met **klant betaalt zelf + commissie** (niets aan facturatie te bouwen, geen debiteurenrisico); één partnerfactuur als tweede stap voor partners met 10+ klanten.
-2. **Marge of commissie:** businessplan noemt 30% als hypothese. Advies: groeimodel in treden, bijvoorbeeld 20% bij 1-9 klanten, 25% bij 10-24, 30% vanaf 25 (aannames, te toetsen met 3 partners medio december).
-3. **Gratis basisaccounts door de partner:** advies ja, maximaal 5 tegelijk per partner, zodat een partner een prospect kan laten zien wat er speelt (past bij het besluit "gratis basisaccount" van 1-12).
+De klant betaalt zelf aan Qbicle. De partner krijgt **20%** van wat zijn klanten betalen, excl. btw. **Uitbetalen kan vanaf €450** openstaande commissie: de partner uploadt dan zelf een factuur in zijn partneraccount. Beide getallen staan in `config/abonnementen.json` (`partnerCommissie.procent` en `partnerCommissie.uitbetalenVanaf`).
+
+**Hoe commissie ontstaat.** Per betaalde klantfactuur (bedrag excl. btw groter dan 0) één commissieregel, voor de partner die op het moment van die factuur toegang had tot de klant. Hebben twee partners toegang, dan krijgt de partner met de oudste toegang de commissie. Een factuur van vóór de toegang telt niet mee. Eén klantfactuur geeft hooguit één keer commissie. Het percentage wordt per regel vastgelegd, zodat een latere wijziging oude commissie niet verandert. Een jaarbetaling telt in één keer mee, in de maand van de factuur. Testbetalingen tellen alleen buiten productie mee en zijn dan als test gemarkeerd.
+
+**Scherm `/p/<id>/commissie`** (beheerders en eigenaar; lezers zien geen bedragen):
+- drie getallen: openstaand (met "nog € X tot uitbetalen"), onderweg (ingediend of goedgekeurd) en uitbetaald;
+- **Factuur indienen** (alleen de eigenaar, alleen boven de drempel): factuurnummer en pdf (tot 5 MB, echte pdf). De factuur dekt altijd het hele openstaande saldo. Het scherm zegt aan wie hij gericht is (Nexpitch BV, handelsnaam Qbicle) en voor welk bedrag excl. btw;
+- **Je facturen** met status: ingediend, goedgekeurd (wordt betaald), afgewezen (met reden), betaald (met datum). De pdf is terug te downloaden;
+- **Per maand en per klant**: wat de klant betaalde en de commissie daarover, met een maandtotaal.
+
+**Qbicle beoordeelt** (nu via de opdrachtregel; een cockpitscherm kan later):
+
+```
+npm run cockpit:beheer -- commissie-facturen ingediend
+npm run cockpit:beheer -- commissie-factuur <id> factuur.pdf      # pdf opslaan om te controleren
+npm run cockpit:beheer -- commissie-goedkeuren <id>
+npm run cockpit:beheer -- commissie-afwijzen <id> "Btw-nummer ontbreekt"
+npm run cockpit:beheer -- commissie-betaald <id>                 # nadat het geld via de bank is overgemaakt
+```
+
+Afwijzen zet de commissie terug op openstaand, zodat de partner een verbeterde factuur kan indienen. Betaald kan alleen na goedkeuren. **Qbicle betaalt niets automatisch uit**: overmaken gebeurt via de bank, buiten Qbicle. Elke stap staat in het logboek van de partner (`commissie.factuur_ingediend`, `_goedgekeurd`, `_afgewezen`, `_betaald`).
+
+Migratie: tabellen `partner_commissie` en `partner_uitbetaling` in `0085_partnerportaal.sql`.
+
+### Vragen voor de boekhouder
+
+1. **Btw op de commissiefactuur:** een Nederlandse partner rekent 21% btw; een partner in een ander EU-land factureert met btw verlegd; een partner onder de kleineondernemersregeling (KOR) zonder btw. Moet Qbicle dat per partner vastleggen en controleren (btw-nummer via VIES)?
+2. **Moment van commissie:** nu bij de klantfactuur (jaarbetaling in één keer). Liever naar rato per maand, of pas na de herroepings- of terugbetaaltermijn?
+3. **Terugbetaling of creditfactuur bij een klant:** commissie terugboeken (negatieve regel) of verrekenen met de volgende uitbetaling?
+4. **Wanbetaling en incasso-storno:** telt commissie pas als het geld echt binnen is (nu: zodra de factuur is uitgegeven na een geslaagde betaling)?
+5. **Zelffacturering (self-billing):** liever dat Qbicle de commissienota zelf opmaakt namens de partner (scheelt controle), mits de partner daarmee instemt?
+6. **Boeking:** commissie als inkoopkosten, en bewaartermijn van de geüploade facturen (7 jaar fiscale bewaarplicht?).
+
+### Vragen voor de jurist
+
+1. **Partnerovereenkomst:** commissiepercentage, drempel, wanneer commissie vervalt (bij opzegging partnerschap, inactiviteit), wijzigen van het percentage, en wie de klantrelatie heeft.
+2. **Is de partner een handelsagent** (art. 7:428 BW)? Dan kunnen klantenvergoeding en opzegtermijnen gelden.
+3. **Twee partners bij één klant:** is "oudste toegang krijgt de commissie" goed vast te leggen?
+4. **Privacy:** de partner ziet per klant wat die betaalt. Past dat in de verwerkersovereenkomst en de toestemming die de klant geeft bij partnertoegang?
+5. **Opslag van facturen van partners** (persoonsgegevens van eenmanszaken): bewaartermijn en wie erbij mag.
+
+## Open voor Erik
+
+1. **Gratis basisaccounts door partners:** advies ja, maximaal 5 tegelijk per partner, zodat een partner een prospect kan laten zien wat er speelt (past bij het besluit "gratis basisaccount" van 1-12).
+2. Commissie ook over klanten die de partner al had vóór Qbicle (bestaande klant die toegang geeft)? Nu: ja, vanaf de eerste factuur na het geven van toegang.
 
 ## Later (niet in deze versie)
 
 - Zoeken, filteren en bladeren boven 200 klanten; de urgentie per klant dan als opgeslagen getal per scan in plaats van live berekenen.
-- Partnerfacturatie en commissie-overzicht (na keuze 1 en 2).
+- Cockpitscherm voor commissiefacturen (nu opdrachtregel), en een mail aan de partner bij goedgekeurd/betaald.
 - Prospectrapport met partnerlogo (1.1), white-label (later).
 - Herstelcodes voor tweestapsverificatie en MFA verplicht voor klant-eigenaren (open keuze).
 - Wekelijkse partnermail "maandag: deze 3 klanten eerst".

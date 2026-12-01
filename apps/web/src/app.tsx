@@ -136,8 +136,8 @@ import { loadUsageConfig, statusJson, systeemStatus, type SysteemStatus, type Us
 import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
 import { KOPPELINGEN } from '@qbicle/koppelingen';
 import QRCode from 'qrcode';
-import { getPartnerPortaal, openstaandeMfaSleutel, partnerportaalAan, partnerSessieNodig, portaalToegang } from '@qbicle/platform';
-import { KlantToevoegenPage, PartnerMfaPage, PartnerPortaalPage } from './pages/partnerportaal.tsx';
+import { getCommissiefactuurBestand, getPartnerCommissie, getPartnerPortaal, openstaandeMfaSleutel, partnerportaalAan, partnerSessieNodig, portaalToegang } from '@qbicle/platform';
+import { CommissiePage, KlantToevoegenPage, PartnerMfaPage, PartnerPortaalPage } from './pages/partnerportaal.tsx';
 import { CloudAssetsSectie, CloudKiezenPage, type CloudKoppelInfo } from './pages/cloud.tsx';
 import { MeldingenKaart, MeldkanalenPage, OntvangerPage } from './pages/meldkanalen.tsx';
 
@@ -346,7 +346,31 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const t = await portaalToegang(p, s, c.req.param('partner'));
     if (!t.mfa.sessieSterk) return c.redirect(`/p/${t.partner.id}/beveiliging`);
     const pp = await getPartnerPortaal(p, s, t.partner.id);
-    return c.html(<PartnerPortaalPage user={s.user} pp={pp} />);
+    // Commissie alleen voor beheerders en de eigenaar (lezers zien geen bedragen).
+    const cm = t.rol === 'lezer' ? null : await getPartnerCommissie(p, s, t.partner.id);
+    const commissie = cm ? { openstaandCenten: cm.openstaandCenten, drempelCenten: cm.drempelCenten, procent: cm.procent } : undefined;
+    return c.html(<PartnerPortaalPage user={s.user} pp={pp} commissie={commissie} />);
+  });
+
+  app.get('/p/:partner/commissie', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const t = await portaalToegang(p, s, c.req.param('partner'));
+    if (!t.mfa.sessieSterk) return c.redirect(`/p/${t.partner.id}/beveiliging?terug=${encodeURIComponent(`/p/${t.partner.id}/commissie`)}`);
+    if (t.rol === 'lezer') return c.redirect(`/p/${t.partner.id}`);
+    return c.html(<CommissiePage user={s.user} c={await getPartnerCommissie(p, s, t.partner.id)} />);
+  });
+
+  app.get('/p/:partner/commissie/facturen/:file', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    const id = c.req.param('file').replace(/\.pdf$/, '');
+    const f = await getCommissiefactuurBestand(p, s, c.req.param('partner'), id);
+    return c.body(new Uint8Array(f.bestand) as Uint8Array<ArrayBuffer>, 200, {
+      'content-type': 'application/pdf',
+      'content-disposition': `attachment; filename="${f.bestandsnaam.replace(/["\\]/g, '_')}"`,
+      'x-content-type-options': 'nosniff',
+    });
   });
 
   app.get('/p/:partner/klant-toevoegen', async (c) => {

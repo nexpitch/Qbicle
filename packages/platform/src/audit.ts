@@ -97,7 +97,9 @@ export type AuditAction =
   | `poortscan.${string}`
   | `cockpit.${string}`
   | `ops.${string}`
-  | `deal.${string}`;
+  | `deal.${string}`
+  // Partnercommissie: factuur ingediend, goedgekeurd, afgewezen, betaald.
+  | `commissie.${string}`;
 
 export interface AuditEntry {
   organizationId: string | null;

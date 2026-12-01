@@ -895,3 +895,7 @@ fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
 .pp-ok { color: var(--st-ok); }
 .pp-unk { color: var(--muted); }
 .pp-vraag { display: inline-grid; place-items: center; width: 40px; height: 40px; border: 2px dashed var(--line-strong); border-radius: 50%; font-size: 1.2rem; color: var(--muted); }
+.pp-trappen { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.pp-trappen li { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
+.pp-trappen li[aria-current] { border-color: var(--petrol); background: var(--surface); box-shadow: inset 0 0 0 1px var(--petrol); }
+.pp-maandtotaal td { background: var(--surface-2); }
