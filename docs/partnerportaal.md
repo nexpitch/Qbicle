@@ -44,7 +44,7 @@ Ontwerpregels: één getal, één zin, één knop. "Niet gecontroleerd" is nooit
 
 ## Partneromgeving deel A (Erik 1-12-2026: advies gevolgd)
 
-Advies: https://claude.ai/artifact/4dbMwVG8YCwUQAXDC16wtM. Migratie `0087_partneromgeving.sql`. Alles werkt alleen met de vlag aan.
+Advies: https://claude.ai/artifact/4dbMwVG8YCwUQAXDC16wtM. Migratie `0088_partneromgeving.sql`. Alles werkt alleen met de vlag aan.
 
 **Menu.** Klanten (Stand, Te doen, Abonnementen), Commissie en Account. Commissie en Account ziet alleen de eigenaar.
 
