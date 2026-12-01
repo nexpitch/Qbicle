@@ -96,6 +96,8 @@ export type AuditAction =
   | 'koppeling.beta_ingetrokken'
   | 'bewaking.beoordeeld'
   | 'datalek.afgehandeld'
+  | 'dmarc.afzender_beoordeeld'
+  | 'ontvangst.adres_vernieuwd'
   | 'stand.opgegeven'
   | 'stand.gedownload'
   | 'meldkanaal.toegevoegd'

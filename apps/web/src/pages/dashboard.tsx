@@ -258,11 +258,41 @@ export function bandVoorStand(b: { key: string; label: string }, level: Level, u
 }
 
 /**
- * Stand van zaken, in twee helften die elk één ding zeggen (Erik, 30-11: "spoor bijster").
- * Links het ene getal: de urgentie van alles samen, met daaronder wat het betekent. De bogen
- * eromheen zijn de onderdelen uit "Alles in beeld" (gearceerd = nog niet volledig gecontroleerd).
- * Rechts de ene actie: welke het is, waarom hij bovenaan staat, waar hij over gaat
- * (met wat dat onderdeel is en bij welk domein het hoort) en één knop.
+ * Filter-URL voor de pagina Acties, met dezelfde parameters als de indeling daar
+ * (onderdeel = tegelgroep, urgentie = crit|warn|info, wie = ForWho). Wordt actiesFilterUrl
+ * uit @qbicle/platform zodra de categorieën op Acties gemerged zijn.
+ */
+export function actiesUrl(base: string, f: { onderdeel?: string; urgentie?: 'crit' | 'warn' | 'info'; wie?: string } = {}): string {
+  const q = new URLSearchParams();
+  if (f.onderdeel) q.set('onderdeel', f.onderdeel);
+  if (f.urgentie) q.set('urgentie', f.urgentie);
+  if (f.wie) q.set('wie', f.wie);
+  const qs = q.toString();
+  return `${base}/acties${qs ? `?${qs}` : ''}`;
+}
+
+/** Open acties per urgentie, zoals ze samen het getal maken. Onbekend telt mee bij ter info. */
+export function actiesPerUrgentie(actions: Pick<DashboardAction, 'level'>[]): { crit: number; warn: number; info: number } {
+  const crit = actions.filter((a) => a.level === 'crit').length;
+  const warn = actions.filter((a) => a.level === 'warn').length;
+  return { crit, warn, info: actions.length - crit - warn };
+}
+
+/**
+ * De ene zin bij het getal (ontwerpregel 1). Zegt wat het getal is, welke kant goed is en
+ * waar het vandaan komt, zodat ring, acties en cijfers één verhaal zijn (Erik, 1-12).
+ */
+export function scoreZin(urgentie: number, acties: number): string {
+  if (!acties) return `Urgentie ${urgentie} van 100. We vonden niets dat je nu moet oppakken.`;
+  return `Hoe hoger, hoe eerder je iets moet doen. Dit getal komt uit je ${acties === 1 ? 'ene open actie' : `${acties} open acties`}.`;
+}
+
+/**
+ * Stand van zaken als één verhaal (Erik 1-12: "je ziet een cirkel, maar wat is dit?").
+ * Links het getal met één zin; rechts de actie die het getal het meest verlaagt, met hoeveel;
+ * onderaan de open acties per urgentie, samen het getal, elk klikbaar naar de gefilterde lijst.
+ * De ring heeft nog maar één betekenis: hoe vol, hoe urgenter. Dekking per onderdeel staat
+ * bij de tegels (gearceerd), niet meer in de ring.
  */
 function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
   const { d, dek, base } = props;
@@ -273,105 +303,86 @@ function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
   const eerlijk = bandVoorStand(d.band, band, d.actions.some((x) => x.level === 'crit'));
   const lvl: Level = geruststellend && dek.onvolledig ? 'unk' : eerlijk.level;
   const bandLabel = geruststellend && dek.onvolledig ? 'Nog onvolledig beeld' : eerlijk.label;
-  const bogen = d.groups.map((g) => {
-    const st = tegelStatus(g, dek.onderdelen.find((x) => x.key === g.key)!);
-    return { label: g.label, level: st.level ?? ('none' as const), status: st.status };
-  });
   const a = s.actie;
+  const top = a ? d.actions.find((x) => x.key === a.key) : undefined;
+  const na = top?.urgentieNa;
+  const daalt = d.hasData && na !== undefined && na < d.urgency;
+  const eerste = a?.assets[0];
   return (
     <section class="stand" aria-labelledby="volgende-stap">
       <div class="stand-score">
-        <Ring urgentie={d.hasData ? d.urgency : null} bogen={bogen} dek={dek} />
+        <p class="eyebrow">Urgentie</p>
+        <Ring urgentie={d.hasData ? d.urgency : null} level={lvl} band={bandLabel} />
         {d.hasData ? (
           <div class="stand-band">
             <Status kind={lvl}>{bandLabel}</Status>
             <Delta now={d.urgency} before={d.urgencyBefore} />
-            <Waarom artikel="score-uitleg">Wat betekent dit getal?</Waarom>
           </div>
         ) : null}
-        {d.hasData ? <p class="ring-uitleg">Urgentie van alles samen. Hoe hoger, hoe meer haast.</p> : null}
-        <p class="ring-uitleg small">
-          Elke boog is één van je {dek.totaal} onderdelen. Gearceerd: nog niet volledig gecontroleerd.
-        </p>
+        {d.hasData ? <p class="ring-uitleg">{scoreZin(d.urgency, d.actions.length)}</p> : <p class="ring-uitleg">Na je eerste scan staat hier hoe urgent het is.</p>}
+        {d.hasData ? <Waarom artikel="score-uitleg">Hoe rekenen we dit?</Waarom> : null}
       </div>
       <div class="stand-tekst">
         {a ? (
           <p class="stand-kop">
-            <span class="eyebrow">{a.totaal > 1 ? `Belangrijkste actie, 1 van ${a.totaal}` : 'Je enige actie'}</span>
+            <span class="eyebrow">{daalt ? 'Dit verlaagt je urgentie het meest' : a.totaal > 1 ? `Belangrijkste actie, 1 van ${a.totaal}` : 'Je enige actie'}</span>
           </p>
         ) : null}
         <h2 id="volgende-stap">{s.title}</h2>
+        {daalt ? (
+          <p class="stand-effect">
+            Lost je dit op, dan daalt je urgentie van <b>{d.urgency}</b> naar <b>{na}</b>.
+          </p>
+        ) : null}
         {a ? <p class="stand-waarom">{a.waarom}</p> : null}
-        {a && a.assets.length ? (
-          <div class="stand-voor">
-            <span>Gaat over</span>
-            <ul>
-              {a.assets.slice(0, 3).map((x) => (
-                <li>
-                  <a class="break" href={`${base}/assets/${x.id}`}>
-                    {x.label}
-                  </a>
-                  <span class="small">
-                    {` ${x.soort.toLowerCase()}, ${(EXPOSURE_LABEL[x.exposure] ?? 'onbekend').toLowerCase()}`}
-                    {x.domein && !x.label.includes(x.domein) ? `, bij ${x.domein}` : ''}
-                  </span>
-                </li>
-              ))}
-              {a.assets.length > 3 ? <li class="small">en nog {a.assets.length - 3}</li> : null}
-            </ul>
-          </div>
+        {a && eerste ? (
+          <p class="stand-voor">
+            Gaat over{' '}
+            <a class="break" href={`${base}/assets/${eerste.id}`}>
+              {eerste.label}
+            </a>
+            <span>{` (${eerste.soort.toLowerCase()}, ${(EXPOSURE_LABEL[eerste.exposure] ?? 'onbekend').toLowerCase()})`}</span>
+            {a.assets.length > 1 ? ` en ${a.assets.length - 1} meer` : ''}
+            {top ? ` · ${ZELF_TE_DOEN.has(top.key) ? 'Kun je zelf' : FOR_WHO_LABELS[top.forWho]}` : ''}
+          </p>
         ) : s.voor ? (
           <p class="stand-voor">
             Gaat over <b class="break">{s.voor}</b>
           </p>
         ) : null}
-        <p>{s.text}</p>
-        <a class="btn" href={s.href}>
-          {s.label}
-        </a>
+        {a ? null : <p>{s.text}</p>}
+        <div class="stand-knoppen">
+          <a class="btn" href={s.href}>
+            {s.label}
+          </a>
+          {a && a.totaal > 1 ? <a href={actiesUrl(base)}>Alle {a.totaal} acties</a> : null}
+        </div>
       </div>
-      {d.hasData ? <Kerncijfers d={d} dek={dek} base={base} /> : null}
+      {d.hasData ? <Kerncijfers d={d} base={base} /> : null}
     </section>
   );
 }
 
-function Ring(props: { urgentie: number | null; bogen: { label: string; level: Level | 'none'; status: string }[]; dek: DekkingOverzicht }) {
+/** Eén meter: hoe voller de boog, hoe urgenter. Kleur volgt de band; geen tweede betekenis. */
+function Ring(props: { urgentie: number | null; level: Level; band: string }) {
   const R = 66;
   const C = 2 * Math.PI * R;
-  const n = Math.max(props.bogen.length, 1);
-  const gap = 3.2; // tussenruimte in eenheden langs de cirkel
-  const len = C / n - gap;
-  const label =
-    (props.urgentie === null ? 'Nog geen urgentie: er is nog niets gecontroleerd. ' : `Urgentie ${props.urgentie} van 100. `) +
-    `${props.dek.volledig} van ${props.dek.totaal} onderdelen volledig gecontroleerd. ` +
-    props.bogen.map((b) => `${b.label}: ${b.status}`).join('; ') +
-    '.';
+  const deel = props.urgentie === null ? 0 : Math.max(0, Math.min(100, props.urgentie)) / 100;
+  const label = props.urgentie === null ? 'Nog geen urgentie: er is nog niets gecontroleerd.' : `Urgentie ${props.urgentie} van 100: ${props.band.toLowerCase()}. Hoe hoger, hoe eerder je iets moet doen.`;
   return (
     <div class="ring">
       <svg viewBox="0 0 168 168" role="img" aria-label={label}>
-        <defs>
-          <pattern id="ring-deels" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="5" height="5" fill="#E3EAEC" />
-            <line class="ring-arcering-deels" x1="0" y1="0" x2="0" y2="5" />
-          </pattern>
-          <pattern id="ring-niet" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="5" height="5" fill="#F5F9F8" />
-            <line class="ring-arcering-niet" x1="0" y1="0" x2="0" y2="5" />
-          </pattern>
-        </defs>
         <circle class="ring-spoor" cx="84" cy="84" r={R} />
-        {props.bogen.map((b, i) => (
+        {deel > 0 ? (
           <circle
-            class={`ring-boog lvl-${b.level}`}
+            class={`ring-meter lvl-${props.level}`}
             cx="84"
             cy="84"
             r={R}
-            stroke-dasharray={`${len.toFixed(2)} ${(C - len).toFixed(2)}`}
-            transform={`rotate(${(-90 + (360 / n) * i + (gap / C) * 180).toFixed(2)} 84 84)`}
-          >
-            <title>{`${b.label}: ${b.status}`}</title>
-          </circle>
-        ))}
+            stroke-dasharray={`${(C * deel).toFixed(2)} ${C.toFixed(2)}`}
+            transform="rotate(-90 84 84)"
+          />
+        ) : null}
         <text class="ring-getal" x="84" y="94" text-anchor="middle">
           {props.urgentie === null ? '–' : String(props.urgentie)}
         </text>
@@ -602,44 +613,45 @@ function ActivityCard(props: { d: Dashboard; base: string }) {
 }
 
 /**
- * Vier kerncijfers onder de scanring, elk met doorklik. Rustig: alleen getal en label,
- * de kleur alleen waar iets urgent is.
+ * De open acties per urgentie: samen maken ze het getal (Erik 1-12: de blokken hadden geen
+ * verband). Elk blok is één knop naar Acties, gefilterd op precies die acties. Opgelost staat
+ * erbij als voortgang en opent de veranderingen.
  */
-function Kerncijfers(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
-  const { d, dek, base } = props;
-  const urgent = d.actions.filter((a) => a.level === 'crit').length;
-  const items: { getal: string; label: string; sub: string; href: string; lvl?: Level }[] = [
-    {
-      getal: String(d.counts.actions),
-      label: d.counts.actions === 1 ? 'open actie' : 'open acties',
-      sub: urgent ? `${urgent} urgent` : d.counts.actionsZelf ? `${d.counts.actionsZelf} kun je zelf` : 'belangrijkste eerst',
-      href: `${base}/acties`,
-      ...(urgent ? { lvl: 'crit' as const } : {}),
-    },
-    {
-      // Eén getal, één zin, één knop (Erik 30-11): zeg wát we tellen (soorten assets, niet assets
-      // of tegels) en klik door naar de lijst met precies dezelfde aantallen.
-      getal: `${dek.volledig}/${dek.totaal}`,
-      label: 'onderdelen volledig gecontroleerd',
-      sub: dekkingSub(dek),
-      href: `${base}/dekking`,
-      ...(dek.onvolledig ? { lvl: 'unk' as const } : {}),
-    },
-    { getal: String(d.counts.resolved), label: 'opgelost', sub: 'in 30 dagen', href: '#veranderd' },
-    { getal: String(d.counts.new), label: 'nieuw gevonden', sub: 'in 30 dagen', href: '#veranderd' },
+function Kerncijfers(props: { d: Dashboard; base: string }) {
+  const { d, base } = props;
+  const n = actiesPerUrgentie(d.actions);
+  const items: { getal: number; label: string; sub: string; href: string; lvl: Level | 'opgelost' }[] = [
+    { getal: n.crit, label: 'urgent', sub: n.crit ? 'eerst oppakken' : 'niets urgents', href: actiesUrl(base, { urgentie: 'crit' }), lvl: 'crit' },
+    { getal: n.warn, label: 'aandacht', sub: 'binnen een paar weken', href: actiesUrl(base, { urgentie: 'warn' }), lvl: 'warn' },
+    { getal: n.info, label: 'ter info', sub: 'als je tijd hebt', href: actiesUrl(base, { urgentie: 'info' }), lvl: 'info' },
+    { getal: d.counts.resolved, label: 'opgelost', sub: 'in 30 dagen', href: '#veranderd', lvl: 'opgelost' },
   ];
   return (
-    <ul class="kerncijfers" aria-label="Kerncijfers">
-      {items.map((k) => (
-        <li>
-          <a href={k.href}>
-            <b class={k.lvl ? `kc-${k.lvl}` : undefined}>{k.getal}</b>
-            <span>{k.label}</span>
-            <small>{k.sub}</small>
-          </a>
-        </li>
-      ))}
-    </ul>
+    <div class="stand-acties">
+      <p class="stand-acties-kop">
+        {d.actions.length ? (
+          <>
+            Je <a href={actiesUrl(base)}>{meervoud(d.actions.length, 'open actie', 'open acties')}</a>, samen goed voor de {d.urgency}
+          </>
+        ) : (
+          'Geen open acties'
+        )}
+      </p>
+      <ul class="kerncijfers" aria-label="Open acties per urgentie">
+        {items.map((k) => (
+          <li>
+            <a href={k.href} class={`kc kc-${k.lvl}${k.getal ? '' : ' kc-nul'}`}>
+              <b>{k.getal}</b>
+              <span>{k.label}</span>
+              <small>{k.sub}</small>
+              <span class="kc-pijl" aria-hidden="true">
+                →
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -879,12 +891,21 @@ interface TileProps {
   toelichting: string;
   nietGekeken?: string | null;
   knop: { label: string; href: string; primair?: boolean };
+  /** Hoe volledig we dit onderdeel bekeken; niet volledig = gearceerd, zodat het nooit op "in orde" lijkt. */
+  dekking?: Dekking;
+  /** Open acties van dit onderdeel, met een eigen knop naar de gefilterde Acties-pagina. */
+  acties?: { aantal: number; href: string };
 }
 
-/** Een tegel per onderdeel: icoon, naam, eerlijke status, aantal, één knop. De hele tegel opent het detail. */
+/**
+ * Een tegel per onderdeel: icoon, naam, eerlijke status, aantal, één knop. De hele tegel opent
+ * het onderdeel (pijl bij de naam laat zien dat hij klikbaar is); het aantal open acties opent
+ * Acties, gefilterd op dit onderdeel. Niet volledig gecontroleerd: gearceerde rand bovenaan.
+ */
 function Tile(p: TileProps) {
+  const dek = p.dekking && p.dekking !== 'volledig' ? ` dek-${p.dekking}` : '';
   return (
-    <article class={`tile${p.level ? ` lvl-${p.level}` : ' lvl-none'}`} id={`tegel-${p.id}`}>
+    <article class={`tile${p.level ? ` lvl-${p.level}` : ' lvl-none'}${dek}`} id={`tegel-${p.id}`}>
       <div class="tile-top">
         <span class="tile-ico">
           <TileIcon name={p.id} />
@@ -894,9 +915,22 @@ function Tile(p: TileProps) {
       <h3>
         <a class="tile-link" href={p.href}>
           {p.label}
+          <span class="tile-pijl" aria-hidden="true">
+            →
+          </span>
         </a>
       </h3>
-      <p class="tile-num">{p.aantal}</p>
+      <p class="tile-num">
+        {p.aantal}
+        {p.acties ? (
+          <>
+            {' · '}
+            <a class={`tile-acties${p.acties.aantal ? '' : ' nul'}`} href={p.acties.href}>
+              {meervoud(p.acties.aantal, 'open actie', 'open acties')}
+            </a>
+          </>
+        ) : null}
+      </p>
       <p class="small">{p.toelichting}</p>
       {p.nietGekeken ? <p class="small tile-mist">{p.nietGekeken}</p> : null}
       <a class={`btn ${p.knop.primair ? '' : 'secondary '}tile-btn`} href={p.knop.href}>
@@ -917,30 +951,46 @@ function tegelStatus(g: Dashboard['groups'][number], o: DekkingOverzicht['onderd
   return { level: o.dekking === 'deels' ? 'unk' : null, status: DEKKING_STATUS[o.dekking] };
 }
 
+/**
+ * Alles in beeld: de onderdelen als tegels. Bovenaan één klikbaar getal (hoeveel volledig
+ * gecontroleerd) en een balk met legenda; de uitleg over "niet gecontroleerd" staat op de
+ * tegel zelf (gearceerd + wat we nog niet zagen + knop), niet meer als losse alinea (Erik 1-12).
+ */
 function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; dek: DekkingOverzicht }) {
   const { d, base, dek } = props;
   const pct = (n: number) => `${Math.round((n / dek.totaal) * 100)}`;
   return (
-    <section class="card" aria-labelledby="alles-kop">
-      <div class="row between">
-        <h2 id="alles-kop">Alles in beeld</h2>
-        {d.counts.assets ? <a href={`${base}/assets`}>Wat we voor je bewaken ({d.counts.assets})</a> : null}
+    <section class="card alles" aria-labelledby="alles-kop">
+      <div class="alles-kop">
+        <div>
+          <h2 id="alles-kop">Alles in beeld</h2>
+          <p class="small">
+            Je {dek.totaal} onderdelen. Klik op een onderdeel om te zien wat erbij hoort.
+            {d.counts.assets ? (
+              <>
+                {' '}
+                <a href={`${base}/assets`}>Wat we voor je bewaken ({d.counts.assets})</a>
+              </>
+            ) : null}
+          </p>
+        </div>
+        <a class="alles-dekking" href={`${base}/dekking`}>
+          <b class={dek.onvolledig ? 'kc-unk' : undefined}>
+            {dek.volledig}/{dek.totaal}
+          </b>
+          <span>onderdelen volledig gecontroleerd</span>
+          <small>{dekkingSub(dek)} · wat telt mee →</small>
+        </a>
       </div>
-      <div class="dekking" role="group" aria-label="Hoeveel we gecontroleerd hebben">
-        <p>
-          We hebben <b>{dek.volledig} van de {dek.totaal}</b> onderdelen volledig gecontroleerd
-          {dek.deels ? `, ${dek.deels} gedeeltelijk` : ''}
-          {dek.niet ? ` en ${dek.niet} nog niet` : ''}.
-          {dek.onvolledig ? ' Je beeld is nog niet compleet: "niet gecontroleerd" betekent niet dat het in orde is.' : ''}{' '}
-          <a href={`${base}/dekking`}>Wat telt mee?</a>
-        </p>
+      <div class="dekking" role="group" aria-label={`We hebben ${dek.volledig} van de ${dek.totaal} onderdelen volledig gecontroleerd${dek.deels ? `, ${dek.deels} gedeeltelijk` : ''}${dek.niet ? ` en ${dek.niet} nog niet` : ''}.`}>
         <svg class="dekking-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true">
           <rect class="db-niet" x="0" y="0" width="100" height="8" />
           <rect class="db-deels" x="0" y="0" width={pct(dek.volledig + dek.deels)} height="8" />
           <rect class="db-vol" x="0" y="0" width={pct(dek.volledig)} height="8" />
         </svg>
         <p class="small dekking-legenda">
-          <span class="lg lg-vol"></span>volledig <span class="lg lg-deels"></span>gedeeltelijk <span class="lg lg-niet"></span>nog niet
+          <span class="lg lg-vol"></span>volledig gecontroleerd <span class="lg lg-deels"></span>gedeeltelijk <span class="lg lg-niet"></span>nog niet. Gearceerd is
+          nooit "in orde".
         </p>
       </div>
       <div class="tiles">
@@ -954,6 +1004,7 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
             g.withIssues || !o.actie
               ? { label: 'Bekijk', href: detail }
               : { label: o.actie.label, href: o.actie.href, primair: o.dekking === 'niet' && !g.count };
+          const leeg = !g.count && o.dekking === 'niet';
           return (
             <Tile
               id={g.key}
@@ -961,7 +1012,9 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
               href={detail}
               level={level}
               status={status}
-              aantal={!g.count && o.dekking === 'niet' ? 'Nog niets in beeld' : `${meervoud(g.count, 'asset', 'assets')} · ${meervoud(acties, 'open actie', 'open acties')}`}
+              aantal={leeg ? 'Nog niets in beeld' : meervoud(g.count, 'asset', 'assets')}
+              {...(leeg ? {} : { acties: { aantal: acties, href: actiesUrl(base, { onderdeel: g.key }) } })}
+              dekking={o.dekking}
               toelichting={o.gekeken}
               nietGekeken={g.withIssues ? null : o.nietGekeken}
               knop={knop}
