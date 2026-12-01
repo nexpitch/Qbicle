@@ -253,6 +253,11 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toContain('data-wp-controle="avg"');
       expect(html).toContain('WP File Manager staat uit');
       expect(html).toContain('data-wp-koppel="geen"');
+      // Nog niet verbonden: "Verbind WordPress" staat bovenaan, direct onder de status en vóór de tabbladen.
+      expect(html).toContain('Verbind WordPress voor een scherpere check');
+      expect(html.indexOf('data-wp-koppel="geen"')).toBeGreaterThan(html.indexOf('asset-status'));
+      expect(html.indexOf('data-wp-koppel="geen"')).toBeLessThan(html.indexOf('data-tabs'));
+      expect(html).toMatch(/<button class="btn( secondary)?" type="submit"[^>]*>\s*Verbind WordPress\s*<\/button>/);
       expect(html).toContain('href="/downloads/qbicle-wordpress.zip"');
       expect(html).toContain('Stuur naar je webbouwer');
       expect(html).toContain('data-href-sjabloon="mailto:?subject=Verzoek%3A%20Qbicle-plug-in%20installeren%20op%20www.voorbeeldbedrijf.example');
@@ -305,6 +310,9 @@ describe.skipIf(!hasDb)('web-app', () => {
 
       html = await get(pagina);
       expect(html).toContain('data-wp-koppel="gekoppeld"');
+      // Gekoppeld: de status hoort in het tabblad WordPress, niet meer bovenaan.
+      expect(html.indexOf('data-wp-koppel="gekoppeld"')).toBeGreaterThan(html.indexOf('data-tabs'));
+      expect(html).not.toContain('Verbind WordPress voor een scherpere check');
       expect(html).toContain('plug-in 0.1.0');
       expect(html).toContain('Akismet Anti-spam');
       expect(html).not.toContain('Dit is voorbeelddata');
