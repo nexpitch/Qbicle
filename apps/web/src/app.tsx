@@ -151,7 +151,7 @@ import { MeldingenPage } from './pages/meldingen.tsx';
 import { DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
 import { MailNamensJouPage, MailNamensJouUitPage } from './pages/mailnamensjou.tsx';
 import { dmarcAan, getMailNamensJou } from '@qbicle/platform';
-import { audit as auditLog, datalekAan, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
+import { audit as auditLog, datalekLancering, datalekZichtbaar, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
 import { StandPage } from './pages/stand.tsx';
 import { BackupPage, BackupUitPage } from './pages/backup.tsx';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien } from '@qbicle/platform';
@@ -1181,10 +1181,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/datalekken', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    if (!datalekAan()) return c.html(<DatalekkenUitPage user={ctx.user} org={ctx.org} />);
+    if (!(await datalekZichtbaar(p.pool, ctx.org.id))) return c.html(<DatalekkenUitPage user={ctx.user} org={ctx.org} />);
     const o = await getDatalekken(p, ctx.s.user.id, ctx.org.id, datalekBronFromEnv());
     const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
-    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} />);
+    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} lancering={o.stand === 'test' ? datalekLancering() : null} />);
   });
 
   // Back-up-bewijs (vlag QBICLE_BACKUP, standaard uit) -----------------------------------------
