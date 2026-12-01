@@ -24,6 +24,7 @@ import {
 } from '../core/collections.ts';
 import {
   ACTION_LABEL,
+  betaalherinneringAan,
   countOpenFollowups,
   executeFollowup,
   FOLLOWUP_ACTIONS,
@@ -111,7 +112,13 @@ export const incasso: CockpitModule = {
               <section class="card">
                 <div class="card-head">
                   <h2>Batches</h2>
-                  <span class="small">Een agent zet verlengingen automatisch klaar. Jij controleert, valideert en dient in.</span>
+                  <span class="small">
+                    {process.env.QBICLE_INCASSO_KLAARZETTEN === 'uit'
+                      ? 'Automatisch klaarzetten staat uit; zet een batch met de hand klaar.'
+                      : 'Elke ochtend vanaf 7 uur zet een agent de verlengingen klaar. Jij controleert, valideert en dient in.'}{' '}
+                    Facturen ontstaan pas als een incasso betaald is.{' '}
+                    {betaalherinneringAan() ? 'Betaalherinnering aan: bij een mislukte incasso krijgt de klant meteen een betaallink.' : 'Betaalherinnering uit: vervolgacties keur je zelf goed.'}
+                  </span>
                 </div>
                 {runs.length === 0 ? (
                   <Empty title="Nog geen incassobatches" />
