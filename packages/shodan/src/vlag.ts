@@ -1,0 +1,44 @@
+/**
+ * Instellingen van de Shodan-koppeling. Alles komt uit de omgeving (.env) en wordt bij
+ * elke aanroep opnieuw gelezen, zodat uitzetten meteen werkt.
+ *
+ *   QBICLE_SHODAN=aan              koppeling aan (standaard UIT; elke andere waarde is uit)
+ *   SHODAN_API_KEY=...             sleutel van het Shodan-abonnement van Nexpitch BV
+ *   QBICLE_SHODAN_IP_LIMIET=5120   hoeveel IP-adressen we over ALLE klanten samen volgen
+ *   QBICLE_SHODAN_MAX_PER_ORG=64   hoeveel adressen één organisatie mag laten volgen
+ *   QBICLE_SHODAN_INTERNETDB=aan   InternetDB (via de API, nooit een lokale kopie) als aanvulling
+ *
+ * De API-sleutel blijft op de server van Qbicle. Hij gaat nooit mee naar de Connector,
+ * de WordPress-plug-in, de browser of een klant (voorwaarde van Shodan, mail 1-12-2026).
+ */
+export function shodanAan(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.QBICLE_SHODAN ?? '').trim().toLowerCase() === 'aan';
+}
+
+/** De sleutel, of null. Alleen voor de client in deze package; nooit loggen of tonen. */
+export function shodanSleutel(env: NodeJS.ProcessEnv = process.env): string | null {
+  const k = (env.SHODAN_API_KEY ?? '').trim();
+  return k.length >= 16 ? k : null;
+}
+
+/**
+ * Het totaal aan IP-adressen over al onze klanten samen. Het Freelancer-abonnement
+ * noemt 5.120 IP's; Shodan moet nog bevestigen dat dit het totaal over al onze klanten is
+ * (en niet per klant). We gaan uit van het strengste: het totaal.
+ */
+export function ipLimiet(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.QBICLE_SHODAN_IP_LIMIET ?? '');
+  return Number.isInteger(n) && n > 0 ? n : 5120;
+}
+
+export function maxPerOrganisatie(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.QBICLE_SHODAN_MAX_PER_ORG ?? '');
+  return Number.isInteger(n) && n > 0 ? n : 64;
+}
+
+export function internetDbAan(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.QBICLE_SHODAN_INTERNETDB ?? '').trim().toLowerCase() === 'aan';
+}
+
+/** Shodan staat 1 verzoek per seconde toe. Wij houden wat marge aan. */
+export const MIN_MS_TUSSEN_VERZOEKEN = 1100;

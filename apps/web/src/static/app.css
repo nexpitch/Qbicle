@@ -887,3 +887,8 @@ fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
 .pg-termijn select, .pg-termijn input[type="number"], select.pg-keuze { width: auto; }
 .pg-termijn input[type="number"] { width: 6em; border: 1px solid var(--line-strong); border-radius: 8px; padding: 11px 12px; font: 400 1rem var(--f-ui); background: #fff; color: var(--fg); }
 select.pg-keuze { max-width: 13em; padding: 8px 10px; }
+
+/* Shodan: bronvermelding onder elk blok met Shodan-gegevens (voorwaarde van Shodan). */
+.bron-shodan { margin: 0; }
+.foot-bron { margin-top: 6px; }
+.bron-shodan a { color: inherit; text-decoration: underline; }

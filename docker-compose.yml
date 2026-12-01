@@ -138,6 +138,31 @@ services:
   # Beveiligingstest van Qbicle zelf (packages/pentest). Alleen doelen uit config/pentest-scope.json.
   # Lokaal:   docker compose run --rm pentest --omgeving lokaal
   # Gepland:  dagelijks tegen staging en eigen domeinen, met --opslaan (cockpit) en mail bij kritiek/hoog.
+  # Shodan-worker (docs/shodan.md): haalt dagelijks/wekelijks op wat Shodan over de bewezen adressen
+  # van klanten weet. Alleen met --profile shodan, en doet niets zolang QBICLE_SHODAN niet 'aan' staat.
+  # De API-sleutel staat alleen hier (uit .env), nooit bij web, Connector of plug-in.
+  shodan:
+    build: .
+    profiles: ["shodan"]
+    entrypoint: ["node_modules/.bin/tsx", "packages/worker/src/shodan-cli.ts"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://qbicle:qbicle@db:5432/qbicle
+      QBICLE_SHODAN: ${QBICLE_SHODAN:-}
+      SHODAN_API_KEY: ${SHODAN_API_KEY:-}
+      QBICLE_SHODAN_IP_LIMIET: ${QBICLE_SHODAN_IP_LIMIET:-5120}
+      QBICLE_SHODAN_MAX_PER_ORG: ${QBICLE_SHODAN_MAX_PER_ORG:-64}
+      QBICLE_SHODAN_DREMPEL_GEEL: ${QBICLE_SHODAN_DREMPEL_GEEL:-70}
+      QBICLE_SHODAN_DREMPEL_ROOD: ${QBICLE_SHODAN_DREMPEL_ROOD:-90}
+      QBICLE_SHODAN_MELDING_AAN: ${QBICLE_SHODAN_MELDING_AAN:-}
+      QBICLE_SHODAN_INTERNETDB: ${QBICLE_SHODAN_INTERNETDB:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      QBICLE_MAIL_FROM: ${QBICLE_MAIL_FROM:-}
+      QBICLE_MAIL_FROM_NAME: ${QBICLE_MAIL_FROM_NAME:-Qbicle}
+    restart: unless-stopped
+
   pentest:
     build: .
     profiles: ["tools"]
@@ -195,6 +220,8 @@ services:
       worker:
         condition: service_started
     environment:
+      # Shodan-koppeling "Van buiten gezien" (docs/shodan.md): standaard uit. De sleutel staat alleen bij de shodan-worker.
+      QBICLE_SHODAN: ${QBICLE_SHODAN:-}
       DATABASE_URL: postgres://qbicle:qbicle@db:5432/qbicle
       # Kluis voor meldkanalen (webhookadressen versleuteld). Lokaal een vaste ONTWIKKELsleutel; productie zet een eigen geheim.
       QBICLE_SECRETS_KEYS: ${QBICLE_SECRETS_KEYS:-lokaal:YMgEmRo0LMjBKcj5WzK9b6OoFFdMdCUIJSJcwlSYBAE=}
@@ -265,6 +292,11 @@ services:
       db:
         condition: service_healthy
     environment:
+      # Shodan-koppeling "Van buiten gezien" (docs/shodan.md): standaard uit. De sleutel staat alleen bij de shodan-worker.
+      QBICLE_SHODAN: ${QBICLE_SHODAN:-}
+      QBICLE_SHODAN_IP_LIMIET: ${QBICLE_SHODAN_IP_LIMIET:-5120}
+      QBICLE_SHODAN_DREMPEL_GEEL: ${QBICLE_SHODAN_DREMPEL_GEEL:-70}
+      QBICLE_SHODAN_DREMPEL_ROOD: ${QBICLE_SHODAN_DREMPEL_ROOD:-90}
       DATABASE_URL: postgres://qbicle:qbicle@db:5432/qbicle
       # Moet het adres zijn dat je in de browser gebruikt (inloglinks en controle op herkomst).
       QBICLE_COCKPIT_ORIGIN: ${QBICLE_COCKPIT_ORIGIN:-http://localhost:3100}

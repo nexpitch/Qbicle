@@ -22,6 +22,7 @@
     "bewaker": "tsx packages/ops/src/cli.ts",
     "worker": "tsx packages/worker/src/cli.ts",
     "poortscan": "tsx packages/worker/src/poortscan-cli.ts",
+    "shodan": "tsx packages/worker/src/shodan-cli.ts",
     "consent": "tsx packages/compliance/src/cli.ts",
     "apparaten": "tsx packages/devices/src/cli.ts",
     "web": "tsx apps/web/src/server.ts",

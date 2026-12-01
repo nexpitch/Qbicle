@@ -95,6 +95,7 @@ export type AuditAction =
   // Interne cockpit (apps/cockpit) en operationele onderdelen (packages/ops).
   // Poortscan met scanopdracht (achter feature-vlag).
   | `poortscan.${string}`
+  | `shodan.${string}`
   | `cockpit.${string}`
   | `ops.${string}`
   | `deal.${string}`;

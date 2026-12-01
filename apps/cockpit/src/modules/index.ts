@@ -14,6 +14,7 @@ import { medewerkers } from './medewerkers.tsx';
 import { placeholder } from './placeholder.tsx';
 import { status } from './status.tsx';
 import { qbicleAudit } from './qbicle-audit.tsx';
+import { shodan } from './shodan.tsx';
 import { support } from './support.tsx';
 
 /**
@@ -35,6 +36,7 @@ export const MODULES: CockpitModule[] = [
 
   // Techniek en support (packages/ops)
   gebruik,
+  shodan,
   gezondheid,
   status,
   support,

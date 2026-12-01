@@ -11,6 +11,7 @@
     "@qbicle/inventory": "*",
     "@qbicle/koppelingen": "*",
     "@qbicle/poortscan": "*",
+    "@qbicle/shodan": "*",
     "@qbicle/scanner": "*",
     "@qbicle/score": "*",
     "pg": "^8.23.1"

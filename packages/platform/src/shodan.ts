@@ -1,0 +1,713 @@
+import {
+  AdresFout,
+  deelIn,
+  isOpenbaar,
+  mailOpDomein,
+  parseAdressen,
+  ptrOnderDomein,
+  WEBBESTAND_PAD,
+  WEBBESTAND_PREFIX,
+  webbestandKlopt,
+  type IpGegevens,
+  type RdapGegevens,
+  type Soort,
+} from '@qbicle/poortscan';
+import {
+  drempels,
+  ipLimiet,
+  limietStand,
+  magOphalen,
+  maxPerOrganisatie,
+  onderDomein,
+  pastErbij,
+  samenvatting,
+  SHODAN_UITLEG,
+  shodanAan,
+  shodanMethodes,
+  shodanRegel,
+  type LimietStand,
+  type Samenvatting,
+  type ShodanMethode,
+  type ShodanRegel,
+  type Verschil,
+  type Waarneming,
+} from '@qbicle/shodan';
+import { audit, type Actor } from './audit.ts';
+import type { Platform } from './context.ts';
+import { many, one, withTransaction, type Queryable } from './db.ts';
+import { notFound, PlatformError } from './errors.ts';
+import { authorize, isUuid } from './organizations.ts';
+import { systeemIpBron, sterkBevestigdeDomeinen, type IpBron } from './poortscan.ts';
+import { newVerificationCode } from './tokens.ts';
+
+/**
+ * Shodan-koppeling (docs/shodan.md). De klant voegt vaste IP-adressen toe, bevestigt dat
+ * ze van hem zijn en levert één bewijs. Daarna haalt de worker dagelijks (Business) of
+ * wekelijks (MKB) op wat Shodan over die adressen weet, en bewaart dat hier.
+ *
+ * Geen zoekfunctie: alleen de eigen, bewezen adressen van de organisatie. De API-sleutel
+ * van Shodan komt hier niet voor; alleen de worker praat met Shodan.
+ *
+ * Alles staat achter de feature-vlag QBICLE_SHODAN (standaard uit).
+ */
+
+type UserActor = Actor & { userId: string };
+
+export class ShodanNietBeschikbaar extends PlatformError {
+  constructor() {
+    super('geen_toegang', 'Deze functie is nog niet beschikbaar.');
+  }
+}
+
+export function vereisShodan(): void {
+  if (!shodanAan()) throw new ShodanNietBeschikbaar();
+}
+
+/** Zo lang blijft een bewijs geldig; dns en ptr controleert de worker bij elke verversing opnieuw. */
+export const SHODAN_BEWIJS_GELDIG_DAGEN = 30;
+
+interface AdresRow {
+  id: string;
+  organization_id: string;
+  adres: string;
+  soort: Soort;
+  partij: string | null;
+  regel: ShodanRegel;
+  bron: { rdap?: RdapGegevens | null; ptr?: string[] };
+  klant_bevestigd_at: Date | null;
+  eigen_adres_bevestigd: boolean;
+  bewijs_code: string;
+  bewijs_methode: ShodanMethode | null;
+  bewijs_at: Date | null;
+  bewijs_detail: Record<string, unknown> | null;
+  frequentie: 'dagelijks' | 'wekelijks';
+  volgende_op: Date;
+  laatst_opgehaald_at: Date | null;
+  laatste_fout: string | null;
+  created_at: Date;
+}
+
+const ADRES_COLS = `id, organization_id, host(adres) AS adres, soort, partij, regel, bron, klant_bevestigd_at, eigen_adres_bevestigd,
+  bewijs_code, bewijs_methode, bewijs_at, bewijs_detail, frequentie, volgende_op, laatst_opgehaald_at, laatste_fout, created_at`;
+
+export interface ShodanHistorie {
+  opgehaaldAt: Date;
+  laatstBevestigdAt: Date;
+  zin: string | null;
+  verschil: Verschil | null;
+}
+
+export interface ShodanAdres {
+  id: string;
+  adres: string;
+  soort: Soort;
+  partij: string | null;
+  regel: ShodanRegel;
+  uitleg: string;
+  eigenAdresBevestigd: boolean;
+  bewijsMethode: ShodanMethode | null;
+  bewijsAt: Date | null;
+  methodes: ShodanMethode[];
+  webbestand: { url: string; inhoud: string };
+  frequentie: 'dagelijks' | 'wekelijks';
+  /** Wordt nu opgehaald (alle voorwaarden kloppen). */
+  actief: boolean;
+  /** Er is (nog) geen geldig bewijs. */
+  bewijsNodig: boolean;
+  /** Waarom niet, in gewone taal. */
+  wachtOp: string | null;
+  laatstOpgehaaldAt: Date | null;
+  laatsteFout: string | null;
+  waarneming: Waarneming | null;
+  /** Wanneer Shodan dit laatst bevestigde (ook als er niets veranderde). */
+  waarnemingBevestigdAt: Date | null;
+  historie: ShodanHistorie[];
+}
+
+export interface ShodanOverzicht {
+  adressen: ShodanAdres[];
+  samenvatting: Samenvatting;
+  heeftSterkDomein: boolean;
+  domeinVoorbeeld: string;
+  magBeheren: boolean;
+  /** Hoeveel adressen deze organisatie nog mag toevoegen. Het totaal over alle klanten tonen we niet. */
+  ruimte: number;
+  /** Totale limiet bereikt: tijdelijk geen nieuwe adressen. */
+  tijdelijkVol: boolean;
+}
+
+function wachtOp(r: AdresRow, heeftSterkDomein: boolean): string | null {
+  if (r.regel === 'uitsluiten') return 'Niet meegenomen: dit adres is van een CDN of beveiligingsdienst.';
+  if (!heeftSterkDomein) return 'Bevestig eerst je domein via DNS of een beheermailbox (admin@, postmaster@).';
+  if (!r.klant_bevestigd_at) return 'Bevestig dat dit adres van jullie is.';
+  if (r.regel === 'bevestiging' && !r.eigen_adres_bevestigd) return 'Bevestig dat dit een vast adres is dat alleen jullie gebruiken.';
+  if (!r.bewijs_methode || !r.bewijs_at) return 'Laat zien dat dit adres bij je domein hoort.';
+  if (Date.now() - r.bewijs_at.getTime() > SHODAN_BEWIJS_GELDIG_DAGEN * 86_400_000) return 'Het bewijs is verlopen. Controleer het opnieuw.';
+  return null;
+}
+
+function isActief(r: AdresRow, heeftSterkDomein: boolean, nu = new Date()): boolean {
+  return magOphalen(
+    {
+      regel: r.regel,
+      klantBevestigd: Boolean(r.klant_bevestigd_at),
+      eigenAdresBevestigd: r.eigen_adres_bevestigd,
+      bewijsMethode: r.bewijs_methode,
+      bewijsAt: r.bewijs_at,
+      heeftSterkDomein,
+    },
+    nu,
+    SHODAN_BEWIJS_GELDIG_DAGEN,
+  );
+}
+
+function bron(p: Platform): IpBron {
+  return p.ipbron ?? systeemIpBron();
+}
+
+/** Aantal verschillende adressen dat we over alle klanten samen bij Shodan volgen. */
+export async function shodanAdressenInGebruik(q: Queryable): Promise<number> {
+  const r = await one<{ n: string }>(q, `SELECT count(DISTINCT adres)::text AS n FROM shodan_adres WHERE regel <> 'uitsluiten'`);
+  return Number(r?.n ?? 0);
+}
+
+async function frequentieVoor(q: Queryable, organizationId: string): Promise<'dagelijks' | 'wekelijks'> {
+  const r = await one<{ plan: string }>(
+    q,
+    `SELECT plan FROM subscription WHERE organization_id = $1 AND status IN ('proef', 'actief', 'achterstallig', 'opgezegd') LIMIT 1`,
+    [organizationId],
+  );
+  return r?.plan === 'business' ? 'dagelijks' : 'wekelijks';
+}
+
+/**
+ * Namen onder de bevestigde domeinen waarvan we nagaan of ze naar een adres wijzen:
+ * het domein zelf, www, en de hosts, mailservers en websites die we al kennen.
+ */
+async function bekendeNamen(q: Queryable, organizationId: string, domeinen: string[]): Promise<string[]> {
+  const assets = await many<{ value: string }>(
+    q,
+    `SELECT DISTINCT value FROM asset WHERE organization_id = $1 AND type IN ('domein', 'subdomein', 'host', 'mailserver', 'website') LIMIT 200`,
+    [organizationId],
+  );
+  const namen = new Set<string>();
+  for (const d of domeinen) {
+    namen.add(d);
+    namen.add(`www.${d}`);
+    namen.add(`mail.${d}`);
+    namen.add(`vpn.${d}`);
+    namen.add(`remote.${d}`);
+  }
+  for (const a of assets) {
+    const n = a.value.toLowerCase().replace(/^https?:\/\//, '').split(/[/:]/)[0] ?? '';
+    if (n && onderDomein(n, domeinen)) namen.add(n);
+  }
+  return [...namen].slice(0, 60);
+}
+
+/** Naam -> adressen, eenmalig per actie opgezocht. */
+async function dnsKaart(ib: IpBron, namen: string[]): Promise<Map<string, string[]>> {
+  const kaart = new Map<string, string[]>();
+  await Promise.all(namen.map(async (n) => kaart.set(n, (await ib.adressenVan(n).catch(() => [])).map((a) => a.toLowerCase()))));
+  return kaart;
+}
+
+/** Automatisch vast te stellen bewijs: dns, ptr of ripe-domein. */
+async function automatischBewijs(
+  ib: IpBron,
+  ip: string,
+  soort: Soort,
+  g: IpGegevens,
+  domeinen: string[],
+  kaart: Map<string, string[]>,
+): Promise<{ methode: ShodanMethode; detail: Record<string, unknown> } | null> {
+  const methodes = shodanMethodes(soort);
+  const l = ip.toLowerCase();
+  if (methodes.includes('ptr')) {
+    for (const naam of g.ptr) {
+      const domein = ptrOnderDomein(naam, domeinen);
+      if (!domein) continue;
+      const terug = await ib.adressenVan(naam).catch(() => []);
+      if (terug.map((a) => a.toLowerCase()).includes(l)) return { methode: 'ptr', detail: { ptr: naam, domein } };
+    }
+  }
+  if (methodes.includes('ripe-domein')) {
+    const mail = g.rdap?.contactMails.find((m) => mailOpDomein(m, domeinen));
+    if (mail) return { methode: 'ripe-domein', detail: { contact: mail, domein: mailOpDomein(mail, domeinen) } };
+  }
+  if (methodes.includes('dns')) {
+    for (const [naam, adressen] of kaart) {
+      if (adressen.includes(l)) return { methode: 'dns', detail: { naam, domein: onderDomein(naam, domeinen) } };
+    }
+  }
+  return null;
+}
+
+// --- Overzicht --------------------------------------------------------------------------
+
+export async function shodanOverzicht(p: Platform, userId: string, organizationId: string): Promise<ShodanOverzicht> {
+  vereisShodan();
+  const access = await authorize(p.pool, userId, organizationId, 'domeinen:lezen');
+  const [rows, domeinen, inGebruik] = await Promise.all([
+    many<AdresRow>(p.pool, `SELECT ${ADRES_COLS} FROM shodan_adres WHERE organization_id = $1 ORDER BY (regel = 'uitsluiten'), adres`, [organizationId]),
+    sterkBevestigdeDomeinen(p.pool, organizationId),
+    shodanAdressenInGebruik(p.pool),
+  ]);
+  const heeftSterkDomein = domeinen.length > 0;
+  const ids = rows.map((r) => r.id);
+  const waarnemingen = ids.length
+    ? await many<{ adres_id: string; gegevens: Waarneming; verschil: Verschil | null; verschil_zin: string | null; opgehaald_at: Date; laatst_bevestigd_at: Date }>(
+        p.pool,
+        `SELECT adres_id, gegevens, verschil, verschil_zin, opgehaald_at, laatst_bevestigd_at FROM (
+           SELECT *, row_number() OVER (PARTITION BY adres_id ORDER BY id DESC) AS nr FROM shodan_waarneming WHERE adres_id = ANY($1::uuid[])
+         ) w WHERE nr <= 12 ORDER BY adres_id, nr`,
+        [ids],
+      )
+    : [];
+  const adressen: ShodanAdres[] = rows.map((r) => {
+    const eigen = waarnemingen.filter((w) => w.adres_id === r.id);
+    const laatste = eigen[0];
+    return {
+      id: r.id,
+      adres: r.adres,
+      soort: r.soort,
+      partij: r.partij,
+      regel: r.regel,
+      uitleg: SHODAN_UITLEG[r.soort](r.partij),
+      eigenAdresBevestigd: r.eigen_adres_bevestigd,
+      bewijsMethode: r.bewijs_methode,
+      bewijsAt: r.bewijs_at,
+      methodes: shodanMethodes(r.soort),
+      webbestand: { url: `http://${r.adres.includes(':') ? `[${r.adres}]` : r.adres}${WEBBESTAND_PAD}`, inhoud: `${WEBBESTAND_PREFIX}${r.bewijs_code}` },
+      frequentie: r.frequentie,
+      actief: isActief(r, heeftSterkDomein),
+      bewijsNodig: r.regel !== 'uitsluiten' && (!r.bewijs_methode || !r.bewijs_at || Date.now() - r.bewijs_at.getTime() > SHODAN_BEWIJS_GELDIG_DAGEN * 86_400_000),
+      wachtOp: wachtOp(r, heeftSterkDomein),
+      laatstOpgehaaldAt: r.laatst_opgehaald_at,
+      laatsteFout: r.laatste_fout,
+      waarneming: laatste?.gegevens ?? null,
+      waarnemingBevestigdAt: laatste?.laatst_bevestigd_at ?? null,
+      historie: eigen.map((w) => ({ opgehaaldAt: w.opgehaald_at, laatstBevestigdAt: w.laatst_bevestigd_at, zin: w.verschil_zin, verschil: w.verschil })),
+    };
+  });
+  const telt = adressen.filter((a) => a.regel !== 'uitsluiten');
+  return {
+    adressen,
+    samenvatting: samenvatting(telt.map((a) => ({ actief: a.actief, waarneming: a.waarneming }))),
+    heeftSterkDomein,
+    domeinVoorbeeld: domeinen[0] ?? 'jouwdomein.nl',
+    magBeheren: access.role !== 'lezer',
+    ruimte: Math.max(0, maxPerOrganisatie() - telt.length),
+    tijdelijkVol: !pastErbij(inGebruik, 1, ipLimiet()),
+  };
+}
+
+/** Adressen waar de domeinen van de klant nu naar wijzen en die nog niet in de lijst staan: om met één klik toe te voegen. */
+export async function shodanSuggesties(p: Platform, userId: string, organizationId: string): Promise<string[]> {
+  vereisShodan();
+  await authorize(p.pool, userId, organizationId, 'domeinen:lezen');
+  const domeinen = await sterkBevestigdeDomeinen(p.pool, organizationId);
+  if (!domeinen.length) return [];
+  const al = new Set((await many<{ adres: string }>(p.pool, `SELECT host(adres) AS adres FROM shodan_adres WHERE organization_id = $1`, [organizationId])).map((r) => r.adres));
+  const kaart = await dnsKaart(bron(p), domeinen.flatMap((d) => [d, `www.${d}`]).slice(0, 20));
+  const uit = new Set<string>();
+  for (const adressen of kaart.values()) for (const a of adressen) if (isOpenbaar(a) && !al.has(a)) uit.add(a);
+  return [...uit].slice(0, 16);
+}
+
+// --- Toevoegen, bevestigen, bewijzen, verwijderen ----------------------------------------
+
+export interface ShodanToevoegen {
+  adressen: string;
+  /** "Deze adressen zijn van ons of beheren wij." Verplicht. */
+  bevestigd: boolean;
+}
+
+export async function voegShodanAdressenToe(
+  p: Platform,
+  actor: UserActor,
+  organizationId: string,
+  invoer: ShodanToevoegen,
+): Promise<{ toegevoegd: number; actief: number; uitgesloten: number }> {
+  vereisShodan();
+  await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
+  if (invoer.bevestigd !== true) throw new PlatformError('ongeldige_invoer', 'Bevestig dat deze adressen van jullie zijn of door jullie beheerd worden.');
+  const domeinen = await sterkBevestigdeDomeinen(p.pool, organizationId);
+  if (!domeinen.length) {
+    throw new PlatformError('ongeldige_invoer', 'Bevestig eerst een domein via DNS of een beheermailbox (admin@, postmaster@). Dan weten we dat deze adressen bij jullie horen.');
+  }
+  let adressen: string[];
+  try {
+    adressen = parseAdressen(invoer.adressen);
+  } catch (err) {
+    if (err instanceof AdresFout) throw new PlatformError('ongeldige_invoer', err.message.replace(/scanopdracht/g, 'keer').replace(/ scannen we niet van buitenaf/g, ' kunnen we niet opvragen'));
+    throw err;
+  }
+  const bestaand = new Set(
+    (await many<{ adres: string }>(p.pool, `SELECT host(adres) AS adres FROM shodan_adres WHERE organization_id = $1`, [organizationId])).map((r) => r.adres),
+  );
+  adressen = adressen.filter((a) => !bestaand.has(a));
+  if (!adressen.length) throw new PlatformError('ongeldige_invoer', 'Deze adressen staan al in je lijst.');
+
+  const ib = bron(p);
+  const org = await one<{ name: string }>(p.pool, `SELECT name FROM organization WHERE id = $1`, [organizationId]);
+  const kaart = await dnsKaart(ib, await bekendeNamen(p.pool, organizationId, domeinen));
+  const ingedeeld = await Promise.all(
+    adressen.map(async (ip) => {
+      const [rdap, ptr] = await Promise.all([ib.rdap(ip).catch(() => null), ib.ptr(ip).catch(() => [])]);
+      const g: IpGegevens = { rdap, ptr };
+      const indeling = deelIn(g, [org?.name ?? '', ...domeinen.map((d) => d.split('.')[0] ?? '')]);
+      const regel = shodanRegel(indeling.soort);
+      const bewijs = regel === 'uitsluiten' ? null : await automatischBewijs(ib, ip, indeling.soort, g, domeinen, kaart);
+      return { ip, g, soort: indeling.soort, partij: indeling.partij, regel, bewijs };
+    }),
+  );
+  const nieuwTelt = ingedeeld.filter((d) => d.regel !== 'uitsluiten');
+  const frequentie = await frequentieVoor(p.pool, organizationId);
+
+  return withTransaction(p.pool, async (q) => {
+    // Grenzen in de transactie, met een slot zodat twee klanten tegelijk de limiet niet samen overschrijden.
+    await q.query(`SELECT pg_advisory_xact_lock(hashtext('qbicle.shodan.limiet'))`);
+    const perOrg = await one<{ n: string }>(q, `SELECT count(*)::text AS n FROM shodan_adres WHERE organization_id = $1 AND regel <> 'uitsluiten'`, [organizationId]);
+    const max = maxPerOrganisatie();
+    if (Number(perOrg?.n ?? 0) + nieuwTelt.length > max) {
+      throw new PlatformError('conflict', `Je kunt hooguit ${max} adressen laten volgen. Verwijder eerst adressen die je niet meer gebruikt.`);
+    }
+    const inGebruik = await shodanAdressenInGebruik(q);
+    const alGevolgd = nieuwTelt.length
+      ? Number(
+          (await one<{ n: string }>(q, `SELECT count(DISTINCT adres)::text AS n FROM shodan_adres WHERE regel <> 'uitsluiten' AND host(adres) = ANY($1::text[])`, [nieuwTelt.map((d) => d.ip)]))?.n ?? 0,
+        )
+      : 0;
+    if (!pastErbij(inGebruik, nieuwTelt.length - alGevolgd, ipLimiet())) {
+      throw new PlatformError('conflict', 'We kunnen op dit moment geen nieuwe adressen aannemen. We breiden de capaciteit uit; probeer het over een paar dagen opnieuw.');
+    }
+    for (const d of ingedeeld) {
+      await q.query(
+        `INSERT INTO shodan_adres (organization_id, adres, soort, partij, regel, bron, klant_bevestigd_door, klant_bevestigd_at,
+                                   bewijs_code, bewijs_methode, bewijs_at, bewijs_detail, frequentie, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9, $10, $11, $12, $7)`,
+        [
+          organizationId,
+          d.ip,
+          d.soort,
+          d.partij,
+          d.regel,
+          JSON.stringify({ rdap: d.g.rdap, ptr: d.g.ptr }),
+          actor.userId,
+          newVerificationCode(),
+          d.bewijs?.methode ?? null,
+          d.bewijs ? new Date() : null,
+          d.bewijs ? JSON.stringify(d.bewijs.detail) : null,
+          frequentie,
+        ],
+      );
+    }
+    await audit(q, actor, {
+      organizationId,
+      action: 'shodan.adressen_toegevoegd',
+      detail: { adressen: ingedeeld.map((d) => ({ adres: d.ip, soort: d.soort, regel: d.regel, bewijs: d.bewijs?.methode ?? null })), bevestigd: true },
+    });
+    return {
+      toegevoegd: ingedeeld.length,
+      actief: ingedeeld.filter((d) => d.regel === 'bewijs' && d.bewijs).length,
+      uitgesloten: ingedeeld.length - nieuwTelt.length,
+    };
+  });
+}
+
+async function laadAdres(p: Platform, organizationId: string, id: string): Promise<AdresRow> {
+  if (!isUuid(id)) throw notFound('Dit adres');
+  const r = await one<AdresRow>(p.pool, `SELECT ${ADRES_COLS} FROM shodan_adres WHERE id = $1 AND organization_id = $2`, [id, organizationId]);
+  if (!r) throw notFound('Dit adres');
+  return r;
+}
+
+/** Cloud, hosting of eigen aansluiting: "dit is een vast adres dat alleen wij gebruiken". */
+export async function bevestigShodanEigenAdres(p: Platform, actor: UserActor, organizationId: string, id: string, bevestigd: boolean): Promise<void> {
+  vereisShodan();
+  await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
+  const r = await laadAdres(p, organizationId, id);
+  if (r.regel !== 'bevestiging') throw new PlatformError('ongeldige_invoer', 'Voor dit adres is geen extra bevestiging nodig.');
+  await p.pool.query(`UPDATE shodan_adres SET eigen_adres_bevestigd = $2, volgende_op = now() WHERE id = $1`, [id, bevestigd]);
+  await audit(p.pool, actor, { organizationId, action: 'shodan.eigen_adres_bevestigd', subject: id, detail: { adres: r.adres, bevestigd } });
+}
+
+export type ShodanBewijsUitslag = { ok: true; methode: ShodanMethode } | { ok: false; melding: string };
+
+export async function controleerShodanBewijs(
+  p: Platform,
+  actor: UserActor,
+  organizationId: string,
+  id: string,
+  methode: ShodanMethode,
+): Promise<ShodanBewijsUitslag> {
+  vereisShodan();
+  await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
+  const r = await laadAdres(p, organizationId, id);
+  if (!shodanMethodes(r.soort).includes(methode)) {
+    return { ok: false, melding: r.regel === 'uitsluiten' ? 'Dit adres nemen we niet mee.' : 'Deze manier telt niet voor dit soort adres.' };
+  }
+  const ib = bron(p);
+  const domeinen = await sterkBevestigdeDomeinen(p.pool, organizationId);
+  if (!domeinen.length) return { ok: false, melding: 'Bevestig eerst een domein via DNS of een beheermailbox.' };
+  let gevonden: { methode: ShodanMethode; detail: Record<string, unknown> } | null = null;
+  if (methode === 'webbestand') {
+    const inhoud = await ib.webbestand(r.adres).catch(() => null);
+    if (inhoud === null) return { ok: false, melding: `We konden ${WEBBESTAND_PAD} niet ophalen op http://${r.adres}. Staat het bestand er, en is poort 80 bereikbaar?` };
+    if (!webbestandKlopt(inhoud, r.bewijs_code)) return { ok: false, melding: 'Het bestand staat er, maar de code klopt niet. Kopieer de regel precies.' };
+    gevonden = { methode, detail: { url: `http://${r.adres}${WEBBESTAND_PAD}` } };
+  } else {
+    const g: IpGegevens = { rdap: methode === 'ripe-domein' ? await ib.rdap(r.adres).catch(() => null) : null, ptr: methode === 'ptr' ? await ib.ptr(r.adres).catch(() => []) : [] };
+    const kaart = methode === 'dns' ? await dnsKaart(ib, await bekendeNamen(p.pool, organizationId, domeinen)) : new Map<string, string[]>();
+    const b = await automatischBewijs(ib, r.adres, r.soort, g, domeinen, kaart);
+    if (b?.methode === methode) gevonden = b;
+  }
+  if (!gevonden) {
+    const melding: Record<ShodanMethode, string> = {
+      dns: `Geen naam onder ${domeinen.join(', ')} wijst naar ${r.adres}. Maak bijvoorbeeld kantoor.${domeinen[0]} aan met een A-record naar dit adres, en probeer het daarna opnieuw.`,
+      ptr: `De reverse-DNS-naam van ${r.adres} ligt niet onder een bevestigd domein, of wijst niet terug naar dit adres.`,
+      'ripe-domein': 'Geen van de RIPE-contacten van dit bereik ligt op een domein dat je hebt bevestigd.',
+      webbestand: '',
+    };
+    return { ok: false, melding: melding[methode] };
+  }
+  await p.pool.query(`UPDATE shodan_adres SET bewijs_methode = $2, bewijs_at = now(), bewijs_detail = $3, volgende_op = now() WHERE id = $1`, [
+    id,
+    gevonden.methode,
+    JSON.stringify(gevonden.detail),
+  ]);
+  await audit(p.pool, actor, { organizationId, action: 'shodan.bewijs_geldig', subject: id, detail: { adres: r.adres, methode: gevonden.methode, ...gevonden.detail } });
+  return { ok: true, methode: gevonden.methode };
+}
+
+/** Verwijdert het adres en alle bewaarde waarnemingen ervan. */
+export async function verwijderShodanAdres(p: Platform, actor: UserActor, organizationId: string, id: string): Promise<void> {
+  vereisShodan();
+  await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
+  const r = await laadAdres(p, organizationId, id);
+  await p.pool.query(`DELETE FROM shodan_adres WHERE id = $1`, [id]);
+  await audit(p.pool, actor, { organizationId, action: 'shodan.adres_verwijderd', subject: id, detail: { adres: r.adres } });
+}
+
+// --- Teller en limiet (intern, voor worker en cockpit) ------------------------------------
+
+export async function telShodanVerzoek(q: Queryable, soort: 'host' | 'internetdb' | 'api-info', ok: boolean): Promise<void> {
+  await q.query(
+    `INSERT INTO shodan_verzoek_dag (dag, soort, ok, fout) VALUES ((now() AT TIME ZONE 'Europe/Amsterdam')::date, $1, $2, $3)
+     ON CONFLICT (dag, soort) DO UPDATE SET ok = shodan_verzoek_dag.ok + EXCLUDED.ok, fout = shodan_verzoek_dag.fout + EXCLUDED.fout`,
+    [soort, ok ? 1 : 0, ok ? 0 : 1],
+  );
+}
+
+export interface ShodanGebruik {
+  limiet: LimietStand;
+  /** Adressen die nu echt opgehaald worden (alle voorwaarden kloppen). */
+  actief: number;
+  organisaties: number;
+  verzoekenVandaag: number;
+  verzoekenMaand: number;
+  foutenMaand: number;
+  api: { gegevens: Record<string, unknown>; opgehaaldAt: Date } | null;
+  laatsteRonde: Date | null;
+  meldingen: { dag: string; niveau: string; inGebruik: number; limiet: number }[];
+}
+
+export async function shodanGebruik(q: Queryable): Promise<ShodanGebruik> {
+  const [inGebruik, telling, verzoeken, api, laatste, meldingen] = await Promise.all([
+    shodanAdressenInGebruik(q),
+    one<{ actief: string; orgs: string }>(
+      q,
+      `SELECT count(*) FILTER (WHERE bewijs_at IS NOT NULL AND klant_bevestigd_at IS NOT NULL AND (regel = 'bewijs' OR eigen_adres_bevestigd))::text AS actief,
+              count(DISTINCT organization_id)::text AS orgs
+         FROM shodan_adres WHERE regel <> 'uitsluiten'`,
+    ),
+    one<{ vandaag: string; maand: string; fouten: string }>(
+      q,
+      `SELECT coalesce(sum(ok + fout) FILTER (WHERE dag = (now() AT TIME ZONE 'Europe/Amsterdam')::date), 0)::text AS vandaag,
+              coalesce(sum(ok + fout) FILTER (WHERE dag >= date_trunc('month', now() AT TIME ZONE 'Europe/Amsterdam')::date), 0)::text AS maand,
+              coalesce(sum(fout) FILTER (WHERE dag >= date_trunc('month', now() AT TIME ZONE 'Europe/Amsterdam')::date), 0)::text AS fouten
+         FROM shodan_verzoek_dag`,
+    ),
+    one<{ gegevens: Record<string, unknown>; opgehaald_at: Date }>(q, `SELECT gegevens, opgehaald_at FROM shodan_api_stand WHERE id = 1`),
+    one<{ t: Date | null }>(q, `SELECT max(laatst_opgehaald_at) AS t FROM shodan_adres`),
+    many<{ dag: string; niveau: string; in_gebruik: number; limiet: number }>(
+      q,
+      `SELECT dag::text, niveau, in_gebruik, limiet FROM shodan_limiet_melding ORDER BY created_at DESC LIMIT 10`,
+    ),
+  ]);
+  return {
+    limiet: limietStand(inGebruik, ipLimiet(), drempels()),
+    actief: Number(telling?.actief ?? 0),
+    organisaties: Number(telling?.orgs ?? 0),
+    verzoekenVandaag: Number(verzoeken?.vandaag ?? 0),
+    verzoekenMaand: Number(verzoeken?.maand ?? 0),
+    foutenMaand: Number(verzoeken?.fouten ?? 0),
+    api: api ? { gegevens: api.gegevens, opgehaaldAt: api.opgehaald_at } : null,
+    laatsteRonde: laatste?.t ?? null,
+    meldingen: meldingen.map((m) => ({ dag: m.dag, niveau: m.niveau, inGebruik: m.in_gebruik, limiet: m.limiet })),
+  };
+}
+
+/**
+ * Waarschuwt bij het naderen van de limiet (geel/rood/vol): hooguit één melding per niveau per week,
+ * per mail naar QBICLE_SHODAN_MELDING_AAN (als ingesteld) en altijd zichtbaar in de cockpit.
+ * Geeft het niveau terug als er nu gemeld is.
+ */
+export async function meldShodanLimiet(p: Pick<Platform, 'pool' | 'mailer'>, env: NodeJS.ProcessEnv = process.env): Promise<LimietStand['niveau'] | null> {
+  const stand = limietStand(await shodanAdressenInGebruik(p.pool), ipLimiet(env), drempels(env));
+  if (stand.niveau === 'ok') return null;
+  // Eén mail per niveau per week: genoeg om op tijd op te schalen, zonder elke dag dezelfde mail.
+  const r = await p.pool.query(
+    `INSERT INTO shodan_limiet_melding (dag, niveau, in_gebruik, limiet)
+     SELECT (now() AT TIME ZONE 'Europe/Amsterdam')::date, $1, $2, $3
+      WHERE NOT EXISTS (SELECT 1 FROM shodan_limiet_melding WHERE niveau = $1 AND created_at > now() - interval '7 days')
+     ON CONFLICT DO NOTHING`,
+    [stand.niveau, stand.inGebruik, stand.limiet],
+  );
+  if (!r.rowCount) return null;
+  const naar = (env.QBICLE_SHODAN_MELDING_AAN ?? '').trim();
+  if (naar) {
+    await p.mailer.send({
+      to: naar,
+      subject: `${stand.niveau === 'geel' ? 'Let op' : 'Actie nodig'}: Shodan-limiet ${stand.procent}% in gebruik`,
+      text: `${stand.zin}\n\nIn gebruik: ${stand.inGebruik} van ${stand.limiet} IP-adressen over alle klanten samen.\nZie de cockpit, onderdeel Shodan.`,
+    });
+  }
+  return stand.niveau;
+}
+
+// --- Voor de worker ----------------------------------------------------------------------
+
+export interface TeVerversen {
+  id: string;
+  organizationId: string;
+  adres: string;
+  soort: Soort;
+  regel: ShodanRegel;
+  frequentie: 'dagelijks' | 'wekelijks';
+  bewijsMethode: ShodanMethode | null;
+  bewijsDetail: Record<string, unknown> | null;
+}
+
+/** Adressen waarvan de verversing aan de beurt is en waarvoor alle voorwaarden kloppen (behalve de herhaalde dns/ptr-controle). */
+export async function shodanTeVerversen(q: Queryable, nu: Date, max: number): Promise<TeVerversen[]> {
+  const rows = await many<AdresRow>(
+    q,
+    `SELECT ${ADRES_COLS} FROM shodan_adres a
+      WHERE a.regel <> 'uitsluiten' AND a.volgende_op <= $1
+        AND a.klant_bevestigd_at IS NOT NULL AND a.bewijs_at IS NOT NULL
+        AND (a.regel = 'bewijs' OR a.eigen_adres_bevestigd)
+      ORDER BY a.volgende_op LIMIT $2`,
+    [nu, max],
+  );
+  const domeinenPerOrg = new Map<string, boolean>();
+  const uit: TeVerversen[] = [];
+  for (const r of rows) {
+    if (!domeinenPerOrg.has(r.organization_id)) domeinenPerOrg.set(r.organization_id, (await sterkBevestigdeDomeinen(q, r.organization_id)).length > 0);
+    if (!isActief(r, domeinenPerOrg.get(r.organization_id)!, nu)) continue;
+    uit.push({
+      id: r.id,
+      organizationId: r.organization_id,
+      adres: r.adres,
+      soort: r.soort,
+      regel: r.regel,
+      frequentie: r.frequentie,
+      bewijsMethode: r.bewijs_methode,
+      bewijsDetail: r.bewijs_detail,
+    });
+  }
+  return uit;
+}
+
+/**
+ * Herhaalde controle van dns- en ptr-bewijs vóór elke verversing. Klopt het niet meer,
+ * dan vervalt het bewijs en halen we niets op. ripe-domein en webbestand verlopen na 30 dagen.
+ */
+export async function herControleerShodanBewijs(q: Queryable, ib: IpBron, a: TeVerversen): Promise<boolean> {
+  if (a.bewijsMethode !== 'dns' && a.bewijsMethode !== 'ptr') return true;
+  const domeinen = await sterkBevestigdeDomeinen(q, a.organizationId);
+  const l = a.adres.toLowerCase();
+  let ok = false;
+  let detail: Record<string, unknown> | null = null;
+  if (a.bewijsMethode === 'dns') {
+    const naam = typeof a.bewijsDetail?.naam === 'string' ? a.bewijsDetail.naam : null;
+    if (naam && onderDomein(naam, domeinen)) {
+      ok = (await ib.adressenVan(naam).catch(() => [])).map((x) => x.toLowerCase()).includes(l);
+      detail = { naam, domein: onderDomein(naam, domeinen) };
+    }
+  } else {
+    for (const naam of await ib.ptr(a.adres).catch(() => [])) {
+      const domein = ptrOnderDomein(naam, domeinen);
+      if (domein && (await ib.adressenVan(naam).catch(() => [])).map((x) => x.toLowerCase()).includes(l)) {
+        ok = true;
+        detail = { ptr: naam, domein };
+        break;
+      }
+    }
+  }
+  if (ok) {
+    await q.query(`UPDATE shodan_adres SET bewijs_at = now(), bewijs_detail = $2 WHERE id = $1`, [a.id, JSON.stringify(detail)]);
+  } else {
+    await q.query(`UPDATE shodan_adres SET bewijs_methode = NULL, bewijs_at = NULL, laatste_fout = $2 WHERE id = $1`, [
+      a.id,
+      a.bewijsMethode === 'dns' ? 'De naam onder je domein wijst niet meer naar dit adres. Controleer het bewijs opnieuw.' : 'De reverse DNS klopt niet meer. Controleer het bewijs opnieuw.',
+    ]);
+    await audit(q, { userId: null }, { organizationId: a.organizationId, action: 'shodan.bewijs_vervallen', subject: a.id, detail: { adres: a.adres, methode: a.bewijsMethode } });
+  }
+  return ok;
+}
+
+/**
+ * Slaat een waarneming op. Gelijk aan de vorige: alleen laatst_bevestigd_at bijwerken.
+ * Anders: nieuwe regel met het verschil. Geeft het verschil terug (null = niets veranderd).
+ */
+export async function bewaarShodanWaarneming(
+  q: Queryable,
+  a: Pick<TeVerversen, 'id' | 'organizationId' | 'frequentie'>,
+  w: Waarneming,
+  nu: Date,
+  hulp: { vingerafdruk: (w: Waarneming) => string; verschil: (o: Waarneming | null, n: Waarneming) => Verschil; verschilZin: (v: Verschil) => string | null },
+): Promise<{ veranderd: boolean; zin: string | null }> {
+  const vorige = await one<{ id: string; vingerafdruk: string; gegevens: Waarneming }>(
+    q,
+    `SELECT id, vingerafdruk, gegevens FROM shodan_waarneming WHERE adres_id = $1 ORDER BY id DESC LIMIT 1`,
+    [a.id],
+  );
+  const vinger = hulp.vingerafdruk(w);
+  const volgende = new Date(nu.getTime() + (a.frequentie === 'dagelijks' ? 1 : 7) * 86_400_000);
+  let uit: { veranderd: boolean; zin: string | null };
+  if (vorige && vorige.vingerafdruk === vinger) {
+    await q.query(`UPDATE shodan_waarneming SET laatst_bevestigd_at = $2, gegevens = $3 WHERE id = $1`, [vorige.id, nu, JSON.stringify(w)]);
+    uit = { veranderd: false, zin: null };
+  } else {
+    const v = hulp.verschil(vorige?.gegevens ?? null, w);
+    const zin = vorige ? hulp.verschilZin(v) : null;
+    await q.query(
+      `INSERT INTO shodan_waarneming (adres_id, organization_id, bron, vingerafdruk, gegevens, verschil, verschil_zin, opgehaald_at, laatst_bevestigd_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)`,
+      [a.id, a.organizationId, w.bron, vinger, JSON.stringify(w), vorige ? JSON.stringify(v) : null, zin, nu],
+    );
+    uit = { veranderd: true, zin };
+  }
+  await q.query(`UPDATE shodan_adres SET laatst_opgehaald_at = $2, volgende_op = $3, laatste_fout = NULL WHERE id = $1`, [a.id, nu, volgende]);
+  return uit;
+}
+
+export async function shodanFoutBijAdres(q: Queryable, id: string, melding: string, opnieuwOp: Date): Promise<void> {
+  await q.query(`UPDATE shodan_adres SET laatste_fout = $2, volgende_op = $3 WHERE id = $1`, [id, melding.slice(0, 300), opnieuwOp]);
+}
+
+export async function bewaarShodanApiStand(q: Queryable, gegevens: Record<string, unknown>): Promise<void> {
+  await q.query(
+    `INSERT INTO shodan_api_stand (id, gegevens, opgehaald_at) VALUES (1, $1, now()) ON CONFLICT (id) DO UPDATE SET gegevens = EXCLUDED.gegevens, opgehaald_at = now()`,
+    [JSON.stringify(gegevens)],
+  );
+}
+
+/** Voor de pdf: organisatienaam en datum, naast het overzicht. */
+export async function shodanRapport(p: Platform, userId: string, organizationId: string): Promise<ShodanOverzicht & { organisatie: string; opgesteldOp: Date }> {
+  const o = await shodanOverzicht(p, userId, organizationId);
+  const org = await one<{ name: string }>(p.pool, `SELECT name FROM organization WHERE id = $1`, [organizationId]);
+  return { ...o, organisatie: org?.name ?? '', opgesteldOp: new Date() };
+}

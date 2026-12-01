@@ -17,6 +17,7 @@
     "@qbicle/ops": "*",
     "@qbicle/platform": "*",
     "@qbicle/poortscan": "*",
+    "@qbicle/shodan": "*",
     "@qbicle/score": "*",
     "hono": "^4.13.22"
   }

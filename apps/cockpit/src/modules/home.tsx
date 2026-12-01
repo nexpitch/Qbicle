@@ -1,4 +1,6 @@
 /** @jsxImportSource hono/jsx */
+import { shodanGebruik } from '@qbicle/platform';
+import { ShodanAlert } from './shodan.tsx';
 import { getAttention, getKpis, listCockpitAudit, type AttentionItem } from '../core/overview.ts';
 import { datum, datumTijd, Empty, euroKort, Kpi, Status, type StatusKind } from '../layout.tsx';
 import type { CockpitModule } from '../module.ts';
@@ -18,7 +20,7 @@ export const home: CockpitModule = {
   register({ pages }, ctx) {
     pages.get('/', async (c) => {
       const q = ctx.cockpit.p.pool;
-      const [k, attention, recent] = await Promise.all([getKpis(q), getAttention(q), listCockpitAudit(q, { limit: 8 })]);
+      const [k, attention, recent, shodanStand] = await Promise.all([getKpis(q), getAttention(q), listCockpitAudit(q, { limit: 8 }), shodanGebruik(q)]);
       const staff = c.get('staff');
       const kort = staff.user.email.split('@')[0] ?? '';
       const naam = staff.user.displayName || kort.charAt(0).toUpperCase() + kort.slice(1);
@@ -28,6 +30,7 @@ export const home: CockpitModule = {
         eyebrow: new Date().toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Amsterdam' }),
         children: (
           <>
+            <ShodanAlert g={shodanStand} />
             <section class="kpis" aria-label="Kerncijfers">
               <Kpi label="Klanten" value={String(k.klanten)} sub={`${k.nieuwDezeMaand} nieuw deze maand`} href="/klanten" />
               <Kpi label="MRR (excl. btw)" value={euroKort(k.mrrCents)} sub={`ARR ${euroKort(k.mrrCents * 12)}`} href="/abonnementen" />
