@@ -1,8 +1,26 @@
-# Marketingwebsite (concept v0.4)
+# Marketingwebsite (concept v0.6)
 
 De publieke website staat als één zelfstandig HTML-bestand in `apps/website/index.html` (geen build nodig). Het klikbare concept staat ook als artifact "Qbicle website". Alles op de site is voorbeelddata; de gratis check is nagespeeld.
 
 **Bekijken:** open `apps/website/index.html` in je browser (dubbelklik in Finder). Bovenaan schakel je tussen Website, Gratis check, Voor groepen en Help en status.
+
+## v0.6: instapabonnement Qbicle Start (1 december 2026)
+
+Erik koos een instapabonnement van €29 per maand. Afspraken in `config/abonnementen.json` (abonnemententhread):
+
+- **Qbicle Start**: €29 per maand bij jaarbetaling, €35 bij maandbetaling, 1 tot 10 medewerkers, 1 domein (geen extra domeinen, wel overstappen naar MKB), 2 gebruikers.
+- **Wel**: elke week een controle van domein, website, e-mail en certificaat, urgentie en actielijst, meldingen en weekmail per e-mail, onbeperkt opnieuw controleren.
+- **Niet**: servers en IP-adressen, koppelingen (Microsoft 365, Google, cloud), WordPress-plug-in, Vraag Qbicle, Teams/Slack, IT-partner meekijken, extra domeinen.
+
+Op de site:
+
+- Vier kaarten: Gratis, Start (€29/€35), MKB (€49/€59, nog steeds "voor de meeste bedrijven") en Business (€149/€179). Start noemt in één regel wat er niet in zit.
+- Nieuwe vergelijkingstabel "Vergelijk de pakketten" (veertien regels, schuift opzij op de telefoon). Het maandrapport staat niet als verschil, omdat het nog niet gebouwd is.
+- Kop van de pakketten: "Begin gratis. Kies daarna wat bij je past." en "vanaf €29".
+- Nieuwe FAQ: "Welk pakket past bij mij?"
+- De gratis kaart noemt de gratis controle elke 30 dagen (gratis basis).
+
+Screenshots: `docs/website-screenshots/pakketten-voor-*.jpg` en `pakketten-na-*.jpg`.
 
 ## UX-review van v0.3: wat begrijpt een MKB-bezoeker in 5 seconden?
 
