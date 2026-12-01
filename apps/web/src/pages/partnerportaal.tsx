@@ -315,7 +315,7 @@ const maandNaam = (periode: string) =>
   new Date(`${periode}T12:00:00Z`).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric', timeZone: 'Europe/Amsterdam' });
 
 /**
- * Commissie van de partner (Erik 1-12-2026): 20% van wat klanten betalen, uitbetalen vanaf €450
+ * Commissie van de partner (Erik 1-12-2026): 20% van wat klanten betalen, uitbetalen vanaf de drempel uit config (nu €150)
  * via een factuur die de eigenaar van de partner hier uploadt. Qbicle keurt goed en betaalt via de bank.
  */
 export function CommissiePage(props: { user: PageUser; c: PartnerCommissie }) {

@@ -131,11 +131,11 @@ export interface Catalog {
 export interface PartnerCommissieRegels {
   /** Percentage van wat betalende klanten betalen, excl. btw. Erik 1-12: 20%. */
   procent: number;
-  /** Uitbetalen pas vanaf dit openstaande saldo (centen, excl. btw). Erik 1-12: €450. */
+  /** Uitbetalen pas vanaf dit openstaande saldo (centen, excl. btw). Erik 1-12: €150 (eerst €450, verlaagd voor Qbicle Start). */
   uitbetaalDrempelCenten: number;
 }
 
-export const STANDAARD_COMMISSIE: PartnerCommissieRegels = { procent: 20, uitbetaalDrempelCenten: 45_000 };
+export const STANDAARD_COMMISSIE: PartnerCommissieRegels = { procent: 20, uitbetaalDrempelCenten: 15_000 };
 
 const DEFAULT_FILE = join(dirname(fileURLToPath(import.meta.url)), '../../../config/abonnementen.json');
 

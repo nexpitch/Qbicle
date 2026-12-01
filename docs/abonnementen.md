@@ -54,7 +54,7 @@ In het JSON-antwoord staat de knop als `upgrade: { pakket, naam, knop, url }`; `
 
 Overstappen naar Start kan pas als de organisatie erin past (1 domein, hooguit 1 IT-partner); anders zegt Qbicle wat je eerst moet verwijderen. Bij de prijsvoorbeeldweergave staat welke onderdelen vervallen. Een koppeling of plug-in die al liep, blijft zichtbaar en kan worden ingetrokken; nieuwe kunnen niet.
 
-**Partnercommissie**: 20% van €29 is €5,80 per maand per Start-klant (€69,60 per jaar). Met de uitbetaaldrempel van €450 duurt het bij één Start-klant ruim 6 jaar voor een partner kan factureren. In het partnerportaal staat MKB daarom standaard aangevinkt bij een nieuwe klant.
+**Partnercommissie**: 20% van €29 is €5,80 per maand per Start-klant (€69,60 per jaar). De uitbetaaldrempel is daarom verlaagd van €450 naar €150 (Erik, 1-12-2026); bij één Start-klant is dat na ruim 2 jaar bereikt. In het partnerportaal staat MKB daarom standaard aangevinkt bij een nieuwe klant.
 
 ## Hoe het werkt
 

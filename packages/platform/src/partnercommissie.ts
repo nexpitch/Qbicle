@@ -14,7 +14,7 @@ import { rank } from './roles.ts';
  * - Commissie ontstaat per klantfactuur, voor de partner die op het moment van de factuur
  *   toegang had tot die klant (bij meer partners: de partner met de oudste toegang). Eén factuur
  *   geeft hooguit één keer commissie (unieke invoice_id), dus berekenen mag vaak en is idempotent.
- * - Uitbetalen vanaf een openstaand saldo (nu €450): de eigenaar van de partner uploadt een
+ * - Uitbetalen vanaf een openstaand saldo (nu €150, config/abonnementen.json): de eigenaar van de partner uploadt een
  *   factuur (pdf) voor precies het openstaande bedrag. De regels worden dan aan die factuur
  *   gekoppeld. Qbicle keurt goed of af (afgewezen = terug naar openstaand) en zet hem op betaald
  *   nadat het geld via de bank is overgemaakt. Qbicle betaalt hier zelf niets uit.
