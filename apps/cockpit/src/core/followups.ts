@@ -1,4 +1,4 @@
-import { audit, isNepProvider, many, one, PlatformError, syncPayment, SYSTEM_ACTOR, withTransaction, type Actor, type Platform, type Queryable } from '@qbicle/platform';
+import { audit, isNepProvider, many, one, paymentSequenceFor, PlatformError, syncPayment, SYSTEM_ACTOR, withTransaction, type Actor, type Platform, type Queryable } from '@qbicle/platform';
 import { FAILURE_LABEL, type FailureReason } from './collections.ts';
 
 /**
@@ -255,12 +255,27 @@ async function newPaymentFor(p: Platform, q: Queryable, itemId: string, prefix: 
      RETURNING id, amount_incl_cents, description`,
     [itemId, prefix, p.payments.name, actor.userId],
   );
+  // Bij Mollie: een herpoging is een nieuwe incasso op de machtiging; een betaalverzoek is een
+  // betaallink (zonder geldige machtiging een eerste betaling, die meteen een nieuwe machtiging geeft).
+  const seq = await paymentSequenceFor(p, q, pay!.id);
+  const mandate =
+    prefix.startsWith('Herpoging') && p.payments.name !== 'nep'
+      ? await one<{ provider_mandate_id: string }>(
+          q,
+          `SELECT provider_mandate_id FROM payment_mandate WHERE organization_id = $1 AND status = 'geldig' AND provider = $2 AND provider_mandate_id IS NOT NULL`,
+          [seq.organizationId, p.payments.name],
+        )
+      : null;
+  if (prefix.startsWith('Herpoging') && p.payments.name !== 'nep' && !mandate) {
+    throw new PlatformError('conflict', 'Opnieuw incasseren kan niet: er is geen geldige machtiging. Stuur een betaalverzoek.');
+  }
   const created = await p.payments.createPayment({
     paymentId: pay!.id,
     amountInclCents: pay!.amount_incl_cents,
     description: `Qbicle ${pay!.description}`,
     redirectUrl: `${p.config.appOrigin}/betaling/${pay!.id}`,
     webhookUrl: `${p.config.appOrigin}/api/v1/betalingen/webhook`,
+    ...(mandate ? { organizationId: seq.organizationId, sequence: 'terugkerend' as const, mandateId: mandate.provider_mandate_id } : seq),
   });
   await q.query('UPDATE payment SET provider_payment_id = $2, checkout_url = $3 WHERE id = $1', [pay!.id, created.providerPaymentId, created.checkoutUrl]);
   return { id: pay!.id, checkoutUrl: created.checkoutUrl };

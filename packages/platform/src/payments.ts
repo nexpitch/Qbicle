@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { Queryable } from './db.ts';
+import { MollieProvider, mollieOptionsFromEnv } from './mollie.ts';
 
 /**
  * Betaalprovider-laag. De rest van Qbicle praat alleen met deze interface, zodat
@@ -11,6 +12,35 @@ import type { Queryable } from './db.ts';
 
 export type ProviderStatus = 'open' | 'betaald' | 'mislukt' | 'verlopen' | 'geannuleerd';
 
+/**
+ * 'nep' = testbetaalpagina in onze eigen app. 'mollie_test' = Mollie met een test_-sleutel (er gaat
+ * geen geld over, maar wel de echte Mollie-schermen). 'mollie' = live; staat nog uit.
+ */
+export type ProviderName = 'nep' | 'mollie' | 'mollie_test';
+
+/** Testbetalingen krijgen een TEST-factuur en een label "test", nooit de echte reeks. */
+export function isTestProvider(name: string): boolean {
+  return name === 'nep' || name === 'mollie_test';
+}
+
+/**
+ * Soort betaling:
+ * - eenmalig: gewone betaling (bijv. Audit), geen machtiging.
+ * - eerste: de klant betaalt zelf (iDEAL of kaart) en geeft daarmee toestemming voor automatische incasso.
+ * - terugkerend: incasso op een bestaande machtiging, zonder dat de klant iets hoeft te doen.
+ */
+export type PaymentSequence = 'eenmalig' | 'eerste' | 'terugkerend';
+
+/** Waarom een betaling of incasso mislukte, voor zover de bank dat zegt. */
+export type ProviderFailure = 'storno' | 'geen_dekking' | 'mandaat_ingetrokken' | 'rekening_opgeheven' | 'onbekend';
+
+export interface ProviderDetails {
+  status: ProviderStatus;
+  failure: ProviderFailure | null;
+  /** Teruggeboekt bedrag (storno) in centen; 0 als er niets is teruggeboekt. */
+  chargedBackCents: number;
+}
+
 export interface CreatePaymentInput {
   /** Onze eigen betaling-id (komt terug in metadata en in de redirect). */
   paymentId: string;
@@ -20,10 +50,23 @@ export interface CreatePaymentInput {
   redirectUrl: string;
   /** Waar de provider statuswijzigingen meldt (Mollie). */
   webhookUrl: string;
+  /** Voor wie (nodig bij 'eerste' en 'terugkerend': de klant bij de provider). */
+  organizationId?: string;
+  /** Standaard 'eenmalig'. */
+  sequence?: PaymentSequence;
+  /** Bij 'terugkerend': de machtiging bij de provider (Mollie: mdt_...). */
+  mandateId?: string;
 }
 
 export interface PaymentProvider {
-  readonly name: 'nep' | 'mollie';
+  readonly name: ProviderName;
+  /** true = er gaat geen echt geld over (testbetaalpagina of Mollie-testsleutel). */
+  readonly testmodus: boolean;
+  /**
+   * Maakt de betaling aan bij de provider. Idempotent op `paymentId`: dezelfde aanroep nog eens
+   * (bijv. na een time-out) geeft dezelfde betaling terug en nooit een tweede afschrijving.
+   * Bij 'terugkerend' is er geen betaalpagina: checkoutUrl is dan leeg.
+   */
   createPayment(input: CreatePaymentInput): Promise<{ providerPaymentId: string; checkoutUrl: string }>;
   /** Vraagt de actuele status op bij de provider. Wij vertrouwen nooit op wat de browser zegt. */
   getStatus(providerPaymentId: string): Promise<ProviderStatus>;
@@ -32,6 +75,8 @@ export interface PaymentProvider {
    * provider dat ondersteunt. Bij Mollie: de mandate van de customer.
    */
   mandateFor?(providerPaymentId: string): Promise<ProviderMandate | null>;
+  /** Status plus reden van mislukken en eventuele terugboeking (storno). */
+  details?(providerPaymentId: string): Promise<ProviderDetails>;
 }
 
 export interface ProviderMandate {
@@ -53,6 +98,7 @@ export interface ProviderMandate {
  */
 export class NepBetaalprovider implements PaymentProvider {
   readonly name = 'nep' as const;
+  readonly testmodus = true;
   private readonly status = new Map<string, ProviderStatus>();
 
   constructor(
@@ -101,11 +147,18 @@ export function isNepProvider(p: PaymentProvider): p is NepBetaalprovider {
   return p instanceof NepBetaalprovider;
 }
 
-/** Kiest de provider uit de omgeving. Mollie volgt zodra er een BV en API-sleutel is. */
+/**
+ * Kiest de provider uit de omgeving.
+ * - QBICLE_MOLLIE=test + MOLLIE_API_KEY=test_... : Mollie in testmodus (geen echt geld).
+ * - QBICLE_MOLLIE=live: staat nog uit (pas na jurist, pentest en een akkoord van Erik).
+ * - anders QBICLE_BETAALPROVIDER=nep (standaard): de testbetaalpagina in onze eigen app.
+ */
 export function paymentProviderFromEnv(appOrigin: string, env = process.env, db?: Queryable): PaymentProvider {
-  const choice = env.QBICLE_BETAALPROVIDER ?? 'nep';
+  const mollie = mollieOptionsFromEnv(env);
+  if (mollie) return new MollieProvider({ ...mollie, appOrigin, db });
+  const choice = env.QBICLE_BETAALPROVIDER || 'nep';
   if (choice === 'mollie') {
-    throw new Error('Mollie is nog niet gekoppeld (wacht op de BV). Gebruik QBICLE_BETAALPROVIDER=nep.');
+    throw new Error('Mollie zet je aan met QBICLE_MOLLIE=test en je testsleutel in MOLLIE_API_KEY (zie docs/betalingen.md).');
   }
   if (choice !== 'nep') throw new Error(`Onbekende betaalprovider "${choice}"`);
   if (env.NODE_ENV === 'production' && env.QBICLE_NEPBETALING !== 'aan') {

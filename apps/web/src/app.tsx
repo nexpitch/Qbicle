@@ -87,7 +87,7 @@ import { Layout, NietInPakketPage, euro } from './layout.tsx';
 import { BasisAanmeldenPage, GratisCheckPage, GratisCheckResultaatPage } from './pages/gratischeck.tsx';
 import { WP_PLUGIN_DOWNLOAD } from './pages/wpplugin.tsx';
 import { zipMap } from './zip.ts';
-import { wpKoppeling, type WpKoppeling } from '@qbicle/platform';
+import { isTestProvider, wpKoppeling, type WpKoppeling } from '@qbicle/platform';
 import {
   getDeal,
   getDealBetaling,
@@ -848,7 +848,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const inv = await getInvoice(p, ctx.s.user.id, ctx.org.id, c.req.param('inv'));
     const pay = await getPayment(p, ctx.s.user.id, inv.paymentId);
-    const pdf = invoicePdf(inv, { status: pay.status === 'betaald' ? 'Betaald' : 'Open', test: pay.provider === 'nep' });
+    const pdf = invoicePdf(inv, { status: pay.status === 'betaald' ? 'Betaald' : 'Open', test: isTestProvider(pay.provider) });
     return c.body(pdf as Uint8Array<ArrayBuffer>, 200, {
       'content-type': 'application/pdf',
       'content-disposition': `attachment; filename="${inv.number}.pdf"`,
@@ -1384,7 +1384,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!b?.invoiceId) return c.html(<NietGevonden user={s.user} />, 404);
     const inv = await getInvoice(p, s.user.id, deal.organizationId, b.invoiceId);
     const pay = await getPayment(p, s.user.id, inv.paymentId);
-    const pdf = invoicePdf(inv, { status: pay.status === 'betaald' ? 'Betaald' : 'Open', test: pay.provider === 'nep' });
+    const pdf = invoicePdf(inv, { status: pay.status === 'betaald' ? 'Betaald' : 'Open', test: isTestProvider(pay.provider) });
     return c.body(pdf as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${inv.number}.pdf"` });
   });
   app.get('/audit/d/:deal/deelnemers', async (c) => {
