@@ -53,6 +53,7 @@ export * from './kluis.ts';
 export * from './meldkanalen.ts';
 export * from './kwetsbaarheden-teller.ts';
 export * from './poortscan.ts';
+export * from './poort-bewaking.ts';
 export * from './platformkeuze.ts';
 export * from './shodan.ts';
 export * from './aansluiting.ts';
