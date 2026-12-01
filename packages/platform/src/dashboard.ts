@@ -17,6 +17,7 @@ import {
   metNamen,
   naamLijst,
   BUITEN_SCORE_CHECKS,
+  urgentieZonder,
 } from '@qbicle/score';
 import type { InlogSoort, ToegankelijkheidRapport, WebProfiel, WpOverzicht } from '@qbicle/scanner';
 import { beoordeelInventaris, inlogOmschrijving, mailAssetDeel, schoonTermijnen, wpInventarisUit } from '@qbicle/scanner';
@@ -101,6 +102,8 @@ export interface DashboardAction {
   assets: DashboardAssetRef[];
   /** Gezet als de klant dit via een platform regelt (bijv. certificaat op Wix). */
   platform?: string;
+  /** Urgentie als alleen deze actie is opgelost: zo zie je wat hij met het getal doet. */
+  urgentieNa?: number;
 }
 
 /** Bevindingen die alleen een platform kan veranderen: geen taak, één regel per platform. */
@@ -698,6 +701,7 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
         findingCount: g.fps.length,
         assets: [...refs.values()],
         ...(g.platform ? { platform: g.platform } : {}),
+        urgentieNa: urgentieZonder(current, key),
       };
     })
     .sort((x, y) => y.weight - x.weight);
