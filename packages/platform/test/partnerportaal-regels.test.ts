@@ -50,9 +50,9 @@ describe('partnerportaal: regels', () => {
 });
 
 describe('commissie: regels', () => {
-  it('percentage en drempel uit config/abonnementen.json, standaard 20% en €450', () => {
+  it('percentage en drempel uit config/abonnementen.json, standaard 20% en €150', () => {
     const basis = { btwPercentage: 21, abonnementen: [{ id: 'mkb', product: 'mkb', naam: 'M', kort: 'k', voorWie: 'v', perMaandBijJaar: 49, perMaandBijMaand: 59, limieten: { domeinen: 3, gebruikers: 5, itPartners: 1 }, functies: [] }] };
-    expect(parseCatalog(basis).partnerCommissie).toEqual({ procent: 20, uitbetaalDrempelCenten: 45_000 });
+    expect(parseCatalog(basis).partnerCommissie).toEqual({ procent: 20, uitbetaalDrempelCenten: 15_000 });
     expect(parseCatalog({ ...basis, partnerCommissie: { procent: 15, uitbetalenVanaf: 250 } }).partnerCommissie).toEqual({ procent: 15, uitbetaalDrempelCenten: 25_000 });
     expect(() => parseCatalog({ ...basis, partnerCommissie: { procent: 120 } })).toThrow(/procent/);
   });

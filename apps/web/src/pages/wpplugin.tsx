@@ -1,7 +1,7 @@
-import type { AssetDetail, WpKoppeling } from '@qbicle/platform';
+import type { AssetDetail, Pakketgrens, WpKoppeling } from '@qbicle/platform';
 import { bewaartermijnBericht, perSoort, PG_SOORTEN, termijnTekst } from '@qbicle/scanner';
 import { Uitklapgroep } from './assettabs.tsx';
-import { Controle, datum, datumTijd, Status } from '../layout.tsx';
+import { Controle, datum, datumTijd, PakketgrensKaart, Status } from '../layout.tsx';
 
 /**
  * Sectie "WordPress" op de detailpagina van een website, gevuld door de Qbicle-plug-in voor
@@ -191,8 +191,10 @@ export function webbouwerBericht(site: string): { onderwerp: string; tekst: stri
  * Koppelen van de Qbicle-plug-in voor WordPress (bèta): koppelcode maken, zelf installeren of het kant-en-klare
  * verzoek naar de webbouwer sturen, status (wacht / gekoppeld / laatst doorgegeven) en ontkoppelen.
  */
-export function WpKoppelSectie(props: { orgId: string; assetId: string; site: string; k: WpKoppeling; magBeheren: boolean; now?: Date }) {
+export function WpKoppelSectie(props: { orgId: string; assetId: string; site: string; k: WpKoppeling; magBeheren: boolean; grens?: Pakketgrens | null; now?: Date }) {
   const { k, site } = props;
+  // Qbicle Start: geen plug-in. Een plug-in die al gekoppeld was, blijft hieronder zichtbaar en te ontkoppelen.
+  if (props.grens && k.status === 'geen') return <PakketgrensKaart grens={props.grens} />;
   const now = props.now ?? new Date();
   const api = `/api/v1/organisaties/${props.orgId}/assets/${props.assetId}/wordpress`;
   const h = host(site);
