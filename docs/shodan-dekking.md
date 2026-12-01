@@ -60,7 +60,7 @@ mix van KPN, Ziggo en één andere provider, en minstens één met een camera, N
 **Stappen**
 
 1. Adres verzamelen: de klant opent op kantoor `https://api.ipify.org` (of later de klantomgeving) en stuurt het adres;
-   jij zet het in `adressen.csv` (`adres,label`). Eigen adres: `bash scripts/shodan-dekking.sh mijn-ip`.
+   jij zet het in `adressen.csv` (`adres,label`). Eigen adres: `bash scripts/shodan-dekking.sh mijn-ip`; een los adres kan ook: `bash scripts/shodan-dekking.sh 81.205.239.45`.
 2. Opzoeken (passief): `bash scripts/shodan-dekking.sh adressen.csv`. Dit kost geen credits.
 3. Een week later nog eens opzoeken, om te zien of de gegevens ververst zijn en of adressen gewisseld zijn.
 4. Alleen bij klanten met getekende scanopdracht en bewijs: één keer een scan aanvragen,
