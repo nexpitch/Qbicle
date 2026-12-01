@@ -971,3 +971,16 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
 .melding.pakketgrens { gap: 12px; flex-wrap: wrap; align-items: center; background: var(--surface); }
 .melding.pakketgrens p { margin: 0; flex: 1 1 260px; }
 .form-fout .upgrade-knop { margin-left: 8px; }
+/* Acties ingedeeld in groepen (onderdeel of wie het oplost). Teller per groep; chips springen naar de groep. */
+.groep-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.groep-chip { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); text-decoration: none; font: 600 .9rem/1 var(--f-ui); }
+.groep-chip b { min-width: 22px; padding: 3px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-weight: 700; text-align: center; }
+.groep-chip.heeft-urgent b { background: var(--st-crit-bg); color: var(--st-crit); }
+.groep-chip:hover { border-color: var(--line-strong); }
+.actiegroep { padding-top: 6px; border-top: 1px solid var(--line); scroll-margin-top: 80px; }
+.actiegroep:first-of-type { border-top: 0; }
+.actiegroep h2 { margin: 0; display: flex; align-items: center; gap: 10px; }
+.groep-teller { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font: 700 .85rem/1 var(--f-ui); }
+.groep-urgent { color: var(--st-crit); font-weight: 600; }
+.filter-kop { padding: 10px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); gap: 10px; flex-wrap: wrap; }
+.filter-kop p { margin: 0; }

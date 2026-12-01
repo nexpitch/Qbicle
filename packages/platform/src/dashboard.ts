@@ -88,6 +88,8 @@ const DAY = 24 * 60 * 60 * 1000;
 export interface DashboardAssetRef {
   id: string;
   label: string;
+  /** Onderdeel (tegel "Alles in beeld") van dit asset; gezet bij de acties, voor het filter ?onderdeel= op de pagina Acties. */
+  group?: AssetGroupKey;
 }
 
 export interface DashboardAction {
@@ -677,7 +679,7 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
         const f = byFingerprint.get(fp);
         if (!f) continue;
         const a = byId.get(f.asset_id)!;
-        refs.set(a.id, { id: a.id, label: assetLabel(a) });
+        refs.set(a.id, { id: a.id, label: assetLabel(a), group: GROUP_OF.get(a.type) ?? 'servers' });
         kev ||= f.certainty === 'vastgesteld' && (l.vulns.get(f.id) ?? []).some((v) => v.in_kev);
       }
       const namen = [...refs.values()].map((r) => r.label);
