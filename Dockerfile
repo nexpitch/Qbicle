@@ -3,6 +3,8 @@
 # Scannen: docker run --rm qbicle-scanner voorbeeld.nl
 # API:     zie de service 'api' in docker-compose.yml
 FROM node:22-alpine
+# Beveiligingsupdates van Alpine meenemen die nog niet in de node-image zitten (bijv. OpenSSL).
+RUN apk upgrade --no-cache
 
 WORKDIR /app
 COPY package.json package-lock.json ./
