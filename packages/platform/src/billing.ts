@@ -16,7 +16,7 @@ import type { Platform, SupplierDetails } from './context.ts';
 import { many, one, withTransaction, type Queryable } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, cleanName, createOrganization, isUuid } from './organizations.ts';
-import { isNepProvider, type ProviderStatus } from './payments.ts';
+import { isNepProvider, isTestProvider, type ProviderStatus } from './payments.ts';
 import { can } from './roles.ts';
 import { normalizeDomain } from '@qbicle/scanner';
 import { addDomain } from './domains.ts';
@@ -665,6 +665,24 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
 
 // Betalen ------------------------------------------------------------------------
 
+/**
+ * Soort betaling bij de provider. Abonnementsbetaling van een klant die met incasso betaalt en nog
+ * geen machtiging bij déze provider heeft: 'eerste', zodat de klant met iDEAL of kaart betaalt en
+ * daarmee meteen de machtiging voor de volgende incasso's geeft. Audit en factuurklanten: eenmalig.
+ */
+export async function paymentSequenceFor(p: Platform, q: Queryable, paymentId: string): Promise<{ organizationId: string; sequence: 'eenmalig' | 'eerste' }> {
+  const r = await one<{ organization_id: string; audit_order_id: string | null; payment_method: string; has_mandate: boolean }>(
+    q,
+    `SELECT pm.organization_id, pm.audit_order_id, o.payment_method,
+            EXISTS (SELECT 1 FROM payment_mandate m WHERE m.organization_id = pm.organization_id AND m.status = 'geldig' AND m.provider = $2) AS has_mandate
+       FROM payment pm JOIN organization o ON o.id = pm.organization_id WHERE pm.id = $1`,
+    [paymentId, p.payments.name],
+  );
+  if (!r) throw notFound('Deze betaling');
+  const eerste = !r.audit_order_id && r.payment_method === 'incasso' && !r.has_mandate;
+  return { organizationId: r.organization_id, sequence: eerste ? 'eerste' : 'eenmalig' };
+}
+
 async function createProviderPayment(p: Platform, q: Queryable, paymentId: string, amountInclCents: number, description: string) {
   const r = await p.payments.createPayment({
     paymentId,
@@ -672,6 +690,7 @@ async function createProviderPayment(p: Platform, q: Queryable, paymentId: strin
     description,
     redirectUrl: `${p.config.appOrigin}/betaling/${paymentId}`,
     webhookUrl: `${p.config.appOrigin}/api/v1/betalingen/webhook`,
+    ...(await paymentSequenceFor(p, q, paymentId)),
   });
   await q.query('UPDATE payment SET provider_payment_id = $2, checkout_url = $3 WHERE id = $1', [paymentId, r.providerPaymentId, r.checkoutUrl]);
   return r.checkoutUrl;
@@ -961,7 +980,7 @@ async function issueInvoice(p: Platform, q: Queryable, pay: PayRow, actor: Actor
   const details = await billingDetailsRow(q, pay.organization_id);
   const year = new Date().getFullYear();
   // Testbetalingen krijgen een eigen reeks (TEST-), zodat de echte reeks QB- schoon blijft.
-  const test = pay.provider === 'nep';
+  const test = isTestProvider(pay.provider);
   const seq = await one<{ n: string }>(q, `SELECT nextval('${test ? 'test_invoice_number_seq' : 'invoice_number_seq'}')::text AS n`);
   const number = `${test ? 'TEST' : 'QB'}-${year}-${seq!.n.padStart(6, '0')}`;
   const lines: InvoiceLine[] = pay.lines?.length
@@ -1651,10 +1670,16 @@ async function recordMandate(p: Platform, q: Queryable, pay: PayRow, actor: Acto
   if (!pay.provider_payment_id || !p.payments.mandateFor) return;
   const o = await one<{ payment_method: string }>(q, 'SELECT payment_method FROM organization WHERE id = $1', [pay.organization_id]);
   if (o?.payment_method !== 'incasso') return;
-  const has = await one(q, `SELECT 1 FROM payment_mandate WHERE organization_id = $1 AND status = 'geldig'`, [pay.organization_id]);
-  if (has) return;
+  const has = await one<{ id: string; provider: string }>(q, `SELECT id, provider FROM payment_mandate WHERE organization_id = $1 AND status = 'geldig'`, [pay.organization_id]);
+  if (has && has.provider === pay.provider) return;
   const m = await p.payments.mandateFor(pay.provider_payment_id);
   if (!m) return;
+  if (has) {
+    // Machtiging van een andere provider (bijv. de testbetaalpagina) telt niet bij Mollie (review I7):
+    // de nieuwe vervangt hem.
+    await q.query(`UPDATE payment_mandate SET status = 'ingetrokken', revoked_at = now() WHERE id = $1`, [has.id]);
+    await audit(q, actor, { organizationId: pay.organization_id, action: 'mandaat.vervangen', subject: has.id, detail: { was: has.provider, nu: pay.provider } });
+  }
   const last4 = m.accountLast4 && /^[0-9A-Z]{4}$/.test(m.accountLast4) ? m.accountLast4 : null;
   await q.query(
     `INSERT INTO payment_mandate (organization_id, provider, provider_mandate_id, method, account_holder, account_last4, source_payment_id)

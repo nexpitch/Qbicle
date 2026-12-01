@@ -38,6 +38,7 @@ import {
   settleTestPayment,
   startSubscription,
   syncPayment,
+  handlePaymentWebhook,
   updateBillingDetails,
   setVatDetails,
   recheckVatNumber,
@@ -450,6 +451,11 @@ function param(c: Context, name: string): string {
 /** Paden die de WordPress-plug-in aanroept: zonder Origin-header en zonder cookie. */
 /** Ook de Qbicle Connector (server naar server, geen cookie; bewijs is de koppelcode of de sleutel). */
 const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht', '/api/v1/connector/koppelen', '/api/v1/connector/overzicht']);
+/**
+ * Webhook van de betaalprovider (Mollie): server naar server, als formulier (id=tr_...), zonder
+ * Origin of cookie. Veilig omdat we de inhoud niet vertrouwen: we halen de betaling zelf op bij Mollie.
+ */
+const BETAAL_WEBHOOK_PAD = '/api/v1/betalingen/webhook';
 
 export function createApi(p: Platform & { assistent?: Assistent | null }, opts: ApiOptions): Hono<Env> {
   const app = new Hono<Env>();
@@ -473,7 +479,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   // CSRF: wijzigende aanvragen alleen als JSON en vanaf onze eigen app.
   // Uitzondering: de WordPress-plug-in (server naar server, geen cookie; bewijs is de code of de sleutel).
   app.use('*', async (c, next) => {
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !WP_PLUGIN_PADEN.has(c.req.path)) {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !WP_PLUGIN_PADEN.has(c.req.path) && c.req.path !== BETAAL_WEBHOOK_PAD) {
       const origin = c.req.header('origin');
       if (!origin || !allowedOrigins.has(origin)) {
         return c.json({ fout: 'geen_toegang', bericht: 'Aanvraag van een onbekende herkomst geweigerd.' }, 403);
@@ -1120,6 +1126,20 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   );
 
   // Betalingen ----------------------------------------------------------------------
+  // Webhook van Mollie. Antwoord 200 ook bij een onbekend id (niets verklappen); bij een storing
+  // 503, zodat Mollie het later opnieuw probeert.
+  v1.post('/betalingen/webhook', async (c) => {
+    if (p.payments.name === 'nep') return c.body(null, 404);
+    const raw = (await c.req.text()).slice(0, 2000);
+    const id = new URLSearchParams(raw).get('id') ?? '';
+    try {
+      await handlePaymentWebhook(p, id);
+    } catch (err) {
+      console.error(`Betaalwebhook niet verwerkt: ${err instanceof Error ? err.message : 'onbekende fout'}`);
+      return c.body(null, 503);
+    }
+    return c.body(null, 200);
+  });
   // Status opvragen haalt ook de actuele stand bij de provider op (na terugkomen van de betaalpagina).
   v1.get('/betalingen/:pay', requireUser, async (c) => {
     const pay = await getPayment(p, user(c).userId, param(c, 'pay'));
