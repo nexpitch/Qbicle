@@ -14,7 +14,7 @@ import { isPublicIp } from './ip.ts';
  * suggestie "Hoort dit ook bij jullie?" en telt niet mee als extra domein in het pakket.
  */
 
-export type SubdomeinBron = 'certificaat' | 'vaste-naam';
+export type SubdomeinBron = 'certificaat' | 'shodan' | 'vaste-naam';
 
 export interface Subdomein {
   naam: string;
@@ -61,7 +61,7 @@ export function namenOnder(domain: string, namen: string[], uitsluiten: string[]
 export async function vindSubdomeinen(
   net: Net,
   domain: string,
-  opts: { ctNamen?: string[] | null; uitsluiten?: string[]; max?: number } = {},
+  opts: { ctNamen?: string[] | null; shodanNamen?: string[] | null; uitsluiten?: string[]; max?: number } = {},
 ): Promise<SubdomeinWaarneming> {
   const max = opts.max ?? MAX_SUBDOMEINEN;
   const uitsluiten = opts.uitsluiten ?? [];
@@ -76,10 +76,13 @@ export async function vindSubdomeinen(
     bronnen.get(naam)!.add(bron);
   };
   for (const n of namenOnder(domain, opts.ctNamen ?? [], uitsluiten)) voeg(n, 'certificaat');
+  // Tweede bron (achter vlag): openbare DNS-gegevens van Shodan. Zelfde regels: alleen onder het domein, daarna DNS-controle.
+  for (const n of namenOnder(domain, opts.shodanNamen ?? [], uitsluiten)) voeg(n, 'shodan');
   if (!wildcard) for (const v of VASTE_NAMEN) if (!uitsluiten.includes(`${v}.${domain}`)) voeg(`${v}.${domain}`, 'vaste-naam');
 
-  // Eerst de namen uit het logboek (die bestaan echt), dan de vaste lijst.
-  const kandidaten = [...bronnen.keys()].sort((a, b) => Number(bronnen.get(b)!.has('certificaat')) - Number(bronnen.get(a)!.has('certificaat')) || a.localeCompare(b));
+  // Eerst de namen uit het logboek (die bestaan echt), dan uit Shodan DNS, dan de vaste lijst.
+  const gewicht = (n: string) => (bronnen.get(n)!.has('certificaat') ? 2 : 0) + (bronnen.get(n)!.has('shodan') ? 1 : 0);
+  const kandidaten = [...bronnen.keys()].sort((a, b) => gewicht(b) - gewicht(a) || a.localeCompare(b));
   const gevonden: Subdomein[] = [];
   let gelukt = 0;
   let mislukt = 0;

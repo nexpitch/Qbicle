@@ -153,6 +153,12 @@ services:
       QBICLE_HANDELSNAAM: ${QBICLE_HANDELSNAAM:-}
       QBICLE_LEVERANCIER_ADRES: ${QBICLE_LEVERANCIER_ADRES:-}
       QBICLE_LEVERANCIER_POSTCODE_PLAATS: ${QBICLE_LEVERANCIER_POSTCODE_PLAATS:-}
+      # Subdomeinen uit Shodan DNS als tweede bron naast crt.sh (docs/shodan.md): alleen met alle drie.
+      # De sleutel blijft op de server (worker); nooit bij web, Connector of plug-in.
+      QBICLE_SHODAN: ${QBICLE_SHODAN:-}
+      QBICLE_SHODAN_DNS: ${QBICLE_SHODAN_DNS:-}
+      SHODAN_API_KEY: ${SHODAN_API_KEY:-}
+      QBICLE_SHODAN_CREDITS: ${QBICLE_SHODAN_CREDITS:-}
     restart: unless-stopped
     entrypoint: ["node_modules/.bin/tsx", "packages/worker/src/cli.ts"]
 
@@ -179,6 +185,8 @@ services:
       QBICLE_SHODAN_DREMPEL_ROOD: ${QBICLE_SHODAN_DREMPEL_ROOD:-90}
       QBICLE_SHODAN_MELDING_AAN: ${QBICLE_SHODAN_MELDING_AAN:-}
       QBICLE_SHODAN_INTERNETDB: ${QBICLE_SHODAN_INTERNETDB:-}
+      QBICLE_SHODAN_HISTORIE: ${QBICLE_SHODAN_HISTORIE:-}
+      QBICLE_SHODAN_CREDITS: ${QBICLE_SHODAN_CREDITS:-}
       BREVO_API_KEY: ${BREVO_API_KEY:-}
       QBICLE_MAIL_FROM: ${QBICLE_MAIL_FROM:-}
       QBICLE_MAIL_FROM_NAME: ${QBICLE_MAIL_FROM_NAME:-Qbicle}
@@ -331,6 +339,9 @@ services:
       QBICLE_SHODAN_IP_LIMIET: ${QBICLE_SHODAN_IP_LIMIET:-5120}
       QBICLE_SHODAN_DREMPEL_GEEL: ${QBICLE_SHODAN_DREMPEL_GEEL:-70}
       QBICLE_SHODAN_DREMPEL_ROOD: ${QBICLE_SHODAN_DREMPEL_ROOD:-90}
+      QBICLE_SHODAN_DNS: ${QBICLE_SHODAN_DNS:-}
+      QBICLE_SHODAN_HISTORIE: ${QBICLE_SHODAN_HISTORIE:-}
+      QBICLE_SHODAN_CREDITS: ${QBICLE_SHODAN_CREDITS:-}
       DATABASE_URL: postgres://qbicle:qbicle@db:5432/qbicle
       # Moet het adres zijn dat je in de browser gebruikt (inloglinks en controle op herkomst).
       QBICLE_COCKPIT_ORIGIN: ${QBICLE_COCKPIT_ORIGIN:-http://localhost:3100}

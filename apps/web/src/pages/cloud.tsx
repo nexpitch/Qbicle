@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import { AWS_ROL, vindKoppeling, vindTokenCloud, type CloudAsset, type CloudAssetSoort, type Koppeling, type KoppelingId, type KoppelingStand } from '@qbicle/koppelingen';
-import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { FormError, Layout, PakketgrensKaart, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import type { Pakketgrens } from '@qbicle/platform';
 import { KoppelingStatusBadge } from './koppelingen.tsx';
 
 type Ctx = { user: PageUser; org: NavOrg };
@@ -42,7 +43,7 @@ export function CloudLogo(props: { id: string }) {
 }
 
 /** Wizard stap 1: welke cloud? Eén zin, één keuze. */
-export function CloudKiezenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null; anders?: AndereAanbieders }) {
+export function CloudKiezenPage(props: Ctx & { standen: KoppelingStand[]; plan: string | null; grens?: Pakketgrens | null; anders?: AndereAanbieders }) {
   const { org } = props;
   const byId = new Map(props.standen.map((s) => [s.id, s]));
   return (
@@ -53,6 +54,7 @@ export function CloudKiezenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
         <h1>Cloud koppelen</h1>
         <p class="lead">Wij vinden wat van jullie aan internet hangt, ook wat je vergeten bent. Alleen-lezen, en met één klik weer uit.</p>
       </div>
+      {props.grens ? <PakketgrensKaart grens={props.grens} /> : null}
       <ol class="wizard-stappen" aria-label="Stappen">
         <li aria-current="step">Kies je cloud</li>
         <li>Geef leestoegang</li>
@@ -72,7 +74,7 @@ export function CloudKiezenPage(props: Ctx & { standen: KoppelingStand[]; plan: 
                     {c.hoe} · {k.duur}
                   </span>
                 </span>
-                <KoppelingStatusBadge k={k} s={byId.get(c.id)} plan={props.plan} />
+                <KoppelingStatusBadge k={k} s={byId.get(c.id)} plan={props.plan} grens={props.grens ?? null} />
                 <span class="pijl" aria-hidden="true">
                   →
                 </span>

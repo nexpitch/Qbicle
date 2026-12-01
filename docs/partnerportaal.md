@@ -75,7 +75,9 @@ Een partner kan bij "Klant toevoegen" ook **Qbicle Basis · gratis** kiezen, zod
 
 ## Commissie (Erik, 1-12-2026)
 
-De klant betaalt zelf aan Qbicle. De partner krijgt **20%** van wat zijn klanten betalen, excl. btw. **Uitbetalen kan vanaf €450** openstaande commissie: de partner uploadt dan zelf een factuur in zijn partneraccount. Beide getallen staan in `config/abonnementen.json` (`partnerCommissie.procent` en `partnerCommissie.uitbetalenVanaf`).
+De klant betaalt zelf aan Qbicle. De partner krijgt **20%** van wat zijn klanten betalen, excl. btw. **Uitbetalen kan vanaf €150** openstaande commissie (Erik 1-12-2026: eerst €450, verlaagd vanwege Qbicle Start): de partner uploadt dan zelf een factuur in zijn partneraccount. Beide getallen staan in `config/abonnementen.json` (`partnerCommissie.procent` en `partnerCommissie.uitbetalenVanaf`).
+
+**Aandachtspunt Qbicle Start (€29, 1-12-2026)**: de commissie is dan €5,80 per maand per klant. Met de drempel van €150 (Erik koos 1-12 voor een lagere drempel, 20% blijft) haalt een partner met één Start-klant die na ruim 2 jaar, met vijf Start-klanten na ruim 5 maanden. Bij "Klant toevoegen" staat MKB standaard aangevinkt (het eerste pakket zonder beperkingen).
 
 **Hoe commissie ontstaat.** Per betaalde klantfactuur (bedrag excl. btw groter dan 0) één commissieregel, voor de partner die op het moment van die factuur toegang had tot de klant. Hebben twee partners toegang, dan krijgt de partner met de oudste toegang de commissie. Een factuur van vóór de toegang telt niet mee. Eén klantfactuur geeft hooguit één keer commissie. Het percentage wordt per regel vastgelegd, zodat een latere wijziging oude commissie niet verandert. Een jaarbetaling telt in één keer mee, in de maand van de factuur. Testbetalingen tellen alleen buiten productie mee en zijn dan als test gemarkeerd.
 
