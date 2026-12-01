@@ -41,7 +41,7 @@ export function dmarcAan(env: NodeJS.ProcessEnv = process.env): boolean {
   return (env.QBICLE_DMARC ?? '').trim().toLowerCase() === 'aan';
 }
 
-/** Na zoveel dagen rapporten melden we nieuwe afzenders (daarvoor is alles nieuw). */
+/** Na zoveel dagen sinds het eerste ontvangen rapport melden we nieuwe afzenders (daarvoor is alles nieuw). */
 export const INLEERDAGEN = 7;
 /** Rapportregels bewaren we zo lang; daarna tellen ze niet meer mee. */
 export const DMARC_BEWAARDAGEN = 400;
@@ -167,7 +167,7 @@ async function meldNieuweAfzenders(p: Platform, organisatieId: string, domein: s
   if (!afzenders.length) return;
   const d = await one<{ id: string; sinds: Date | null }>(
     p.pool,
-    `SELECT d.id, (SELECT min(begin_at) FROM dmarc_rapport r WHERE r.domain_id = d.id) AS sinds FROM domain d WHERE d.organization_id = $1 AND d.name = $2`,
+    `SELECT d.id, (SELECT min(ontvangen_at) FROM dmarc_rapport r WHERE r.domain_id = d.id) AS sinds FROM domain d WHERE d.organization_id = $1 AND d.name = $2`,
     [organisatieId, domein],
   );
   if (!d?.sinds || Date.now() - d.sinds.getTime() < INLEERDAGEN * 86_400_000) return;
