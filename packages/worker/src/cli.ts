@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { BrevoMailer, checkPendingDomains, createPool, DEFAULT_CONFIG, kluisFromEnv, mailerFromEnv, reverifyDomains, systemTxtResolver, type Mailer } from '@qbicle/platform';
+import { BrevoMailer, checkPendingDomains, createPool, DEFAULT_CONFIG, kluisFromEnv, mailerFromEnv, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
@@ -91,6 +91,9 @@ async function work(): Promise<void> {
   const audit = await drainDealQueue(ctx);
   if (audit.klaar || audit.mislukt) ctx.log!(`Audit-wachtrij af: ${audit.klaar} gelukt, ${audit.mislukt} mislukt.`);
   if (audit.verwijderd) ctx.log!(`Audit: ${audit.verwijderd} deal(s) verwijderd na de bewaartermijn.`);
+  // Kantooradressen (internetaansluiting): 30 dagen na vervangen, intrekken of verlopen weg.
+  const weg = await ruimKantooraansluitingenOp(pool);
+  if (weg) ctx.log!(`Internetaansluiting: ${weg} oud(e) kantooradres(sen) opgeruimd.`);
 }
 
 async function safely(what: string, fn: () => Promise<void>): Promise<void> {
