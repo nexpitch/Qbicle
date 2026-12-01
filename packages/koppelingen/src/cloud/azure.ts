@@ -4,7 +4,8 @@ import type { Dekking } from '../google/client.ts';
 /**
  * Microsoft Azure, alleen-lezen zonder geheim van de klant.
  *
- * Qbicle heeft één eigen app bij Microsoft (multi-tenant, dezelfde als voor Microsoft 365).
+ * Qbicle heeft één eigen app bij Microsoft voor Azure (multi-tenant). Microsoft 365 heeft een eigen app
+ * (microsoft365/graph.ts): toestemming geldt voor alle rechten van een app, dus apart = minder rechten.
  * De klant doet twee dingen:
  *   1. Toestemming geven bij Microsoft: de app "Qbicle" komt in hun tenant (geen Graph-rechten nodig
  *      voor Azure; dat is een losse stap bij Microsoft 365).

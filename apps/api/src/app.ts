@@ -142,6 +142,9 @@ import {
   CloudflareFout,
   controleerAwsRol,
   controleerAzure,
+  GraphClient,
+  GraphFout,
+  leesM365VoorOrganisatie,
   controleerKlantArn,
   echteKoppelingAan,
   externeIdVoor,
@@ -1127,6 +1130,8 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const org = param(c, 'org');
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    // Met de vlag aan telt alleen de echte controle: anders kan een klant een nagebootste "actief" zetten.
+    if (echteKoppelingAan(k as KoppelingId, org)) throw new PlatformError('conflict', 'Deze koppeling werkt echt (bèta). Gebruik de knop Controleren.');
     const { uitkomst } = await body(c, schemas.testKoppeling);
     return c.json(viaKoppeling(() => koppelingen.testToestemming(org, k, uitkomst)));
   });
@@ -1224,6 +1229,36 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     } catch (e) {
       if (!(e instanceof AzureFout)) throw e;
       return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'azure', e.message)));
+    }
+  });
+  // Microsoft 365: tenant komt alleen via de terugkeer van Microsoft (state gebonden aan de organisatie).
+  // Daarna tenantverificatie op domein, te-veel-rechtencheck op het token en de vijf controles.
+  v1.post('/organisaties/:org/koppelingen/microsoft365/controleren', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const tenant = koppelingen.get(org, 'microsoft365').cloud?.tenant;
+    if (!tenant) throw new PlatformError('conflict', 'Geef eerst toestemming bij Microsoft.');
+    if (!echteKoppelingAan('microsoft365', org)) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, 'microsoft365', 'gelukt')));
+    const clientId = process.env.QBICLE_M365_CLIENT_ID;
+    const clientSecret = process.env.QBICLE_M365_CLIENT_SECRET;
+    if (!clientId || !clientSecret) return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'microsoft365', 'Qbicle heeft de Microsoft-app nog niet ingesteld. Dit ligt aan ons, niet aan jullie.')));
+    const domeinen = (await listDomains(p, user(c).userId, org)).filter((d) => d.verified).map((d) => d.name);
+    try {
+      const r = await leesM365VoorOrganisatie(new GraphClient({ tenantId: tenant, clientId, clientSecret }), domeinen);
+      const ontbreekt = r.ruw.ontbrekendeRechten.length ? ` Ontbrekende rechten: ${r.ruw.ontbrekendeRechten.join(', ')}.` : '';
+      return c.json(
+        viaKoppeling(() =>
+          koppelingen.echtGecontroleerd(org, 'microsoft365', {
+            teVeel: r.uitkomst.teVeelRechten,
+            ontbrekend: r.ruw.ontbrekendeRechten,
+            uitkomst: r.uitkomst,
+            notitie: `Tenant ${r.tenantNaam || tenant} hoort bij ${r.gedeeldeDomeinen.join(', ')}. Vijf controles gelezen.${ontbreekt}`,
+          }),
+        ),
+      );
+    } catch (e) {
+      if (!(e instanceof GraphFout)) throw e;
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'microsoft365', e.message)));
     }
   });
   v1.post('/organisaties/:org/koppelingen/:koppeling/interesse', requireUser, async (c) => {

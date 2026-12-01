@@ -88,7 +88,7 @@ describe('bèta-toestemming', () => {
     const versie = t.get('org-b', 'google-workspace') && 'google-workspace-beta-2026-11-30';
     expect(() => t.starten('org-b', 'google-workspace', 'mkb', 'a@b.nl', { beta: true })).toThrow(/toestemming/);
     expect(() => t.betaToestemming('org-b', 'google-workspace', 'oude-versie', 'a@b.nl')).toThrow(/gewijzigd/);
-    expect(() => t.betaToestemming('org-b', 'microsoft365', versie, 'a@b.nl')).toThrow(/geen bèta/);
+    expect(() => t.betaToestemming('org-b', 'intune', versie, 'a@b.nl')).toThrow(/geen bèta/);
     const s = t.betaToestemming('org-b', 'google-workspace', versie, 'a@b.nl');
     expect(s.betaToestemming).toMatchObject({ versie, door: 'a@b.nl' });
     const gestart = t.starten('org-b', 'google-workspace', 'mkb', 'a@b.nl', { beta: true });

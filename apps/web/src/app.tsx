@@ -801,10 +801,11 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
 
   // Azure: Microsoft stuurt de beheerder na toestemming hierheen terug, met de tenant-ID.
   // state = organisatie + HMAC, zodat niemand een tenant aan een andere organisatie kan hangen.
-  const azureState = (org: string) => `${org}.${createHmac('sha256', koppelGeheim()).update(`azure-state:${org}`).digest('base64url').slice(0, 32)}`;
-  const azureStateOk = (state: string) => {
+  const azureState = (org: string, doel: 'azure' | 'microsoft365' = 'azure') =>
+    `${org}.${createHmac('sha256', koppelGeheim()).update(`${doel === 'azure' ? 'azure' : 'm365'}-state:${org}`).digest('base64url').slice(0, 32)}`;
+  const azureStateOk = (state: string, doel: 'azure' | 'microsoft365' = 'azure') => {
     const org = state.split('.')[0] ?? '';
-    const a = Buffer.from(azureState(org));
+    const a = Buffer.from(azureState(org, doel));
     const b = Buffer.from(state);
     return a.length === b.length && timingSafeEqual(a, b) ? org : null;
   };
@@ -832,6 +833,31 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.redirect(`/o/${ctx.org.id}/koppelingen/azure`);
   });
 
+  // Microsoft 365: zelfde patroon als Azure, eigen app (QBICLE_M365_CLIENT_ID) en eigen state.
+  // De tenant-ID komt alleen via deze terugkeer binnen, nooit ingetypt (tenantverificatie, deel 1).
+  app.get('/koppelingen/microsoft365/terug', async (c) => {
+    const org = azureStateOk(c.req.query('state') ?? '', 'microsoft365');
+    const ctx = org ? await withOrg(c, org) : null;
+    if (!ctx) return c.redirect('/inloggen');
+    const echt = echteKoppelingAan('microsoft365', ctx.org.id);
+    const tenant = c.req.query('tenant') ?? '';
+    if ((echt && c.req.query('test')) || c.req.query('admin_consent') !== 'True' || !/^[0-9a-f-]{36}$/i.test(tenant)) {
+      return c.redirect(`/o/${ctx.org.id}/koppelingen/microsoft365?toestemming=mislukt`);
+    }
+    const magWijzigen = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'domeinen:beheren').then(
+      () => true,
+      () => false,
+    );
+    if (magWijzigen) {
+      try {
+        koppelingen.cloudGegevens(ctx.org.id, 'microsoft365', { tenant }, ctx.user.email);
+      } catch (err) {
+        if (!(err instanceof KoppelingFout)) throw err;
+      }
+    }
+    return c.redirect(`/o/${ctx.org.id}/koppelingen/microsoft365`);
+  });
+
   /** Wat de koppelpagina van een cloud extra nodig heeft (code, links). Geen geheimen. */
   const cloudInfo = (k: string, org: string, soort: string | undefined): CloudKoppelInfo | undefined => {
     if (k === 'aws') {
@@ -851,6 +877,15 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       return {
         toestemmingsLink: link ?? `/koppelingen/azure/terug?test=1&admin_consent=True&tenant=00000000-0000-4000-8000-000000000000&state=${encodeURIComponent(state)}`,
         tenant: koppelingen.get(org, 'azure').cloud?.tenant ?? null,
+      };
+    }
+    if (k === 'microsoft365') {
+      const state = azureState(org, 'microsoft365');
+      const echt = echteKoppelingAan('microsoft365', org);
+      const link = echt ? azureToestemmingsLink(process.env.QBICLE_M365_CLIENT_ID, `${p.config.appOrigin}/koppelingen/microsoft365/terug`, state) : null;
+      return {
+        toestemmingsLink: link ?? `/koppelingen/microsoft365/terug?test=1&admin_consent=True&tenant=11111111-2222-4333-8444-555555555555&state=${encodeURIComponent(state)}`,
+        tenant: koppelingen.get(org, 'microsoft365').cloud?.tenant ?? null,
       };
     }
     return undefined;
@@ -877,7 +912,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         magWijzigen={magWijzigen}
         domeinen={domeinen}
         beta={echteKoppelingAan(k.id, ctx.org.id)}
-        cloud={cloudInfo(k.id, ctx.org.id, c.req.query('soort'))}
+        cloud={(() => {
+          const info = cloudInfo(k.id, ctx.org.id, c.req.query('soort'));
+          return info && c.req.query('toestemming') === 'mislukt' ? { ...info, toestemmingMislukt: true } : info;
+        })()}
       />,
     );
   });
