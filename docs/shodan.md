@@ -86,7 +86,10 @@ van Shodan (geen voorwaarden gepubliceerd).
 **Historie** (`QBICLE_SHODAN_HISTORIE=aan`, in de Shodan-worker):
 
 - `GET /shodan/host/{ip}?history=true`, **één keer per gevolgd adres** (alleen adressen met bewijs van eigendom).
-  Daarna houden we de historie zelf bij in `shodan_waarneming`.
+  Daarna houden we de historie zelf bij in `shodan_waarneming`. Kost **geen** querycredits (meting 1-12-2026), maar
+  het antwoord is groot: 1000 waarnemingen = ruim 6 MB. We lezen hooguit 32 MB en bewaren alleen de samenvatting.
+- Shodan geeft hooguit de **nieuwste 1000** waarnemingen. Zit een adres daarop (druk adres, bijv. gedeelde hosting),
+  dan is de historie afgekapt en tonen we geen "voor het eerst gezien" (die datum zou niet kloppen).
 - We bewaren alleen een samenvatting per poort (eerste en laatste keer gezien, aantal keren, software met datum),
   nooit de ruwe banners.
 - Klant ziet per dienst: "Voor het eerst van buiten gezien op ..." (pagina en pdf).
@@ -95,18 +98,17 @@ van Shodan (geen voorwaarden gepubliceerd).
 
 **Querycredits** (`QBICLE_SHODAN_CREDITS`, standaard 10.000 per maand voor Freelancer):
 
-- Teller = de hoogste van onze eigen telling (DNS- en historieverzoeken deze maand) en wat `/api-info` meldt.
-  Historie tellen we voor de zekerheid mee tot de meting zegt dat het gratis is.
+- Teller = de hoogste van onze eigen telling (DNS-verzoeken deze maand) en wat `/api-info` meldt.
 - Geel vanaf 70%, rood vanaf 90% (zelfde drempels als de IP-limiet). **Vanaf rood vragen we geen nieuwe credits
-  meer aan**: subdomeinen komen dan uit de bewaarde lijst, historie wacht tot de eerste van de maand.
+  meer aan**: subdomeinen komen dan uit de bewaarde lijst.
 - Cockpit: kaart "Querycredits deze maand" op Shodan en Gebruik, banner bij geel/rood; mail naar
   `QBICLE_SHODAN_MELDING_AAN`, hooguit één per niveau per week.
 
 **Meten** op een eigen domein en adres: `bash scripts/shodan-credits-test.sh nexpitch.com <kantoor-ip>`. Vijf
 verzoeken; het script laat zien wat subdomeinen en historie kostten.
 
-**Wat het kost (schatting, nog te meten):** subdomeinen 1 credit per bevestigd domein per week, dus 1.000 domeinen
-is ~4.300 per maand. Historie: 0 of 1 credit per nieuw adres, eenmalig.
+**Wat het kost (gemeten door Erik, 1-12-2026, nexpitch.com):** subdomeinen 1 credit per opvraging, dus 1 per
+bevestigd domein per week (1.000 domeinen is ~4.300 per maand). Historie: 0 credits.
 
 ## Cockpit: alert bij het naderen van de limiet
 
