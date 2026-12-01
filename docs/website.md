@@ -10,7 +10,7 @@ Erik koos een instapabonnement van €29 per maand. Afspraken in `config/abonnem
 
 - **Qbicle Start**: €29 per maand bij jaarbetaling, €35 bij maandbetaling, 1 tot 10 medewerkers, 1 domein (geen extra domeinen, wel overstappen naar MKB), 2 gebruikers.
 - **Wel**: elke week een controle van domein, website, e-mail en certificaat, urgentie en actielijst, meldingen en weekmail per e-mail, onbeperkt opnieuw controleren.
-- **Niet**: servers en IP-adressen, koppelingen (Microsoft 365, Google, cloud), WordPress-plug-in, Vraag Qbicle, Teams/Slack, IT-partner meekijken, extra domeinen.
+- **Niet**: servers en IP-adressen, koppelingen (Microsoft 365, Google, cloud), WordPress-plug-in, Vraag Qbicle, Teams/Slack, extra domeinen. De IT-partner kijkt wel gratis mee (1 partner), zoals bij het gratis basisaccount (PR 128).
 
 Op de site:
 
