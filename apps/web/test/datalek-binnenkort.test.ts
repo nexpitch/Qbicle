@@ -56,6 +56,16 @@ describe.skipIf(!hasDb)('Datalekken: binnenkort beschikbaar', () => {
     expect(await page(`/o/${org}/domeinen`)).toContain('TXT-record zetten (nodig voor de datalekcheck)');
   });
 
+  it('kies alvast hoe vaak: kaart op de binnenkort-pagina, opslaan via de API, nu controleren nog dicht', async () => {
+    process.env.QBICLE_DATALEK = '';
+    expect(await page(`/o/${org}/datalekken`)).toContain('Je keuze geldt zodra de controle aan staat');
+    const r = await send('POST', `/api/v1/organisaties/${org}/datalekken/instelling`, { ritme: 'maand', bijNieuwLek: 'on' });
+    expect(r.status).toBe(200);
+    const i = (await (await send('GET', `/api/v1/organisaties/${org}/datalekken/instelling`, undefined)).json()) as any;
+    expect([i.ritme, i.bijNieuwLek]).toEqual(['maand', true]);
+    expect((await send('POST', `/api/v1/organisaties/${org}/datalekken/aanvragen`, { domein: '00000000-0000-4000-8000-000000000000' })).status).toBeGreaterThanOrEqual(400);
+  });
+
   it('aankondiging uit: geen menu-item', async () => {
     process.env.QBICLE_DATALEK_AANKONDIGING = 'uit';
     expect(await page(`/o/${org}/overzicht`)).not.toContain(`/o/${org}/datalekken`);

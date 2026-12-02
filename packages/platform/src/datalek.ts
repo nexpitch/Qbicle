@@ -361,6 +361,8 @@ export async function controleerDatalekken(
   domainId: string,
   now = new Date(),
   dns?: Pick<Platform, 'dns'>,
+  /** Waarom nu (datalek-planning.ts): komt in het log dat het maandbudget bewaakt. */
+  reden: 'eerste' | 'nieuw_lek' | 'ritme' | 'op_verzoek' = 'eerste',
 ): Promise<ControleUitkomst> {
   const d = await one<{ name: string; organization_id: string; token: string; bewijs: boolean }>(
     pool,
@@ -373,6 +375,9 @@ export async function controleerDatalekken(
   if (dns && !(await txtRecordPresent(dns, d.name, d.token).catch(() => false))) return { status: 'onbevestigd', nieuw: 0, totaal: 0 };
   const antwoord = await bron.zoekDomein(d.name);
   return withTransaction(pool, async (q) => {
+    // Elke vraag aan de bron telt mee voor het maandbudget (ook als hij mislukte); een openstaande aanvraag is daarmee gedaan.
+    await q.query('INSERT INTO datalek_zoekopdracht (domain_id, organization_id, at, reden) VALUES ($1, $2, $3, $4)', [domainId, d.organization_id, now, reden]);
+    await q.query('DELETE FROM datalek_aanvraag WHERE domain_id = $1 AND aangevraagd_at <= $2', [domainId, now]);
     await q.query(
       `INSERT INTO datalek_controle (domain_id, organization_id, bron, gecontroleerd_at, status, fout) VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (domain_id) DO UPDATE SET bron = EXCLUDED.bron, gecontroleerd_at = EXCLUDED.gecontroleerd_at, status = EXCLUDED.status, fout = EXCLUDED.fout`,
@@ -494,28 +499,4 @@ export async function nieuweDatalekken(q: Queryable, organizationId: string, sin
   return r ?? { adressen: 0, inlog: false };
 }
 
-/**
- * Domeinen die (opnieuw) gecontroleerd moeten worden: bevestigd en langer dan `dagen` niet gecontroleerd.
- * Met `alleen` (testmodus): uitsluitend die domeinnamen.
- */
-export async function domeinenVoorDatalekcheck(q: Queryable, now = new Date(), dagen = 7, max = 200, alleen?: string[]): Promise<string[]> {
-  if (alleen && !alleen.length) return [];
-  const r = await many<{ id: string }>(
-    q,
-    `SELECT d.id FROM domain d JOIN organization o ON o.id = d.organization_id
-       LEFT JOIN datalek_controle c ON c.domain_id = d.id
-      WHERE ${DATALEK_BEWIJS_SQL} AND o.kind = 'klant'
-        AND ($4::text[] IS NULL OR d.name = ANY($4::text[]))
-        AND (c.gecontroleerd_at IS NULL OR c.gecontroleerd_at < $1::timestamptz - make_interval(days => $2))
-      ORDER BY c.gecontroleerd_at NULLS FIRST LIMIT $3`,
-    [now, dagen, max, alleen ?? null],
-  );
-  return r.map((x) => x.id);
-}
-
-/** Domeinen die de worker nu mag controleren: alles bij "aan", alleen testdomeinen bij "test", niets bij "uit". */
-export async function datalekRonde(q: Queryable, env: NodeJS.ProcessEnv = process.env, now = new Date(), max = 20): Promise<string[]> {
-  const stand = datalekStand(env);
-  if (stand === 'uit') return [];
-  return domeinenVoorDatalekcheck(q, now, 7, max, stand === 'test' ? datalekTestdomeinen(env) : undefined);
-}
+// De planning (welk domein wanneer, binnen het maandbudget) staat in datalek-planning.ts.

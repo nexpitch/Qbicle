@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { DatalekBewijs, DatalekLancering, DatalekOverzicht } from '@qbicle/platform';
+import { RITME_NAAM, type DatalekBewijs, type DatalekInstelling, type DatalekLancering, type DatalekOverzicht, type DatalekRitme } from '@qbicle/platform';
 import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -7,7 +7,7 @@ import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout
  * Eén getal (open adressen), één zin, één knop. Nooit wachtwoorden: die hebben we niet.
  * Bron alleen onderaan (ontwerpregel), maar wel zichtbaar: dat vraagt de licentie (CC BY 4.0).
  */
-export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekOverzicht; magAfhandelen: boolean; lancering?: DatalekLancering | null }) {
+export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekOverzicht; magAfhandelen: boolean; lancering?: DatalekLancering | null; planning?: DatalekInstelling | null }) {
   const { o, org } = props;
   const base = `/o/${org.id}`;
   const bevestigd = o.domeinen.filter((d) => d.bevestigd);
@@ -128,6 +128,8 @@ export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekO
         </section>
       ) : null}
 
+      {props.planning ? <DatalekPlanningKaart orgId={org.id} i={props.planning} actief /> : null}
+
       {klaar.length ? (
         <details class="card more">
           <summary>Afgehandeld ({klaar.length})</summary>
@@ -160,6 +162,104 @@ export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekO
   );
 }
 
+const DATUM = new Intl.DateTimeFormat('nl-NL', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Amsterdam' });
+
+/**
+ * Automatisch controleren (Erik 2-12-2026): hoe vaak Qbicle zelf kijkt, en per domein wanneer de volgende keer is.
+ * Tijdens de aankondiging (actief=false) kies je alvast; er gebeurt dan nog niets en er staan geen domeindatums.
+ */
+export function DatalekPlanningKaart(props: { orgId: string; i: DatalekInstelling; actief: boolean }) {
+  const { i, orgId } = props;
+  const api = `/api/v1/organisaties/${orgId}/datalekken`;
+  const terug = `/o/${orgId}/datalekken`;
+  return (
+    <section class="card stack" id="planning" aria-labelledby="planning-kop" data-datalek-planning>
+      <div class="row between">
+        <h2 id="planning-kop">Automatisch controleren</h2>
+        <Status kind={i.automatisch.ok && i.ritme !== 'op_verzoek' ? 'ok' : 'unk'}>{RITME_NAAM[i.ritme]}</Status>
+      </div>
+      {!i.automatisch.ok ? (
+        <div class="stack-sm">
+          <p class="small">{i.automatisch.zin} Je krijgt wel één eerste controle, en daarna een controle als je erom vraagt.</p>
+          {i.automatisch.upgrade ? (
+            <div class="row">
+              <a class="btn secondary" href={i.automatisch.upgrade.url}>
+                {i.automatisch.upgrade.knop}
+              </a>
+            </div>
+          ) : null}
+        </div>
+      ) : i.magWijzigen ? (
+        <form class="stack-sm" data-api={`${api}/instelling`} data-next={`${terug}#planning`}>
+          <fieldset class="stack-xs">
+            <legend class="small">Hoe vaak kijkt Qbicle zelf?</legend>
+            {(['kwartaal', 'maand', 'op_verzoek'] as DatalekRitme[]).map((r) => (
+              <label class="row small">
+                <input type="radio" name="ritme" value={r} checked={i.ritme === r} />
+                {RITME_NAAM[r]}
+                {r === 'kwartaal' ? ' (aangeraden)' : ''}
+              </label>
+            ))}
+          </fieldset>
+          <label class="row small">
+            <input type="checkbox" name="bijNieuwLek" checked={i.bijNieuwLek} />
+            Eerder kijken als er een nieuw lek bekend wordt (hooguit eens per week)
+          </label>
+          <FormError />
+          <div class="row">
+            <button class="btn secondary" type="submit">
+              Opslaan
+            </button>
+          </div>
+        </form>
+      ) : (
+        <p class="small">{i.bijNieuwLek ? 'Ook eerder als er een nieuw lek bekend wordt.' : ''} Alleen eigenaren en beheerders kunnen dit wijzigen.</p>
+      )}
+      {props.actief && i.domeinen.length ? (
+        <ul class="list">
+          {i.domeinen.map((d) => (
+            <li class="list-item" data-datalek-planning-domein={d.naam}>
+              <span class={`dot lvl-${d.laatst ? 'ok' : 'unk'}`} aria-hidden="true"></span>
+              <div class="row between">
+                <div class="stack-xs">
+                  <b>{d.naam}</b>
+                  <p class="small muted">
+                    {d.laatst ? `Laatst gecontroleerd op ${DATUM.format(d.laatst)}` : 'Nog niet gecontroleerd'}
+                    {' · '}
+                    {d.wachtrij
+                      ? 'in de wachtrij, schuift door naar volgende maand'
+                      : d.aangevraagd
+                        ? 'aangevraagd, binnenkort'
+                        : !d.volgende
+                          ? 'volgende alleen als je erom vraagt'
+                          : d.volgende.getTime() <= Date.now() + 60_000
+                            ? 'volgende: binnenkort'
+                            : `volgende rond ${DATUM.format(d.volgende)}`}
+                  </p>
+                </div>
+                {d.magAanvragen && !d.aangevraagd ? (
+                  <form data-api={`${api}/aanvragen`} data-next={`${terug}#planning`}>
+                    <input type="hidden" name="domein" value={d.id} />
+                    <button class="btn secondary" type="submit" aria-label={`Nu controleren: ${d.naam}`}>
+                      Nu controleren
+                    </button>
+                    <FormError />
+                  </form>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p class="small muted">
+        {props.actief
+          ? 'We kijken nooit vaker dan eens per week per domein. Niet gecontroleerd is niet hetzelfde als geen lekken.'
+          : 'Je keuze geldt zodra de controle aan staat. Tot die tijd controleren we niets.'}
+      </p>
+    </section>
+  );
+}
+
 const BEWIJS: Record<DatalekBewijs, { kind: 'ok' | 'warn' | 'unk'; label: string; zin: string }> = {
   klaar: { kind: 'ok', label: 'Klaar', zin: 'Het TXT-record staat. Laat het staan: we kijken elke dag of het er nog is.' },
   txt_nodig: { kind: 'warn', label: 'TXT-record nodig', zin: 'Bevestigd via e-mail. Voor de datalekcheck vragen we het TXT-record met jullie Qbicle-code.' },
@@ -171,7 +271,7 @@ const BEWIJS: Record<DatalekBewijs, { kind: 'ok' | 'warn' | 'unk'; label: string
  * Zolang de check niet aan staat: aankondiging "binnenkort beschikbaar" (QBICLE_DATALEK_AANKONDIGING), zonder getal
  * en zonder iets te beloven wat nog niet werkt. Wel wat de klant nu al kan klaarzetten: het TXT-record per domein.
  */
-export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondiging?: { verwacht: string } | null; domeinen?: { id: string; naam: string; bewijs: DatalekBewijs }[] }) {
+export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondiging?: { verwacht: string } | null; domeinen?: { id: string; naam: string; bewijs: DatalekBewijs }[]; planning?: DatalekInstelling | null }) {
   const { org } = props;
   const domeinen = props.domeinen ?? [];
   const klaar = domeinen.filter((d) => d.bewijs === 'klaar').length;
@@ -225,6 +325,8 @@ export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondi
           )}
         </section>
       ) : null}
+
+      {props.aankondiging && props.planning ? <DatalekPlanningKaart orgId={org.id} i={props.planning} actief={false} /> : null}
 
       {props.aankondiging ? (
         <section class="card stack">

@@ -163,7 +163,7 @@ import { MeldingenPage } from './pages/meldingen.tsx';
 import { DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
 import { MailNamensJouPage, MailNamensJouUitPage } from './pages/mailnamensjou.tsx';
 import { dmarcAan, getMailNamensJou } from '@qbicle/platform';
-import { audit as auditLog, datalekAankondiging, datalekBewijs, datalekLancering, datalekZichtbaar, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
+import { audit as auditLog, datalekAankondiging, datalekBewijs, getDatalekInstelling, datalekLancering, datalekZichtbaar, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
 import { StandPage } from './pages/stand.tsx';
 import { BackupPage, BackupUitPage } from './pages/backup.tsx';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien } from '@qbicle/platform';
@@ -1398,11 +1398,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!(await datalekZichtbaar(p.pool, ctx.org.id))) {
       const aankondiging = datalekAankondiging();
       const domeinen = aankondiging ? await datalekBewijs(p.pool, ctx.org.id) : [];
-      return c.html(<DatalekkenUitPage user={ctx.user} org={ctx.org} aankondiging={aankondiging} domeinen={domeinen} />);
+      const planning = aankondiging ? await getDatalekInstelling(p, ctx.s.user.id, ctx.org.id) : null;
+      return c.html(<DatalekkenUitPage user={ctx.user} org={ctx.org} aankondiging={aankondiging} domeinen={domeinen} planning={planning} />);
     }
     const o = await getDatalekken(p, ctx.s.user.id, ctx.org.id, datalekBronFromEnv());
     const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
-    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} lancering={o.stand === 'test' ? datalekLancering() : null} />);
+    const planning = await getDatalekInstelling(p, ctx.s.user.id, ctx.org.id);
+    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} lancering={o.stand === 'test' ? datalekLancering() : null} planning={planning} />);
   });
 
   // Back-up-bewijs (vlag QBICLE_BACKUP, standaard uit) -----------------------------------------

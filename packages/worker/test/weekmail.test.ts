@@ -3,7 +3,7 @@ import {
   controleerDatalekken,
   datalekAankondiging,
   datalekBewijs,
-  datalekRonde,
+  datalekPlanning,
   datalekZichtbaar,
   getDatalekken,
   getMeldingen,
@@ -129,7 +129,7 @@ describe.skipIf(!hasDb)('weekmail "Maandag één ding" en datalekcheck', () => {
     // Via TXT bevestigd, maar het record is al dagen niet meer gezien: ook niet.
     await p.pool.query("UPDATE domain SET verification_method = 'dns-txt', verification_checked_at = now() - interval '4 days' WHERE id = $1", [domain]);
     expect(await controleerDatalekken(p.pool, bron, domain)).toEqual({ status: 'onbevestigd', nieuw: 0, totaal: 0 });
-    expect(await datalekRonde(p.pool, { QBICLE_DATALEK: 'aan' })).toEqual([]);
+    expect(await datalekPlanning(p, { QBICLE_DATALEK: 'aan' })).toEqual([]);
     expect((await datalekBewijs(p.pool, org))[0]!.bewijs).toBe('txt_weg');
     await p.pool.query('UPDATE domain SET verification_checked_at = now() WHERE id = $1', [domain]);
     expect((await datalekBewijs(p.pool, org))[0]!.bewijs).toBe('klaar');
@@ -172,9 +172,9 @@ describe.skipIf(!hasDb)('weekmail "Maandag één ding" en datalekcheck', () => {
     expect(await datalekZichtbaar(p.pool, org, { QBICLE_DATALEK: 'test', QBICLE_DATALEK_TESTDOMEINEN: 'ander.nl' })).toBe(false);
     expect(await datalekZichtbaar(p.pool, org, {})).toBe(false);
     await p.pool.query('DELETE FROM datalek_controle');
-    expect(await datalekRonde(p.pool, test)).toEqual([domain]);
-    expect(await datalekRonde(p.pool, { QBICLE_DATALEK: 'test', QBICLE_DATALEK_TESTDOMEINEN: 'ander.nl' })).toEqual([]);
-    expect(await datalekRonde(p.pool, {})).toEqual([]);
+    expect(await datalekPlanning(p, test)).toEqual([{ domainId: domain, reden: 'eerste' }]);
+    expect(await datalekPlanning(p, { QBICLE_DATALEK: 'test', QBICLE_DATALEK_TESTDOMEINEN: 'ander.nl' })).toEqual([]);
+    expect(await datalekPlanning(p, {})).toEqual([]);
     const vorige = { d: process.env.QBICLE_DATALEK, t: process.env.QBICLE_DATALEK_TESTDOMEINEN };
     Object.assign(process.env, test);
     try {

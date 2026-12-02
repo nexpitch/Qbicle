@@ -165,7 +165,7 @@ import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registr
 import { voegDkimSelectorToe } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
-import { datalekZichtbaar, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
+import { datalekAankondiging, datalekZichtbaar, datalekBronFromEnv, getDatalekInstelling, getDatalekken, handelDatalekAf, setDatalekInstelling, vraagDatalekControleAan, DATALEK_RITMES, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { laadKennisbank, leerOverzicht } from '@qbicle/assistent';
@@ -395,6 +395,8 @@ const schemas = {
   }),
   ontvangerToken: z.object({ token: z.string().trim().min(20).max(64) }),
   datalekAdres: z.object({ adres: z.string().trim().min(3).max(320) }),
+  datalekInstelling: z.object({ ritme: z.enum(DATALEK_RITMES as [string, ...string[]]), bijNieuwLek: vink }),
+  datalekAanvraag: z.object({ domein: id }),
   dkimSelector: z.object({ selector: z.string().min(1).max(200) }),
   dmarcOordeel: z.object({ domainId: z.string().uuid(), sleutel: z.string().min(1).max(300), oordeel: z.enum(['van_ons', 'niet_van_ons', 'terug']) }),
   zelfopgave: z.object({ vraag: z.string().max(20), antwoord: z.string().max(10), toelichting: z.string().max(300).optional() }),
@@ -1915,6 +1917,21 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.get('/organisaties/:org/datalekken', requireUser, async (c) => {
     if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
     return c.json(await getDatalekken(p, user(c).userId, param(c, 'org'), datalekBronFromEnv()));
+  });
+  // Planning: instellen mag al tijdens de aankondiging ("kies alvast"); er gebeurt dan nog niets.
+  v1.get('/organisaties/:org/datalekken/instelling', requireUser, async (c) => {
+    if (!datalekAankondiging() && !(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    return c.json(await getDatalekInstelling(p, user(c).userId, param(c, 'org')));
+  });
+  v1.post('/organisaties/:org/datalekken/instelling', requireUser, async (c) => {
+    if (!datalekAankondiging() && !(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    const b = await body(c, schemas.datalekInstelling);
+    return c.json(await setDatalekInstelling(p, user(c), param(c, 'org'), { ritme: b.ritme as (typeof DATALEK_RITMES)[number], bijNieuwLek: b.bijNieuwLek }));
+  });
+  v1.post('/organisaties/:org/datalekken/aanvragen', requireUser, async (c) => {
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    const { domein } = await body(c, schemas.datalekAanvraag);
+    return c.json(await vraagDatalekControleAan(p, user(c), param(c, 'org'), domein));
   });
   v1.post('/organisaties/:org/datalekken/afgehandeld', requireUser, async (c) => {
     if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');

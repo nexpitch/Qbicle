@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { basisPakket, bewakingRitme, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, datalekRonde, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, pruneOffertes, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurProefHerinneringen, verstuurWeekmails, type Mailer } from '@qbicle/platform';
+import { basisPakket, bewakingRitme, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, datalekPlanning, werkLekkenlijstBij, lekkenlijstFetch, datalekStand, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, pruneOffertes, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurProefHerinneringen, verstuurWeekmails, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
@@ -145,13 +145,20 @@ async function proefHerinneringen(): Promise<void> {
   if (n) ctx.log!(`Proef: ${n} herinnering(en) verstuurd.`);
 }
 
-/** Datalekcheck (vlag QBICLE_DATALEK, standaard uit): elk domein met TXT-record eens per week. */
+/**
+ * Datalekcheck (vlag QBICLE_DATALEK, standaard uit): openbare lekkenlijst eens per dag bijwerken (gratis), en
+ * domeinen met TXT-record controleren volgens de planning (eerste keer, op verzoek, nieuw lek, ritme) binnen
+ * het maandbudget. Zie docs/datalekcheck-planning.md.
+ */
 async function datalekken(): Promise<void> {
+  if (datalekStand() === 'uit') return;
+  const lijst = await werkLekkenlijstBij(pool, { fetch: lekkenlijstFetch() }).catch((err) => (ctx.log!(`Lekkenlijst: ${(err as Error).message}`), null));
+  if (lijst?.nieuw) ctx.log!(`Lekkenlijst: ${lijst.nieuw} nieuw(e) lek(ken).`);
   const bron = datalekBronFromEnv();
   if (!bron) return;
-  for (const id of await datalekRonde(pool)) {
+  for (const { domainId, reden } of await datalekPlanning({ pool, catalog: loadCatalog() })) {
     // Met DNS: vlak voor de vraag aan de bron live kijken of het TXT-record er nog staat.
-    const r = await controleerDatalekken(pool, bron, id, new Date(), domainDeps);
+    const r = await controleerDatalekken(pool, bron, domainId, new Date(), domainDeps, reden);
     if (r.nieuw) ctx.log!(`Datalekcheck: ${r.nieuw} nieuwe treffer(s).`);
   }
 }
