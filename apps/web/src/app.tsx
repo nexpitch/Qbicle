@@ -28,6 +28,7 @@ import {
   sterkBevestigdeDomeinen,
   getKantooraansluiting,
   listSystemen,
+  systemenAlsOnderdeel,
   getBedrijfskern,
   listCloudPartijen,
   getBilling,
@@ -565,7 +566,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     // Voor "Kies een organisatie": de laatst geopende staat bovenaan. De verwijderpagina telt
     // niet mee, anders lijkt een lege organisatie ineens de actieve.
     if (opts.telAlsGebruik !== false) await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
-    return { s, org: { id: org.id, name: org.name }, user: s.user, access: org.access };
+    const systemen = await systemenAlsOnderdeel(p, org.id).catch(() => false);
+    return { s, org: { id: org.id, name: org.name, systemen }, user: s.user, access: org.access };
   };
 
   app.get('/o/:org/overzicht', async (c) => {
