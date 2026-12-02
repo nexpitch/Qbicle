@@ -22,6 +22,13 @@ export interface CheckContext {
   now: Date;
   /** Gedeelde cache binnen één scan, zodat we elke host maar één keer opvragen. */
   memo<T>(key: string, fn: () => Promise<T>): Promise<T>;
+  /** Extra DKIM-namen voor dit domein: door de klant opgegeven of gezien in DMARC-rapporten. */
+  dkimExtra?: (name: string) => Promise<DkimExtra[]>;
+}
+
+export interface DkimExtra {
+  selector: string;
+  bron: 'rapport' | 'opgegeven';
 }
 
 /** Bevinding zoals een check die aanlevert; de runner vult asset en vingerafdruk aan. */

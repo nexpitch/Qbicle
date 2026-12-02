@@ -58,6 +58,7 @@ export type AuditAction =
   | 'website.platform_opgegeven'
   | 'scan.aangevraagd'
   | 'scan.hercontrole'
+  | 'dkim.selector'
   | 'registratie.aangevraagd'
   | 'registratie.afgerond'
   | 'gratis_check.uitgevoerd'

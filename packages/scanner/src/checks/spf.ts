@@ -94,7 +94,7 @@ export const spfCheck: Check = {
     const note = measuredOnNote(ctx.domain, target);
     const txt = await net.resolveTxt(domain);
     const records = txt.filter(isSpfRecord);
-    const profile = await mailProfile(net, domain, ctx.memo);
+    const profile = await mailProfile(net, domain, ctx.memo, ctx.dkimExtra);
     const evidence: Record<string, unknown> = { measuredOn: domain, records, mx: profile.mx, nullMx: profile.nullMx };
     const findings: FindingDraft[] = [];
 

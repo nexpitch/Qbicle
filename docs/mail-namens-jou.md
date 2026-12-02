@@ -32,6 +32,14 @@ Een "niet van ons"-afzender houdt niets tegen: die mail moet juist geweigerd wor
 DNS gaf geen antwoord: **niet gecontroleerd**, nooit "in orde". Stap 1 en 2 zijn nooit groen.
 `pct<100` of `sp=none` bij reject telt nog niet als volledig.
 
+## DKIM-namen uit de rapporten
+
+Een rapport noemt bij elke handtekening de naam (selector). Geslaagde handtekeningen op
+precies het eigen domein bewaren we in `dkim_selector` (max. 20 per domein); de scanner
+probeert die namen voortaan mee. Vindt Qbicle toch geen sleutel, dan staat op deze pagina
+één veld "Naam van de handtekening" en controleren we direct opnieuw. Zie
+[mail-op-orde.md](mail-op-orde.md).
+
 ## Afzenders herkennen
 
 `packages/dmarc/src/afzenders.ts`: DKIM-domein (d=), daarna reverse DNS van het IP, daarna het

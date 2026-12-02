@@ -1,7 +1,7 @@
 import type { Net } from '../net.ts';
 import type { CheckContext } from '../types.ts';
 import { isSpfRecord, parseSpf } from './spf.ts';
-import { probeDkim } from './dkim.ts';
+import { dkimVan } from './dkim.ts';
 
 /**
  * Op welke naam meten we de mailinstellingen?
@@ -63,12 +63,12 @@ export function isNullMx(mx: { exchange: string }[]): boolean {
   return mx.length === 1 && (mx[0]!.exchange === '' || mx[0]!.exchange === '.');
 }
 
-export function mailProfile(net: Net, name: string, memo: CheckContext['memo']): Promise<MailProfile> {
+export function mailProfile(net: Net, name: string, memo: CheckContext['memo'], dkimExtra?: CheckContext['dkimExtra']): Promise<MailProfile> {
   return memo(`mail-profile:${name}`, async () => {
     const [mxRecs, txt, dkim] = await Promise.all([
       net.resolveMx(name).catch(() => null),
       net.resolveTxt(name).catch(() => null),
-      memo(`dkim:${name}`, () => probeDkim(net, name)),
+      dkimVan({ net, memo, ...(dkimExtra ? { dkimExtra } : {}) }, name),
     ]);
     const nullMx = mxRecs !== null && isNullMx(mxRecs);
     const mxRecords = mxRecs === null ? null : nullMx ? [] : mxRecs.map((m) => ({ host: m.exchange.toLowerCase().replace(/\.$/, ''), priority: m.priority }));

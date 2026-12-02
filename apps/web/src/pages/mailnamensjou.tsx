@@ -98,6 +98,45 @@ function Stappen(props: { stap: number | null }) {
   );
 }
 
+/**
+ * Handtekening (DKIM). Qbicle zoekt de naam eerst zelf (bekende mailpartijen en de DMARC-rapporten).
+ * Alleen als dat niets oplevert, vragen we de klant om één naam: geen losse tool.
+ */
+function DkimNaam(props: { org: NavOrg; d: DomeinDmarc; magInvullen: boolean }) {
+  const { d } = props;
+  const opgegeven = d.dkim.namen.filter((n) => n.bron === 'opgegeven');
+  return (
+    <div class="stack-xs dkim-naam" id={`dkim-${d.domein}`}>
+      <h3>Handtekening onder je mail (DKIM)</h3>
+      <p class="small">
+        {opgegeven.length
+          ? `Ook onder ${opgegeven.map((n) => `"${n.selector}"`).join(', ')} vonden we geen sleutel. Controleer de spelling, of vraag je mailpartij welke naam ze gebruiken.`
+          : d.rapporten
+            ? 'We vonden de handtekening niet onder de namen van bekende mailpartijen, en ook niet in de rapporten. Dat betekent niet dat hij ontbreekt: hij heeft dan een eigen naam.'
+            : 'We vonden de handtekening niet onder de namen van bekende mailpartijen. Zodra er rapporten binnenkomen, zoeken we daar de naam op. Weet je hem nu al? Vul hem in.'}
+      </p>
+      {props.magInvullen ? (
+        <form class="row dkim-form" data-api={`/api/v1/organisaties/${props.org.id}/domeinen/${d.domainId}/dkim-selector`} data-next={`/o/${props.org.id}/mail-namens-jou#dkim-${d.domein}`}>
+          <label class="grow">
+            Naam van de handtekening (selector)
+            <input type="text" name="selector" required maxlength={200} placeholder="bijvoorbeeld s1 of google" autocapitalize="none" spellcheck={false} />
+          </label>
+          <button class="btn" type="submit" data-bezig="We controleren het…">
+            Controleer deze naam
+          </button>
+          <FormError />
+        </form>
+      ) : null}
+      <details class="small">
+        <summary>Waar vind ik die naam?</summary>
+        <p class="small">
+          Open een mail die jullie zelf verstuurd hebben en bekijk de kopregels (in Outlook: Bestand, Eigenschappen; in Gmail: Origineel weergeven). Zoek naar "DKIM-Signature". De naam staat achter <code>s=</code>. Je IT-partner of mailpartij weet hem ook.
+        </p>
+      </details>
+    </div>
+  );
+}
+
 function Domein(props: { org: NavOrg; d: DomeinDmarc; magBeoordelen: boolean }) {
   const { d } = props;
   const { plan } = d;
@@ -141,6 +180,8 @@ function Domein(props: { org: NavOrg; d: DomeinDmarc; magBeoordelen: boolean }) 
         </div>
       ) : null}
 
+      {d.bevestigd && d.dkim?.stand === 'onbekend' ? <DkimNaam org={props.org} d={d} magInvullen={props.magBeoordelen} /> : null}
+
       {open.length ? (
         <>
           <h3 id={`afzenders-${d.domein}`}>Wie verstuurde mail namens {d.domein}?</h3>
@@ -167,6 +208,18 @@ function Domein(props: { org: NavOrg; d: DomeinDmarc; magBeoordelen: boolean }) 
           {d.rapporten} rapporten{d.rapporteurs.length ? ` van ${d.rapporteurs.join(', ')}` : ''}
           {d.laatsteRapport ? `, laatste over de periode tot ${datum(d.laatsteRapport)}` : ''}. Beleid nu: {plan.beleid ? <code>p={plan.beleid}</code> : 'geen'}.
         </p>
+        {d.dkim?.namen.length ? (
+          <p class="small">
+            DKIM-namen die we extra controleren:{' '}
+            {d.dkim.namen.map((n, i) => (
+              <>
+                {i ? ', ' : ''}
+                <code>{n.selector}</code> ({n.bron === 'opgegeven' ? 'door jullie opgegeven' : 'uit de rapporten'})
+              </>
+            ))}
+            .
+          </p>
+        ) : null}
       </details>
     </section>
   );
