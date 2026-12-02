@@ -1644,7 +1644,7 @@ export function AssetPage(
       key: 'toegankelijkheid',
       titel: 'Toegankelijkheid',
       ...toegankelijkheidTab(a.toegankelijkheid),
-      inhoud: <ToegankelijkheidSectie r={a.toegankelijkheid} site={a.asset.label} />,
+      inhoud: <ToegankelijkheidSectie r={a.toegankelijkheid} site={a.asset.label} rapportHref={a.toegankelijkheid ? `${pagina}/toegankelijkheid` : undefined} />,
     });
   }
 
