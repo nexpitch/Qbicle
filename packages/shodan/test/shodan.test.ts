@@ -274,6 +274,25 @@ describe('historie, subdomeinen en querycredits', () => {
     expect(eersteKeerGezien(null, 3389, 'tcp')).toBeNull();
   });
 
+  it('historie afgekapt op 1000 waarnemingen: dan geen "voor het eerst gezien"', async () => {
+    const { vanShodanHistorie, eersteKeerGezien } = await import('../src/index.ts');
+    const data = Array.from({ length: 1000 }, (_, i) => ({ port: 443, transport: 'tcp', timestamp: new Date(Date.UTC(2026, 11, 1, 4, 0, i)).toISOString() }));
+    const h = vanShodanHistorie({ data });
+    expect(h.afgekapt).toBe(true);
+    expect(eersteKeerGezien(h, 443, 'tcp')).toBeNull();
+    expect(vanShodanHistorie({ data: data.slice(0, 999) }).afgekapt).toBe(false);
+  });
+
+  it('client: een te groot antwoord lezen we niet', async () => {
+    const { shodanClient, Tempo } = await import('../src/index.ts');
+    const c = shodanClient({
+      sleutel: 'GEHEIM-0123456789abcdef',
+      tempo: new Tempo(0),
+      fetch: (async () => new Response('{}', { status: 200, headers: { 'content-length': String(64 * 1024 * 1024) } })) as typeof fetch,
+    });
+    await expect(c.hostHistorie!('81.204.1.10')).rejects.toThrow(/te groot/);
+  });
+
   it('subdomeinen uit DNS: alleen geldige namen onder het domein, geen wildcards', async () => {
     const { vanShodanDns } = await import('../src/index.ts');
     const r = vanShodanDns('Bakkerij.nl', {
