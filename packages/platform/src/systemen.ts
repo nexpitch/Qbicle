@@ -290,3 +290,25 @@ export async function removeSysteem(p: Platform, actor: UserActor, organizationI
   if (!r) throw notFound('Dit systeem');
   await audit(p.pool, actor, { organizationId, action: 'systeem.verwijderd', subject: id, detail: { naam: r.naam } });
 }
+
+/**
+ * Systemen als eigen onderdeel in het menu (Erik, 2-12-2026). Voor MKB is het één vraag
+ * ("Waar draait je bedrijf op?"); het volledige register (eigenaar, gevolgen bij uitval,
+ * terugvaloptie) is er voor wie het nodig heeft: het Business- of Corporate-pakket, of vanaf 51 medewerkers.
+ * Vanaf die grootte kan NIS2/Cbw gelden (middelgroot in een sector), en daar hoort een overzicht
+ * van kritieke systemen bij. Branche alleen is te grof: NIS2 vraagt sector én grootte.
+ */
+export function systemenTonen(plan: string | null, medewerkers: string | null): boolean {
+  return plan === 'business' || plan === 'corporate' || medewerkers === '51-250' || medewerkers === '250+';
+}
+
+export async function systemenAlsOnderdeel(p: Pick<Platform, 'pool'>, organizationId: string): Promise<boolean> {
+  const r = await one<{ plan: string | null; medewerkers: string | null }>(
+    p.pool,
+    `SELECT (SELECT plan FROM subscription s WHERE s.organization_id = o.id AND s.status IN ('proef', 'actief', 'achterstallig', 'opgezegd') LIMIT 1) AS plan,
+            o.medewerkers
+       FROM organization o WHERE o.id = $1`,
+    [organizationId],
+  );
+  return systemenTonen(r?.plan ?? null, r?.medewerkers ?? null);
+}

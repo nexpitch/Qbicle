@@ -94,8 +94,8 @@ export function SystemenPage(props: Ctx & { reg: SysteemRegister }) {
         <span class="eyebrow">Bedrijfskritische systemen</span>
         <h1>Systemen waar je bedrijf op draait</h1>
         <p class="lead">
-          Boekhouding, webshop, planning, CRM of maatwerk: leg vast wat er gebeurt als een systeem uitvalt of lekt. Dan weegt Qbicle bevindingen
-          zwaarder waar het ertoe doet, en zie je wat je zelf nog kunt regelen.
+          Wat moet altijd werken, wie is eigenaar en wat doe je als het uitvalt? Handig bij een incident, en het overzicht van kritieke systemen
+          dat NIS2 vraagt.
         </p>
       </div>
 

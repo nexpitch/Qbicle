@@ -136,3 +136,15 @@ describe.skipIf(!hasDb)('register bedrijfskritische systemen', () => {
     expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(5);
   });
 });
+
+describe('systemen als eigen menu-item', () => {
+  it('Business, Corporate of vanaf 51 medewerkers; MKB klein niet', async () => {
+    const { systemenTonen } = await import('../src/systemen.ts');
+    expect(systemenTonen('mkb', '11-50')).toBe(false);
+    expect(systemenTonen(null, null)).toBe(false);
+    expect(systemenTonen('business', null)).toBe(true);
+    expect(systemenTonen('corporate', '1-10')).toBe(true);
+    expect(systemenTonen('start', '51-250')).toBe(true);
+    expect(systemenTonen('mkb', '250+')).toBe(true);
+  });
+});
