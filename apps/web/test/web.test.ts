@@ -473,7 +473,10 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(paginas.every((t) => !t.includes('id="paneel-toegankelijkheid"') || /id="tab-toegankelijkheid"[^>]*aria-selected="true"/.test(t))).toBe(true);
       const metPunten = a11y.find((x) => x.includes('Stuur de punten naar je webbouwer'))!;
       expect(metPunten).toContain('Beschrijving bij afbeeldingen');
-      expect(metPunten).toContain('Niet gecontroleerd'); // contrast
+      // Contrast gemeten: kleurpaar met voorgestelde kleur, als SVG-staal (geen inline style).
+      expect(metPunten).toContain('Contrast van tekst');
+      expect(metPunten).toMatch(/Gebruik <code>#[0-9a-f]{6}<\/code>/);
+      expect(metPunten).toContain('class="a11y-staal"');
       expect(metPunten).toContain('geen juridisch advies');
       expect(metPunten).toContain('Telt niet mee in je urgentiescore');
       expect(metPunten).toMatch(/href="mailto:\?subject=Toegankelijkheid/);

@@ -1,4 +1,4 @@
-import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, beoordeelToegankelijkheid, detectHosting, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
+import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, beoordeelContrast, beoordeelToegankelijkheid, detectHosting, metContrast, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
 import type { Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { withTransaction } from './db.ts';
@@ -351,7 +351,28 @@ const DEMO_A11Y_HTML: Record<string, string> = {
 
 export function demoToegankelijkheid(asset: string, value: string) {
   const html = DEMO_A11Y_HTML[asset];
-  return html ? beoordeelToegankelijkheid(html, { website: value, pagina: `${value}/` }) : null;
+  if (!html) return null;
+  const r = beoordeelToegankelijkheid(html, { website: value, pagina: `${value}/` });
+  // Contrast zoals de browser het zou meten: www licht grijs in de voettekst, shop witte knoppen op lichtgroen.
+  const zw = (h: string) => ({ r: parseInt(h.slice(1, 3), 16), g: parseInt(h.slice(3, 5), 16), b: parseInt(h.slice(5, 7), 16), a: 1 });
+  const w = (tekst: string, element: string, fg: string, bg: string | null, px = 16, vet = false) => ({ tekst, element, voorgrond: zw(fg), achtergrond: bg ? zw(bg) : null, px, vet, ...(bg ? {} : { reden: 'afbeelding' as const }) });
+  const metingen: Record<string, Parameters<typeof beoordeelContrast>[0]> = {
+    www: [
+      w('Duurzame installaties voor je bedrijf', 'h1', '#1d3b4f', '#ffffff', 40, true),
+      w('Wij ontwerpen, plaatsen en onderhouden', 'p', '#333333', '#ffffff'),
+      w('Privacyverklaring', 'a.footer-link', '#9a9a9a', '#ffffff', 14),
+      w('© 2026 Voorbeeldbedrijf', 'p.copyright', '#9a9a9a', '#ffffff', 14),
+      w('Diensten', 'a.menu', '#1d3b4f', '#ffffff'),
+      w('Onze vakmensen aan het werk', 'p.hero-tekst', '#ffffff', null, 28),
+    ],
+    shop: [
+      w('Aanbiedingen', 'h3', '#222222', '#ffffff', 19, true),
+      w('In winkelwagen', 'button.btn-koop', '#ffffff', '#7ac143', 15, true),
+      w('In winkelwagen', 'button.btn-koop', '#ffffff', '#7ac143', 15, true),
+      w('Bekijk onze nieuwste producten', 'p', '#777777', '#f5f5f5'),
+    ],
+  };
+  return metingen[asset] ? metContrast(r, beoordeelContrast(metingen[asset]!)) : r;
 }
 
 const MAATREGEL_LABELS: Record<string, { label: string; uitleg: string }> = {

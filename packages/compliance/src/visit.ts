@@ -235,7 +235,7 @@ async function visit(
   return obs;
 }
 
-function isMainFrameNavigation(req: ReturnType<Route['request']>): boolean {
+export function isMainFrameNavigation(req: ReturnType<Route['request']>): boolean {
   if (!req.isNavigationRequest()) return false;
   try {
     const frame = req.frame();
