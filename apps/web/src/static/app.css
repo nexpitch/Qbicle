@@ -1126,3 +1126,18 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
 .kern-keuze input { width: 18px; height: 18px; accent-color: var(--petrol); }
 .kern-naam { font-size: .9rem; overflow-wrap: anywhere; }
 .kern-tag { margin-left: 8px; font-size: .75rem; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--muted); vertical-align: middle; }
+
+/* Offerte op maat voor groepen en holdings: één zin, één knop, en direct bellen (tel:-link). */
+.groep-kaart .btn { justify-self: start; }
+.bel-link { display: inline-flex; align-items: center; gap: 8px; color: var(--petrol); font-size: .9rem; text-decoration: none; min-height: 44px; overflow-wrap: anywhere; }
+.bel-link:hover span, .bel-link:focus-visible span { text-decoration: underline; }
+.bel-link svg { flex: none; }
+.offerte-grid { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+@media (max-width: 760px) { .offerte-grid { grid-template-columns: 1fr; } .offerte-grid .bel-kaart { order: -1; } }
+.offerte-aantallen { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); align-items: end; }
+.offerte-grid fieldset { border: 0; padding: 0; margin: 0; }
+.offerte-grid legend { font-weight: 600; margin-bottom: 4px; }
+.offerte-grid label.vink { min-height: 32px; }
+.offerte-grid input[type=tel], .offerte-grid input[type=number] { width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: 11px 12px; font: 400 1rem var(--f-ui); background: #fff; color: var(--fg); }
+/* Verborgen veld tegen robots: buiten beeld, niet met display:none (dat slaan sommige robots over). */
+.hp { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }

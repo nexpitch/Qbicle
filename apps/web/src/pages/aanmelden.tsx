@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
-import type { Catalog, Plan } from '@qbicle/platform';
+import type { Catalog, ContactConfig, Plan } from '@qbicle/platform';
 import { euroKort, FormError, Layout, type PageUser } from '../layout.tsx';
+import { GroepKaart } from './offerte.tsx';
 
 // Qbicle Audit is een apart product met een eigen ingang (Erik, 30-11-2026):
 // gewone klanten zien het hier niet en kunnen het niet kiezen.
@@ -51,6 +52,8 @@ function PlanCard(props: { plan: Plan; checked: boolean }) {
 /** Pakket kiezen en registreren. Werkt zonder JavaScript voor het kiezen (CSS :has). */
 export function AanmeldenPage(props: {
   catalog: Catalog;
+  /** Belnummer en offerte-teksten (config/contact.json). */
+  contact: ContactConfig;
   product: ProductKey;
   plan?: string | undefined;
   interval: 'maand' | 'jaar';
@@ -151,10 +154,7 @@ export function AanmeldenPage(props: {
           {corp.map((p) => (
             <PlanCard plan={p} checked={p.id === defaultPlan} />
           ))}
-          <div class="card">
-            <h3>Een groep of holding?</h3>
-            <p class="small">Voor meer dan 10 domeinen of meerdere werkmaatschappijen maken we graag een voorstel op maat.</p>
-          </div>
+          <GroepKaart contact={props.contact} />
         </div>
 
         <div class="card narrow aanmeld-kaart">

@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { basisPakket, bewakingRitme, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, datalekRonde, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurProefHerinneringen, verstuurWeekmails, type Mailer } from '@qbicle/platform';
+import { basisPakket, bewakingRitme, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, datalekRonde, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, pruneOffertes, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurProefHerinneringen, verstuurWeekmails, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
@@ -105,6 +105,8 @@ async function checkDomains(): Promise<void> {
   if (re.lapsed) ctx.log!(`DNS-controle: ${re.lapsed} bevestiging(en) vervallen.`);
   // Gratis checks zonder account bewaren we hooguit 7 dagen.
   await pruneGratisChecks({ pool }).catch(() => 0);
+  // Offerte-aanvragen die geen klant werden: weg na de bewaartermijn (config/contact.json).
+  await pruneOffertes({ pool }).catch(() => 0);
 }
 
 /** Websites elke 5 minuten: alleen bij het snelle ritme. */

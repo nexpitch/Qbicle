@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { PRIVACY_VERSIE, VOORWAARDEN_CONCEPT, VOORWAARDEN_VERSIE, type SupplierDetails } from '@qbicle/platform';
+import { loadContact, PRIVACY_VERSIE, VOORWAARDEN_CONCEPT, VOORWAARDEN_VERSIE, type SupplierDetails } from '@qbicle/platform';
 import { Layout, type PageUser } from '../layout.tsx';
 
 /**
@@ -56,11 +56,16 @@ export function PrivacyPage(props: { supplier: SupplierDetails; user?: PageUser 
           <li>Gegevens over de systemen van je bedrijf die aan het internet hangen, zoals domeinnamen, DNS-instellingen, certificaten en openbare scanresultaten.</li>
           <li>Een logboek met tijdstip en IP-adres van inloggen en belangrijke wijzigingen, voor de beveiliging van je account.</li>
           <li>Wanneer je akkoord ging met dit privacybeleid en de algemene voorwaarden, en met welke versie.</li>
+          <li>
+            Vraag je een voorstel op maat aan, dan je naam, bedrijf, e-mailadres, eventueel je telefoonnummer, de grootte van je organisatie en je toelichting. We
+            gebruiken die alleen om contact met je op te nemen over dat voorstel.
+          </li>
         </ul>
 
         <h2>Waarom we dat doen</h2>
         <ul>
           <li>Om de dienst te leveren die je afneemt (uitvoering van de overeenkomst).</li>
+          <li>Om je aanvraag voor een voorstel op maat te beantwoorden (op jouw verzoek, voordat er een overeenkomst is).</li>
           <li>Om te voldoen aan de wet, bijvoorbeeld de bewaarplicht voor facturen.</li>
           <li>Om Qbicle en je account te beveiligen en misbruik te voorkomen (gerechtvaardigd belang).</li>
         </ul>
@@ -72,7 +77,7 @@ export function PrivacyPage(props: { supplier: SupplierDetails; user?: PageUser 
         </p>
 
         <h2>Waar en hoe lang</h2>
-        <p>Je gegevens staan in de Europese Unie. We bewaren ze zolang je account bestaat. Facturen bewaren we zeven jaar, omdat de wet dat vraagt. Het logboek bewaren we maximaal twee jaar.</p>
+        <p>Je gegevens staan in de Europese Unie. We bewaren ze zolang je account bestaat. Facturen bewaren we zeven jaar, omdat de wet dat vraagt. Het logboek bewaren we maximaal twee jaar. Een aanvraag voor een voorstel die niet tot een samenwerking leidt, verwijderen we uiterlijk {loadContact().offerte.bewaarMaanden} maanden na het laatste contact.</p>
 
         <h2>Cookies</h2>
         <p>Qbicle gebruikt alleen cookies die nodig zijn om in te loggen en veilig te blijven. Geen cookies om je te volgen en geen advertentiecookies.</p>
