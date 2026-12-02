@@ -3,6 +3,7 @@
 #
 #   bash scripts/google-test.sh test                          testmodus: nagebootste Google, geen account nodig
 #   bash scripts/google-test.sh workspace admin@jouwdomein.nl echte Workspace, leest namens deze beheerder
+#   bash scripts/google-test.sh workspace admin@jouwdomein.nl --json   idem, als JSON (zie docs/google-testplan.md)
 #   bash scripts/google-test.sh cloud                         echte Google Cloud, alle projecten met de leesrol
 #   bash scripts/google-test.sh cloud mijn-project-id         alleen dit project
 #
@@ -42,6 +43,7 @@ case "$soort" in
         exit 1
       fi
       args=(--beheerder "$1")
+      [[ "${2:-}" == "--json" ]] && args+=(--json)
     elif [[ -n "${1:-}" ]]; then
       args=(--project "$1")
     fi
@@ -50,7 +52,7 @@ case "$soort" in
     docker compose --profile tools run --rm google "$soort" ${args[@]+"${args[@]}"}
     ;;
   *)
-    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

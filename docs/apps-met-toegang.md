@@ -120,7 +120,8 @@ functie gebruikt, geverifieerde uitgever, en voorwaarden en privacyverklaring op
       Microsoft-apps: blauw vinkje op het toestemmingsscherm. Zonder dat kunnen klanten met strenge
       toestemmingsregels de app niet goedkeuren.
 - [ ] Privacyverklaring en voorwaarden als links in de app-registratie (verschijnen op het toestemmingsscherm).
-- [ ] Testen in een echte tenant (Eriks Microsoft-tenant, vóór 8 december).
+- [ ] Testen in een echte tenant (Microsoft-proef van Nexpitch, 7 t/m 11 december; [microsoft365-testplan.md](microsoft365-testplan.md)).
+      Google eerder, op nexpitch.com ([google-testplan.md](google-testplan.md)).
 
 ### Google Workspace: geen extra scope
 

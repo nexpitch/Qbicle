@@ -3,6 +3,7 @@
 #
 #   bash scripts/m365-test.sh test                       testmodus: alle varianten van de nagemaakte Microsoft Graph
 #   bash scripts/m365-test.sh <tenant-id> <domein>       echte tenant, bijv. bash scripts/m365-test.sh 1234...-... nexpitch.nl
+#   bash scripts/m365-test.sh <tenant-id> <domein> --json   idem, als JSON (om terug te sturen; zie docs/microsoft365-testplan.md)
 #
 # Voor echt testen: zet QBICLE_M365_CLIENT_ID en QBICLE_M365_CLIENT_SECRET in .env en geef eerst
 # toestemming in je eigen tenant (stappenplan: docs/microsoft365.md, deel B).
@@ -24,7 +25,7 @@ case "${1:-}" in
     done
     ;;
   "")
-    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
   *)
@@ -33,6 +34,6 @@ case "${1:-}" in
       echo "  bash scripts/m365-test.sh $1 jouwdomein.nl"
       exit 1
     fi
-    docker compose --profile tools run --rm m365 --tenant "$1" --domein "$2"
+    docker compose --profile tools run --rm m365 --tenant "$1" --domein "$2" ${3:+"$3"}
     ;;
 esac

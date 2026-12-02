@@ -31,6 +31,12 @@ openbare opslag, beheerders zonder tweestapsverificatie, verlopen sleutels,
 logging uit. Eerst de vijf die bij MKB het vaakst misgaan, niet een lijst van
 honderden regels.
 
+**Later (na de eerste klanten, idee).** Schrijfacties via Microsoft 365 en
+Google, zoals MFA verplicht zetten of een oude app verwijderen. Optioneel,
+alleen Business, met aparte toestemming en bevestiging per actie, en pas na een
+jurist- en pentest-check. In 1.0 blijven alle koppelingen alleen-lezen (Erik,
+2-12). Zie [koppelingen-testplanning.md](koppelingen-testplanning.md).
+
 ## 2. Buitenkant (externe infrastructuur)
 
 **In 1.0.** Domeinen en subdomeinen (ook uit certificaatlogboeken), websites en
