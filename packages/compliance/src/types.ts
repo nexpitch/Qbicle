@@ -22,6 +22,11 @@ export type Category =
   | 'marketing'
   /** Laadt andere scripts maar meet zelf niets (bijv. Google Tag Manager). */
   | 'tagmanager'
+  /**
+   * Statistieken zonder cookies en zonder bezoekersprofielen (bijv. Plausible).
+   * Meestal geen toestemming nodig; we tonen ze wel. [jurist]
+   */
+  | 'privacyvriendelijk'
   /** Herkennen we niet. Wordt getoond, maar niet als overtreding gerekend. */
   | 'onbekend';
 

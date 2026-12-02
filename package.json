@@ -24,6 +24,7 @@
     "poortscan": "tsx packages/worker/src/poortscan-cli.ts",
     "shodan": "tsx packages/worker/src/shodan-cli.ts",
     "consent": "tsx packages/compliance/src/cli.ts",
+    "cookies:bijwerken": "tsx packages/compliance/src/cookiedatabase-bijwerken.ts",
     "apparaten": "tsx packages/devices/src/cli.ts",
     "web": "tsx apps/web/src/server.ts",
     "cockpit": "tsx apps/cockpit/src/server.ts",

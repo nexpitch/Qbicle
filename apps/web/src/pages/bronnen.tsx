@@ -15,6 +15,11 @@ const BRONNEN: { naam: string; url: string; waarvoor: string }[] = [
   { naam: 'endoflife.date', url: 'https://endoflife.date', waarvoor: 'tot wanneer software updates krijgt' },
   { naam: 'WordPress.org', url: 'https://wordpress.org', waarvoor: 'actuele versies van WordPress, plug-ins en thema’s' },
   { naam: 'Certificate Transparency (crt.sh)', url: 'https://crt.sh', waarvoor: 'certificaten en subdomeinen van je domeinen' },
+  {
+    naam: 'Open Cookie Database',
+    url: 'https://github.com/jkwakman/Open-Cookie-Database',
+    waarvoor: 'cookienamen in de cookiecheck die niet in onze eigen trackerlijst staan (licentie Apache 2.0)',
+  },
 ];
 
 export function BronnenPage(props: { user?: PageUser | undefined; shodan: boolean }) {

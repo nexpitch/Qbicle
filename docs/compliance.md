@@ -28,8 +28,28 @@ Een gewone headless Chromium bezoekt de homepage drie keer, elk keer met een sch
 Een pagina die niet laadt, geeft `unknown`, nooit `ok`. Cookies van derden die we niet
 herkennen, tonen we apart en rekenen we niet mee.
 
-- Trackerlijst: `src/trackers.ts` (Google Analytics, Google Ads/DoubleClick, Meta Pixel, LinkedIn, Hotjar,
-  Microsoft Clarity en Ads, TikTok, YouTube, Matomo; Google Tag Manager telt zelf niet als tracker).
+- Trackers herkennen gaat in twee lagen:
+  1. **Eigen lijst** `src/trackers.ts`: ruim 70 trackers met hosts (verzoeken), paden, cookies,
+     localStorage-sleutels en een uitleg van één zin in eigen woorden. Groepen: Google (Analytics, Tag Manager,
+     Ads/DoubleClick ook via google.com, YouTube), social media en advertentieplatforms (Meta Pixel en
+     Facebook-knoppen, Instagram, LinkedIn, TikTok, Pinterest, Snapchat, X, Reddit, Microsoft Ads en Clarity,
+     Yahoo), advertentienetwerken en affiliates (o.a. Criteo, Taboola, Outbrain, Amazon, AdRoll, The Trade Desk,
+     Awin, TradeTracker, Daisycon), B2B-bezoekersherkenning (Leadinfo, Leadfeeder, Snitcher), sessie-opnames
+     (Hotjar, Contentsquare, Mouseflow, FullStory, Yandex Metrica e.a.), statistieken (Matomo, Adobe, Mixpanel,
+     Segment, Amplitude, Heap, VWO, Vimeo, Jetpack), marketingautomatisering en chat (HubSpot, Pardot, Marketo,
+     ActiveCampaign, Mailchimp, Klaviyo, Intercom, tawk.to), tagmanagers en privacyvriendelijke statistieken
+     (Plausible, Fathom, Simple Analytics, Pirsch, Umami: getoond, geen bevinding).
+     Zelf gehoste of via de eigen server doorgestuurde trackers herkennen we op pad, ook op het eigen domein
+     (`/matomo.php`, `/piwik.js`, `/g/collect`, `/gtm.js`).
+  2. **Open Cookie Database** (`data/open-cookie-database.json`, ruim 2.000 cookienamen): alleen voor cookies die de
+     eigen lijst niet kent. Telt altijd als "mogelijk". Korte algemene namen zonder domein (zoals `id`) tellen niet.
+- Verzoeken naar derden die we niet herkennen en die geen bekende dienst zijn (lettertypen, bibliotheken,
+  cookiebanners, reCAPTCHA, betalen; `KNOWN_SERVICES`), tonen we per hoofddomein als **onbekende partij**:
+  niet beoordeeld, niet meegerekend en nooit "in orde".
+- `coverage` in de uitkomst zegt waarop we controleerden (aantal trackers, stand van de database) en wat we
+  **niet** kunnen zien (`NIET_GECONTROLEERD`): andere pagina's en trackers die pas na scrollen of klikken laden,
+  tracking via de server (Meta Conversions API, server-side Tag Manager), onbekende paden op het eigen domein,
+  fingerprinting, apps en e-mail.
 - Banners: `src/banner.ts` herkent Cookiebot, OneTrust, CookieYes en Complianz op hun knoppen, en anders
   zichtbare knoppen met teksten als "Accepteren", "Akkoord", "Weigeren" of "Alleen noodzakelijk".
   Alleen de eerste laag telt.
@@ -55,6 +75,33 @@ Restrisico: Chromium doet zijn eigen DNS-lookup na onze controle (DNS-rebinding)
 browser daarom in een aparte worker zonder toegang tot het interne netwerk, achter een uitgaande proxy die
 dezelfde IP-regels afdwingt.
 
+## Bronnen voor trackerherkenning
+
+Onderzocht op 2 december 2026 (licenties zelf nagelezen in de bronbestanden):
+
+| Bron | Licentie | Commercieel gebruik | Keuze |
+| --- | --- | --- | --- |
+| [Open Cookie Database](https://github.com/jkwakman/Open-Cookie-Database) | Apache 2.0 | Ja, met bronvermelding en licentietekst | **Gebruikt** (cookienamen, platform, categorie) |
+| EasyPrivacy (easylist.to) | GPL v3 of CC BY-SA 3.0 | Ja, met naamsvermelding; ShareAlike als we de lijst zelf verspreiden | Kandidaat voor "is deze onbekende host een tracker?" [jurist] |
+| DuckDuckGo Tracker Radar | CC BY-NC-SA 4.0 | Nee, niet-commercieel | Niet gebruiken zonder licentie van DuckDuckGo |
+| Disconnect tracking protection | CC BY-NC-SA 4.0 | Nee | Niet gebruiken zonder licentie van Disconnect |
+| Ghostery TrackerDB / WhoTracks.me-data | CC BY-NC-SA 4.0 (code van WhoTracks.me is MIT) | Nee voor de data | Niet gebruiken zonder licentie van Ghostery |
+| Cookiebot | Gesloten; data-API alleen voor je eigen domeinen met eigen sleutel | Voorwaarden verbieden kopiëren en geautomatiseerde toegang (art. 6) | Niet gebruiken; alleen algemene ideeën (categorieën, drie bezoeken) |
+
+De eigen lijst bouwen we uit de openbare documentatie van de aanbieders zelf en uit eigen waarneming,
+niet door lijsten of teksten van andere scanners over te nemen.
+
+Open Cookie Database bijwerken (bijvoorbeeld maandelijks, of vóór een release):
+
+```bash
+npm run cookies:bijwerken
+```
+
+Het script schrijft `data/open-cookie-database.json` met bron, licentie, commit en datum, en stopt zonder iets te
+overschrijven als de nieuwe lijst verdacht klein is. De licentietekst staat in
+`data/OPEN-COOKIE-DATABASE-LICENSE.txt`. Bronvermelding in het product: "Cookienamen mede herkend met de Open Cookie
+Database (Apache 2.0)" in de footer of op de Bronnen-pagina.
+
 ## Draaien
 
 ```bash
@@ -73,7 +120,7 @@ browsertests overgeslagen, behalve met `QBICLE_REQUIRE_BROWSER=1` (zo staat het 
 
 ## Wat nog niet
 
-- Alleen de homepage; geen tweede pagina, geen scrollen (sommige trackers laden pas dan).
+- Alleen de homepage; geen tweede pagina, geen scrollen (sommige trackers laden pas dan). Dit staat ook in `coverage.nietGecontroleerd`.
 - Geen controle van de inhoud van de privacyverklaring, bedrijfsgegevens of toegankelijkheid (zie ontwerp, volgende stappen).
 - Niet in het Docker-image van de scanner: de browser krijgt een eigen worker-image.
 - Niet getest op echte sites; eerste stap na akkoord is de testset van 22 domeinen.

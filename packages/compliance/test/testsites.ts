@@ -23,6 +23,28 @@ function tag(src: string, before = ''): string {
 const LOAD_GA = (gcs = 'G111') => tag('http://www.googletagmanager.com/gtag/js?id=G-TEST', `window.__gcs='${gcs}';`);
 const LOAD_FB = tag('http://connect.facebook.net/en_US/fbevents.js');
 
+/**
+ * Nagemaakte scripts van andere trackers: elk zet een cookie of opslagsleutel
+ * zoals de echte, en doet een meetverzoek. Sleutel = host + pad van het script.
+ */
+const OTHER_TRACKERS: Record<string, string> = {
+  'snap.licdn.com/li.lms-analytics/insight.min.js': `document.cookie='li_fat_id=x; path=/'; new Image().src='http://px.ads.linkedin.com/collect?pid=1';`,
+  'analytics.tiktok.com/i18n/pixel/events.js': `document.cookie='_ttp=x; path=/'; localStorage.setItem('tt_sessionId','x');`,
+  'static.hotjar.com/c/hotjar-1.js': `localStorage.setItem('_hjSessionStorageTest','x');`,
+  'www.clarity.ms/tag/abc': `document.cookie='_clck=x; path=/';`,
+  's.pinimg.com/ct/core.js': `new Image().src='http://ct.pinterest.com/v3/?tid=1';`,
+  'js.hs-scripts.com/123.js': `document.cookie='hubspotutk=x; path=/';`,
+  'plausible.io/js/script.js': `new Image().src='http://plausible.io/api/event';`,
+  'onbekend-netwerk.example/t.js': `new Image().src='http://pixel.onbekend-netwerk.example/p.gif';`,
+  'fonts.googleapis.com/css2': ``,
+};
+const LOAD_OTHERS = Object.keys(OTHER_TRACKERS)
+  .map((k) => tag(`http://${k}`))
+  .join('');
+// Zelf gehoste Matomo op het eigen domein.
+const LOAD_MATOMO = tag('/matomo.js');
+const MATOMO = `document.cookie='_pk_id.1.abcd=x; path=/'; new Image().src='/matomo.php?idsite=1';`;
+
 interface Site {
   /** Script dat direct bij laden draait. */
   onLoad?: string;
@@ -78,6 +100,11 @@ export const SITES: Record<string, Site> = {
     onAccept: LOAD_GA(),
     extraBody: '<img src="http://intern.test/admin.png" alt="">',
   },
+  // Veel verschillende trackers vóór keuze, plus zelf gehoste Matomo, Plausible, een lettertype en een onbekende partij.
+  'veel.test': {
+    banner: GENERIC_BANNER,
+    onLoad: LOAD_OTHERS + LOAD_MATOMO,
+  },
   // Wil de bezoeker doorsturen naar een ander domein; dat volgen we niet.
   'doorsturen.test': { onLoad: `location.href='http://elders.test/';` },
 };
@@ -121,6 +148,12 @@ export function respond(url: string, hits: string[]): TestResponse {
   const site = SITES[u.hostname];
   if (site && u.pathname === '/') {
     return { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', ...site.headers }, body: page(u.hostname, site) };
+  }
+  const other = OTHER_TRACKERS[`${u.hostname}${u.pathname}`];
+  if (other !== undefined) return { status: 200, headers: { 'Content-Type': 'application/javascript' }, body: other };
+  if (u.pathname === '/matomo.js') return { status: 200, headers: { 'Content-Type': 'application/javascript' }, body: MATOMO };
+  if (u.pathname.endsWith('.php') || u.pathname.endsWith('.gif') || ['px.ads.linkedin.com', 'ct.pinterest.com', 'plausible.io'].includes(u.hostname)) {
+    return { status: 200, headers: { 'Content-Type': 'image/gif' }, body: GIF };
   }
   if (u.hostname === 'www.googletagmanager.com') return { status: 200, headers: { 'Content-Type': 'application/javascript' }, body: GTAG };
   if (u.hostname === 'connect.facebook.net') return { status: 200, headers: { 'Content-Type': 'application/javascript' }, body: FBEVENTS };

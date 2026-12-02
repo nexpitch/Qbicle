@@ -24,8 +24,20 @@ export function formatConsentReport(obs: ConsentObservations, ev: ConsentEvaluat
   for (const [s, list] of Object.entries(ev.seen)) {
     lines.push(`Trackers bij "${s}": ${list.length ? list.map((t) => t.name).join(', ') : 'geen'}`);
   }
+  const other = [...new Set(Object.values(ev.otherSeen).flat().map((t) => t.name))];
+  if (other.length) lines.push(`Ook gezien (geen toestemming nodig): ${other.join(', ')}`);
+  if (ev.unknownThirdParties.length) lines.push(`Onbekende partijen (niet beoordeeld): ${ev.unknownThirdParties.join(', ')}`);
   if (ev.unknownThirdPartyCookies.length) lines.push(`Onbekende cookies van derden: ${ev.unknownThirdPartyCookies.join(', ')}`);
   if (ev.measurementNote) lines.push(`Let op: ${ev.measurementNote}`);
-  lines.push('', 'Dit is een technische waarneming, geen juridisch oordeel.');
+  const db = ev.coverage.cookieDatabase;
+  lines.push(
+    '',
+    `Gecontroleerd op ${ev.coverage.trackers} bekende trackers` +
+      (db ? ` en ${db.aantal} cookies uit de Open Cookie Database (stand ${db.opgehaald}).` : '.'),
+    'Niet gecontroleerd:',
+    ...ev.coverage.nietGecontroleerd.map((n) => `  - ${n}`),
+    '',
+    'Dit is een technische waarneming, geen juridisch oordeel.',
+  );
   return lines.join('\n');
 }

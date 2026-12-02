@@ -1,6 +1,17 @@
 import type { FindingDraft } from '@qbicle/scanner';
 import type { Outcome } from '@qbicle/score';
-import { isConsentCookie, needsConsent, trackerForCookie, trackerForRequest, type TrackerDef } from './trackers.ts';
+import { cookieDatabase } from './cookiedatabase.ts';
+import {
+  isConsentCookie,
+  isKnownService,
+  needsConsent,
+  registrableDomain,
+  TRACKERS,
+  trackerForCookie,
+  trackerForRequest,
+  trackerForStorageKey,
+  type TrackerMatch,
+} from './trackers.ts';
 import type { ConsentObservations, VisitObservation } from './types.ts';
 
 /**
@@ -25,52 +36,106 @@ export interface ComplianceCheckResult {
 export interface SeenTracker {
   name: string;
   vendor: string;
-  category: TrackerDef['category'];
+  category: TrackerMatch['category'];
+  /** Uitleg in één zin (leeg als we hem alleen uit de Open Cookie Database kennen). */
+  wat: string;
+  /** Waar we hem van kennen: onze eigen lijst, of alleen de Open Cookie Database. */
+  bron: TrackerMatch['bron'];
   cookies: string[];
   hosts: string[];
+  /** Sleutels in localStorage. */
+  storage: string[];
+  /** Liep (ook) via het eigen domein van de site: zelf gehost of server-side. */
+  viaEigenDomein?: boolean;
   /** Alle meetverzoeken naar Google gaven via Consent Mode "geweigerd" door. */
   consentModeDenied?: boolean;
+}
+
+/** Wat we controleren en, eerlijk, wat niet. */
+export interface CoverageInfo {
+  /** Aantal trackers in onze eigen lijst. */
+  trackers: number;
+  /** Open Cookie Database, als die geladen is. */
+  cookieDatabase?: { aantal: number; opgehaald: string; bron: string };
+  /** Wat de cookiecheck niet kan zien. Nooit als "in orde" lezen. */
+  nietGecontroleerd: string[];
 }
 
 export interface ConsentEvaluation {
   checks: ComplianceCheckResult[];
   /** Per scenario de trackers die toestemming vragen. */
   seen: Record<VisitObservation['scenario'], SeenTracker[]>;
+  /** Per scenario herkende diensten zonder toestemmingsplicht (tagmanagers, privacyvriendelijke statistieken). */
+  otherSeen: Record<VisitObservation['scenario'], SeenTracker[]>;
   /** Cookies van derden die we niet herkennen: tonen, niet meerekenen. */
   unknownThirdPartyCookies: string[];
+  /** Partijen (hoofddomein) waar de pagina verzoeken naartoe stuurde die we niet herkennen: tonen, niet meerekenen. */
+  unknownThirdParties: string[];
+  coverage: CoverageInfo;
   /** Klopt de meting? Als accepteren niets verandert, is de klik misschien niet aangekomen. */
   measurementNote?: string;
 }
 
 const NORMS_COOKIES = ['Telecommunicatiewet art. 11.7a', 'AVG art. 4 lid 11 en art. 7', 'Richtlijnen AP cookiebanners'];
 
-/** Trackers die toestemming vragen en die we in dit bezoek zagen. */
-export function trackersIn(visit: VisitObservation): SeenTracker[] {
+/** Wat de cookiecheck niet kan zien. */
+export const NIET_GECONTROLEERD: string[] = [
+  "Alleen de homepage: trackers die pas op andere pagina's, na scrollen of na een klik laden, zien we niet.",
+  'Tracking via de server van de site (bijvoorbeeld de Conversions API van Meta of server-side Tag Manager) loopt niet via de browser van de bezoeker; die zien we niet.',
+  'Trackers die via het eigen domein lopen, herkennen we alleen als ze een bekend pad gebruiken (zoals Matomo of Google Analytics).',
+  'Volgen zonder cookies (fingerprinting) en tracking in apps of e-mails zien we niet.',
+  'Een partij die niet in onze lijst of in de Open Cookie Database staat, tonen we als onbekend; die beoordelen we niet.',
+];
+
+export function coverage(): CoverageInfo {
+  const db = cookieDatabase();
+  return {
+    trackers: new Set(TRACKERS.map((t) => t.name)).size,
+    cookieDatabase: db ? { aantal: db.aantal, opgehaald: db.opgehaald, bron: db.bron } : undefined,
+    nietGecontroleerd: NIET_GECONTROLEERD,
+  };
+}
+
+/** Alle herkende trackers en diensten in dit bezoek (ook zonder toestemmingsplicht). */
+export function recognizedIn(visit: VisitObservation): SeenTracker[] {
   const byName = new Map<string, SeenTracker>();
-  const get = (t: TrackerDef) => {
+  const get = (t: TrackerMatch) => {
     let s = byName.get(t.name);
     if (!s) {
-      s = { name: t.name, vendor: t.vendor, category: t.category, cookies: [], hosts: [] };
+      s = { name: t.name, vendor: t.vendor, category: t.category, wat: t.wat, bron: t.bron, cookies: [], hosts: [], storage: [] };
       byName.set(t.name, s);
-    }
+    } else if (t.bron === 'qbicle') s.bron = 'qbicle';
     return s;
   };
   for (const c of visit.cookies) {
     if (isConsentCookie(c.name)) continue;
     const t = trackerForCookie(c);
-    if (t && needsConsent(t.category)) {
+    if (t && t.category !== 'functioneel') {
       const s = get(t);
       if (!s.cookies.includes(c.name)) s.cookies.push(c.name);
     }
   }
+  for (const k of visit.storageKeys ?? []) {
+    const t = trackerForStorageKey(k);
+    if (t) {
+      const s = get(t);
+      if (!s.storage.includes(k)) s.storage.push(k);
+    }
+  }
   const gaSignals: string[] = [];
   for (const r of visit.requests) {
-    if (r.blocked || !r.thirdParty) continue;
+    if (r.blocked) continue;
     const t = trackerForRequest(r);
-    if (t && needsConsent(t.category)) {
-      const s = get(t);
-      if (!s.hosts.includes(r.host)) s.hosts.push(r.host);
-      if (t.id === 'google-analytics') gaSignals.push(new URL(r.url).searchParams.get('gcs') ?? '');
+    if (!t) continue;
+    const s = get(t);
+    if (!s.hosts.includes(r.host)) s.hosts.push(r.host);
+    if (!r.thirdParty) s.viaEigenDomein = true;
+    if (t.id === 'google-analytics') {
+      try {
+        gaSignals.push(new URL(r.url).searchParams.get('gcs') ?? '');
+      } catch {
+        gaSignals.push('');
+      }
     }
   }
   const ga = byName.get('Google Analytics');
@@ -81,20 +146,32 @@ export function trackersIn(visit: VisitObservation): SeenTracker[] {
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Trackers die toestemming vragen en die we in dit bezoek zagen. */
+export function trackersIn(visit: VisitObservation): SeenTracker[] {
+  return recognizedIn(visit).filter((t) => needsConsent(t.category));
+}
+
 function trackerFinding(key: string, t: SeenTracker, moment: string, titleSuffix: string): FindingDraft {
   const what = [
     t.cookies.length ? `cookies ${t.cookies.join(', ')}` : '',
     t.hosts.length ? `verzoeken naar ${t.hosts.join(', ')}` : '',
+    t.storage.length ? `opslag ${t.storage.join(', ')}` : '',
   ]
     .filter(Boolean)
     .join(' en ');
   let certainty: FindingDraft['certainty'] = t.category === 'marketing' ? 'vastgesteld' : 'mogelijk';
   let detail = `${moment} zagen we ${t.name} (${t.vendor}): ${what}.`;
+  if (t.wat) detail += ` ${t.wat}`;
+  if (t.viaEigenDomein) detail += ' Dit liep via het eigen domein van de site (zelf gehost of via de eigen server).';
   if (t.category === 'analytisch') {
     detail +=
       ' Analytische cookies mogen soms zonder toestemming, als ze privacyvriendelijk zijn ingesteld. Dat kunnen we van buiten niet zien.';
   } else {
     detail += ' Dit soort tracking vraagt vooraf toestemming van de bezoeker.';
+  }
+  if (t.bron === 'open-cookie-database') {
+    certainty = 'mogelijk';
+    detail += ' Deze cookie herkennen we alleen op naam, via de Open Cookie Database; controleer of hij echt van deze partij is.';
   }
   if (t.consentModeDenied) {
     certainty = 'mogelijk';
@@ -112,11 +189,18 @@ function failed(v: VisitObservation): string | undefined {
 
 export function evaluateConsent(obs: ConsentObservations): ConsentEvaluation {
   const { visits, domain } = obs;
-  const seen = {
-    'geen-keuze': trackersIn(visits['geen-keuze']),
-    weigeren: trackersIn(visits.weigeren),
-    accepteren: trackersIn(visits.accepteren),
+  const all = {
+    'geen-keuze': recognizedIn(visits['geen-keuze']),
+    weigeren: recognizedIn(visits.weigeren),
+    accepteren: recognizedIn(visits.accepteren),
   };
+  const pick = (f: (t: SeenTracker) => boolean) => ({
+    'geen-keuze': all['geen-keuze'].filter(f),
+    weigeren: all.weigeren.filter(f),
+    accepteren: all.accepteren.filter(f),
+  });
+  const seen = pick((t) => needsConsent(t.category));
+  const otherSeen = pick((t) => !needsConsent(t.category));
   const checks: ComplianceCheckResult[] = [];
 
   // 1. Niets vóór toestemming
@@ -225,5 +309,24 @@ export function evaluateConsent(obs: ConsentObservations): ConsentEvaluation {
     }
   }
 
-  return { checks, seen, unknownThirdPartyCookies: [...unknown].sort(), measurementNote };
+  const own = registrableDomain(domain);
+  const unknownParties = new Set<string>();
+  for (const v of Object.values(visits)) {
+    for (const r of v.requests) {
+      if (r.blocked || !r.thirdParty) continue;
+      if (trackerForRequest(r) || isKnownService(r)) continue;
+      const rd = registrableDomain(r.host);
+      if (rd !== own) unknownParties.add(rd);
+    }
+  }
+
+  return {
+    checks,
+    seen,
+    otherSeen,
+    unknownThirdPartyCookies: [...unknown].sort(),
+    unknownThirdParties: [...unknownParties].sort(),
+    coverage: coverage(),
+    measurementNote,
+  };
 }
