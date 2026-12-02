@@ -3,7 +3,7 @@
  * Plugin Name:       Qbicle
  * Plugin URI:        https://qbicle.nl
  * Description:       Geeft Qbicle één keer per dag door welke versies van WordPress, PHP, plug-ins en thema's je gebruikt, zodat je ziet wat bijgewerkt moet worden. Alleen-lezen: leest nooit inhoud, gebruikers of wachtwoorden en verandert niets.
- * Version:           0.3.1
+ * Version:           0.4.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Qbicle (Nexpitch BV)
@@ -26,7 +26,7 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
-define('QBICLE_PLUGIN_VERSIE', '0.3.1');
+define('QBICLE_PLUGIN_VERSIE', '0.4.0');
 if (!defined('QBICLE_API')) {
 	// Te overschrijven in wp-config.php, bijvoorbeeld voor een testomgeving.
 	define('QBICLE_API', 'https://app.qbicle.nl/api/v1');
@@ -37,6 +37,7 @@ const QBICLE_OPTIE_STATUS  = 'qbicle_status';
 const QBICLE_CRON          = 'qbicle_dagelijks';
 
 require_once __DIR__ . '/signalen.php';
+require_once __DIR__ . '/vindbaarheid.php';
 
 /* ------------------------------------------------------------------ */
 /* Inventaris: alleen versies en een paar instellingen                 */

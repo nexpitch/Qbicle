@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { vindbaarheidAan, vindbaarheidCheck } from '../src/checks/vindbaarheid.ts';
 import { CHECKS } from '../src/scan.ts';
-import { bouwVindbaarheid, leesPagina, magLezen, parseRobots, weertHeleSite, type VindbaarheidRapport } from '../src/vindbaarheid.ts';
+import { bouwVindbaarheid, leesPagina, magLezen, parseRobots, weertHeleSite, wpVindbaarheidPunten, type VindbaarheidRapport } from '../src/vindbaarheid.ts';
 import { fakeNet } from './fake-net.ts';
 import { ctxFor, website } from './helpers.ts';
 
@@ -158,5 +158,21 @@ describe('vindbaarheidCheck', () => {
   it('niets te lezen: niet gecontroleerd', async () => {
     const out = await vindbaarheidCheck.run(ctxFor(fakeNet({}), D, website(H)));
     expect(out.outcome).toBe('unknown');
+  });
+});
+
+describe('via de WordPress-plug-in', () => {
+  const nu = new Date('2026-12-02T10:00:00Z');
+  it('"Zoekmachines ontmoedigen" aan is nakijken', () => {
+    const p = wpVindbaarheidPunten({ zoekmachinesToegestaan: false, botBezoeken: {}, paginacache: false }, H, nu);
+    expect(p[0]).toMatchObject({ key: 'wp-instelling', stand: 'aandacht' });
+    expect(p[0]!.zin).toBe(`In WordPress staat "Zoekmachines ontmoedigen deze site te indexeren" aan voor ${H}.`);
+  });
+  it('echt bezoek van Google: datum; geen bezoek is niet gecontroleerd, nooit "Google komt niet"', () => {
+    const met = wpVindbaarheidPunten({ zoekmachinesToegestaan: true, botBezoeken: { Googlebot: '2026-12-01T08:00:00Z' }, paginacache: false }, H, nu);
+    expect(met[1]).toMatchObject({ key: 'botbezoeken', stand: 'ok', zin: `Google las ${H} voor het laatst op 1 december.` });
+    const zonder = wpVindbaarheidPunten({ zoekmachinesToegestaan: true, botBezoeken: {}, paginacache: true }, H, nu);
+    expect(zonder[1]!.stand).toBe('niet');
+    expect(zonder[1]!.uitleg).toContain('paginacache');
   });
 });

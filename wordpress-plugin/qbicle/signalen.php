@@ -310,6 +310,7 @@ function qbicle_signalen(bool $vers = false): array {
 		'tweestap'     => 'qbicle_sig_tweestap',
 		'avg'          => 'qbicle_sig_avg',
 		'privacy'      => 'qbicle_sig_privacy',
+		'vindbaarheid' => 'qbicle_sig_vindbaarheid',
 	);
 	foreach ($delen as $k => $f) {
 		try {

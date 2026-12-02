@@ -58,3 +58,28 @@ Zetten (Qbicle, bij het aanmelden van een partner):
 
 Na de partneromgeving (PR 120): partner kiest het zelf onder Account. Later (1.1): klant zonder
 zo'n partner krijgt een lijst met Qbicle-partners voor webbouw en marketing.
+
+## Meer dan van buiten: WordPress-plug-in en Cloudflare
+
+Advies 2-12-2026: geen generieke plug-in of JavaScript voor alle websites. Bots van Google en
+AI-diensten voeren bijna nooit JavaScript uit, dus zo'n script meet niets extra; gesloten
+platforms (Wix, Shopify) staan geen eigen servercode toe. Search Console dekt Google voor elk
+platform. Wel twee kleine uitbreidingen die 100% zeker zijn:
+
+**WordPress-plug-in 0.4** (`wordpress-plugin/qbicle/vindbaarheid.php`):
+- De instelling "Zoekmachines ontmoedigen deze site te indexeren" (`blog_public`). Aan = Nakijken.
+- Echte bezoeken van Googlebot, Bingbot en Applebot: omgekeerde DNS en weer terug, zoals Google,
+  Microsoft en Apple het zelf uitleggen. Nagedane bots tellen niet. Hooguit één DNS-controle per
+  uur per bot. We bewaren alleen botnaam en datum, nooit IP-adressen of andere bezoekers.
+- Geen bezoek gezien = "niet gecontroleerd" (paginacache of proxy kan bezoeken langs WordPress
+  laten gaan), nooit "Google komt niet".
+- AI-bots (GPTBot, ClaudeBot, PerplexityBot) hebben geen omgekeerde DNS; die zouden we alleen via
+  hun gepubliceerde IP-lijsten kunnen controleren. Bewust nog niet: eerst jurist (IP-adres van een
+  nagedane bot kan van een persoon zijn).
+- Getest: PHP-syntax en de DNS-controle met nagebootste DNS. Nog niet op een echte WordPress met
+  echt Googlebot-verkeer (DNS werkt niet in onze testomgeving).
+
+**Cloudflare-koppeling**: leest per zone `ai_bots_protection` ("AI-bots blokkeren") uit Bot
+Management, met het optionele recht Zone → Bot Management → Lezen. Zonder dat recht: niet
+gecontroleerd. Zin: `cloudflareAiBotsZin` in `packages/koppelingen/src/cloud/cloudflare.ts`. Komt
+in het tabblad zodra koppelingen echt gegevens opslaan (net als de andere koppelingen).

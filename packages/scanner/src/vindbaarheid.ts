@@ -22,7 +22,7 @@ import { BEKENDE_BOTS, type BekendeBot, type BotSoort } from './kennis/ai-bots.t
 export type VbStand = 'ok' | 'aandacht' | 'info' | 'niet';
 
 export interface VbPunt {
-  key: 'robots' | 'zoekmachines' | 'noindex' | 'canonical' | 'sitemap' | 'ai-zoeken' | 'ai-training';
+  key: 'robots' | 'zoekmachines' | 'noindex' | 'canonical' | 'sitemap' | 'ai-zoeken' | 'ai-training' | 'wp-instelling' | 'botbezoeken';
   titel: string;
   stand: VbStand;
   /** Eén zin: wat we zagen. */
@@ -414,4 +414,62 @@ export function bouwVindbaarheid(inv: VindbaarheidInvoer): VindbaarheidRapport {
 export function vindbaarheidTelling(r: VindbaarheidRapport) {
   const tel = (s: VbStand) => r.punten.filter((p) => p.stand === s).length;
   return { aandacht: tel('aandacht'), ok: tel('ok'), info: tel('info'), niet: tel('niet') };
+}
+
+// ---------------------------------------------------------------------------
+// Via de Qbicle-plug-in voor WordPress (0.4+)
+// ---------------------------------------------------------------------------
+
+export interface WpVindbaarheid {
+  zoekmachinesToegestaan: boolean;
+  botBezoeken: Partial<Record<'Googlebot' | 'Bingbot' | 'Applebot', string>>;
+  paginacache: boolean;
+}
+
+const BOT_MERK: Record<string, string> = { Googlebot: 'Google', Bingbot: 'Bing', Applebot: 'Apple' };
+
+/**
+ * Punten uit de WordPress-plug-in. De instelling "Zoekmachines ontmoedigen" lezen we rechtstreeks.
+ * Botbezoeken zijn alleen echte bezoeken (gecontroleerd via DNS door de plug-in). Geen bezoek gezien
+ * is nooit "Google komt niet": een paginacache of proxy kan bezoeken langs WordPress laten gaan.
+ */
+export function wpVindbaarheidPunten(wp: WpVindbaarheid, host: string, nu: Date): VbPunt[] {
+  const punten: VbPunt[] = [];
+  punten.push(
+    wp.zoekmachinesToegestaan
+      ? { key: 'wp-instelling', titel: 'WordPress-instelling', stand: 'ok', zin: 'WordPress vraagt zoekmachines niet om de website over te slaan.', uitleg: 'De instelling "Zoekmachines ontmoedigen deze site te indexeren" (Instellingen → Lezen) staat uit. Gelezen via de Qbicle-plug-in.' }
+      : {
+          key: 'wp-instelling',
+          titel: 'WordPress-instelling',
+          stand: 'aandacht',
+          zin: `In WordPress staat "Zoekmachines ontmoedigen deze site te indexeren" aan voor ${host}.`,
+          uitleg: 'WordPress vraagt zoekmachines dan om de website niet te tonen. Dit wordt vaak aangezet tijdens het bouwen en daarna vergeten. Je webbouwer zet het uit onder Instellingen → Lezen.',
+          bewijs: ['WordPress-optie blog_public = 0 (via de Qbicle-plug-in)'],
+        },
+  );
+  const gezien = Object.entries(wp.botBezoeken).filter(([, d]) => d) as [string, string][];
+  const datum = (iso: string) => new Date(iso).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', timeZone: 'Europe/Amsterdam' });
+  if (gezien.length) {
+    const g = wp.botBezoeken.Googlebot;
+    const recent = g && nu.getTime() - Date.parse(g) < 30 * 86_400_000;
+    punten.push({
+      key: 'botbezoeken',
+      titel: 'Bezoeken van zoekmachines',
+      stand: recent ? 'ok' : 'info',
+      zin: g ? `Google las ${host} voor het laatst op ${datum(g)}.` : `${noem(gezien.map(([b]) => BOT_MERK[b] ?? b))} ${gezien.length === 1 ? 'las' : 'lazen'} ${host} recent; van Google zagen we nog geen bezoek.`,
+      uitleg: 'Gezien door de Qbicle-plug-in en gecontroleerd op afzender (via DNS), dus geen nagedane bots. Een bezoek zegt niets over je plek in de zoekresultaten.',
+      bewijs: gezien.map(([b, d]) => `${b}: ${datum(d)}`),
+    });
+  } else {
+    punten.push({
+      key: 'botbezoeken',
+      titel: 'Bezoeken van zoekmachines',
+      stand: 'niet',
+      zin: 'Niet gecontroleerd: de plug-in zag nog geen bezoek van Google, Bing of Apple.',
+      uitleg: wp.paginacache
+        ? 'Er staat een paginacache aan. Dan komen veel bezoeken niet langs WordPress en ziet de plug-in ze niet. Dat betekent niet dat zoekmachines wegblijven.'
+        : 'De plug-in noteert alleen echte bezoeken. Net gekoppeld, of loopt de website via een proxy zoals Cloudflare, dan zien we ze soms niet. Dat betekent niet dat zoekmachines wegblijven.',
+    });
+  }
+  return punten;
 }

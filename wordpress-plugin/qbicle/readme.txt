@@ -4,7 +4,7 @@ Tags: security, updates, onderhoud
 Requires at least: 5.8
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 0.3.1
+Stable tag: 0.4.0
 License: GPLv2 or later
 
 Laat in Qbicle zien welke updates je WordPress-website nodig heeft. Alleen-lezen.
@@ -30,6 +30,9 @@ en kan op afstand niets uitvoeren. Onder Extra > Qbicle zie je precies wat er ve
 Ontkoppelen kan op dezelfde pagina of in Qbicle. Bij verwijderen ruimt de plug-in alles op.
 
 == Changelog ==
+
+= 0.4.0 =
+* Vindbaarheid: de instelling "Zoekmachines ontmoedigen" en wanneer Googlebot, Bingbot en Applebot de site echt bezochten (gecontroleerd via DNS). Geen IP-adressen of andere bezoekers.
 
 = 0.3.1 =
 * Back-ups: Duplicator telt alleen afgeronde pakketten; All-in-One WP Migration met clouduitbreiding geeft "plek onbekend"; Jetpack VaultPress Backup herkend.

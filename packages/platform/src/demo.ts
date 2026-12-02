@@ -260,6 +260,7 @@ export function demoWpInventaris(site: string, now = new Date()): WpInventaris {
       instellingen: { registratieOpen: false, standaardRol: 'subscriber', debugZichtbaar: false, bestandseditor: true, beheerders: 4, gebruikerAdmin: false },
       tweestap: { plugins: [], beheerders: 4, beheerdersMet: 0 },
       avg: { open: 1, ouderDan30Dagen: 1, oudste: dagenTerug(41) },
+      vindbaarheid: { zoekmachinesToegestaan: true, botBezoeken: { Googlebot: dagenTerug(1), Bingbot: dagenTerug(3) }, paginacache: false },
       privacy: { ingesteld: true, gepubliceerd: true, bijgewerkt: '2025-09-14T10:00:00.000Z' },
       backup: {
         bronnen: [{ plugin: 'updraftplus', laatste: dagenTerug(1), gelukt: true, extern: true }],

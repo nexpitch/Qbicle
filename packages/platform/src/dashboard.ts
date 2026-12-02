@@ -20,7 +20,7 @@ import {
   urgentieZonder,
 } from '@qbicle/score';
 import type { InlogSoort, ToegankelijkheidRapport, VindbaarheidRapport, WebProfiel, WpOverzicht } from '@qbicle/scanner';
-import { beoordeelInventaris, inlogOmschrijving, mailAssetDeel, schoonTermijnen, wpInventarisUit } from '@qbicle/scanner';
+import { beoordeelInventaris, inlogOmschrijving, mailAssetDeel, schoonTermijnen, wpInventarisUit, wpVindbaarheidPunten } from '@qbicle/scanner';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
@@ -980,6 +980,30 @@ export function vindbaarheidUit(attrs: { key: string; value: unknown; observed_a
   return { ...(v as VindbaarheidRapport), gezienOp: a.observed_at };
 }
 
+/**
+ * Vindbaarheid aangevuld met wat de WordPress-plug-in (0.4+) zag: de instelling "Zoekmachines
+ * ontmoedigen" en geverifieerde botbezoeken. Zonder rapport van de scan maar met plug-in: alleen die punten.
+ */
+export function metWpVindbaarheid(
+  r: (VindbaarheidRapport & { gezienOp: Date }) | null,
+  attrs: { key: string; value: unknown; observed_at: Date }[],
+  website: string,
+  nu = new Date(),
+): (VindbaarheidRapport & { gezienOp: Date }) | null {
+  const a = attrs.find((x) => x.key === 'wp.inventaris');
+  const wp = a ? wpInventarisUit(a.value)?.signalen?.vindbaarheid : undefined;
+  if (!wp) return r;
+  let host = website;
+  try {
+    host = new URL(website).hostname;
+  } catch {
+    /* laat zoals het is */
+  }
+  const extra = wpVindbaarheidPunten(wp, host, nu);
+  if (r) return { ...r, punten: [...r.punten.filter((p) => p.key !== 'wp-instelling' && p.key !== 'botbezoeken'), ...extra] };
+  return { versie: 1, website, pagina: `${website}/`, punten: extra, bots: [], gezienOp: a!.observed_at };
+}
+
 /** Het overzicht van de WordPress-plug-in, beoordeeld met de kennis van nu. */
 export function wordpressUit(attrs: { key: string; value: unknown; observed_at: Date }[], now: Date): (WpOverzicht & { ontvangenOp: Date }) | null {
   const a = attrs.find((x) => x.key === 'wp.inventaris');
@@ -1123,7 +1147,7 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
     webProfiel: webProfielUit(attributes),
     wordpress: wordpressUit(attributes, new Date()),
     toegankelijkheid: a.type === 'website' ? toegankelijkheidUit(attributes) : null,
-    vindbaarheid: a.type === 'website' ? vindbaarheidUit(attributes) : null,
+    vindbaarheid: a.type === 'website' ? metWpVindbaarheid(vindbaarheidUit(attributes), attributes, a.value) : null,
     open,
     closed: findings.filter((f) => f.resolved_at || f.accepted_at).map(detail),
   };

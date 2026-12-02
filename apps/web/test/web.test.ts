@@ -495,6 +495,8 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(shop).toContain('Wat we niet controleren: je plek in Google');
       const www = vb.find((x) => x.includes('AI-training') && x.includes('OpenAI'))!;
       expect(www).toContain('dat zoekmachines tegenhoudt');
+      // Via de WordPress-plug-in: echt bezoek van Google, gecontroleerd op afzender.
+      expect(www).toMatch(/Google las www\.voorbeeldbedrijf\.example voor het laatst op \d+ \w+\./);
       expect(www).not.toContain('Stuur naar je webbouwer of marketingpartij');
       expect(vb.join('')).not.toMatch(/style="/);
       // Partnersoort: heeft de klant een partner voor webbouw of marketing, dan gaat de knop naar die partner.
