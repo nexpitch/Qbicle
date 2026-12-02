@@ -206,6 +206,8 @@ export interface PortaalKlant {
   proefTot: Date | null;
   /** Lijstprijs per maand in centen (excl. btw); null zonder abonnement. */
   maandprijsCenten: number | null;
+  /** De zwaarste open actie (urgent of aandacht), voor de slimme hulp; null als er niets openstaat. */
+  eersteActie: { key: string; title: string } | null;
   /** Maand- of jaarbetaling; null zonder (zichtbaar) abonnement. */
   betaalwijze: BillingInterval | null;
 }
@@ -337,11 +339,13 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
     };
     const basis = { ...basis0, ...soortKlant(basis0) };
     if (!d) {
-      const k = { ...basis, onderdelen: onderdelenVoor(null, false), urgentie: null, band: null, stand: 'geen_toegang' as const, openActies: 0, laatsteControle: null, nieuwDezeWeek: 0, opgelostDezeWeek: 0 };
+      const k = { ...basis, onderdelen: onderdelenVoor(null, false), urgentie: null, band: null, stand: 'geen_toegang' as const, openActies: 0, eersteActie: null, laatsteControle: null, nieuwDezeWeek: 0, opgelostDezeWeek: 0 };
       return { ...k, dezeWeek: zinDezeWeek(k) };
     }
     const gecontroleerd = d.lastScanAt !== null && d.lastScanAt > weekGeleden;
-    const openActies = d.actions.filter((a) => a.level === 'crit' || a.level === 'warn').length;
+    const open = d.actions.filter((a) => a.level === 'crit' || a.level === 'warn');
+    const openActies = open.length;
+    const zwaarste = open.find((a) => a.level === 'crit') ?? open[0];
     const stand: KlantStand = !gecontroleerd ? 'niet_gecontroleerd' : d.level === 'crit' ? 'urgent' : openActies > 0 ? 'aandacht' : 'rustig';
     const k = {
       ...basis,
@@ -350,6 +354,7 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
       band: d.hasData ? d.band.label : null,
       stand,
       openActies,
+      eersteActie: zwaarste ? { key: zwaarste.key, title: zwaarste.title } : null,
       laatsteControle: d.lastScanAt,
       nieuwDezeWeek: d.added.filter((x) => x.at > weekGeleden).length,
       opgelostDezeWeek: d.resolved.filter((x) => x.at > weekGeleden).length,

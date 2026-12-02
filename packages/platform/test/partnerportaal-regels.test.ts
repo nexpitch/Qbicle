@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { onderdelenVoor, soortKlant, zoekAbonnementen, zoekKlanten, basisPakket, controleerPdf, loadCatalog, parseCatalog, partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
+import { beginVandaag, conceptBericht, volgendeStap, onderdelenVoor, soortKlant, zoekAbonnementen, zoekKlanten, basisPakket, controleerPdf, loadCatalog, parseCatalog, partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
 
 const k = (x: Partial<PortaalKlant>): PortaalKlant => ({
   id: x.naam ?? 'x',
@@ -25,6 +25,7 @@ const k = (x: Partial<PortaalKlant>): PortaalKlant => ({
   proefTot: null,
   maandprijsCenten: null,
   betaalwijze: null,
+  eersteActie: null,
   ...x,
 });
 
@@ -136,5 +137,33 @@ describe('klantenlijst: onderdelen, zoeken, filteren en sorteren', () => {
     expect(n(zoekAbonnementen(lijst, { sortering: 'pakket' }))).toEqual(['Jansen', 'Bakker', 'Fysio', 'Lotte', 'Koster', 'Groen']);
     expect(n(zoekAbonnementen(lijst, { sortering: 'bedrag' })).slice(0, 2)).toEqual(['Jansen', 'Bakker']);
     expect(n(zoekAbonnementen(lijst, { sortering: 'commissie' }))).toEqual(n(zoekAbonnementen(lijst, { sortering: 'bedrag' })));
+  });
+  it('slimme hulp op vaste regels: begin bij urgent, dan niet meer gecontroleerd, dan aandacht', () => {
+    const dmarc = { key: 'dmarc-instellen', title: 'DMARC aanzetten' };
+    const lijst = [
+      k({ id: 'r', naam: 'Rustig', stand: 'rustig', urgentie: 0 }),
+      k({ id: 'a1', naam: 'Aandacht weinig', stand: 'aandacht', urgentie: 30, openActies: 1, eersteActie: dmarc }),
+      k({ id: 'a2', naam: 'Aandacht veel', stand: 'aandacht', urgentie: 20, openActies: 4, eersteActie: dmarc }),
+      k({ id: 'n', naam: 'Nooit', stand: 'niet_gecontroleerd', laatsteControle: null }),
+      k({ id: 'w', naam: 'Weg', stand: 'niet_gecontroleerd', laatsteControle: new Date('2026-11-19') }),
+      k({ id: 'u', naam: 'Urgent', stand: 'urgent', urgentie: 77, openActies: 2, eersteActie: { key: 'x', title: 'Verouderde software op de portal' } }),
+      k({ id: 'g', naam: 'Meekijken', stand: 'geen_toegang' }),
+    ];
+    const b = beginVandaag(lijst);
+    expect(b.map((x) => x.klant.naam)).toEqual(['Urgent', 'Weg', 'Aandacht veel']);
+    expect(b[0]!.reden).toBe('Urgent: verouderde software op de portal.');
+    expect(b[1]!.reden).toContain('niet dat alles in orde is');
+    expect(b[2]!.reden).toBe('4 open acties, eerst: DMARC aanzetten.');
+    expect(beginVandaag([k({ stand: 'rustig' })])).toEqual([]);
+    expect(volgendeStap(lijst[3]!)).toContain('bevestigen');
+    expect(volgendeStap(lijst[4]!)).toContain('bereikbaar');
+    expect(volgendeStap(lijst[6]!)).toBeNull();
+    expect(volgendeStap(lijst[0]!)).toContain('Niets te doen');
+    const bericht = conceptBericht(lijst[5]!, { partner: 'Van Dijk IT' })!;
+    expect(bericht).toContain('controle van Urgent bekeken');
+    expect(bericht).toContain('we beginnen met "Verouderde software op de portal"');
+    expect(bericht.endsWith('Groet,\nVan Dijk IT')).toBe(true);
+    expect(conceptBericht(lijst[6]!, { partner: 'X' })).toBeNull();
+    expect(conceptBericht(lijst[3]!, { partner: 'X' })).toContain('niet dat alles in orde is');
   });
 });

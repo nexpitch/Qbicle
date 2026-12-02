@@ -18,6 +18,7 @@ export * from './contacts.ts';
 export * from './partners.ts';
 export * from './partnersoort.ts';
 export * from './partnerportaal.ts';
+export * from './slimme-hulp.ts';
 export * from './partnercommissie.ts';
 export * from './partnerportaal-vlag.ts';
 export * from './partneromgeving.ts';
