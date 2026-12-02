@@ -157,7 +157,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { createNodeNet, type Net } from '@qbicle/scanner';
-import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetKritiek } from '@qbicle/platform';
+import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetKritiek } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
@@ -710,6 +710,12 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.patch('/organisaties/:org', requireUser, async (c) => {
     const { name } = await body(c, schemas.renameOrg);
     return c.json(await renameOrganization(p, user(c), param(c, 'org'), name));
+  });
+
+  // Bedrijfsprofiel: branche en aantal medewerkers (optioneel).
+  v1.put('/organisaties/:org/bedrijfsprofiel', requireUser, async (c) => {
+    const input = await body(c, z.object({ branche: z.string().max(40).optional(), medewerkers: z.string().max(10).optional() }));
+    return c.json(await zetBedrijfsprofiel(p, user(c), param(c, 'org'), input));
   });
 
   // Lege organisatie verwijderen: alleen de eigenaar, alleen zonder gegevens, betaalgeschiedenis
