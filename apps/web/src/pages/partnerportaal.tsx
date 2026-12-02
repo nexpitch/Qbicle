@@ -30,7 +30,23 @@ const ACTIE: Record<string, string> = {
   'lid.rol_gewijzigd': 'Rol gewijzigd',
   'lid.verwijderd': 'Collega verwijderd',
   'org.aangemaakt': 'Partneraccount aangemaakt',
+  'org.gewijzigd': 'Partnergegevens gewijzigd',
+  'abonnement.gestart': 'Abonnement gestart',
+  'abonnement.geactiveerd': 'Abonnement actief',
+  'uitnodiging.ingetrokken': 'Uitnodiging ingetrokken',
+  'commissie.factuur_ingediend': 'Factuur ingediend',
+  'commissie.factuur_goedgekeurd': 'Factuur goedgekeurd door Qbicle',
+  'commissie.factuur_afgewezen': 'Factuur afgewezen door Qbicle',
+  'commissie.factuur_betaald': 'Factuur betaald',
 };
+
+/** Logboekregel in gewone taal. Een onbekende actie toont nooit de technische naam. */
+export function partnerLogTekst(actie: string): string {
+  if (ACTIE[actie]) return ACTIE[actie];
+  if (actie.startsWith('commissie.')) return 'Commissie bijgewerkt';
+  if (actie.startsWith('abonnement.')) return 'Abonnement bijgewerkt';
+  return 'Wijziging';
+}
 
 function abonnementTekst(k: PortaalKlant): string {
   if (!k.abonnementZichtbaar) return 'Abonnement niet zichtbaar';
@@ -173,7 +189,7 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
             <ul class="kort-lijst pp-log">
               {pp.logboek.map((l) => (
                 <li>
-                  <b>{ACTIE[l.actie] ?? l.actie}</b>
+                  <b>{partnerLogTekst(l.actie)}</b>
                   {l.klant ? <span> · {l.klant}</span> : null}
                   <span class="small muted">
                     {' '}
