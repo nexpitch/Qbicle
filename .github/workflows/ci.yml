@@ -45,6 +45,14 @@ jobs:
           # Browsertests mogen in CI niet stilletjes worden overgeslagen.
           QBICLE_REQUIRE_BROWSER: '1'
 
+  migratienummers:
+    # Snel en zonder database: faalt als deze PR (samen met main) een dubbel nummer heeft.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Migratienummers uniek
+        run: bash scripts/migraties-check.sh
+
   database:
     runs-on: ubuntu-latest
     services:
