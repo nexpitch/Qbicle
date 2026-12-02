@@ -7,6 +7,7 @@ import { facturen } from './facturen.tsx';
 import { gebruik } from './gebruik.tsx';
 import { gebruikers } from './gebruikers.tsx';
 import { gezondheid } from './gezondheid.tsx';
+import { helpagent } from './helpagent.tsx';
 import { home } from './home.tsx';
 import { incasso } from './incasso.tsx';
 import { klanten } from './klanten.tsx';
@@ -40,6 +41,7 @@ export const MODULES: CockpitModule[] = [
   gezondheid,
   status,
   support,
+  helpagent,
   agents,
   beveiliging,
 

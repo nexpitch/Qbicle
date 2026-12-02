@@ -1,0 +1,5 @@
+{
+  "_uitleg": "Basislijn van de testset (helpagent). Een run mag per soort en totaal hooguit 2 procentpunten lager scoren. Bijwerken: bash scripts/assistent-test.sh --basislijn-bijwerken (alleen na een geslaagde, volledige run). Zolang totaal null is, is er nog geen basislijn en telt alleen de vaste drempel.",
+  "datum": null,
+  "totaal": null
+}

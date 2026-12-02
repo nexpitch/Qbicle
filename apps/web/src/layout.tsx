@@ -290,10 +290,10 @@ export function AssistentPaneel(props: { orgId: string; plek: string }) {
       <button class="as-knop btn" type="button" data-as-open hidden aria-expanded="false" aria-controls="as-paneel">
         Vraag het Qbicle
       </button>
-      <section class="as-paneel" id="as-paneel" role="dialog" aria-label="Qbicle Assistent" hidden>
+      <section class="as-paneel" id="as-paneel" role="dialog" aria-label="Qbicle Helpagent" hidden>
         <header class="as-kop">
           <div>
-            <p class="as-titel">Qbicle Assistent</p>
+            <p class="as-titel">Qbicle Helpagent</p>
             <p class="small" data-as-cap></p>
           </div>
           <button class="linkbtn" type="button" data-as-sluit aria-label="Assistent sluiten">
@@ -301,7 +301,7 @@ export function AssistentPaneel(props: { orgId: string; plek: string }) {
           </button>
         </header>
         <div class="as-gesprek" data-as-gesprek aria-live="polite">
-          <p class="as-zin">Stel je vraag in gewone taal. Ik antwoord alleen uit jouw gegevens in Qbicle, met bron.</p>
+          <p class="as-zin">Stel je vraag in gewone taal. Ik antwoord alleen uit het helpcentrum en jouw gegevens in Qbicle, met bron. Weet ik het niet, dan zeg ik dat.</p>
           <div class="as-start" data-as-start></div>
         </div>
         <form class="as-invoer" data-as-form>

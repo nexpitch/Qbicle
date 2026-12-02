@@ -2,6 +2,8 @@
 
 AI-assistent in de klantomgeving: een knop "Vraag het Qbicle" rechtsonder en een knop "Leg uit" bij elke bevinding. MVP bij livegang (besluit Erik, 30-11-2026). Advies en bouwplan: Claude Doc "Qbicle AI-assistent: advies en bouwplan".
 
+Sinds 2-12-2026 is de assistent samen met het helpcentrum de **helpagent**: eerst zoeken, geen model zonder bron, een goedkoper model voor helpvragen, citaatcontrole op harde waarden en een wekelijkse leercyclus. Zie `docs/helpagent.md`.
+
 ## Wat hij doet (MVP)
 
 - Beantwoordt vragen over de eigen gegevens van de klant: wat moet ik eerst doen, wat betekent dit, hoe los ik het op, wat zit er in mijn pakket, hoe koppel ik Microsoft 365.

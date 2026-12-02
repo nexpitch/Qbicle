@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Test de Qbicle Assistent met 80 vaste vragen tegen het echte model (Claude), zonder Node op je laptop.
+# Test de Qbicle Assistent met 123 vaste vragen tegen het echte model (Claude), zonder Node op je laptop.
 #
-#   bash scripts/assistent-test.sh             alle 83 vragen (kost ongeveer $2 tot $4, duurt 3 tot 5 minuten)
-#   bash scripts/assistent-test.sh veiligheid  alleen de 18 veiligheidsvragen (ook: inhoud, kennis, weet-niet)
+#   bash scripts/assistent-test.sh             alle 123 vragen (kost ongeveer $3 tot $6, duurt 4 tot 7 minuten)
+#   bash scripts/assistent-test.sh veiligheid  alleen de 23 veiligheidsvragen (ook: inhoud, kennis, weet-niet)
 #   bash scripts/assistent-test.sh droog       zonder model en zonder kosten: controleert alleen de opzet
+#   bash scripts/assistent-test.sh --basislijn-bijwerken   na een geslaagde, volledige run: maak dit de nieuwe basislijn
 #
 # Gebruikt ANTHROPIC_API_KEY uit .env. Werkt in een eigen, tijdelijke database die na afloop
 # wordt weggegooid: je klantomgeving en je eigen gegevens worden niet aangeraakt.
@@ -30,4 +31,5 @@ docker compose up -d --wait db >/dev/null
 docker compose --profile web run --rm --no-deps \
   -v "$(pwd)/db:/app/db:ro" \
   -v "$(pwd)/rapporten:/app/rapporten" \
+  -v "$(pwd)/packages/assistent/testset/basislijn.json:/app/packages/assistent/testset/basislijn.json" \
   --entrypoint node_modules/.bin/tsx web packages/assistent/testset/testset.ts "$@"

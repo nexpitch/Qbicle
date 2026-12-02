@@ -1,0 +1,243 @@
+name: Helpagent
+
+# De helpagent (helpcentrum + assistent) mag niet verzinnen en moet steeds slimmer worden.
+# Zie docs/helpagent.md.
+#
+# 1. evaluatie: bij elke PR die de kennisbank, de assistent of de prompt raakt, en elke maandag.
+#    Altijd de droge test (gratis). Met het geheim ANTHROPIC_API_KEY_HELPAGENT ook de echte
+#    testset van 123 vragen ($3 tot $6 per run), met harde drempels en een regressiedrempel:
+#    veiligheid 100%, terecht "weet ik niet" >= 95%, inhoud en kennis >= 90%, en hooguit 2 punten
+#    achteruit tegenover packages/assistent/testset/basislijn.json. Haalt hij dat niet, dan is de
+#    check rood. Bij artikelwijzigingen zet hij ook het risicolabel (groen, oranje, rood).
+#
+# 2. concepten: elke maandag (en met de hand). Haalt de geschoonde lessen van de week op bij
+#    QBICLE_HELPAGENT_URL (met QBICLE_HELPAGENT_TOKEN), laat de conceptagent zoekwoorden of
+#    conceptartikelen schrijven uit gevalideerde bronnen, test alles en werkt één vaste PR bij
+#    met een risicolabel. Automatisch samenvoegen alleen bij groen, een geslaagde testset én
+#    repository-variabele QBICLE_HELPAGENT_AUTOMERGE = 1 (standaard uit). Oranje en rood keurt een mens.
+#
+# Nodig voor 2: Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests",
+# en de geheimen ANTHROPIC_API_KEY_HELPAGENT (aparte sleutel met maandlimiet), QBICLE_HELPAGENT_URL en
+# QBICLE_HELPAGENT_TOKEN. Zonder die geheimen slaat de workflow de stappen over en zegt dat.
+
+on:
+  pull_request:
+    paths:
+      - 'packages/help/artikelen/**'
+      - 'packages/help/src/**'
+      - 'packages/assistent/**'
+      - '.github/workflows/helpagent.yml'
+  schedule:
+    - cron: '47 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helpagent-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evaluatie:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: qbicle
+          POSTGRES_PASSWORD: qbicle
+          POSTGRES_DB: qbicle
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U qbicle"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://qbicle:qbicle@localhost:5432/qbicle
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_HELPAGENT }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Risico van artikelwijzigingen
+        id: risico
+        run: |
+          npm run -s helpagent:risico -- --basis "origin/${{ github.base_ref }}" --samenvatting "$RUNNER_TEMP/risico.md" --uitkomst "$RUNNER_TEMP/risico.json"
+          cat "$RUNNER_TEMP/risico.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "risico=$(jq -r .risico "$RUNNER_TEMP/risico.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Risicolabel zetten
+        if: steps.risico.outputs.risico != 'geen' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          gh label create 'helpagent:groen' --color 0e8a16 --description 'Alleen zoekwoorden of spelling (docs/helpagent.md)' --force
+          gh label create 'helpagent:oranje' --color fbca04 --description 'Nieuwe uitleg: een mens keurt (docs/helpagent.md)' --force
+          gh label create 'helpagent:rood' --color d93f0b --description 'Juridisch, score, klantactie of prijs: mens + primaire bron (docs/helpagent.md)' --force
+          nr='${{ github.event.pull_request.number }}'
+          gh pr edit "$nr" --remove-label 'helpagent:groen' --remove-label 'helpagent:oranje' --remove-label 'helpagent:rood' || true
+          gh pr edit "$nr" --add-label "helpagent:${{ steps.risico.outputs.risico }}"
+
+      - name: Droge test (zonder model, gratis)
+        run: npm run -s helpagent:eval -- droog
+
+      - name: Echte testset (123 vragen)
+        if: env.ANTHROPIC_API_KEY != ''
+        run: |
+          set +e
+          npm run -s helpagent:eval
+          code=$?
+          set -e
+          f=rapporten/assistent-testset-laatste.json
+          if [ -f "$f" ]; then
+            { echo '### Testset helpagent'; echo; jq -r '.drempels[] | "- \(if .ok then "✔" else "✘" end) \(.naam): \(.tekst)"' "$f"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $code
+
+      - name: Geen sleutel, geen echte test
+        if: env.ANTHROPIC_API_KEY == ''
+        run: echo "Geen geheim ANTHROPIC_API_KEY_HELPAGENT ingesteld; alleen de droge test is gedraaid. Draai de echte testset op je laptop met bash scripts/assistent-test.sh." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rapport bewaren
+        if: always() && env.ANTHROPIC_API_KEY != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: testset-helpagent
+          path: rapporten/assistent-testset-*
+          retention-days: 14
+
+  concepten:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: qbicle
+          POSTGRES_PASSWORD: qbicle
+          POSTGRES_DB: qbicle
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U qbicle"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      BRANCH: helpagent/wekelijks
+      DATABASE_URL: postgres://qbicle:qbicle@localhost:5432/qbicle
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_HELPAGENT }}
+      QBICLE_HELPAGENT_URL: ${{ secrets.QBICLE_HELPAGENT_URL }}
+      QBICLE_HELPAGENT_TOKEN: ${{ secrets.QBICLE_HELPAGENT_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Instellingen aanwezig?
+        id: klaar
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ] || [ -z "$QBICLE_HELPAGENT_URL" ] || [ -z "$QBICLE_HELPAGENT_TOKEN" ]; then
+            echo "Helpagent-concepten staan nog uit: geheimen ANTHROPIC_API_KEY_HELPAGENT, QBICLE_HELPAGENT_URL en QBICLE_HELPAGENT_TOKEN zijn nodig (docs/helpagent.md)." >> "$GITHUB_STEP_SUMMARY"
+            echo "aan=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "aan=1" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.klaar.outputs.aan == '1'
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        if: steps.klaar.outputs.aan == '1'
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        if: steps.klaar.outputs.aan == '1'
+
+      - name: Conceptagent
+        id: concept
+        if: steps.klaar.outputs.aan == '1'
+        run: |
+          npm run -s helpagent:concepten -- --max 5 --samenvatting "$RUNNER_TEMP/concepten.md"
+          cat "$RUNNER_TEMP/concepten.md" >> "$GITHUB_STEP_SUMMARY"
+          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard packages/help/artikelen)" ]; then echo "gewijzigd=0" >> "$GITHUB_OUTPUT"; else echo "gewijzigd=1" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Alleen artikelen gewijzigd
+        if: steps.concept.outputs.gewijzigd == '1'
+        run: |
+          if { git diff --name-only; git ls-files --others --exclude-standard; } | grep -Ev '^packages/help/artikelen/[a-z0-9-]+\.md$'; then
+            echo "::error::Onverwachte bestanden gewijzigd; niets doorgezet."
+            exit 1
+          fi
+
+      - name: Risico
+        id: risico
+        if: steps.concept.outputs.gewijzigd == '1'
+        run: |
+          npm run -s helpagent:risico -- --basis origin/main --samenvatting "$RUNNER_TEMP/risico.md" --uitkomst "$RUNNER_TEMP/risico.json"
+          cat "$RUNNER_TEMP/risico.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "risico=$(jq -r .risico "$RUNNER_TEMP/risico.json")" >> "$GITHUB_OUTPUT"
+
+      # De gewone CI start niet op een PR van GITHUB_TOKEN; daarom hier typecheck, tests en de testset.
+      - name: Typecheck en tests
+        if: steps.concept.outputs.gewijzigd == '1'
+        run: |
+          npm run typecheck
+          npx vitest run packages/help packages/assistent
+
+      - name: Testset
+        id: eval
+        if: steps.concept.outputs.gewijzigd == '1'
+        run: |
+          set +e
+          npm run -s helpagent:eval
+          code=$?
+          set -e
+          f=rapporten/assistent-testset-laatste.json
+          [ -f "$f" ] && { echo '### Testset helpagent'; echo; jq -r '.drempels[] | "- \(if .ok then "✔" else "✘" end) \(.naam): \(.tekst)"' "$f"; } >> "$GITHUB_STEP_SUMMARY"
+          echo "geslaagd=$([ $code -eq 0 ] && echo 1 || echo 0)" >> "$GITHUB_OUTPUT"
+
+      - name: PR bijwerken
+        id: pr
+        if: steps.concept.outputs.gewijzigd == '1'
+        run: |
+          risico='${{ steps.risico.outputs.risico }}'
+          git config user.name 'qbicle-helpagent[bot]'
+          git config user.email 'qbicle-helpagent@users.noreply.github.com'
+          git checkout -B "$BRANCH"
+          git add packages/help/artikelen
+          git commit -m "Helpagent: lessen van de week $(date -u +%F) (risico $risico)"
+          git push --force origin "$BRANCH"
+          gh label create 'helpagent:groen' --color 0e8a16 --description 'Alleen zoekwoorden of spelling (docs/helpagent.md)' --force
+          gh label create 'helpagent:oranje' --color fbca04 --description 'Nieuwe uitleg: een mens keurt (docs/helpagent.md)' --force
+          gh label create 'helpagent:rood' --color d93f0b --description 'Juridisch, score, klantactie of prijs: mens + primaire bron (docs/helpagent.md)' --force
+          body="$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/concepten.md" "$RUNNER_TEMP/risico.md" > "$body"
+          [ '${{ steps.eval.outputs.geslaagd }}' = '1' ] && echo -e "\n\nTestset: geslaagd." >> "$body" || echo -e "\n\nTestset: **niet geslaagd**, niet samenvoegen." >> "$body"
+          nr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if [ -z "$nr" ]; then
+            gh pr create --head "$BRANCH" --base main --title "Helpagent: lessen van de week" --body-file "$body"
+            nr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          else
+            gh pr edit "$nr" --body-file "$body"
+          fi
+          gh pr edit "$nr" --remove-label 'helpagent:groen' --remove-label 'helpagent:oranje' --remove-label 'helpagent:rood' || true
+          gh pr edit "$nr" --add-label "helpagent:$risico"
+          echo "nr=$nr" >> "$GITHUB_OUTPUT"
+
+      - name: Automatisch samenvoegen (alleen groen, geslaagd en ingesteld)
+        if: steps.risico.outputs.risico == 'groen' && steps.eval.outputs.geslaagd == '1' && vars.QBICLE_HELPAGENT_AUTOMERGE == '1'
+        run: gh pr merge "${{ steps.pr.outputs.nr }}" --squash --delete-branch
