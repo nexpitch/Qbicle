@@ -65,17 +65,24 @@ export const DATALEK_BEWIJS_SQL = `(d.verified_at IS NOT NULL AND d.verification
  * - onbevestigd: nog niet bevestigd.
  */
 export type DatalekBewijs = 'klaar' | 'txt_nodig' | 'txt_weg' | 'onbevestigd';
-export async function datalekBewijs(q: Queryable, organizationId: string): Promise<{ id: string; naam: string; bewijs: DatalekBewijs }[]> {
-  const rows = await many<{ id: string; naam: string; verified: boolean; methode: string | null; klaar: boolean }>(
+export async function datalekBewijs(
+  q: Queryable,
+  organizationId: string,
+): Promise<{ id: string; naam: string; bewijs: DatalekBewijs; bronRegel?: { waarde: string; geverifieerd: boolean } }[]> {
+  const rows = await many<{ id: string; naam: string; verified: boolean; methode: string | null; klaar: boolean; bron_txt: string | null; bron_ok: boolean | null }>(
     q,
-    `SELECT d.id, d.name::text AS naam, d.verified_at IS NOT NULL AS verified, d.verification_method AS methode, ${DATALEK_BEWIJS_SQL} AS klaar
-       FROM domain d WHERE d.organization_id = $1 ORDER BY d.name COLLATE "C"`,
+    `SELECT d.id, d.name::text AS naam, d.verified_at IS NOT NULL AS verified, d.verification_method AS methode, ${DATALEK_BEWIJS_SQL} AS klaar,
+            v.txt_waarde AS bron_txt, v.geverifieerd_at IS NOT NULL AS bron_ok
+       FROM domain d LEFT JOIN datalek_bron_verificatie v ON v.domain_id = d.id
+      WHERE d.organization_id = $1 ORDER BY d.name COLLATE "C"`,
     [organizationId],
   );
   return rows.map((r) => ({
     id: r.id,
     naam: r.naam,
     bewijs: r.klaar ? 'klaar' : !r.verified ? 'onbevestigd' : r.methode === 'dns-txt' ? 'txt_weg' : 'txt_nodig',
+    // Tweede TXT-regel voor de bron (HIBP), alleen zolang de bron hem nog niet zag. Daarna mag hij weg.
+    ...(r.bron_txt && r.bron_ok === false && r.klaar ? { bronRegel: { waarde: r.bron_txt, geverifieerd: false } } : {}),
   }));
 }
 
@@ -151,6 +158,12 @@ export interface DatalekBron {
   zoekDomein(domein: string): Promise<BronAntwoord>;
   /** Lekken van één bevestigd los adres (HIBP breachedaccount). Treffers hebben alias = het deel vóór de @. */
   zoekAdres?(adres: string): Promise<BronAntwoord>;
+  /**
+   * Eigen domeinverificatie van de bron (HIBP Pro: elk klantdomein apart). Zonder deze methodes is er geen
+   * aparte verificatie nodig (testbron). Alleen de openbare TXT-waarde komt terug.
+   */
+  vraagVerificatieAan?(domein: string): Promise<{ status: 'ok'; txt: string } | { status: 'al_geverifieerd' } | { status: 'mislukt'; reden: string }>;
+  controleerVerificatie?(domein: string): Promise<{ status: 'ok' } | { status: 'nog_niet' | 'mislukt'; reden: string }>;
 }
 
 /** Soorten gegevens (Engelse namen bij HIBP) in gewone taal. Onbekend = 'overige gegevens'. */
@@ -264,6 +277,47 @@ export class HibpBron implements DatalekBron {
   zoekAdres(adres: string): Promise<BronAntwoord> {
     return hibpZoekAdres(this.#fetch, this.#sleutel, adres);
   }
+
+  async #post(pad: string, body: unknown): Promise<{ status: number; json: unknown }> {
+    const res = await this.#fetch(`https://haveibeenpwned.com/api/v3/domainVerification/${pad}`, {
+      method: 'POST',
+      headers: { 'hibp-api-key': this.#sleutel, 'user-agent': 'Qbicle-datalekcheck', accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    });
+    let json: unknown = null;
+    try {
+      json = await res.json();
+    } catch {
+      /* leeg of geen JSON */
+    }
+    return { status: res.status, json };
+  }
+
+  async vraagVerificatieAan(domein: string): Promise<{ status: 'ok'; txt: string } | { status: 'al_geverifieerd' } | { status: 'mislukt'; reden: string }> {
+    try {
+      const r = await this.#post('generateDnsToken', { DomainName: domein });
+      const msg = String((r.json as { message?: string } | null)?.message ?? '');
+      if (r.status === 400 && /already been verified/i.test(msg)) return { status: 'al_geverifieerd' };
+      const txt = (r.json as { txtRecordValue?: string } | null)?.txtRecordValue;
+      if (r.status === 200 && typeof txt === 'string' && /^hibp-verify=[A-Za-z0-9_-]{1,200}$/.test(txt)) return { status: 'ok', txt };
+      return { status: 'mislukt', reden: `HTTP ${r.status}${msg ? `: ${msg.slice(0, 200)}` : ''}` };
+    } catch (err) {
+      return { status: 'mislukt', reden: `bron niet bereikbaar: ${(err as Error).name}` };
+    }
+  }
+
+  async controleerVerificatie(domein: string): Promise<{ status: 'ok' } | { status: 'nog_niet' | 'mislukt'; reden: string }> {
+    try {
+      const r = await this.#post('verifyDnsToken', { DomainName: domein });
+      const msg = String((r.json as { message?: string } | null)?.message ?? '');
+      if (r.status === 200 || (r.status === 400 && /already been verified/i.test(msg))) return { status: 'ok' };
+      if (r.status === 400 || r.status === 404) return { status: 'nog_niet', reden: msg.slice(0, 200) || `HTTP ${r.status}` };
+      return { status: 'mislukt', reden: `HTTP ${r.status}` };
+    } catch (err) {
+      return { status: 'mislukt', reden: `bron niet bereikbaar: ${(err as Error).name}` };
+    }
+  }
 }
 
 /** Zoekt één adres op (GET /breachedaccount/{adres}?truncateResponse=false). Gevoelige lekken geeft HIBP hier niet. */
@@ -343,7 +397,7 @@ export class TestDatalekBron implements DatalekBron {
  * (vertalen, filteren van gevoelige lekken en spamlijsten, 403/404) getest wordt zonder abonnement.
  * Domeinen met "geen-lekken" geven 404, met "niet-geverifieerd" 403.
  */
-export const nepHibpFetch: typeof fetch = async (input) => {
+export const nepHibpFetch: typeof fetch = async (input, init) => {
   const url = String(input instanceof Request ? input.url : input);
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
   if (url.endsWith('/api/v3/breaches')) {
@@ -353,6 +407,15 @@ export const nepHibpFetch: typeof fetch = async (input) => {
       { Name: 'NepDating', Title: 'Nep Datingsite (test)', BreachDate: '2024-05-01', DataClasses: ['Email addresses', 'Passwords'], IsSensitive: true },
       { Name: 'NepSpam', Title: 'Nep Spamlijst (test)', BreachDate: '2022-01-01', DataClasses: ['Email addresses'], IsSpamList: true },
     ]);
+  }
+  if (url.includes('/domainVerification/')) {
+    const domein = String((JSON.parse(String(init?.body ?? '{}')) as { DomainName?: string }).DomainName ?? '');
+    if (url.endsWith('/generateDnsToken')) {
+      if (domein.includes('al-bij-bron')) return json({ message: 'Domain has already been verified.' }, 400);
+      return json({ txtRecordValue: 'hibp-verify=dweb_nep' + domein.replace(/[^a-z0-9]/g, '') });
+    }
+    if (domein.includes('niet-geverifieerd')) return json({ message: 'No hibp-verify TXT records were found on the domain.' }, 400);
+    return new Response(null, { status: 200 });
   }
   const acc = /\/api\/v3\/breachedaccount\/([^/?]+)/.exec(url);
   if (acc) {

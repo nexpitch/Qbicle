@@ -18,6 +18,7 @@ import {
   datalekStand,
   datalekTestdomeinen,
   nepHibpFetch,
+  type DatalekBron,
 } from "./datalek.ts";
 
 /**
@@ -129,6 +130,7 @@ async function kandidaten(
   q: Queryable,
   alleen?: string[],
   organizationId?: string,
+  bronVerificatie = false,
 ): Promise<Kandidaat[]> {
   return many<Kandidaat>(
     q,
@@ -142,9 +144,11 @@ async function kandidaten(
       WHERE ${DATALEK_BEWIJS_SQL}
         AND ($1::text[] IS NULL OR d.name = ANY($1::text[]))
         AND ($2::uuid IS NULL OR d.organization_id = $2)
+        -- Bron met eigen domeinverificatie (HIBP): pas vragen als de bron het domein ook geverifieerd heeft.
+        AND (NOT $3::boolean OR EXISTS (SELECT 1 FROM datalek_bron_verificatie v WHERE v.domain_id = d.id AND v.geverifieerd_at IS NOT NULL))
       ORDER BY c.gecontroleerd_at NULLS FIRST, d.name COLLATE "C"
       LIMIT 2000`,
-    [alleen ?? null, organizationId ?? null],
+    [alleen ?? null, organizationId ?? null, bronVerificatie],
   );
 }
 
@@ -185,6 +189,8 @@ export async function datalekPlanning(
   env: NodeJS.ProcessEnv = process.env,
   now = new Date(),
   max = 20,
+  /** De bron verifieert domeinen zelf (HIBP): alleen domeinen die daar al geverifieerd zijn. */
+  bronVerificatie = false,
 ): Promise<{ domainId: string; reden: ZoekReden }[]> {
   const stand = datalekStand(env);
   if (stand === "uit") return [];
@@ -196,6 +202,8 @@ export async function datalekPlanning(
   const rijen = await kandidaten(
     p.pool,
     stand === "test" ? datalekTestdomeinen(env) : undefined,
+    undefined,
+    bronVerificatie,
   );
   const auto = new Map<string, boolean>();
   const uit: { domainId: string; reden: ZoekReden; laatst: number }[] = [];
@@ -466,4 +474,111 @@ export function lekkenlijstFetch(
   )
     return nepHibpFetch;
   return fetch;
+}
+
+/**
+ * Domeinverificatie bij de bron (HIBP Pro): HIBP wil elk klantdomein zelf geverifieerd zien. De worker vraagt per
+ * domein met ons TXT-record (en in het pakket) een eigen TXT-waarde aan, de klant zet die als tweede regel op het
+ * domein (zie "Alvast klaarzetten"), en zodra wij die regel in de DNS zien, laten we HIBP controleren.
+ * Eerste 14 dagen hooguit eens per uur, daarna eens per dag.
+ */
+export async function regelBronVerificatie(
+  p: Pick<Platform, "pool" | "catalog" | "dns">,
+  bron: DatalekBron,
+  env: NodeJS.ProcessEnv = process.env,
+  now = new Date(),
+  max = 50,
+): Promise<{ aangevraagd: number; geverifieerd: number }> {
+  if (
+    !bron.vraagVerificatieAan ||
+    !bron.controleerVerificatie ||
+    datalekStand(env) === "uit"
+  )
+    return { aangevraagd: 0, geverifieerd: 0 };
+  const alleen = datalekStand(env) === "test" ? datalekTestdomeinen(env) : null;
+  let aangevraagd = 0;
+  let geverifieerd = 0;
+  const nieuw = await many<{
+    id: string;
+    name: string;
+    organization_id: string;
+  }>(
+    p.pool,
+    `SELECT d.id, d.name::text AS name, d.organization_id FROM domain d JOIN organization o ON o.id = d.organization_id AND o.kind = 'klant'
+      WHERE ${DATALEK_BEWIJS_SQL} AND NOT EXISTS (SELECT 1 FROM datalek_bron_verificatie v WHERE v.domain_id = d.id)
+        AND ($1::text[] IS NULL OR d.name = ANY($1::text[]))
+      ORDER BY d.name COLLATE "C" LIMIT $2`,
+    [alleen, max],
+  );
+  const inPakket = new Map<string, boolean>();
+  for (const d of nieuw) {
+    if (!inPakket.has(d.organization_id))
+      inPakket.set(
+        d.organization_id,
+        (await datalekcheckInPakket(p, p.pool, d.organization_id)).ok,
+      );
+    if (!inPakket.get(d.organization_id)) continue;
+    const r = await bron.vraagVerificatieAan(d.name);
+    if (r.status === "mislukt") continue;
+    await p.pool.query(
+      `INSERT INTO datalek_bron_verificatie (domain_id, bron, txt_waarde, aangevraagd_at, geverifieerd_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (domain_id) DO NOTHING`,
+      [
+        d.id,
+        bron.naam,
+        r.status === "ok" ? r.txt : "(al geverifieerd)",
+        now,
+        r.status === "al_geverifieerd" ? now : null,
+      ],
+    );
+    if (r.status === "ok") aangevraagd++;
+    else geverifieerd++;
+  }
+  const open = await many<{
+    domain_id: string;
+    name: string;
+    txt_waarde: string;
+  }>(
+    p.pool,
+    `SELECT v.domain_id, d.name::text AS name, v.txt_waarde FROM datalek_bron_verificatie v JOIN domain d ON d.id = v.domain_id
+      WHERE v.geverifieerd_at IS NULL AND ${DATALEK_BEWIJS_SQL}
+        AND ($1::text[] IS NULL OR d.name = ANY($1::text[]))
+        AND (v.laatste_poging_at IS NULL
+             OR (v.aangevraagd_at > $3::timestamptz - interval '14 days' AND v.laatste_poging_at < $3::timestamptz - interval '1 hour')
+             OR v.laatste_poging_at < $3::timestamptz - interval '1 day')
+      ORDER BY v.laatste_poging_at NULLS FIRST LIMIT $2`,
+    [alleen, max, now],
+  );
+  for (const v of open) {
+    // Eerst zelf kijken of de regel er staat: scheelt vragen aan de bron.
+    const records = await p.dns
+      .resolveTxt(v.name, v.name)
+      .catch(() => [] as string[]);
+    const staat = records.some(
+      (r) =>
+        r
+          .trim()
+          .replace(/^"+|"+$/g, "")
+          .trim() === v.txt_waarde,
+    );
+    let fout: string | null = staat
+      ? null
+      : "regel nog niet gevonden in de DNS";
+    if (staat) {
+      const r = await bron.controleerVerificatie(v.name);
+      if (r.status === "ok") {
+        await p.pool.query(
+          "UPDATE datalek_bron_verificatie SET geverifieerd_at = $2, laatste_poging_at = $2, fout = NULL WHERE domain_id = $1",
+          [v.domain_id, now],
+        );
+        geverifieerd++;
+        continue;
+      }
+      fout = r.reden.slice(0, 300);
+    }
+    await p.pool.query(
+      "UPDATE datalek_bron_verificatie SET laatste_poging_at = $2, fout = $3 WHERE domain_id = $1",
+      [v.domain_id, now, fout],
+    );
+  }
+  return { aangevraagd, geverifieerd };
 }

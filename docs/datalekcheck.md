@@ -43,7 +43,12 @@ HIBP wil per klantdomein een eigen bewijs, los van het Qbicle-bewijs. Met Pro ka
 
 Alternatief: HIBP mailt een link naar admin@, hostmaster@, info@, security@ of webmaster@ van het domein.
 
-Dit stuk (stap 1 tot 3 in de domeinbevestiging) is nog **niet** gebouwd: eerst moet het abonnement er zijn. Zonder HIBP-verificatie geeft de bron 403 en tonen we "niet gecontroleerd".
+Gebouwd (2-12-2026, migratie 0105, getest tegen de nagemaakte HIBP; nog niet tegen de echte):
+
+- De worker vraagt per domein met ons TXT-record (en in het pakket) een `hibp-verify=...`-waarde aan en bewaart alleen die openbare waarde in `datalek_bron_verificatie`. Kent HIBP het domein al, dan is het meteen klaar.
+- De klant ziet de tweede regel met kopieerknop op de Datalekken-pagina ("Alvast klaarzetten", of op de actieve pagina de kaart "Nog één regel nodig"). De regel staat op het domein zelf (naam @).
+- De worker kijkt eerst zelf in de DNS of de regel staat, en vraagt pas dan HIBP om te controleren: de eerste 14 dagen hooguit eens per uur, daarna eens per dag.
+- Zolang HIBP het domein niet geverifieerd heeft, plant de worker voor dat domein geen datalekcheck. Op de pagina blijft het "niet gecontroleerd".
 
 ## Zelf testen (zonder klantdata)
 

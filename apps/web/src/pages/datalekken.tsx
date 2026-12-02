@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import { RITME_NAAM, type LosAdres, type OpenbaarLek, type DatalekBewijs, type DatalekInstelling, type DatalekLancering, type DatalekOverzicht, type DatalekRitme } from '@qbicle/platform';
+import { Copy } from './dashboard.tsx';
 import { FormError, Layout, PakketgrensKaart, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -7,7 +8,7 @@ import { FormError, Layout, PakketgrensKaart, Status, type NavOrg, type PageUser
  * Eén getal (open adressen), één zin, één knop. Nooit wachtwoorden: die hebben we niet.
  * Bron alleen onderaan (ontwerpregel), maar wel zichtbaar: dat vraagt de licentie (CC BY 4.0).
  */
-export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekOverzicht; magAfhandelen: boolean; lancering?: DatalekLancering | null; planning?: DatalekInstelling | null; gratis?: DatalekGratis | null; losseAdressen?: { adressen: LosAdres[]; magBeheren: boolean; max: number } | null }) {
+export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekOverzicht; magAfhandelen: boolean; lancering?: DatalekLancering | null; planning?: DatalekInstelling | null; gratis?: DatalekGratis | null; losseAdressen?: { adressen: LosAdres[]; magBeheren: boolean; max: number } | null; bronRegels?: BronRegelDomein[] }) {
   const { o, org } = props;
   const base = `/o/${org.id}`;
   const bevestigd = o.domeinen.filter((d) => d.bevestigd);
@@ -129,6 +130,7 @@ export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekO
       ) : null}
 
       {props.losseAdressen ? <LosseAdressenKaart orgId={org.id} l={props.losseAdressen} /> : null}
+      {props.bronRegels?.length ? <BronRegelKaart domeinen={props.bronRegels} /> : null}
       {props.planning ? <DatalekPlanningKaart orgId={org.id} i={props.planning} actief /> : null}
       {props.gratis ? <WachtwoordcheckKaart /> : null}
       {props.gratis ? <LekkenlijstKaart lekken={props.gratis.lekken} /> : null}
@@ -404,6 +406,41 @@ export function DatalekAdresBevestigdPage() {
   );
 }
 
+type BronRegelDomein = { naam: string; bronRegel?: { waarde: string; geverifieerd: boolean } };
+
+/** Tweede TXT-regel voor de bron (HIBP Pro wil elk klantdomein zelf geverifieerd zien). Alleen de openbare waarde. */
+function BronRegel(props: { naam: string; waarde: string }) {
+  return (
+    <div class="stack-xs" data-bron-regel={props.naam}>
+      <p class="small">
+        Onze bron voor datalekken, Have I Been Pwned, wil ook zelf zien dat het domein van jullie is. Zet deze tweede TXT-regel op <b>{props.naam}</b> zelf
+        (naam: @ of leeg). Zodra we hem zien, laten we de bron controleren.
+      </p>
+      <Copy value={props.waarde} label="TXT-waarde voor Have I Been Pwned" />
+    </div>
+  );
+}
+
+/** Actieve pagina: domeinen die nog op de tweede regel wachten worden niet gecontroleerd. Dat zeggen we hardop. */
+function BronRegelKaart(props: { domeinen: BronRegelDomein[] }) {
+  return (
+    <section class="card stack" aria-labelledby="bronregel-kop" data-bron-regels>
+      <div class="row between">
+        <h2 id="bronregel-kop">Nog één regel nodig</h2>
+        <Status kind="unk">{props.domeinen.length === 1 ? '1 domein niet gecontroleerd' : `${props.domeinen.length} domeinen niet gecontroleerd`}</Status>
+      </div>
+      <ul class="list">
+        {props.domeinen.map((d) => (
+          <li class="list-item">
+            <span class="dot lvl-unk" aria-hidden="true"></span>
+            {d.bronRegel ? <BronRegel naam={d.naam} waarde={d.bronRegel.waarde} /> : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 const BEWIJS: Record<DatalekBewijs, { kind: 'ok' | 'warn' | 'unk'; label: string; zin: string }> = {
   klaar: { kind: 'ok', label: 'Klaar', zin: 'Het TXT-record staat. Laat het staan: we kijken elke dag of het er nog is.' },
   txt_nodig: { kind: 'warn', label: 'TXT-record nodig', zin: 'Bevestigd via e-mail. Voor de datalekcheck vragen we het TXT-record met jullie Qbicle-code.' },
@@ -415,10 +452,10 @@ const BEWIJS: Record<DatalekBewijs, { kind: 'ok' | 'warn' | 'unk'; label: string
  * Zolang de check niet aan staat: aankondiging "binnenkort beschikbaar" (QBICLE_DATALEK_AANKONDIGING), zonder getal
  * en zonder iets te beloven wat nog niet werkt. Wel wat de klant nu al kan klaarzetten: het TXT-record per domein.
  */
-export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondiging?: { verwacht: string } | null; domeinen?: { id: string; naam: string; bewijs: DatalekBewijs }[]; planning?: DatalekInstelling | null; gratis?: DatalekGratis | null; grens?: { zin: string; upgrade?: { knop: string; url: string } } | null }) {
+export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondiging?: { verwacht: string } | null; domeinen?: { id: string; naam: string; bewijs: DatalekBewijs; bronRegel?: { waarde: string; geverifieerd: boolean } }[]; planning?: DatalekInstelling | null; gratis?: DatalekGratis | null; grens?: { zin: string; upgrade?: { knop: string; url: string } } | null }) {
   const { org } = props;
   const domeinen = props.domeinen ?? [];
-  const klaar = domeinen.filter((d) => d.bewijs === 'klaar').length;
+  const klaar = domeinen.filter((d) => d.bewijs === 'klaar' && !d.bronRegel).length;
   return (
     <Layout title="Datalekken" user={props.user} org={org} active="datalekken">
       <div class="intro" data-datalek-binnenkort>
@@ -456,16 +493,17 @@ export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondi
             <ul class="list">
               {domeinen.map((d) => (
                 <li class="list-item" data-datalek-bewijs={d.bewijs}>
-                  <span class={`dot lvl-${BEWIJS[d.bewijs].kind}`} aria-hidden="true"></span>
+                  <span class={`dot lvl-${d.bronRegel ? "warn" : BEWIJS[d.bewijs].kind}`} aria-hidden="true"></span>
                   <div class="stack-xs">
                     <div class="row">
                       <b>{d.naam}</b>
-                      <Status kind={BEWIJS[d.bewijs].kind}>{BEWIJS[d.bewijs].label}</Status>
+                      {d.bronRegel ? <Status kind="warn">Nog één regel</Status> : <Status kind={BEWIJS[d.bewijs].kind}>{BEWIJS[d.bewijs].label}</Status>}
                     </div>
                     <p class="small">
                       {BEWIJS[d.bewijs].zin}{' '}
                       {d.bewijs === 'klaar' ? null : <a href={`/o/${org.id}/domeinen#${d.bewijs === 'onbevestigd' ? 'domein' : 'txt'}-${d.naam}`}>Zo zet je het record</a>}
                     </p>
+                    {d.bronRegel ? <BronRegel naam={d.naam} waarde={d.bronRegel.waarde} /> : null}
                   </div>
                 </li>
               ))}

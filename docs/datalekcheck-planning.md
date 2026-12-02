@@ -71,7 +71,7 @@ Bijvoorbeeld de Gmail van de eigenaar. Er komt een knop "Adres toevoegen". Daaro
 | 2 dec | Gratis wachtwoordcheck en lekkenlijst (vlag `QBICLE_DATALEK_GRATIS`) | jurist 111-112 voor aanzetten | PR 164 |
 | 2 dec | Losse adressen met bevestigingslink (alleen Business) | | PR 164 |
 | 2 dec | Besluit: volledige check alleen in Business en Corporate | | PR 164 |
-| dec, vóór freeze 8 jan | HIBP-verificatie per klantdomein (`generateDnsToken`/`verifyDnsToken`) bouwen tegen de nagemaakte HIBP. In het domeinscherm komt één extra TXT-regel. | | volgt |
+| 2 dec | HIBP-verificatie per klantdomein (`generateDnsToken`/`verifyDnsToken`) tegen de nagemaakte HIBP: tweede TXT-regel op de Datalekken-pagina, planning wacht tot HIBP het domein kent (migratie 0105) | | PR 164 |
 | 8 jan | Freeze 1.0. De aankondiging gaat mee live op 26 jan, de check blijft uit. | | |
 | jan | Jurist: punten 35-41 en 107-114 | jurist geboekt | open |
 | zodra 4 Business-klanten (of toezeggingen van bèta-klanten), zie §8 | Eerst de mail aan HIBP (pakket bij ca. 100 domeinen, wisselen toegestaan?). Daarna HIBP Pro 1 afnemen ($379/mnd, Stripe, jaarlijks verlengd, prijs kan met 60 dagen vooraankondiging omhoog). Sleutel alleen in `.env` en secrets. | akkoord Erik | open |

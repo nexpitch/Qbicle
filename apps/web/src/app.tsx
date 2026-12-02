@@ -1412,7 +1412,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const o = await getDatalekken(p, ctx.s.user.id, ctx.org.id, datalekBronFromEnv());
     const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
     const planning = await getDatalekInstelling(p, ctx.s.user.id, ctx.org.id);
-    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} lancering={o.stand === 'test' ? datalekLancering() : null} planning={planning} gratis={datalekGratisAan() ? { lekken: await recenteLekken(p.pool) } : null} losseAdressen={await getLosseAdressen(p, ctx.s.user.id, ctx.org.id)} />);
+    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} lancering={o.stand === 'test' ? datalekLancering() : null} planning={planning} gratis={datalekGratisAan() ? { lekken: await recenteLekken(p.pool) } : null} losseAdressen={await getLosseAdressen(p, ctx.s.user.id, ctx.org.id)} bronRegels={(await datalekBewijs(p.pool, ctx.org.id)).filter((d) => d.bronRegel)} />);
   });
 
   // Back-up-bewijs (vlag QBICLE_BACKUP, standaard uit) -----------------------------------------

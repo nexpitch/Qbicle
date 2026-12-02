@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { basisPakket, bewakingRitme, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, datalekPlanning, werkLekkenlijstBij, lekkenlijstFetch, datalekStand, datalekGratisAan, losseAdressenVoorControle, controleerLosAdres, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, pruneOffertes, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurProefHerinneringen, verstuurWeekmails, type Mailer } from '@qbicle/platform';
+import { basisPakket, bewakingRitme, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, datalekPlanning, regelBronVerificatie, werkLekkenlijstBij, lekkenlijstFetch, datalekStand, datalekGratisAan, losseAdressenVoorControle, controleerLosAdres, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, pruneOffertes, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurProefHerinneringen, verstuurWeekmails, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
@@ -158,7 +158,10 @@ async function datalekken(): Promise<void> {
   if (datalekStand() === 'uit') return;
   const bron = datalekBronFromEnv();
   if (!bron) return;
-  for (const { domainId, reden } of await datalekPlanning({ pool, catalog: loadCatalog() })) {
+  // HIBP wil elk klantdomein ook zelf geverifieerd zien: tweede TXT-regel aanvragen en controleren.
+  const verif = await regelBronVerificatie({ pool, catalog: loadCatalog(), dns: domainDeps.dns }, bron);
+  if (verif.aangevraagd || verif.geverifieerd) console.log(`datalekcheck: ${verif.aangevraagd} domein(en) bij de bron aangemeld, ${verif.geverifieerd} geverifieerd`);
+  for (const { domainId, reden } of await datalekPlanning({ pool, catalog: loadCatalog() }, process.env, new Date(), 20, Boolean(bron.vraagVerificatieAan))) {
     // Met DNS: vlak voor de vraag aan de bron live kijken of het TXT-record er nog staat.
     const r = await controleerDatalekken(pool, bron, domainId, new Date(), domainDeps, reden);
     if (r.nieuw) ctx.log!(`Datalekcheck: ${r.nieuw} nieuwe treffer(s).`);

@@ -112,6 +112,29 @@ describe.skipIf(!hasDb)("Datalekken: binnenkort beschikbaar", () => {
     );
   });
 
+  it("tweede TXT-regel voor HIBP: zichtbaar met kopieerknop zolang de bron hem nog niet zag", async () => {
+    process.env.QBICLE_DATALEK = "";
+    process.env.QBICLE_DATALEK_AANKONDIGING = "";
+    const id = (
+      await p.pool.query("SELECT id FROM domain WHERE name = 'bakkerij.nl'")
+    ).rows[0].id;
+    await p.pool.query(
+      "INSERT INTO datalek_bron_verificatie (domain_id, bron, txt_waarde) VALUES ($1, 'hibp', 'hibp-verify=dweb_test123')",
+      [id],
+    );
+    let html = await page(`/o/${org}/datalekken`);
+    expect(html).toContain('data-bron-regel="bakkerij.nl"');
+    expect(html).toContain('data-kopieer="hibp-verify=dweb_test123"');
+    expect(html).toContain("0 van 3 klaar");
+    await p.pool.query(
+      "UPDATE datalek_bron_verificatie SET geverifieerd_at = now()",
+    );
+    html = await page(`/o/${org}/datalekken`);
+    expect(html).not.toContain("data-bron-regel");
+    expect(html).toContain("1 van 3 klaar");
+    await p.pool.query("DELETE FROM datalek_bron_verificatie");
+  });
+
   it("kies alvast hoe vaak: kaart op de binnenkort-pagina, opslaan via de API, nu controleren nog dicht", async () => {
     process.env.QBICLE_DATALEK = "";
     expect(await page(`/o/${org}/datalekken`)).toContain(

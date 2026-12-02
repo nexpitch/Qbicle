@@ -2,11 +2,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   controleerDatalekken,
   datalekGebruiktDezeMaand,
+  datalekBewijs,
   datalekPlanning,
+  HibpBron,
   getDatalekInstelling,
   nepHibpFetch,
   one,
   redenVoor,
+  regelBronVerificatie,
   setDatalekInstelling,
   TestDatalekBron,
   vraagDatalekControleAan,
@@ -302,5 +305,95 @@ describe.skipIf(!hasDb)("datalekcheck slim inplannen", () => {
       (await getDatalekInstelling(p, user, org, ruim)).automatisch.ok,
     ).toBe(true);
     expect(await datalekPlanning(p, ruim)).toHaveLength(3);
+  });
+
+  it("HIBP-verificatie per klantdomein: tweede TXT-regel aanvragen, in de DNS zien, bron laat controleren, dan pas plannen", async () => {
+    const ruim = { ...AAN, QBICLE_DATALEK_MAANDBUDGET: "50" };
+    const hibp = new HibpBron({ apiKey: "test-sleutel", fetch: nepHibpFetch });
+    await p.pool.query(
+      "UPDATE domain SET name = 'al-bij-bron.nl' WHERE id = $1",
+      [domeinen[2]],
+    );
+    const now = new Date();
+    expect(await regelBronVerificatie(p, hibp, ruim, now)).toEqual({
+      aangevraagd: 2,
+      geverifieerd: 1,
+    });
+    // Nog niets in de DNS: alleen het domein dat de bron al kende komt in de planning.
+    expect(await datalekPlanning(p, ruim, now, 20, true)).toEqual([
+      { domainId: domeinen[2], reden: "eerste" },
+    ]);
+    const bewijs = await datalekBewijs(p.pool, org);
+    const a = bewijs.find((d) => d.naam === "a-bakkerij.nl")!;
+    expect(a.bronRegel).toEqual({
+      waarde: "hibp-verify=dweb_nepabakkerijnl",
+      geverifieerd: false,
+    });
+    expect(
+      bewijs.find((d) => d.naam === "al-bij-bron.nl")!.bronRegel,
+    ).toBeUndefined();
+    // Regel nog niet gezet: we vragen de bron niets en noteren waarom.
+    expect(await regelBronVerificatie(p, hibp, ruim, now)).toEqual({
+      aangevraagd: 0,
+      geverifieerd: 0,
+    });
+    expect(
+      (await one<{ fout: string }>(
+        p.pool,
+        "SELECT fout FROM datalek_bron_verificatie WHERE domain_id = $1",
+        [domeinen[0]],
+      ))!.fout,
+    ).toBe("regel nog niet gevonden in de DNS");
+    // Binnen het uur niet opnieuw; daarna wel, en nu staat de regel er.
+    p.dns.set("a-bakkerij.nl", [
+      "v=spf1 -all",
+      "hibp-verify=dweb_nepabakkerijnl",
+    ]);
+    expect(
+      (
+        await regelBronVerificatie(
+          p,
+          hibp,
+          ruim,
+          new Date(now.getTime() + 10 * 60_000),
+        )
+      ).geverifieerd,
+    ).toBe(0);
+    expect(
+      (
+        await regelBronVerificatie(
+          p,
+          hibp,
+          ruim,
+          new Date(now.getTime() + 61 * 60_000),
+        )
+      ).geverifieerd,
+    ).toBe(1);
+    expect(
+      (await datalekPlanning(p, ruim, now, 20, true))
+        .map((x) => x.domainId)
+        .sort(),
+    ).toEqual([domeinen[0], domeinen[2]].sort());
+    expect(
+      (await datalekBewijs(p.pool, org)).find(
+        (d) => d.naam === "a-bakkerij.nl",
+      )!.bronRegel,
+    ).toBeUndefined();
+    // Bron zonder eigen verificatie (testbron): niets aanvragen, planning zoals voorheen.
+    expect(await regelBronVerificatie(p, bron, ruim, now)).toEqual({
+      aangevraagd: 0,
+      geverifieerd: 0,
+    });
+    expect(await datalekPlanning(p, ruim, now)).toHaveLength(3);
+    // Niet in het pakket: geen aanvraag bij de bron.
+    await p.pool.query("DELETE FROM datalek_bron_verificatie");
+    await p.pool.query(
+      `INSERT INTO subscription (organization_id, plan, billing_interval, monthly_price_cents, status) VALUES ($1, 'mkb', 'jaar', 4900, 'actief')`,
+      [org],
+    );
+    expect(await regelBronVerificatie(p, hibp, ruim, now)).toEqual({
+      aangevraagd: 0,
+      geverifieerd: 0,
+    });
   });
 });
