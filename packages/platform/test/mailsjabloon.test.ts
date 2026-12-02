@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aanhef, BrevoMailer, isOpenbaarHttps, logoUrlVoor, DEFAULT_CONFIG, maakMail, mailOmgevingFromEnv, opgemaakt, referentieVoor, tekstNaarOpmaak, type MailOmgeving } from '../src/index.ts';
+import { aanhef, BrevoMailer, isOpenbaarHttps, logoIsBereikbaar, logoUrlVoor, DEFAULT_CONFIG, maakMail, mailOmgevingFromEnv, opgemaakt, referentieVoor, tekstNaarOpmaak, type MailOmgeving } from '../src/index.ts';
 
 const omg: MailOmgeving = { appOrigin: 'https://app.qbicle.nl', leverancier: DEFAULT_CONFIG.supplier };
 
@@ -100,10 +100,38 @@ describe('mailsjabloon', () => {
       calls.push(init.body as string);
       return new Response('{}', { status: 201 });
     }) as unknown as typeof fetch;
-    await new BrevoMailer({ apiKey: 'k'.repeat(30), from: { email: 'noreply@qbicle.nl', name: 'Qbicle' }, fetch: f, sjabloon: omg }).send({ to: 'a@b.nl', subject: 's', text: 'Hoi daar.' });
+    await new BrevoMailer({ apiKey: 'k'.repeat(30), from: { email: 'noreply@qbicle.nl', name: 'Qbicle' }, fetch: f, sjabloon: omg, controleerLogo: async () => true }).send({ to: 'a@b.nl', subject: 's', text: 'Hoi daar.' });
     const body = JSON.parse(calls[0]!);
     expect(body.htmlContent).toContain('woordmerk-mail.png');
     expect(body.textContent).toContain('Hallo,');
+  });
+
+  it('logo laadt niet (bijv. app nog niet live): tekst "Qbicle", nooit een kapot plaatje; uitkomst wordt bewaard', async () => {
+    const calls: string[] = [];
+    let controles = 0;
+    const f = (async (_u: string, init: RequestInit) => {
+      calls.push(init.body as string);
+      return new Response('{}', { status: 201 });
+    }) as unknown as typeof fetch;
+    const m = new BrevoMailer({ apiKey: 'k'.repeat(30), from: { email: 'noreply@qbicle.nl', name: 'Qbicle' }, fetch: f, sjabloon: omg, controleerLogo: async () => (controles++, false) });
+    await m.send({ to: 'a@b.nl', subject: 's', text: 'Hoi daar.' });
+    await m.send({ to: 'a@b.nl', subject: 's', text: 'Nog een.' });
+    for (const c of calls) {
+      const html = JSON.parse(c).htmlContent as string;
+      expect(html).not.toMatch(/<img /);
+      expect(html).toContain('>Qbicle</span>');
+    }
+    expect(controles).toBe(1);
+  });
+
+  it('logoIsBereikbaar: alleen een openbaar https-adres dat een afbeelding teruggeeft', async () => {
+    const png = (async () => new Response('x', { status: 200, headers: { 'content-type': 'image/png' } })) as unknown as typeof fetch;
+    const html = (async () => new Response('x', { status: 200, headers: { 'content-type': 'text/html' } })) as unknown as typeof fetch;
+    const weg = (async () => { throw new Error('ENOTFOUND'); }) as unknown as typeof fetch;
+    expect(await logoIsBereikbaar('https://app.qbicle.nl/static/woordmerk-mail.png', png)).toBe(true);
+    expect(await logoIsBereikbaar('https://app.qbicle.nl/static/woordmerk-mail.png', html)).toBe(false);
+    expect(await logoIsBereikbaar('https://app.qbicle.nl/static/woordmerk-mail.png', weg)).toBe(false);
+    expect(await logoIsBereikbaar('http://localhost:3300/static/woordmerk-mail.png', png)).toBe(false);
   });
 
   it('omgeving uit env: logo-adres en leverancier', () => {

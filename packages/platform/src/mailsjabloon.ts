@@ -71,6 +71,8 @@ export interface MailOmgeving {
   /** Vast adres van het woordmerk voor mail (wit op Nacht). Standaard <appOrigin>/static/woordmerk-mail.png. */
   logoUrl?: string;
   leverancier: Pick<SupplierDetails, 'naam' | 'handelsnaam' | 'kvk' | 'adres' | 'postcodePlaats'>;
+  /** false: het logo-adres bleek niet bereikbaar (zie BrevoMailer); dan alleen de tekst "Qbicle". */
+  logoBereikbaar?: boolean;
 }
 
 // Kleuren uit docs/merk.md en het designsysteem (Licht voor het platform).
@@ -142,7 +144,8 @@ export function referentieVoor(id: string): string {
  * afbeeldingsicoon tonen en zetten we alleen de tekst "Qbicle" in de kop. Een data:-adres mag
  * alleen voor de voorbeeldbestanden (mail-voorbeeld-cli), niet in verstuurde mail.
  */
-export function logoUrlVoor(omg: Pick<MailOmgeving, 'appOrigin' | 'logoUrl'>): string | null {
+export function logoUrlVoor(omg: Pick<MailOmgeving, 'appOrigin' | 'logoUrl' | 'logoBereikbaar'>): string | null {
+  if (omg.logoBereikbaar === false) return null;
   const url = omg.logoUrl?.trim() || `${omg.appOrigin.replace(/\/+$/, '')}/static/woordmerk-mail.png`;
   if (url.startsWith('data:image/png;base64,')) return url;
   return isOpenbaarHttps(url) ? url : null;
@@ -164,7 +167,7 @@ export function isOpenbaarHttps(url: string): boolean {
 }
 
 /** Kop links: het woordmerk als het kan laden, anders netjes de tekst (nooit een kapot icoon). */
-function logoHtml(omg: Pick<MailOmgeving, 'appOrigin' | 'logoUrl'>): string {
+function logoHtml(omg: Pick<MailOmgeving, 'appOrigin' | 'logoUrl' | 'logoBereikbaar'>): string {
   const url = logoUrlVoor(omg);
   const tekst = `font-family:${KOPLETTER};font-size:22px;font-weight:700;line-height:44px;color:#FFFFFF;letter-spacing:-0.01em;`;
   if (!url) return `<span style="${tekst}">Qbicle</span>`;
@@ -378,4 +381,21 @@ export function tekstNaarOpmaak(text: string): MailOpmaak {
     return { kop: eerste.tekst, blokken };
   }
   return { blokken };
+}
+
+/**
+ * Kijkt of het logo echt te laden is: een openbaar https-adres dat een afbeelding teruggeeft.
+ * Alleen dan komt het als afbeelding in de mail; anders zou bijv. iPhone Mail een vakje met een
+ * vraagteken tonen.
+ */
+export async function logoIsBereikbaar(url: string, f: typeof fetch = fetch, timeoutMs = 4000): Promise<boolean> {
+  if (!isOpenbaarHttps(url)) return false;
+  try {
+    const res = await f(url, { method: 'GET', redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+    const soort = res.headers.get('content-type') ?? '';
+    await res.body?.cancel().catch(() => undefined);
+    return res.ok && soort.startsWith('image/');
+  } catch {
+    return false;
+  }
 }
