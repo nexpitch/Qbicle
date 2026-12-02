@@ -26,3 +26,21 @@ Vastgesteld door Erik op 29-11-2026, na de analyse van Intruder.
 ## Voorbeeld
 
 "Raakt dit nieuws jou?" op de bewakingspagina volgt de regels: één zin als antwoord, alleen de lekken die jullie raken als lijst, de rest ingeklapt, de technische gegevens (CVE, EPSS, datum) achter "Technisch".
+
+## Goedgekeurde ontwerpen veranderen alleen als het beter is
+
+Vastgesteld op 1-12-2026, nadat de klikbare klantdemo het verloop als alleen een lijn toonde. Het goedgekeurde ontwerp (en het platform) heeft een lijn met daaronder staven.
+
+- Een ontwerp dat Erik heeft goedgekeurd (versie in de cockpit, tab Designs) of dat in het platform staat, is de norm voor demo's, mockups en nieuwe schermen.
+- Aanpassen mag alleen als het aantoonbaar beter is voor de gebruiker: sneller te snappen, minder klikken, minder vaktaal of toegankelijker.
+- Elke aanpassing krijgt in de cockpit-versiehistorie een voor- en na-beeld en één zin met de reden. Nooit stilzwijgend, ook niet in een demo.
+- Twijfel je of het beter is, laat het dan zoals het is en stel de wijziging voor.
+
+## Elke verwijzing is een knop
+
+- Een stap die naar een ander scherm of tabblad verwijst ("open het tabblad Persoonsgegevens") heeft een knop of link die er direct heen gaat.
+- Een actie heeft één duidelijke knop voor de eerste stap. Moet iemand anders iets doen (webbouwer, hostingpartij, domeinbeheerder), dan staat er een kant-en-klare tekst om te kopiëren.
+- Een vakterm (bewaartermijn, DMARC, plug-in) leggen we in dezelfde zin uit, met een link naar het helpartikel.
+- Elke status "Aandacht" of "Niet gecontroleerd" heeft een vervolgstap.
+
+De verbeterpunten die hieruit volgen voor het platform staan in [ux-verbeterlijst.md](ux-verbeterlijst.md).

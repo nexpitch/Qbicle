@@ -100,9 +100,24 @@ const ACTIE: Record<string, string> = {
   'partner.actie_bijgewerkt': 'Actie bijgewerkt',
   'mfa.ingesteld': 'Tweestapsverificatie aangezet',
   'commissie.factuur_ingediend': 'Factuur ingediend',
+  'org.gewijzigd': 'Partnergegevens gewijzigd',
+  'abonnement.gestart': 'Abonnement gestart',
+  'abonnement.geactiveerd': 'Abonnement actief',
+  'uitnodiging.ingetrokken': 'Uitnodiging ingetrokken',
+  'commissie.factuur_goedgekeurd': 'Factuur goedgekeurd door Qbicle',
+  'commissie.factuur_afgewezen': 'Factuur afgewezen door Qbicle',
+  'commissie.factuur_betaald': 'Factuur betaald',
 };
 
 const ACTIE_STATUS: Record<string, string> = { open: 'weer open', bezig: 'opgepakt', gedaan: 'afgevinkt', bevestigd: 'bevestigd', genegeerd: 'uitgesteld' };
+
+/** Logboekregel in gewone taal. Een onbekende actie toont nooit de technische naam. */
+export function partnerLogTekst(actie: string): string {
+  if (ACTIE[actie]) return ACTIE[actie];
+  if (actie.startsWith('commissie.')) return 'Commissie bijgewerkt';
+  if (actie.startsWith('abonnement.')) return 'Abonnement bijgewerkt';
+  return 'Wijziging';
+}
 
 function abonnementTekst(k: PortaalKlant): string {
   if (k.gratisBasis) return 'Basis, gratis';
@@ -296,7 +311,7 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
           <ul class="kort-lijst pp-log">
             {pp.logboek.map((l) => (
               <li>
-                <b>{ACTIE[l.actie] ?? l.actie}</b>
+                <b>{partnerLogTekst(l.actie)}</b>
                 {l.klant ? <span> · {l.klant}</span> : null}
                 <span class="small muted">
                   {' '}
@@ -1233,7 +1248,7 @@ export function PartnerOvereenkomstPage(props: { user: PageUser; a: PartnerAccou
     return (
       <li>
         <b>
-          {ACTIE[l.actie] ?? l.actie}
+          {partnerLogTekst(l.actie)}
           {naar ? `: ${naar}` : ''}
         </b>
         {klant ? <span> · {klant}</span> : null}
