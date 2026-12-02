@@ -19,8 +19,8 @@ Eén getal, één zin, één knop (docs/ontwerpregels.md):
 | --- | --- | --- | --- |
 | Geen mails, of niets herkend | – (grijs) | "We hebben nog geen back-upmails ontvangen. Niet gecontroleerd is niet hetzelfde als in orde." | Zo stel je het in |
 | Gelukt | 9 uur geleden (groen) | "Laatste geslaagde back-up: 9 uur geleden." | geen |
-| Let op | 2 dagen geleden (oranje) | bijv. "De laatste poging van Server mislukte. De back-up van 20 uur geleden is nog wel goed." | Stuur naar mijn IT-partner |
-| Mislukt | 4 dagen geen back-up (rood) | "Al 4 dagen geen geslaagde back-up van Server." | Stuur naar mijn IT-partner |
+| Let op | 2 dagen geleden (oranje) | bijv. "De laatste poging van Server mislukte. De back-up van 20 uur geleden is volgens de melding wel gelukt." | Stuur naar mijn IT-partner |
+| Mislukt / geen back-up gemeld | 4 dagen geen back-up (rood) | "Al 4 dagen geen melding van een geslaagde back-up van Server." Label "Back-up mislukt" alleen als het pakket dat meldde, anders "Geen back-up gemeld" (ook de mail kan haperen). | Stuur naar mijn IT-partner |
 
 Bij meer taken bepaalt de slechtste de kleur, en het getal is de oudste "laatste geslaagde" (nooit mooier dan het is). Daaronder per taak een regel.
 
@@ -31,6 +31,10 @@ Bij meer taken bepaalt de slechtste de kleur, en het getal is de oudste "laatste
 ## Op "Download mijn stand"
 
 Is er minstens één herkende melding en staat de vlag aan, dan staat onder **Gecontroleerd door Qbicle** een blok "Back-up": laatste geslaagde back-up met datum en tijd, per taak de laatste geslaagde, en de zin dat dit bewijst dat het pakket meldde dat de back-up lukte, niet dat terugzetten getest is. De vraag onder "Opgegeven door jou" blijft staan (terugzetten testen kunnen we niet zien) en verwijst naar het blok. Zonder meldingen verandert de pdf niet.
+
+## Wat we wel en niet kunnen zeggen
+
+Een melding bewijst alleen dat het back-uppakket meldde dat de back-up lukte. Niet waar de back-up staat (los van je systemen of niet), niet dat terugzetten werkt, en niet dat er geen andere back-ups zijn. Komt er geen melding, dan zeggen we "geen melding van een geslaagde back-up", niet "geen back-up". De vraag onder "Opgegeven door jou" (los van je systemen, terugzetten getest) blijft daarom staan. Nepmeldingen: wie het adres kent kan mail sturen; afzender vastleggen staat voor 1.1.
 
 ## Herkende pakketten
 

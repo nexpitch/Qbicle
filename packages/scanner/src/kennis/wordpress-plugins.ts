@@ -45,16 +45,17 @@ export const WP_BEKENDE_PLUGINS: WpBekendePlugin[] = [
   { slug: 'wps-hide-login', naam: 'WPS Hide Login', categorie: 'beveiliging' },
 
   // Back-ups
-  { slug: 'updraftplus', naam: 'UpdraftPlus', categorie: 'back-up', leest: 'datum laatste back-up, gelukt, opslag buiten de server' },
-  { slug: 'backwpup', naam: 'BackWPup', categorie: 'back-up', leest: 'datum laatste back-up, opslag buiten de server' },
-  { slug: 'duplicator', naam: 'Duplicator', categorie: 'back-up', leest: 'datum laatste pakket (alleen op de server)' },
-  { slug: 'duplicator-pro', naam: 'Duplicator Pro', categorie: 'back-up', leest: 'datum laatste pakket' },
-  { slug: 'all-in-one-wp-migration', naam: 'All-in-One WP Migration', categorie: 'back-up', leest: 'datum laatste back-upbestand (op de server)' },
+  { slug: 'updraftplus', naam: 'UpdraftPlus', categorie: 'back-up', leest: 'datum laatste back-up, gelukt, of opslag buiten de server is ingesteld' },
+  { slug: 'backwpup', naam: 'BackWPup', categorie: 'back-up', leest: 'laatste start van een back-uptaak, of opslag buiten de server is ingesteld' },
+  { slug: 'duplicator', naam: 'Duplicator', categorie: 'back-up', leest: 'datum laatste afgeronde pakket (deze plug-in bewaart alleen op de server)' },
+  { slug: 'duplicator-pro', naam: 'Duplicator Pro', categorie: 'back-up', leest: 'datum laatste afgeronde pakket' },
+  { slug: 'all-in-one-wp-migration', naam: 'All-in-One WP Migration', categorie: 'back-up', leest: 'datum laatste back-upbestand op de server, of een clouduitbreiding actief is' },
   { slug: 'wpvivid-backuprestore', naam: 'WPvivid Backup', categorie: 'back-up' },
   { slug: 'backup-backup', naam: 'Backup Migration', categorie: 'back-up' },
   { slug: 'blogvault-real-time-backup', naam: 'BlogVault', categorie: 'back-up' },
   { slug: 'vaultpress', naam: 'VaultPress', categorie: 'back-up' },
   { slug: 'jetpack', naam: 'Jetpack', categorie: 'back-up' },
+  { slug: 'jetpack-backup', naam: 'Jetpack VaultPress Backup', categorie: 'back-up' },
   { slug: 'wp-time-capsule', naam: 'WP Time Capsule', categorie: 'back-up' },
   { slug: 'backupbuddy', naam: 'Solid Backups (BackupBuddy)', categorie: 'back-up' },
 

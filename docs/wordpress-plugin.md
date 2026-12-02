@@ -111,12 +111,20 @@ juridisch oordeel. Code: `wordpress-plugin/qbicle/signalen.php` (lezen), `packag
 
 | Controle | Wat de plug-in leest | Risico | Aandacht | Niet gecontroleerd |
 |---|---|---|---|---|
-| Back-ups | UpdraftPlus, BackWPup, Duplicator, All-in-One WP Migration: datum laatste back-up, gelukt, opslag buiten de server. Back-upbestanden op bekende plekken: aantal, en of het eerste te downloaden is (HEAD-verzoek aan de eigen website, downloadt niets) | back-up openbaar te downloaden | ouder dan 30 dagen, mislukt, alleen op de server | geen back-upplug-in (hosting kan het doen), of dienst zonder zichtbare datum (BlogVault, Jetpack e.d.) |
+| Back-ups | UpdraftPlus, BackWPup, Duplicator, All-in-One WP Migration: datum laatste back-up, gelukt (alleen UpdraftPlus), of opslag buiten de server is *ingesteld*. Back-upbestanden op bekende plekken: aantal, en of het eerste te downloaden is (HEAD-verzoek aan de eigen website, downloadt niets) | back-up openbaar te downloaden | ouder dan 30 dagen, mislukt, plug-in bewaart alleen op deze server (zin zegt erbij dat we een kopie elders niet kunnen zien) | geen back-upplug-in (hosting kan het doen), dienst zonder zichtbare datum (BlogVault, Jetpack e.d.), plek onbekend, of onbekend of de back-up lukte (BackWPup) |
 | Instellingen | open registratie + standaardrol, WP_DEBUG_DISPLAY, bestandseditor, aantal beheerders, bestaat gebruiker "admin" (ja/nee), debug.log openbaar | registratie als beheerder/redacteur, debug.log openbaar | foutmeldingen zichtbaar, bestandseditor aan, meer dan 3 beheerders, gebruiker "admin" | plug-in kon niet lezen |
 | Tweestap | bekende 2FA-plug-ins (Two Factor, WP 2FA, Wordfence, Solid Security, Google Authenticator): aantal beheerders met 2FA | | geen 2FA-plug-in, of niet alle beheerders | 2FA-plug-in waarvan we het gebruik niet zien (bijv. miniOrange) |
 | AVG-verzoeken | WordPress-kern (Extra > Persoonsgegevens): aantal open verzoeken, hoeveel ouder dan 30 dagen, datum oudste | open langer dan 30 dagen | open verzoek | |
 | Privacy en cookies | privacypagina ingesteld/gepubliceerd/bijgewerkt; cookieplug-in herkend uit de lijst | | geen of ongepubliceerde privacyverklaring, ouder dan 2 jaar | |
 | Risicovolle of verlaten plug-ins | uit de lijst plug-ins + kennisbasis + WordPress.org-gegevens | risicovolle plug-in aan (bestandsbeheer, database, inlog zonder wachtwoord, code uitvoeren) | risicovolle plug-in uit maar geïnstalleerd, verlaten plug-in aan | |
+
+### Wat we over back-ups wel en niet kunnen zeggen
+
+De plug-in leest alleen wat de back-up-plug-in op de website zelf vastlegt. Daarom:
+
+- **Wel:** de datum van de laatste back-up volgens die plug-in; of die gelukt is (alleen UpdraftPlus legt dat vast; Duplicator telt alleen afgeronde pakketten); of de plug-in is ingesteld om ook naar cloudopslag of een andere server te kopiëren; of back-upbestanden op deze server voor iedereen te downloaden zijn (getest).
+- **Niet:** back-ups die de hostingpartij maakt, een andere back-updienst buiten WordPress, een handmatig gedownloade export, en of een kopie echt is aangekomen op de ingestelde bestemming. Bij Jetpack, BlogVault, ManageWP e.d. zien we niet eens of back-up aan staat.
+- **Dus:** we zeggen nooit "geen back-up elders" of "alleen op dezelfde server". Wel: "*Plug-in* bewaart back-ups alleen op deze server. Of er ook een kopie elders is, bijvoorbeeld bij je hostingpartij, kunnen we niet zien." Staat er naast een lokale plug-in een dienst die we niet kunnen lezen (bijv. Jetpack), dan zeggen we niets over de plek ("niet gecontroleerd"). "In orde" alleen bij een recente, geslaagde back-up met opslag buiten de server ingesteld, en dan staat er "ingesteld".
 
 **Kennisbasis**: `packages/scanner/src/kennis/wordpress-plugins.ts`, ruim 75 bekende plug-ins per categorie
 (beveiliging, back-up, tweestap, cookies, formulieren, mail, beheer op afstand, risicovol), met wat we eruit lezen. Uitbreiden

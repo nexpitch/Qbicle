@@ -147,7 +147,15 @@ function qbicle_sig_privacy(): array {
 /* Back-ups                                                            */
 /* ------------------------------------------------------------------ */
 
-/** Laatste back-up per bekende plug-in. 'extern' = kopie buiten de server (true/false), null = onbekend. */
+/**
+ * Laatste back-up per bekende plug-in. We lezen alleen de instellingen en datums van die plug-in zelf.
+ *
+ * 'laatste' = laatste back-up volgens de plug-in. 'gelukt' = true/false als de plug-in dat vastlegt, anders null.
+ * 'extern'  = true:  de plug-in is ingesteld om ook buiten de server op te slaan (of de kopie daar aankwam, zien we niet);
+ *             false: deze plug-in bewaart alleen op deze server (een kopie bij de hostingpartij of een handmatige download
+ *                    kunnen we niet zien en dus niet uitsluiten);
+ *             null:  onbekend.
+ */
 function qbicle_sig_backup_bronnen(): array {
 	global $wpdb;
 	$uit = array();
@@ -177,16 +185,19 @@ function qbicle_sig_backup_bronnen(): array {
 				}
 			}
 		}
-		$uit[] = array('plugin' => 'backwpup', 'laatste' => qbicle_iso($laatst), 'extern' => $jobs ? $extern : null);
+		// 'lastrun' is de laatste start van een taak; of die gelukt is, legt BackWPup hier niet vast.
+		$uit[] = array('plugin' => 'backwpup', 'laatste' => qbicle_iso($laatst), 'gelukt' => null, 'extern' => $jobs ? $extern : null);
 	}
 	foreach (array('duplicator' => 'duplicator_packages', 'duplicator-pro' => 'duplicator_pro_packages') as $slug => $t) {
 		if (qbicle_slug_actief($slug)) {
 			$tabel  = $wpdb->prefix . $t;
 			$laatst = null;
 			if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $tabel)) === $tabel) {
-				$d      = $wpdb->get_var("SELECT MAX(created) FROM `$tabel`"); // phpcs:ignore
+				// Alleen afgeronde pakketten (status 100 = klaar); afgebroken pakketten zijn geen back-up.
+				$d      = $wpdb->get_var("SELECT MAX(created) FROM `$tabel` WHERE status >= 100"); // phpcs:ignore
 				$laatst = $d ? qbicle_iso(strtotime($d)) : null;
 			}
+			// Duplicator (gratis) kan alleen op de server opslaan; Duplicator Pro kan ook naar cloudopslag (lezen we niet).
 			$uit[] = array('plugin' => $slug, 'laatste' => $laatst, 'extern' => $slug === 'duplicator' ? false : null);
 		}
 	}
@@ -195,10 +206,19 @@ function qbicle_sig_backup_bronnen(): array {
 		foreach ((array) glob(WP_CONTENT_DIR . '/ai1wm-backups/*.wpress') as $f) {
 			$laatst = max($laatst, (int) @filemtime($f));
 		}
-		$uit[] = array('plugin' => 'all-in-one-wp-migration', 'laatste' => qbicle_iso($laatst), 'extern' => false);
+		// Zonder uitbreiding bewaart All-in-One WP Migration alleen op de server. Met een clouduitbreiding kan het ook
+		// elders; of die ook voor de laatste back-up gebruikt is, zien we niet, dus dan 'onbekend'.
+		$cloud = false;
+		foreach (array('gdrive', 'dropbox', 's3', 'onedrive', 'ftp', 'box', 'b2', 'azure-storage', 'pcloud', 'webdav', 's3-client', 'digitalocean', 'gcloud-storage', 'mega') as $ext) {
+			if (qbicle_slug_actief('all-in-one-wp-migration-' . $ext . '-extension')) {
+				$cloud = true;
+			}
+		}
+		$uit[] = array('plugin' => 'all-in-one-wp-migration', 'laatste' => qbicle_iso($laatst), 'extern' => $cloud ? null : false);
 	}
-	// Diensten die de back-up buiten de website maken; de datum zien we hier niet.
-	foreach (array('jetpack', 'vaultpress', 'blogvault-real-time-backup', 'wpvivid-backuprestore', 'backup-backup', 'wp-time-capsule', 'backupbuddy', 'mainwp-child', 'worker') as $slug) {
+	// Plug-ins die back-ups buiten de website kúnnen maken. Of die functie aan staat en wanneer de laatste back-up
+	// was, zien we hier niet (bij Jetpack is back-up bijvoorbeeld een los, betaald onderdeel).
+	foreach (array('jetpack', 'jetpack-backup', 'vaultpress', 'blogvault-real-time-backup', 'wpvivid-backuprestore', 'backup-backup', 'wp-time-capsule', 'backupbuddy', 'mainwp-child', 'worker') as $slug) {
 		if (qbicle_slug_actief($slug)) {
 			$uit[] = array('plugin' => $slug, 'laatste' => null, 'extern' => null);
 		}
