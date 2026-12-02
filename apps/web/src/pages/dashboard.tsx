@@ -116,7 +116,7 @@ export interface DashSection {
 }
 
 export function DashboardPage(
-  props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean; checklist?: Checklist; gids?: Startgids; magWijzigen?: boolean; bewaking?: Child },
+  props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean; checklist?: Checklist; gids?: Startgids; magWijzigen?: boolean; bewaking?: Child; itPartner?: { kaart: Child; bovenaan: boolean } },
 ) {
   const { d, org, b } = props;
   const base = `/o/${org.id}`;
@@ -150,6 +150,9 @@ export function DashboardPage(
 
       <VoorbeeldMelding namen={d.domains.namen} base={base} magVerwijderen={props.demo} />
 
+      {/* Nog te bevestigen IT-partner: bovenaan, zodat de eigenaar het meteen ziet. */}
+      {props.itPartner?.bovenaan ? props.itPartner.kaart : null}
+
       {/* Vóór de eerste scan is Aan de slag de stand van zaken: niet twee keer "Voeg je domein toe". */}
       {d.hasData || !props.gids ? <Stand d={d} dek={dek} base={base} /> : null}
       {props.gids ? <StartgidsKaart g={props.gids} orgId={org.id} magWijzigen={Boolean(props.magWijzigen)} /> : null}
@@ -168,6 +171,8 @@ export function DashboardPage(
       )}
 
       {props.bewaking ?? null}
+
+      {props.itPartner && !props.itPartner.bovenaan ? props.itPartner.kaart : null}
 
       <AllesCard d={d} base={base} extra={props.extra ?? []} dek={dek} />
 

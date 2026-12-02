@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { controleerPdf, parseCatalog, partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
+import { onderdelenVoor, soortKlant, zoekAbonnementen, zoekKlanten, basisPakket, controleerPdf, loadCatalog, parseCatalog, partnerportaalAan, sorteerKlanten, zinDezeWeek, type PortaalKlant } from '../src/index.ts';
 
 const k = (x: Partial<PortaalKlant>): PortaalKlant => ({
   id: x.naam ?? 'x',
   naam: 'x',
   toegang: 'beheerder',
   abonnementBeheren: true,
+  gratisBasis: false,
+  bevestigd: true,
+  onderdelen: [],
+  soort: 'mkb',
+  soortNaam: 'MKB',
   urgentie: null,
   band: null,
   stand: 'rustig',
@@ -19,6 +24,7 @@ const k = (x: Partial<PortaalKlant>): PortaalKlant => ({
   abonnementStatus: null,
   proefTot: null,
   maandprijsCenten: null,
+  betaalwijze: null,
   ...x,
 });
 
@@ -56,10 +62,79 @@ describe('commissie: regels', () => {
     expect(parseCatalog({ ...basis, partnerCommissie: { procent: 15, uitbetalenVanaf: 250 } }).partnerCommissie).toEqual({ procent: 15, uitbetaalDrempelCenten: 25_000 });
     expect(() => parseCatalog({ ...basis, partnerCommissie: { procent: 120 } })).toThrow(/procent/);
   });
+  it('gratis basisaccounts per partner: standaard 5, instelbaar in config, echte config staat op 5', () => {
+    const cat = { btwPercentage: 21, abonnementen: [{ id: 'mkb', product: 'mkb', naam: 'M', kort: 'k', voorWie: 'v', perMaandBijJaar: 49, perMaandBijMaand: 59, limieten: { domeinen: 3, gebruikers: 5, itPartners: 1 }, functies: [] }] };
+    const b = { naam: 'B', limieten: { domeinen: 1, gebruikers: 1, itPartners: 1 }, controleElkeDagen: 30, hercontrolesPerMaand: 3, functies: [] };
+    expect(basisPakket(parseCatalog(cat)).maxPerPartner).toBe(5);
+    expect(parseCatalog({ ...cat, basis: b }).basis?.maxPerPartner).toBe(5);
+    expect(parseCatalog({ ...cat, basis: { ...b, maxPerPartner: 10 } }).basis?.maxPerPartner).toBe(10);
+    expect(() => parseCatalog({ ...cat, basis: { ...b, maxPerPartner: -1 } })).toThrow(/maxPerPartner/);
+    expect(basisPakket(loadCatalog()).maxPerPartner).toBe(5);
+  });
   it('alleen echte pdf\'s tot 5 MB', () => {
     expect(controleerPdf(Buffer.from('%PDF-1.4 test').toString('base64')).length).toBeGreaterThan(0);
     expect(() => controleerPdf(Buffer.from('<html>').toString('base64'))).toThrow(/pdf/);
     expect(() => controleerPdf('')).toThrow(/pdf/);
     expect(() => controleerPdf(Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(5 * 1024 * 1024)]).toString('base64'))).toThrow(/5 MB/);
+  });
+});
+
+describe('klantenlijst: onderdelen, zoeken, filteren en sorteren', () => {
+  const g = (key: string, count: number, withIssues: number, level: string) => ({ key, count, withIssues, level });
+  it('vijf onderdelen; niets in beeld of niet gecontroleerd is nooit groen', () => {
+    const o = onderdelenVoor([g('domeinen', 2, 0, 'ok'), g('websites', 1, 1, 'warn'), g('mail', 1, 1, 'crit'), g('servers', 0, 0, 'ok'), g('cloud', 2, 0, 'ok'), g('netwerk', 0, 0, 'ok'), g('apparaten', 0, 0, 'ok')], true);
+    expect(o.map((x) => [x.key, x.stand])).toEqual([
+      ['websites', 'warn'],
+      ['mail', 'crit'],
+      ['servers', 'leeg'],
+      ['cloud', 'ok'],
+      ['netwerk', 'leeg'],
+    ]);
+    expect(o[0]).toMatchObject({ aantal: 3, metProblemen: 1 });
+    expect(onderdelenVoor([g('cloud', 2, 0, 'ok')], false).every((x) => x.stand === 'onbekend')).toBe(true);
+    expect(onderdelenVoor(null, true).every((x) => x.stand === 'onbekend')).toBe(true);
+  });
+  it('zoekt op naam, filtert op stand en sorteert', () => {
+    const lijst = [
+      k({ naam: 'Zonnetje', stand: 'rustig', urgentie: 5, openActies: 0, laatsteControle: new Date('2026-12-01') }),
+      k({ naam: 'Bakker', stand: 'niet_gecontroleerd', laatsteControle: new Date('2026-11-19'), bevestigd: false }),
+      k({ naam: 'Apotheek', stand: 'urgent', urgentie: 80, openActies: 3, laatsteControle: new Date('2026-12-01'), gratisBasis: true }),
+    ];
+    expect(zoekKlanten(lijst, {}).map((x) => x.naam)).toEqual(['Apotheek', 'Bakker', 'Zonnetje']);
+    expect(zoekKlanten(lijst, { sortering: 'naam' }).map((x) => x.naam)).toEqual(['Apotheek', 'Bakker', 'Zonnetje']);
+    expect(zoekKlanten(lijst, { sortering: 'controle' })[0]!.naam).toBe('Bakker');
+    expect(zoekKlanten(lijst, { sortering: 'acties' })[0]!.naam).toBe('Apotheek');
+    expect(zoekKlanten(lijst, { zoek: 'ZON' }).map((x) => x.naam)).toEqual(['Zonnetje']);
+    expect(zoekKlanten(lijst, { filter: 'urgent' }).map((x) => x.naam)).toEqual(['Apotheek']);
+    expect(zoekKlanten(lijst, { filter: 'niet_gecontroleerd' }).map((x) => x.naam)).toEqual(['Bakker']);
+    expect(zoekKlanten(lijst, { filter: 'onbevestigd' }).map((x) => x.naam)).toEqual(['Bakker']);
+    expect(zoekKlanten(lijst, { filter: 'gratis' }).map((x) => x.naam)).toEqual(['Apotheek']);
+    const metSoort = lijst.map((x) => ({ ...x, ...soortKlant(x) }));
+    expect(metSoort.map((x) => x.soortNaam)).toEqual(['Geen abonnement', 'Geen abonnement', 'Gratis']);
+    expect(zoekKlanten(metSoort, { soort: 'gratis' }).map((x) => x.naam)).toEqual(['Apotheek']);
+    expect(zoekKlanten(metSoort, { sortering: 'soort' })[0]!.naam).toBe('Apotheek');
+    expect(soortKlant({ gratisBasis: false, abonnementZichtbaar: false, pakket: null, abonnementStatus: null }).soortNaam).toBe('Onbekend');
+  });
+  it('abonnementen: zoeken, filteren op pakket, status en betaalwijze, en sorteren', () => {
+    const lijst = [
+      k({ naam: 'Jansen', soort: 'business', soortNaam: 'Business', abonnementStatus: 'actief', betaalwijze: 'jaar', maandprijsCenten: 14900 }),
+      k({ naam: 'Bakker', soort: 'mkb', soortNaam: 'MKB', abonnementStatus: 'actief', betaalwijze: 'maand', maandprijsCenten: 5900, abonnementBeheren: false }),
+      k({ naam: 'Fysio', soort: 'mkb', soortNaam: 'MKB', abonnementStatus: 'proef', betaalwijze: 'jaar', maandprijsCenten: 4900 }),
+      k({ naam: 'Koster', soort: 'gratis', soortNaam: 'Gratis', gratisBasis: true }),
+      k({ naam: 'Groen', soort: 'onbekend', soortNaam: 'Onbekend', abonnementZichtbaar: false, abonnementBeheren: false }),
+      k({ naam: 'Lotte', soort: 'start', soortNaam: 'Start', abonnementStatus: 'actief', betaalwijze: 'jaar', maandprijsCenten: 2900 }),
+    ];
+    const n = (x: PortaalKlant[]) => x.map((y) => y.naam);
+    expect(n(zoekAbonnementen(lijst, {}))).toEqual(['Bakker', 'Fysio', 'Groen', 'Jansen', 'Koster', 'Lotte']);
+    expect(n(zoekAbonnementen(lijst, { zoek: 'jan' }))).toEqual(['Jansen']);
+    expect(n(zoekAbonnementen(lijst, { pakket: 'mkb' }))).toEqual(['Bakker', 'Fysio']);
+    expect(n(zoekAbonnementen(lijst, { status: 'proef' }))).toEqual(['Fysio']);
+    expect(n(zoekAbonnementen(lijst, { status: 'betaald' }))).toEqual(['Bakker', 'Jansen', 'Lotte']);
+    expect(n(zoekAbonnementen(lijst, { status: 'gratis' }))).toEqual(['Koster']);
+    expect(n(zoekAbonnementen(lijst, { status: 'zelf' }))).toEqual(['Bakker', 'Groen']);
+    expect(n(zoekAbonnementen(lijst, { betaalwijze: 'maand' }))).toEqual(['Bakker']);
+    expect(n(zoekAbonnementen(lijst, { sortering: 'pakket' }))).toEqual(['Jansen', 'Bakker', 'Fysio', 'Lotte', 'Koster', 'Groen']);
+    expect(n(zoekAbonnementen(lijst, { sortering: 'bedrag' })).slice(0, 2)).toEqual(['Jansen', 'Bakker']);
+    expect(n(zoekAbonnementen(lijst, { sortering: 'commissie' }))).toEqual(n(zoekAbonnementen(lijst, { sortering: 'bedrag' })));
   });
 });

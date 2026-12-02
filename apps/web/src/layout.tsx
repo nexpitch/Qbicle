@@ -45,8 +45,8 @@ export function Layout(props: {
   children: Child;
   user?: PageUser | undefined;
   org?: NavOrg | undefined;
-  /** Partnerportaal: de IT-partner waarvoor je werkt (alleen als er geen klant open staat). */
-  partner?: NavOrg | undefined;
+  /** Partnerportaal: de IT-partner waarvoor je werkt (alleen als er geen klant open staat). Commissie en Account alleen voor de eigenaar. */
+  partner?: (NavOrg & { eigenaar?: boolean }) | undefined;
   active?: string;
   /** Minimale kop (registreren, betalen). */
   minimal?: boolean;
@@ -100,6 +100,8 @@ export function Layout(props: {
                 {org && backupAan(org.id) ? link(`/o/${org.id}/backup`, 'Back-up', 'backup') : null}
                 {!org && props.partner ? <span class="org-name hide-sm">{props.partner.name}</span> : null}
                 {!org && props.partner ? link(`/p/${props.partner.id}`, 'Klanten', 'partner') : null}
+                {!org && props.partner?.eigenaar ? link(`/p/${props.partner.id}/commissie`, 'Commissie', 'partner-commissie') : null}
+                {!org && props.partner?.eigenaar ? link(`/p/${props.partner.id}/account`, 'Account', 'partner-account') : null}
               </nav>
             ) : (
               <nav aria-label="Hoofdmenu">

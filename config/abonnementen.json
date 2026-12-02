@@ -12,12 +12,13 @@
   "partnerCommissie": { "procent": 20, "uitbetalenVanaf": 150 },
   "valuta": "EUR",
   "_nietInbegrepen": "Onderdelen die een pakket of het basisaccount NIET heeft; de code dwingt dit af en toont dan één zin met één knop naar het goedkoopste pakket waarin het wel zit. Mogelijke waarden: koppelingen (Microsoft 365, Google, clouds), wordpress (plug-in), assistent (Vraag Qbicle), meldkanalen (Teams, Slack, webhook; e-mail mag altijd), itPartner (IT-partner meekijken), servers (IP-adressen, Shodan, poortscan, kantooraansluiting, Connector), datalekDetails (welke mailadressen; het aantal zie je altijd). Weglaten = alles inbegrepen. 'extraDomeinen': false = geen extra domeinen bijkopen, de domeinlimiet is hard.",
-  "_basis": "Gratis basisaccount na de gratis check (Erik 1-12: 'basis gratis'). Staat sinds 1-12 niet meer als pakket op de website: het is de terugval voor wie de proef niet voortzet, en het account voor partner-gratisaccounts. BESLOTEN door Erik 1-12-2026: 1 domein, elke 30 dagen een controle, 3 hercontroles per maand, met getal en acties. controleElkeDagen 0 = alleen de eerste controle na bevestiging.",
+  "_basis": "Gratis basisaccount na de gratis check (Erik 1-12: 'basis gratis'). Staat sinds 1-12 niet meer als pakket op de website: het is de terugval voor wie de proef niet voortzet, en het account voor partner-gratisaccounts. BESLOTEN door Erik 1-12-2026: 1 domein, elke 30 dagen een controle, 3 hercontroles per maand, met getal en acties. controleElkeDagen 0 = alleen de eerste controle na bevestiging. maxPerPartner (Erik 1-12: ja, max 5): zoveel gratis basisaccounts mag een IT-partner tegelijk hebben; een klant die een abonnement neemt telt niet meer mee.",
   "basis": {
     "naam": "Qbicle Basis",
     "limieten": { "domeinen": 1, "gebruikers": 1, "itPartners": 1 },
     "controleElkeDagen": 30,
     "hercontrolesPerMaand": 3,
+    "maxPerPartner": 5,
     "nietInbegrepen": ["koppelingen", "wordpress", "assistent", "meldkanalen", "servers", "datalekDetails"],
     "functies": [
       "Eén domein: e-mail, website, certificaat en domeinnaam",

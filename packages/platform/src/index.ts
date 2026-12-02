@@ -17,6 +17,7 @@ export * from './partners.ts';
 export * from './partnerportaal.ts';
 export * from './partnercommissie.ts';
 export * from './partnerportaal-vlag.ts';
+export * from './partneromgeving.ts';
 export * from './mfa.ts';
 export * from './totp.ts';
 export * from './domains.ts';

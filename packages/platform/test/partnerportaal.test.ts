@@ -4,6 +4,8 @@ import {
   acceptInvitation,
   authenticate,
   auditViaPartner,
+  basisGrens,
+  basisPakket,
   cancelSubscription,
   changePlan,
   checkoutSubscription,
@@ -23,6 +25,7 @@ import {
   startMfaInstellen,
   startSubscription,
   stepAt,
+  telGratisBasisklanten,
   totpCode,
   type Session,
 } from '../src/index.ts';
@@ -194,6 +197,45 @@ describe.skipIf(!hasDb)('partnerportaal', () => {
     expect(await partnerSessieNodig(p, vers.s, klant)).toBe(msp);
     expect(await partnerSessieNodig(p, sanne.s, klant)).toBeNull();
     expect(await partnerSessieNodig(p, anna.s, bakkerij)).toBeNull();
+  });
+
+  it('gratis basisaccounts: geen proef, basisgrenzen, hooguit het maximum tegelijk; een abonnement maakt een plek vrij', async () => {
+    const voorheen = p.catalog;
+    p.catalog = { ...voorheen, basis: { ...basisPakket(voorheen), maxPerPartner: 2 } };
+    try {
+      const start = (await getPartnerPortaal(p, sanne.s, msp)).gratisBasis;
+      expect(start).toEqual({ gebruikt: 0, max: 2 });
+      const a = await klantToevoegen(p, sanne, sanne.s, msp, { naam: 'Kapper Een', pakket: 'basis' });
+      expect(a).toMatchObject({ gratisBasis: true, proef: false });
+      expect((await getBilling(p, sanne.userId, a.klantId)).abonnement).toBeNull();
+      expect(await basisGrens(p, p.pool, a.klantId)).toMatchObject({ limieten: { domeinen: 1 } });
+      // Twee tegelijk verstuurd, maar er is nog maar één plek: precies één lukt.
+      const tegelijk = await Promise.allSettled([
+        klantToevoegen(p, sanne, sanne.s, msp, { naam: 'Kapper Twee', pakket: 'basis' }),
+        klantToevoegen(p, sanne, sanne.s, msp, { naam: 'Kapper Drie', pakket: 'basis' }),
+      ]);
+      expect(tegelijk.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const mislukt = tegelijk.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+      expect(mislukt.reason).toMatchObject({ code: 'conflict' });
+      expect(mislukt.reason.message).toContain('hooguit 2 tegelijk');
+      const pp = await getPartnerPortaal(p, sanne.s, msp);
+      expect(pp.gratisBasis).toEqual({ gebruikt: 2, max: 2 });
+      expect(pp.klanten.find((k) => k.id === a.klantId)).toMatchObject({ gratisBasis: true, pakket: null });
+      // Betaalde klanten tellen niet mee.
+      await klantToevoegen(p, sanne, sanne.s, msp, { naam: 'Accountant Vier', pakket: 'mkb', interval: 'jaar' });
+      // Klant kiest een pakket: plek vrij, en de basisgrenzen gelden niet meer.
+      await startSubscription(p, sanne, a.klantId, { plan: 'mkb', interval: 'jaar' });
+      expect(await basisGrens(p, p.pool, a.klantId)).toBeUndefined();
+      expect((await getPartnerPortaal(p, sanne.s, msp)).gratisBasis.gebruikt).toBe(1);
+      await klantToevoegen(p, sanne, sanne.s, msp, { naam: 'Kapper Vijf', pakket: 'basis' });
+      // Een andere partner heeft zijn eigen teller.
+      expect(await telGratisBasisklanten(p.pool, ander)).toBe(0);
+      // Maximum 0 = uit.
+      p.catalog = { ...voorheen, basis: { ...basisPakket(voorheen), maxPerPartner: 0 } };
+      await expect(klantToevoegen(p, sanne, sanne.s, msp, { naam: 'Kapper Zes', pakket: 'basis' })).rejects.toMatchObject({ code: 'conflict' });
+    } finally {
+      p.catalog = voorheen;
+    }
   });
 
   it('vlag uit: geen portaal en geen abonnementsrecht via de partner (alles zoals voorheen)', async () => {

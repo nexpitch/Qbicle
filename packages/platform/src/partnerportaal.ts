@@ -1,8 +1,8 @@
 import { audit, listAudit, type Actor, type AuditAction } from './audit.ts';
 import { checkSignupChoice, getBilling, startSubscription } from './billing.ts';
 import { inviteMember } from './members.ts';
-import { createClientForPartner } from './partners.ts';
-import { findPlan } from './catalog.ts';
+import { createClientForPartner, telGratisBasisklanten } from './partners.ts';
+import { BASIS_PAKKET, basisPakket, findPlan, type BillingInterval } from './catalog.ts';
 import type { Platform } from './context.ts';
 import { getDashboard } from './dashboard.ts';
 import { many, one } from './db.ts';
@@ -32,6 +32,148 @@ export const MAX_KLANTEN_OP_SCHERM = 200;
 
 export type KlantStand = 'urgent' | 'aandacht' | 'rustig' | 'niet_gecontroleerd' | 'geen_toegang';
 
+/**
+ * Stand per onderdeel (Erik 1-12-2026: per klant in één blik zien waar het rood, oranje of groen is).
+ * 'leeg' = niets van dit onderdeel in beeld; 'onbekend' = niet gecontroleerd. Geen van beide is groen.
+ */
+export type OnderdeelStand = 'crit' | 'warn' | 'ok' | 'leeg' | 'onbekend';
+export type OnderdeelKey = 'websites' | 'mail' | 'servers' | 'cloud' | 'netwerk';
+
+export const PORTAAL_ONDERDELEN: { key: OnderdeelKey; label: string; groepen: string[] }[] = [
+  { key: 'websites', label: 'Websites', groepen: ['domeinen', 'websites'] },
+  { key: 'mail', label: 'E-mail', groepen: ['mail'] },
+  { key: 'servers', label: 'Servers', groepen: ['servers'] },
+  { key: 'cloud', label: 'Cloud', groepen: ['cloud'] },
+  { key: 'netwerk', label: 'Netwerk', groepen: ['netwerk', 'apparaten'] },
+];
+
+export interface PortaalOnderdeel {
+  key: OnderdeelKey;
+  label: string;
+  stand: OnderdeelStand;
+  /** Assets in dit onderdeel, en hoeveel daarvan iets vragen. */
+  aantal: number;
+  metProblemen: number;
+}
+
+/** Puur: van de groepen van het dashboard naar vijf onderdelen voor het portaal. */
+export function onderdelenVoor(
+  groepen: { key: string; count: number; withIssues: number; level: string }[] | null,
+  gecontroleerd: boolean,
+): PortaalOnderdeel[] {
+  return PORTAAL_ONDERDELEN.map((o) => {
+    const gs = (groepen ?? []).filter((g) => o.groepen.includes(g.key));
+    const aantal = gs.reduce((t, g) => t + g.count, 0);
+    const metProblemen = gs.reduce((t, g) => t + g.withIssues, 0);
+    let stand: OnderdeelStand;
+    if (!groepen || !gecontroleerd) stand = 'onbekend';
+    else if (aantal === 0) stand = 'leeg';
+    else if (gs.some((g) => g.count && g.level === 'crit')) stand = 'crit';
+    else if (gs.some((g) => g.count && g.level === 'warn')) stand = 'warn';
+    else if (gs.some((g) => g.count && g.level === 'unk')) stand = 'onbekend';
+    else stand = 'ok';
+    return { key: o.key, label: o.label, stand, aantal, metProblemen };
+  });
+}
+
+export type KlantSortering = 'urgentie' | 'naam' | 'controle' | 'acties' | 'soort';
+
+/** Soort klant uit het abonnement: Gratis, Start, MKB, Business/Corporate, Geen abonnement of Onbekend. */
+export function soortKlant(k: Pick<PortaalKlant, 'gratisBasis' | 'abonnementZichtbaar' | 'pakket' | 'abonnementStatus'>): { soort: string; soortNaam: string } {
+  if (k.gratisBasis) return { soort: 'gratis', soortNaam: 'Gratis' };
+  if (!k.abonnementZichtbaar) return { soort: 'onbekend', soortNaam: 'Onbekend' };
+  if (!k.pakket || !k.abonnementStatus || k.abonnementStatus === 'beeindigd') return { soort: 'geen', soortNaam: 'Geen abonnement' };
+  return { soort: k.pakket.id, soortNaam: k.pakket.naam.replace(/^Qbicle /, '') };
+}
+const SOORT_VOLGORDE = ['gratis', 'start', 'mkb', 'business', 'corporate'];
+const soortRang = (s: string) => (SOORT_VOLGORDE.includes(s) ? SOORT_VOLGORDE.indexOf(s) : s === 'geen' ? 90 : s === 'onbekend' ? 99 : 50);
+export type KlantFilter = 'alle' | 'urgent' | 'aandacht' | 'niet_gecontroleerd' | 'rustig' | 'onbevestigd' | 'gratis';
+
+export function isKlantSortering(x: unknown): x is KlantSortering {
+  return x === 'urgentie' || x === 'naam' || x === 'controle' || x === 'acties' || x === 'soort';
+}
+export function isKlantFilter(x: unknown): x is KlantFilter {
+  return ['alle', 'urgent', 'aandacht', 'niet_gecontroleerd', 'rustig', 'onbevestigd', 'gratis'].includes(String(x));
+}
+
+// Tabblad Abonnementen (Erik 1-12-2026: 'ook hier sortering en filtering'). Zelfde bediening als de klantenlijst.
+export type AboStatusFilter = 'alle' | 'proef' | 'betaald' | 'gratis' | 'geen' | 'zelf';
+export type AboSortering = 'naam' | 'pakket' | 'bedrag' | 'commissie';
+export type AboBetaalwijze = 'alle' | 'maand' | 'jaar';
+export function isAboStatusFilter(x: unknown): x is AboStatusFilter {
+  return ['alle', 'proef', 'betaald', 'gratis', 'geen', 'zelf'].includes(String(x));
+}
+export function isAboSortering(x: unknown): x is AboSortering {
+  return x === 'naam' || x === 'pakket' || x === 'bedrag' || x === 'commissie';
+}
+export function isAboBetaalwijze(x: unknown): x is AboBetaalwijze {
+  return x === 'alle' || x === 'maand' || x === 'jaar';
+}
+/** Betaald = een lopend abonnement na de proef (ook opgezegd of met betaling nodig: daar loopt nog geld). */
+const PAKKET_RANG: Record<string, number> = { corporate: 0, business: 1, mkb: 2, start: 3, gratis: 5, geen: 6, onbekend: 7 };
+const pakketRang = (s: string) => PAKKET_RANG[s] ?? 4;
+function aboBetaald(k: PortaalKlant): boolean {
+  return !k.gratisBasis && k.abonnementZichtbaar && (k.abonnementStatus === 'actief' || k.abonnementStatus === 'opgezegd' || k.abonnementStatus === 'achterstallig');
+}
+export function zoekAbonnementen(
+  klanten: PortaalKlant[],
+  opts: { zoek?: string; pakket?: string; status?: AboStatusFilter; betaalwijze?: AboBetaalwijze; sortering?: AboSortering },
+): PortaalKlant[] {
+  const z = (opts.zoek ?? '').trim().toLocaleLowerCase('nl');
+  const st = opts.status ?? 'alle';
+  const lijst = klanten.filter((k) => {
+    if (z && !k.naam.toLocaleLowerCase('nl').includes(z)) return false;
+    if (opts.pakket && opts.pakket !== 'alle' && k.soort !== opts.pakket) return false;
+    if (opts.betaalwijze && opts.betaalwijze !== 'alle' && k.betaalwijze !== opts.betaalwijze) return false;
+    if (st === 'proef') return !k.gratisBasis && k.abonnementStatus === 'proef';
+    if (st === 'betaald') return aboBetaald(k);
+    if (st === 'gratis') return k.gratisBasis;
+    if (st === 'geen') return k.soort === 'geen';
+    if (st === 'zelf') return !k.abonnementBeheren;
+    return true;
+  });
+  const naam = (a: PortaalKlant, b: PortaalKlant) => a.naam.localeCompare(b.naam, 'nl');
+  switch (opts.sortering ?? 'naam') {
+    case 'pakket':
+      // Duurste pakket eerst, dan gratis, dan zonder abonnement.
+      return [...lijst].sort((a, b) => pakketRang(a.soort) - pakketRang(b.soort) || naam(a, b));
+    case 'bedrag':
+    case 'commissie':
+      // Commissie is een vast percentage van het bedrag, dus dezelfde volgorde: hoogste eerst.
+      return [...lijst].sort((a, b) => (b.maandprijsCenten ?? -1) - (a.maandprijsCenten ?? -1) || naam(a, b));
+    default:
+      return [...lijst].sort(naam);
+  }
+}
+
+/** Zoeken (naam), filteren en sorteren. Puur, zodat het ook bij 200 klanten zonder database-rondjes kan. */
+export function zoekKlanten(klanten: PortaalKlant[], opts: { zoek?: string; filter?: KlantFilter; soort?: string; sortering?: KlantSortering }): PortaalKlant[] {
+  const z = (opts.zoek ?? '').trim().toLocaleLowerCase('nl');
+  const f = opts.filter ?? 'alle';
+  const lijst = klanten.filter((k) => {
+    if (z && !k.naam.toLocaleLowerCase('nl').includes(z)) return false;
+    if (opts.soort && opts.soort !== 'alle' && k.soort !== opts.soort) return false;
+    if (f === 'alle') return true;
+    if (f === 'onbevestigd') return !k.bevestigd;
+    if (f === 'gratis') return k.gratisBasis;
+    if (f === 'niet_gecontroleerd') return k.stand === 'niet_gecontroleerd' || k.stand === 'geen_toegang';
+    return k.stand === f;
+  });
+  switch (opts.sortering ?? 'urgentie') {
+    case 'naam':
+      return [...lijst].sort((a, b) => a.naam.localeCompare(b.naam, 'nl'));
+    case 'controle':
+      // Langst niet gecontroleerd eerst: daar moet je het eerst naar kijken.
+      return [...lijst].sort((a, b) => (a.laatsteControle?.getTime() ?? 0) - (b.laatsteControle?.getTime() ?? 0) || a.naam.localeCompare(b.naam, 'nl'));
+    case 'soort':
+      return [...lijst].sort((a, b) => soortRang(a.soort) - soortRang(b.soort) || VOLGORDE[a.stand] - VOLGORDE[b.stand] || a.naam.localeCompare(b.naam, 'nl'));
+    case 'acties':
+      return [...lijst].sort((a, b) => b.openActies - a.openActies || a.naam.localeCompare(b.naam, 'nl'));
+    default:
+      return sorteerKlanten(lijst);
+  }
+}
+
 export interface PortaalKlant {
   id: string;
   naam: string;
@@ -49,18 +191,31 @@ export interface PortaalKlant {
   nieuwDezeWeek: number;
   opgelostDezeWeek: number;
   pakket: { id: string; naam: string } | null;
+  /** Gratis basisaccount zonder lopend abonnement (telt mee voor de grens per partner). */
+  gratisBasis: boolean;
+  /** De eigenaar van de klant heeft bevestigd dat dit zijn IT-partner is. */
+  bevestigd: boolean;
+  /** Stand per onderdeel (websites, e-mail, servers, cloud, netwerk). */
+  onderdelen: PortaalOnderdeel[];
+  /** Soort klant voor label en filter (Erik 1-12-2026): 'gratis', een pakket-id, 'geen' of 'onbekend'. */
+  soort: string;
+  soortNaam: string;
   /** Mag deze medewerker het abonnement zien? (Een meekijkende partner niet.) */
   abonnementZichtbaar: boolean;
   abonnementStatus: string | null;
   proefTot: Date | null;
   /** Lijstprijs per maand in centen (excl. btw); null zonder abonnement. */
   maandprijsCenten: number | null;
+  /** Maand- of jaarbetaling; null zonder (zichtbaar) abonnement. */
+  betaalwijze: BillingInterval | null;
 }
 
 export interface PartnerPortaal {
   partner: { id: string; naam: string };
   rol: Role;
   magKlantenToevoegen: boolean;
+  /** Bedragen (lijstprijzen, totalen, commissie) alleen voor de eigenaar van de partner. */
+  geldZichtbaar: boolean;
   totalen: {
     klanten: number;
     /** Klanten met stand urgent (zelfde regel als het label in de lijst). */
@@ -71,6 +226,10 @@ export interface PartnerPortaal {
     maandprijsCenten: number;
     metAbonnement: number;
   };
+  /** Gratis basisaccounts die deze partner nu heeft, en hoeveel er tegelijk mogen. */
+  gratisBasis: { gebruikt: number; max: number };
+  /** Commissiepercentage voor de eigenaar; null voor wie geen bedragen ziet. */
+  commissieProcent: number | null;
   klanten: PortaalKlant[];
   meerDanScherm: boolean;
   logboek: { at: Date; actie: string; door: string | null; klant: string | null }[];
@@ -142,15 +301,17 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
   const t = await portaalToegang(p, session, partnerOrgId);
   eisSterkeSessie(t);
   const userId = session.user.id;
-  const links = await many<{ client_org_id: string; name: string; access: 'beheerder' | 'lezer'; abonnement_beheren: boolean }>(
+  const links = await many<{ client_org_id: string; name: string; access: 'beheerder' | 'lezer'; abonnement_beheren: boolean; basis: boolean; bevestigd: boolean }>(
     p.pool,
-    `SELECT pa.client_org_id, co.name, pa.access, pa.abonnement_beheren
+    `SELECT pa.client_org_id, co.name, pa.access, pa.abonnement_beheren, pa.bevestigd_at IS NOT NULL AS bevestigd, co.basis_since IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM subscription s WHERE s.organization_id = co.id AND s.status IN ('proef', 'actief', 'achterstallig', 'opgezegd')) AS basis
        FROM partner_access pa JOIN organization co ON co.id = pa.client_org_id
       WHERE pa.partner_org_id = $1 AND pa.revoked_at IS NULL AND co.kind = 'klant'
       ORDER BY co.name LIMIT $2`,
     [partnerOrgId, MAX_KLANTEN_OP_SCHERM + 1],
   );
   const meerDanScherm = links.length > MAX_KLANTEN_OP_SCHERM;
+  const geldZichtbaar = t.rol === 'eigenaar';
   const weekGeleden = new Date(now.getTime() - WEEK);
 
   const klanten = await inPartijen(links.slice(0, MAX_KLANTEN_OP_SCHERM), 4, async (l): Promise<PortaalKlant> => {
@@ -160,19 +321,23 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
     ]);
     const sub = b?.abonnement ?? null;
     const plan = sub ? findPlan(p.catalog, sub.plan) : undefined;
-    const basis = {
+    const basis0 = {
       id: l.client_org_id,
       naam: l.name,
       toegang: l.access,
       abonnementBeheren: Boolean(b?.magWijzigen),
       abonnementZichtbaar: b !== null,
       pakket: plan ? { id: plan.id, naam: plan.naam } : sub ? { id: sub.plan, naam: sub.plan } : null,
+      gratisBasis: l.basis,
+      bevestigd: l.bevestigd,
       abonnementStatus: sub?.status ?? null,
       proefTot: sub?.status === 'proef' ? sub.trialEndsAt : null,
-      maandprijsCenten: sub && sub.status !== 'beeindigd' ? sub.monthlyPriceCents : null,
+      maandprijsCenten: geldZichtbaar && sub && sub.status !== 'beeindigd' ? sub.monthlyPriceCents : null,
+      betaalwijze: sub && sub.status !== 'beeindigd' && !l.basis ? sub.interval : null,
     };
+    const basis = { ...basis0, ...soortKlant(basis0) };
     if (!d) {
-      const k = { ...basis, urgentie: null, band: null, stand: 'geen_toegang' as const, openActies: 0, laatsteControle: null, nieuwDezeWeek: 0, opgelostDezeWeek: 0 };
+      const k = { ...basis, onderdelen: onderdelenVoor(null, false), urgentie: null, band: null, stand: 'geen_toegang' as const, openActies: 0, laatsteControle: null, nieuwDezeWeek: 0, opgelostDezeWeek: 0 };
       return { ...k, dezeWeek: zinDezeWeek(k) };
     }
     const gecontroleerd = d.lastScanAt !== null && d.lastScanAt > weekGeleden;
@@ -180,6 +345,7 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
     const stand: KlantStand = !gecontroleerd ? 'niet_gecontroleerd' : d.level === 'crit' ? 'urgent' : openActies > 0 ? 'aandacht' : 'rustig';
     const k = {
       ...basis,
+      onderdelen: onderdelenVoor(d.groups, gecontroleerd && d.hasData),
       urgentie: d.hasData ? d.urgency : null,
       band: d.hasData ? d.band.label : null,
       stand,
@@ -198,14 +364,17 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
     partner: t.partner,
     rol: t.rol,
     magKlantenToevoegen: rank(t.rol) >= rank('beheerder'),
+    geldZichtbaar,
     totalen: {
       klanten: gesorteerd.length,
       urgent: gesorteerd.filter((k) => k.stand === 'urgent').length,
       openActies: gesorteerd.reduce((s, k) => s + k.openActies, 0),
       nietGecontroleerd: gesorteerd.filter((k) => k.stand === 'niet_gecontroleerd').length,
       maandprijsCenten: gesorteerd.reduce((s, k) => s + (k.maandprijsCenten ?? 0), 0),
-      metAbonnement: gesorteerd.filter((k) => k.maandprijsCenten !== null).length,
+      metAbonnement: gesorteerd.filter((k) => k.abonnementStatus !== null && k.abonnementStatus !== 'beeindigd').length,
     },
+    gratisBasis: { gebruikt: await telGratisBasisklanten(p.pool, partnerOrgId), max: basisPakket(p.catalog).maxPerPartner },
+    commissieProcent: geldZichtbaar ? p.catalog.partnerCommissie.procent : null,
     klanten: gesorteerd,
     meerDanScherm,
     logboek: audit.map((a) => ({ at: a.at, actie: a.action, door: a.actor_email, klant: a.subject ? (namen.get(a.subject) ?? null) : null })),
@@ -223,13 +392,18 @@ export async function klantToevoegen(
   session: Pick<Session, 'id' | 'user'>,
   partnerOrgId: string,
   input: { naam: string; pakket?: string | null; interval?: string | null; eigenaarEmail?: string | null },
-): Promise<{ klantId: string; proef: boolean; uitgenodigd: boolean }> {
+): Promise<{ klantId: string; proef: boolean; uitgenodigd: boolean; gratisBasis: boolean }> {
   const t = await portaalToegang(p, session, partnerOrgId);
   eisSterkeSessie(t);
-  if (input.pakket) checkSignupChoice(p, input.pakket, input.interval ?? 'jaar');
-  const klant = await createClientForPartner(p, actor, partnerOrgId, { name: input.naam });
+  // Gratis basisaccount (Erik 1-12-2026): geen abonnement en geen proef, wel een grens per partner.
+  const gratisBasis = input.pakket === BASIS_PAKKET;
+  if (input.pakket && !gratisBasis) checkSignupChoice(p, input.pakket, input.interval ?? 'jaar');
+  const klant = await createClientForPartner(p, actor, partnerOrgId, {
+    name: input.naam,
+    ...(gratisBasis ? { basis: { max: basisPakket(p.catalog).maxPerPartner } } : {}),
+  });
   let proef = false;
-  if (input.pakket) {
+  if (input.pakket && !gratisBasis) {
     await startSubscription(p, actor, klant.id, { plan: input.pakket, interval: input.interval ?? 'jaar' });
     proef = true;
   }
@@ -238,7 +412,7 @@ export async function klantToevoegen(
     await inviteMember(p, actor, klant.id, { email: input.eigenaarEmail, role: 'eigenaar' });
     uitgenodigd = true;
   }
-  return { klantId: klant.id, proef, uitgenodigd };
+  return { klantId: klant.id, proef, uitgenodigd, gratisBasis };
 }
 
 /**

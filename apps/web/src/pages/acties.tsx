@@ -75,12 +75,19 @@ export function ChecklistVoortgang(props: { s: ChecklistSummary; href?: string }
 }
 
 /** Wie deed wat wanneer, in één zin onder de titel. */
+/** "door jan@vandijk-it.nl (Van Dijk IT)": wie het deed, en via welke IT-partner. */
+function door(email: string | null, via: string | null): string {
+  if (!email && !via) return '';
+  if (!email) return ` door ${via}`;
+  return via ? ` door ${email} (${via})` : ` door ${email}`;
+}
+
 function Stand(props: { i: ChecklistItem }) {
   const { i } = props;
   if (i.nogNietOpgelost && i.stillSeenAt) {
     return (
       <p class="melding crit small">
-        Afgevinkt{i.doneBy ? ` door ${i.doneBy}` : ''}, maar de scan van {tijdstip(i.stillSeenAt)} ziet het nog. Vraag wie het deed om het na te kijken, of
+        Afgevinkt{door(i.doneBy, i.doneVia)}, maar de scan van {tijdstip(i.stillSeenAt)} ziet het nog. Vraag wie het deed om het na te kijken, of
         start een nieuwe scan als het net is aangepast.
       </p>
     );
@@ -91,7 +98,8 @@ function Stand(props: { i: ChecklistItem }) {
   if (i.status === 'gedaan') {
     return (
       <p class="small">
-        Afgevinkt{i.doneBy ? ` door ${i.doneBy}` : ''}
+        {i.doneVia ? `Volgens ${i.doneVia} gedaan` : 'Afgevinkt'}
+        {i.doneVia ? (i.doneBy ? ` (${i.doneBy})` : '') : door(i.doneBy, null)}
         {i.doneAt ? ` op ${tijdstip(i.doneAt)}` : ''}. De volgende scan controleert of het echt is opgelost.
       </p>
     );
@@ -116,7 +124,13 @@ function Stand(props: { i: ChecklistItem }) {
     );
   }
   if (i.status === 'bezig') {
-    return <p class="small">Opgepakt{i.updatedBy ? ` door ${i.updatedBy}` : ''}{i.updatedAt ? ` op ${tijdstip(i.updatedAt)}` : ''}.</p>;
+    return (
+      <p class="small">
+        {i.updatedVia ? `${i.updatedVia} pakt dit op` : 'Opgepakt'}
+        {i.updatedVia ? (i.updatedBy ? ` (${i.updatedBy})` : '') : door(i.updatedBy, null)}
+        {i.updatedAt ? `, sinds ${tijdstip(i.updatedAt)}` : ''}.
+      </p>
+    );
   }
   return null;
 }
@@ -130,7 +144,7 @@ const LOG_KORT = 5;
  * laatste 5; de rest klapt uit, en het hele logboek staat op de pagina Logboek.
  */
 function ItemLogboek(props: { i: ChecklistItem; orgId: string }) {
-  const regels = voegSamen(props.i.log.map((l) => ({ at: new Date(l.at), wie: l.who, tekst: taskLogTekst(l) })));
+  const regels = voegSamen(props.i.log.map((l) => ({ at: new Date(l.at), wie: l.via && l.who ? `${l.who} (${l.via})` : l.who, tekst: taskLogTekst(l) })));
   const lijst = (rs: typeof regels) =>
     perDag(rs).map((d) => (
       <div class="log-dag">
@@ -231,8 +245,16 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
             <form data-api={api}>
               <FormError />
               <input type="hidden" name="status" value="gedaan" />
-              <button class="btn" type="submit">
+              <button class="btn" type="submit" data-bevestig={`"${i.title}" afvinken? De volgende scan controleert of het echt is opgelost.`}>
                 Afvinken: dit is gedaan
+              </button>
+            </form>
+          ) : null}
+          {i.status === 'bezig' ? (
+            <form data-api={api}>
+              <input type="hidden" name="status" value="open" />
+              <button class="btn secondary" type="submit" data-bevestig="Terugzetten naar open? Dan staat niemand er meer als oppakker bij.">
+                Terugzetten
               </button>
             </form>
           ) : null}
@@ -245,6 +267,23 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
             </form>
           ) : null}
         </div>
+      ) : null}
+
+      {props.mag && i.status === 'gedaan' ? (
+        <details class="more">
+          <summary>Toch niet gedaan?</summary>
+          <form data-api={api} class="stack-sm">
+            <FormError />
+            <input type="hidden" name="status" value="bezig" />
+            <label>
+              Waarom? (komt in het logboek)
+              <textarea name="terugReden" rows={2} maxlength={500} required minlength={3} placeholder="Bijvoorbeeld: per ongeluk afgevinkt."></textarea>
+            </label>
+            <button class="btn secondary" type="submit">
+              Terugzetten
+            </button>
+          </form>
+        </details>
       ) : null}
 
       {props.mag && !klaar && i.status !== 'genegeerd' ? (
@@ -299,6 +338,12 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
                 </label>
               ))}
             </fieldset>
+            {i.status === 'gedaan' ? (
+              <label>
+                Reden als je afgevinkt terugzet (komt in het logboek)
+                <input type="text" name="terugReden" maxlength={500} />
+              </label>
+            ) : null}
             <label>
               Toewijzen aan
               <select name="assignedTo">

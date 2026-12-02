@@ -5,7 +5,6 @@ import { many, one, withTransaction, type Queryable } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { isUuid } from './organizations.ts';
 import { eisSterkeSessie, portaalToegang } from './partnerportaal.ts';
-import { rank } from './roles.ts';
 
 /**
  * Partnercommissie (Erik, 1-12-2026): de klant betaalt zelf aan Qbicle, de IT-partner krijgt een
@@ -96,8 +95,8 @@ export interface PartnerCommissie {
 async function toegangFinancieel(p: Platform, session: Pick<Session, 'id' | 'user'>, partnerOrgId: string) {
   const t = await portaalToegang(p, session, partnerOrgId);
   eisSterkeSessie(t);
-  // Geld is niet voor lezers: beheerders kijken mee, alleen de eigenaar dient facturen in.
-  if (rank(t.rol) < rank('beheerder')) throw new PlatformError('geen_toegang', 'Alleen beheerders en de eigenaar van de partner zien de commissie.');
+  // Geld is alleen voor de eigenaar van de partner (Erik 1-12-2026: de IT-beheerder doet techniek, geen geld).
+  if (t.rol !== 'eigenaar') throw new PlatformError('geen_toegang', 'Alleen de eigenaar van de partner ziet de commissie.');
   return t;
 }
 
@@ -241,7 +240,7 @@ export async function dienCommissiefactuurIn(
   });
 }
 
-/** De geüploade factuur, voor de partner zelf (beheerder of eigenaar). */
+/** De geüploade factuur, voor de eigenaar van de partner. */
 export async function getCommissiefactuurBestand(
   p: Platform,
   session: Pick<Session, 'id' | 'user'>,
