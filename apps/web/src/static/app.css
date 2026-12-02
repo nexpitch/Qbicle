@@ -1141,3 +1141,24 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
 .offerte-grid input[type=tel], .offerte-grid input[type=number] { width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: 11px 12px; font: 400 1rem var(--f-ui); background: #fff; color: var(--fg); }
 /* Verborgen veld tegen robots: buiten beeld, niet met display:none (dat slaan sommige robots over). */
 .hp { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+
+/* Logboek als tabel (Erik 2-12-2026): Wanneer | Wie | Klant | Wat, sorteren via de koppen, kaartjes op een telefoon. */
+.logtab { table-layout: auto; }
+.logtab th { white-space: nowrap; }
+.logtab td.break { overflow-wrap: break-word; }
+.logtab .log-wanneer { white-space: nowrap; font-variant-numeric: tabular-nums; width: 1%; }
+.logtab .log-klok { color: var(--muted); }
+.log-sorteer { color: inherit; text-decoration: none; display: inline-flex; gap: 4px; align-items: center; }
+.log-sorteer:hover, .log-sorteer:focus-visible { color: var(--fg); text-decoration: underline; }
+.log-sorteer.actief { color: var(--fg); }
+.log-pijl { font-size: .9em; opacity: .7; }
+.log-sorteer.actief .log-pijl { opacity: 1; }
+.log-bladeren { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .logtab thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .logtab, .logtab tbody, .logtab tr, .logtab td { display: block; width: auto; }
+  .logtab tr { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+  .logtab td { border: 0; padding: 3px 0; display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; }
+  .logtab td::before { content: attr(data-label); color: var(--muted); font: 600 .7rem/1.6 var(--f-ui); letter-spacing: .04em; text-transform: uppercase; }
+  .logtab .log-wanneer { white-space: normal; width: auto; }
+}

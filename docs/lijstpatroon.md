@@ -32,6 +32,7 @@ Onderdelen voor assets: de zeven tegels van het overzicht (`domeinen`, `websites
 | Logboek (klant) | Ja, eigen thread | Zoeken + soort bestaan al; teller "x van y regels" en "Filter wissen" gelijk getrokken. Na merge op het gedeelde onderdeel. |
 | Partner: Klanten | Ja, PR 120 | Zoeken, filter op stand, sorteren gebouwd met dezelfde tellerregel. Parameters `filter`/`sortering`; `filter` werkt als alias van `status`. Overzetten in vervolg-PR. |
 | Partner: Abonnementen | Ja, PR 120 | Zoeken, pakket, status, betaalwijze (Erik vroeg erom). |
+| Partner: Logboek en Overeenkomst en logboek | Ja, tabel (2-12-2026) | Wanneer, Wie, Klant, Wat; volledig tijdstip vooraan, nieuwste eerst. Sorteren via de kolomkoppen (`sortering=nieuw|oud|klant|wie`, oude `volgorde=oud` werkt), zoeken, filter op klant, medewerker, soort en periode, bladeren (`pagina`, 50 per pagina; account 25). Kaartjes op een telefoon. Code: `packages/platform/src/logtabel.ts`, `apps/web/src/pages/logtabel.tsx`. |
 | Partner: Te doen | Groepen, geen zoeken | Volgt de groepen van Acties. |
 | Domeinen | Alleen bij veel domeinen | Meestal 1 tot 5 domeinen (Start: 1). Bediening verschijnt vanzelf vanaf 7 domeinen; nog niet aangesloten, eerst Corporate-klanten afwachten. |
 | Datalekken | Later, bij veel adressen | Al gesplitst in "wat moet je doen" en "afgehandeld". Zoeken pas zinvol bij Corporate (veel mailadressen). |

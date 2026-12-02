@@ -76,6 +76,7 @@ export * from './ontvangst.ts';
 export * from './dmarc.ts';
 export * from './backup.ts';
 export * from './lijstfilter.ts';
+export * from './logtabel.ts';
 export * from './assetlijst.ts';
 export * from './dkimselector.ts';
 export * from './bedrijfscontext.ts';
