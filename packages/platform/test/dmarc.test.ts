@@ -99,6 +99,9 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     expect(a.rows[0].aantal_ontvangen).toBe(2);
     // Bij het begin is alles nieuw: geen melding.
     expect(p.mailer.sent).toHaveLength(0);
+    // DKIM-naam uit het rapport (geslaagd, op ons eigen domein) bewaard voor de scanner; k2 is van mcsv.net, niet van ons.
+    const namen = await p.pool.query('SELECT selector, bron FROM dkim_selector ORDER BY selector');
+    expect(namen.rows).toEqual([{ selector: 'google', bron: 'rapport' }]);
   });
 
   it('forensisch rapport en rapport over een vreemd domein: genegeerd, niets bewaard', async () => {

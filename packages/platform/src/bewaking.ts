@@ -22,7 +22,7 @@ export * from './bewaking-ritme.ts';
  * geen nagemaakte domeinen, niets uitproberen. De volledige scan blijft wekelijks.
  */
 export const BEWAKING_CHECKS = [
-  'mail.mx', 'mail.spf', 'mail.dmarc', 'mail.dkim', 'dns.dnssec', 'dns.caa',
+  'mail.mx', 'mail.spf', 'mail.dmarc', 'mail.dkim', 'mail.mtasts', 'dns.dnssec', 'dns.caa',
   'tls.certificate', 'web.https_redirect', 'web.headers', 'web.software',
 ] as const;
 
@@ -370,7 +370,7 @@ const SIGNAAL_SQL = `SELECT s.wacht_op_meting, s.id, s.feit, s.ernst, s.titel, s
 
 /** Welke checks bij welke agent horen. */
 const AGENT_CHECKS: Record<string, string[]> = {
-  mail: ['mail.spf', 'mail.dmarc', 'mail.dkim', 'dns.dnssec', 'dns.caa'],
+  mail: ['mail.spf', 'mail.dmarc', 'mail.dkim', 'mail.mtasts', 'dns.dnssec', 'dns.caa'],
   certificaat: ['tls.certificate'],
   website: ['web.https_redirect', 'web.headers', 'web.cookies', 'web.version_disclosure', 'web.software', 'web.security_txt'],
 };

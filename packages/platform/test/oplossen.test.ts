@@ -13,6 +13,29 @@ describe('zo los je het op', () => {
     }
   });
 
+  it('MTA-STS: beleid kant-en-klaar uit de echte mailservers, altijd eerst testing', () => {
+    const ctx = { ...base, mxHosts: ['bakkerij-nl.mail.protection.outlook.com'], rapportAdres: { email: 'info@bakkerij.nl', bron: 'algemeen' as const }, now: new Date('2026-12-02T10:00:00Z') };
+    const g = oplosGids('mtasts.missing', 'mta-sts-instellen', ctx)!;
+    expect(g.bestand).toEqual({
+      pad: 'https://mta-sts.bakkerij.nl/.well-known/mta-sts.txt',
+      inhoud: 'version: STSv1\nmode: testing\nmx: bakkerij-nl.mail.protection.outlook.com\nmax_age: 604800\n',
+    });
+    expect(g.regels).toEqual([
+      { type: 'TXT', naam: '_mta-sts.bakkerij.nl', kort: '_mta-sts', waarde: 'v=STSv1; id=2026120201' },
+      { type: 'TXT', naam: '_smtp._tls.bakkerij.nl', kort: '_smtp._tls', waarde: 'v=TLSRPTv1; rua=mailto:info@bakkerij.nl' },
+    ]);
+    expect(g.doorsturen).toContain('mta-sts.txt');
+  });
+
+  it('MTA-STS weigert mail: eerst de noodoplossing, dan het goede beleid', () => {
+    const g = oplosGids('mtasts.mx_mismatch', 'mta-sts-repareren', { ...base, mxHosts: ['mx1.nieuw.nl', 'mx2.nieuw.nl'] })!;
+    expect(g.stappen[0]).toMatch(/noodoplossing.*testing/);
+    expect(g.bestand!.inhoud).toContain('mx: mx1.nieuw.nl\nmx: mx2.nieuw.nl');
+    // Zonder bekende mailservers: een duidelijke opdracht in plaats van een gok.
+    const leeg = oplosGids('mtasts.policy_invalid', 'mta-sts-repareren', base)!;
+    expect(leeg.waarschuwingen.join(' ')).toMatch(/kennen jullie mailservers nog niet/);
+  });
+
   it('DMARC begint in de meekijkstand, op het hoofddomein, met korte naam', () => {
     const g = oplosGids('dmarc.missing', 'dmarc-instellen', { ...base, naam: 'shop.bakkerij.nl' })!;
     expect(g.regels).toEqual([{ type: 'TXT', naam: '_dmarc.bakkerij.nl', kort: '_dmarc', waarde: 'v=DMARC1; p=none; rua=mailto:dmarc@bakkerij.nl' }]);

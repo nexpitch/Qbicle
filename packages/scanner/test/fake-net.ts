@@ -100,14 +100,21 @@ export function healthyConfig(domain = 'voorbeeld.nl'): FakeNetConfig {
       'spf.protection.outlook.com': ['v=spf1 ip4:40.92.0.0/15 -all'],
       [`_dmarc.${domain}`]: [`v=DMARC1; p=reject; rua=mailto:dmarc@${domain}`],
       [`selector1._domainkey.${domain}`]: ['v=DKIM1; k=rsa; p=MIIBIjANBgkq'],
+      [`_mta-sts.${domain}`]: ['v=STSv1; id=20261101'],
+      [`_smtp._tls.${domain}`]: [`v=TLSRPTv1; rua=mailto:tls@${domain}`],
     },
     mx: { [domain]: [{ exchange: `${domain.replace('.', '-')}.mail.protection.outlook.com`, priority: 0 }] },
     caa: { [domain]: [{ tag: 'issue', value: 'letsencrypt.org', critical: 0 }] },
-    addresses: { [domain]: ['203.0.114.10'], [www]: [] },
-    tls: { [domain]: goodTls(domain) },
+    addresses: { [domain]: ['203.0.114.10'], [www]: [], [`mta-sts.${domain}`]: ['203.0.114.20'] },
+    tls: { [domain]: goodTls(domain), [`mta-sts.${domain}`]: goodTls(`mta-sts.${domain}`) },
     http: {
       [`http://${domain}/`]: { status: 301, headers: { location: `https://${domain}/` } },
       [`https://${domain}/`]: { status: 200, headers: GOOD_HEADERS, setCookies: ['sid=1; Secure; HttpOnly; SameSite=Lax'] },
+      [`https://mta-sts.${domain}/.well-known/mta-sts.txt`]: {
+        status: 200,
+        headers: { 'content-type': 'text/plain' },
+        body: `version: STSv1\nmode: enforce\nmx: ${domain.replace('.', '-')}.mail.protection.outlook.com\nmax_age: 1209600\n`,
+      },
       [`https://${domain}/.well-known/security.txt`]: {
         status: 200,
         headers: { 'content-type': 'text/plain; charset=utf-8' },

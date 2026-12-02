@@ -977,6 +977,18 @@ select.pg-keuze { max-width: 13em; padding: 8px 10px; }
 .gc-niet_gecontroleerd, .gc-deels { background: repeating-linear-gradient(135deg, var(--surface), var(--surface) 10px, var(--surface-2) 10px, var(--surface-2) 20px); }
 .gc-uitleg p { margin: 0 0 6px; }
 .gc-functies { margin: 0; padding-left: 18px; }
+.gc-mail { display: grid; gap: 8px; }
+.gc-mail h2 { font-size: 1.15rem; margin: 0; }
+.gc-mail p { margin: 0; }
+.gc-mail-ja { border-top: 3px solid var(--st-crit-dot); }
+.gc-mail-deels { border-top: 3px solid var(--st-warn-dot); }
+.gc-mail-nee { border-top: 3px solid var(--st-ok-dot); }
+.gc-lampjes { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.gc-lampje { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-tegel, 10px); background: var(--surface); }
+.gc-lampje b { font-size: .92rem; }
+.gc-lamp { width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center; margin-top: 3px; background: transparent; }
+.gc-lamp i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+.gc-lampje.gc-niet_gecontroleerd { background: repeating-linear-gradient(135deg, var(--surface), var(--surface) 10px, var(--surface-2) 10px, var(--surface-2) 20px); }
 /* Datalekken: adres, lekken en de knop "Gedaan" op één regel (op mobiel eronder). */
 .datalek-item { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
 .datalek-item p { margin: 0; overflow-wrap: anywhere; }

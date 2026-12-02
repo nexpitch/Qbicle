@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type pg from 'pg';
-import { BEWAKING_CHECKS, TWEEDE_METING_MINUTEN, TWEEDE_METING_UITERLIJK_UUR, ctFeiten, datumKort, many, meldViaKanalen, one, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
+import { BEWAKING_CHECKS, TWEEDE_METING_MINUTEN, TWEEDE_METING_UITERLIJK_UUR, ctFeiten, datumKort, dkimSelectorsVoorScan, many, meldViaKanalen, one, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
 import { CHECKS, DomainNotFoundError, metContrast, type ContrastResultaat, type ToegankelijkheidRapport, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
 import { ACTIONS, WEIGHTS } from '@qbicle/score';
@@ -204,6 +204,8 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
         onCheck: (r) => progress.checkDone(r),
         ...(ctEenmaal ? { ct: ctEenmaal } : {}),
         ...(ctx.extraSubdomeinen ? { extraSubdomeinen: ctx.extraSubdomeinen } : {}),
+        // DKIM-namen van de klant en uit de DMARC-rapporten (Mail namens jou), naast de vaste lijst.
+        dkimSelectors: () => dkimSelectorsVoorScan(ctx.pool, job.domainId).catch(() => []),
         ...(job.checkKeys ? { checks: checksFor(job) } : {}),
       }),
       ctx.timeoutMinutes,

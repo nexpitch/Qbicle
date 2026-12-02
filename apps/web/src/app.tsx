@@ -342,6 +342,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
 
   // Gratis check zonder account (de API doet het werk, met limieten).
   app.get('/check', (c) => c.html(<GratisCheckPage user={c.get('session')?.user} domein={c.req.query('domein')?.slice(0, 253)} />));
+  // Dezelfde gratis check, met de vraag over mail voorop (voor wie via "mailcheck" binnenkomt).
+  app.get('/mailcheck', (c) => c.html(<GratisCheckPage user={c.get('session')?.user} domein={c.req.query('domein')?.slice(0, 253)} mail />));
   app.get('/check/:token', async (c) => {
     const token = c.req.param('token');
     try {

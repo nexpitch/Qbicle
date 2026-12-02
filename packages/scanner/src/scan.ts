@@ -2,6 +2,7 @@ import type { Asset, Finding } from '@qbicle/score';
 import { BUITEN_SCORE_CHECKS, score, type ScoreResult } from '@qbicle/score';
 import { caaCheck, dnssecCheck } from './checks/dns.ts';
 import { dkimCheck } from './checks/dkim.ts';
+import { mtaStsCheck } from './checks/mtasts.ts';
 import { dmarcCheck } from './checks/dmarc.ts';
 import { mailAssetValue, mailGroepen, mxCheck, type MailGroep, type MxRecord } from './checks/mx.ts';
 import { lookalikeCheck } from './checks/nagemaakt.ts';
@@ -27,7 +28,7 @@ import { vindSubdomeinen, type SubdomeinWaarneming } from './subdomeinen.ts';
 import { fingerprint } from './fingerprint.ts';
 import { isPublicIp } from './ip.ts';
 import { SCANNER_VERSION, type Net } from './net.ts';
-import type { Check, CheckContext, CheckOutput, CheckResult, Level } from './types.ts';
+import type { Check, CheckContext, CheckOutput, CheckResult, DkimExtra, Level } from './types.ts';
 
 /** Alle checks in deze versie, in rapportvolgorde. */
 export const CHECKS: Check[] = [
@@ -35,6 +36,7 @@ export const CHECKS: Check[] = [
   spfCheck,
   dmarcCheck,
   dkimCheck,
+  mtaStsCheck,
   dnssecCheck,
   caaCheck,
   domeinVerloopCheck,
@@ -77,6 +79,11 @@ export interface ScanOptions {
   extraSubdomeinen?: (domein: string) => Promise<{ namen: string[] } | null>;
   /** false: geen andere domeinen van de klant zoeken (de gratis check doet alleen het opgegeven domein). */
   verwant?: boolean;
+  /**
+   * Extra DKIM-namen per maildomein: door de klant opgegeven of gezien in de DMARC-rapporten
+   * (Mail namens jou). Zonder deze functie alleen de vaste lijst met bekende namen.
+   */
+  dkimSelectors?: (domein: string) => Promise<DkimExtra[]>;
 }
 
 export interface WebsiteNote {
@@ -234,6 +241,7 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
     return cache.get(key) as Promise<T>;
   };
 
+  const extra = opts.dkimSelectors ? { dkimExtra: opts.dkimSelectors } : {};
   const domainAsset: Asset = { type: 'domein', value: domain, source: 'opgegeven', visibility: 'primair' };
   const needsWeb = checks.some((c) => c.appliesTo === 'website');
   const websites = needsWeb ? await discoverWebsites(opts.net, domain) : [];
@@ -273,16 +281,16 @@ export async function scanDomain(input: string, opts: ScanOptions): Promise<Scan
       jobs.push(Promise.resolve(bogusResult(check, domainAsset)));
     } else if (check.appliesTo === 'subdomein') {
       if (subAssets.length === 0) jobs.push(Promise.resolve(geenSubdomeinResult(check, domainAsset, subdomeinen)));
-      for (const asset of subAssets) jobs.push(runCheck(check, { domain, orgDomain, asset, net: opts.net, now, memo }));
+      for (const asset of subAssets) jobs.push(runCheck(check, { domain, orgDomain, asset, net: opts.net, now, memo, ...extra }));
     } else if (check.appliesTo === 'domein') {
-      jobs.push(runCheck(check, { domain, orgDomain, asset: domainAsset, net: opts.net, now, memo }));
+      jobs.push(runCheck(check, { domain, orgDomain, asset: domainAsset, net: opts.net, now, memo, ...extra }));
     } else if (webAssets.length > 0) {
       for (const asset of webAssets) {
         const doel = aliassen[asset.value];
         jobs.push(
           doel && !EIGEN_CHECKS_ALIAS.has(check.key)
             ? Promise.resolve(aliasResult(check, asset, doel))
-            : runCheck(check, { domain, orgDomain, asset, net: opts.net, now, memo }),
+            : runCheck(check, { domain, orgDomain, asset, net: opts.net, now, memo, ...extra }),
         );
       }
     } else {

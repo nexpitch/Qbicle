@@ -161,6 +161,7 @@ import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBe
 import { blokkeerLid, deblokkeerLid, listGeblokkeerd, verwijderGeblokkeerdLid } from '@qbicle/platform';
 import { accepteerPartnervoorwaarden, bevestigItPartner, getJeItPartners, getPartnerAccount, getTeDoen, slaPartnerProfielOp } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
+import { voegDkimSelectorToe } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
 import { datalekZichtbaar, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
@@ -376,6 +377,7 @@ const schemas = {
   }),
   ontvangerToken: z.object({ token: z.string().trim().min(20).max(64) }),
   datalekAdres: z.object({ adres: z.string().trim().min(3).max(320) }),
+  dkimSelector: z.object({ selector: z.string().min(1).max(200) }),
   dmarcOordeel: z.object({ domainId: z.string().uuid(), sleutel: z.string().min(1).max(300), oordeel: z.enum(['van_ons', 'niet_van_ons', 'terug']) }),
   zelfopgave: z.object({ vraag: z.string().max(20), antwoord: z.string().max(10), toelichting: z.string().max(300).optional() }),
   meldkanaalWijzig: z.object({
@@ -1858,6 +1860,12 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const b = await body(c, schemas.dmarcOordeel);
     await beoordeelAfzender(p, user(c), param(c, 'org'), b.domainId, b.sleutel, b.oordeel === 'terug' ? null : b.oordeel);
     return c.json({ ok: true });
+  });
+
+  // DKIM-naam die de klant zelf opgeeft, als Qbicle de sleutel niet vond (direct opnieuw controleren).
+  v1.post('/organisaties/:org/domeinen/:domain/dkim-selector', requireUser, async (c) => {
+    const b = await body(c, schemas.dkimSelector);
+    return c.json(await voegDkimSelectorToe(p, user(c), param(c, 'org'), param(c, 'domain'), b.selector), 202);
   });
 
   // Datalekcheck (achter vlag QBICLE_DATALEK, standaard uit; zie docs/datalekcheck.md).

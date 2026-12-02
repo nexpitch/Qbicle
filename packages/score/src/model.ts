@@ -208,6 +208,21 @@ export const ACTIONS: Record<string, ActionDef> = {
     why: 'Iemand heeft een domeinnaam die bijna hetzelfde is als die van jou, en kan daarmee mailen. Zo komen nepfacturen bij je klanten terecht. Waarschuw collega’s en vaste klanten, en zet de waarschuwing voor nagemaakte afzenders in je mail aan.',
     forWho: 'it-partner',
   },
+  'mta-sts-instellen': {
+    title: 'Zorg dat mail aan jullie altijd versleuteld binnenkomt (MTA-STS)',
+    why: 'Zonder MTA-STS kan iemand onderweg de versleuteling weghalen en mail aan jullie meelezen. Het beleid en de regels staan voor je klaar.',
+    forWho: 'it-partner',
+  },
+  'mta-sts-repareren': {
+    title: 'Herstel het MTA-STS-beleid van je mail',
+    why: 'MTA-STS staat aan maar klopt niet. Dan beschermt het niets, of erger: dan wordt mail aan jullie geweigerd.',
+    forWho: 'it-partner',
+  },
+  'dkim-vernieuwen': {
+    title: 'Laat een sterkere handtekening voor je mail maken (DKIM)',
+    why: 'Met een te korte sleutel kan iemand mail ondertekenen alsof die echt van jullie komt.',
+    forWho: 'it-partner',
+  },
   'dmarc-aanscherpen': {
     title: 'Laat DMARC stap voor stap strenger zetten',
     why: 'DMARC staat aan, maar nepmail uit jouw naam wordt nog gewoon afgeleverd.',
@@ -346,6 +361,18 @@ export const WEIGHTS: Record<string, WeightDef> = {
   'dmarc.partial': { b: 5, action: 'dmarc-aanscherpen', voorlopig: true },
   'dmarc.sp_none': { b: 5, action: 'dmarc-aanscherpen', voorlopig: true },
   'dmarc.no_rua': { b: 2, action: 'dmarc-aanscherpen', voorlopig: true },
+  // E-mail: DKIM-sleutel te kort (RFC 8301: minimaal 1024 bits).
+  'dkim.weak_key': { b: 10, action: 'dkim-vernieuwen', voorlopig: true },
+  // E-mail: MTA-STS en TLS-rapportage (2-12-2026). Ontbreken weegt licht: het is de stap ná DMARC.
+  // Een mailserver die ontbreekt terwijl het beleid afdwingt, laat mail weigeren: zwaar.
+  'mtasts.mx_mismatch': { b: 30, action: 'mta-sts-repareren', voorlopig: true },
+  'mtasts.policy_unreachable': { b: 5, action: 'mta-sts-repareren', voorlopig: true },
+  'mtasts.policy_invalid': { b: 5, action: 'mta-sts-repareren', voorlopig: true },
+  'mtasts.mx_mismatch_testing': { b: 3, action: 'mta-sts-repareren', voorlopig: true },
+  'mtasts.missing': { b: 2, action: 'mta-sts-instellen', voorlopig: true },
+  'mtasts.testing': { b: 1, action: 'mta-sts-instellen', voorlopig: true },
+  'mtasts.mode_none': { b: 1, action: 'mta-sts-instellen', voorlopig: true },
+  'tlsrpt.missing': { b: 1, action: 'mta-sts-instellen', voorlopig: true },
   // Nagemaakte domeinen: zekerheid "mogelijk" (kan ook een eerlijk ander bedrijf zijn).
   'lookalike.mail': { b: 8, action: 'nagemaakt-domein', voorlopig: true },
   // Iemand anders heeft een domein dat naar jullie website doorstuurt (klant zei "niet van ons").

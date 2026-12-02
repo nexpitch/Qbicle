@@ -242,6 +242,18 @@ export async function rapportAdressen(
   return { rapportAdres, securityAdres };
 }
 
+/** MX-records (alleen de namen) van een domein, uit de e-mailassets van de laatste scan. */
+async function mxHostsVanDomein(p: Platform, domainId: string): Promise<string[]> {
+  const rows = await many<{ value: unknown }>(
+    p.pool,
+    `SELECT aa.value FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id
+      WHERE a.domain_id = $1 AND aa.key = 'mail.mx' AND a.status = 'actief'`,
+    [domainId],
+  );
+  const hosts = rows.flatMap((r) => (Array.isArray(r.value) ? r.value : []).map((x: { host?: unknown }) => (typeof x?.host === 'string' ? x.host : null)));
+  return [...new Set(hosts.filter((h): h is string => Boolean(h)))].sort();
+}
+
 export async function getAssetOplossingen(
   p: Platform & { hostLookup?: HostLookup },
   userId: string,
@@ -266,6 +278,11 @@ export async function getAssetOplossingen(
   const dns: DnsCtx = a.domain_name && open.length ? await dnsContext(p, a.domain_name) : { zone: null, dns: null, mail: null };
   const naam = assetNaam(a.type, a.value);
   const adressen = open.length ? await rapportAdressen(p, organizationId) : { rapportAdres: null, securityAdres: null };
+  // MTA-STS: het beleid maken we uit de MX-records van de laatste scan.
+  const mxHosts =
+    a.domain_id && open.some((f) => WEIGHTS[f.finding_key]?.action?.startsWith('mta-sts-'))
+      ? await mxHostsVanDomein(p, a.domain_id)
+      : undefined;
 
   const scans = findings.length
     ? await many<ScanRow>(
@@ -282,7 +299,7 @@ export async function getAssetOplossingen(
   for (const f of open) {
     const actionKey = WEIGHTS[f.finding_key]?.action;
     const def = actionKey ? ACTIONS[actionKey] : undefined;
-    const gids = actionKey && def ? oplosGids(f.finding_key, actionKey, { naam, ...dns, ...adressen, titel: def.title }) : null;
+    const gids = actionKey && def ? oplosGids(f.finding_key, actionKey, { naam, ...dns, ...adressen, titel: def.title, ...(mxHosts ? { mxHosts } : {}) }) : null;
     perBevinding.set(f.id, {
       gids,
       kanHercontrole: Boolean(a.domain_name && a.domain_name !== DEMO_DOMAIN && a.verified && kanHercontroleren(f.check_key)),

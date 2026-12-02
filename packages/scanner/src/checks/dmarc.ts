@@ -48,7 +48,7 @@ export const dmarcCheck: Check = {
     const findings: FindingDraft[] = [];
 
     if (records.length === 0) {
-      const profile = await mailProfile(ctx.net, target.name, ctx.memo);
+      const profile = await mailProfile(ctx.net, target.name, ctx.memo, ctx.dkimExtra);
       evidence.mx = profile.mx;
       evidence.nullMx = profile.nullMx;
       const where = target.name !== target.orgDomain ? `_dmarc.${target.name} en _dmarc.${target.orgDomain}` : own;

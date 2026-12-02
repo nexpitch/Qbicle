@@ -45,6 +45,7 @@ export const GRATIS_CHECK_KEYS = [
   'mail.spf',
   'mail.dmarc',
   'mail.dkim',
+  'mail.mtasts',
   'dns.dnssec',
   'dns.caa',
   'tls.certificate',
@@ -77,6 +78,28 @@ export interface GratisKop {
   zin: string;
 }
 
+export type MailOnderdeelStatus = 'goed' | 'aandacht' | 'niet_gecontroleerd' | 'later';
+
+/** Eén lampje in "Mail op orde": een gewone naam, de stand en één zin. Geen oplossing: die staat in het account. */
+export interface MailOnderdeel {
+  key: 'spf' | 'dkim' | 'dmarc' | 'mtasts';
+  naam: string;
+  status: MailOnderdeelStatus;
+  zin: string;
+}
+
+/**
+ * "Mail op orde" in de gratis check: één vraag ("Kan iemand mail sturen alsof die van jou
+ * komt?"), één antwoord en vier lampjes. Alles wat dmarc-tools als losse schermen tonen
+ * (SPF-analyse, DKIM- en DMARC-check, MTA-STS) rekent Qbicle zelf uit.
+ */
+export interface MailOpOrde {
+  antwoord: 'nee' | 'deels' | 'ja' | 'onbekend';
+  kop: string;
+  zin: string;
+  onderdelen: MailOnderdeel[];
+}
+
 export interface GratisCheckSamenvatting {
   domein: string;
   /**
@@ -97,6 +120,8 @@ export interface GratisCheckSamenvatting {
    * "Draait op WordPress? Verbind WordPress voor een scherpere check." Weg bij oude checks.
    */
   platform?: PlatformHerkenning | null;
+  /** Mail op orde (vanaf 2-12-2026; ontbreekt bij oudere checks). */
+  mail?: MailOpOrde | null;
 }
 
 export interface GratisCheck {
@@ -132,6 +157,81 @@ function kopZin(key: KopKey, status: KopStatus, punten: number, results: CheckRe
   }
   if (status === 'deels') return 'Deels gecontroleerd. In het deel dat we konden zien, vonden we niets.';
   return 'Geen punten gevonden in wat we van buitenaf konden zien.';
+}
+
+const NAAM: Record<MailOnderdeel['key'], string> = {
+  spf: 'Wie mag mailen namens jou (SPF)',
+  dkim: 'Handtekening onder je mail (DKIM)',
+  dmarc: 'Nepmail tegenhouden (DMARC)',
+  mtasts: 'Versleuteld ontvangen (MTA-STS)',
+};
+
+function onderdeel(key: MailOnderdeel['key'], r: CheckResult | undefined): MailOnderdeel {
+  const naam = NAAM[key];
+  const keys = new Set(r?.findings.map((f) => f.key) ?? []);
+  if (!r || r.outcome === 'error' || (r.outcome === 'unknown' && key !== 'dkim')) {
+    return { key, naam, status: 'niet_gecontroleerd', zin: 'Dit konden we nu niet controleren.' };
+  }
+  if (r.outcome === 'not_applicable') {
+    return key === 'mtasts' && r.evidence?.mx && (r.evidence.mx as unknown[]).length
+      ? { key, naam, status: 'later', zin: 'De stap ná nepmail tegenhouden. Eerst DMARC op streng.' }
+      : { key, naam, status: 'later', zin: 'Niet nodig: dit domein ontvangt geen mail.' };
+  }
+  if (key === 'dkim' && r.outcome === 'unknown') {
+    return { key, naam, status: 'niet_gecontroleerd', zin: 'Niet gevonden onder de bekende namen. In je account zoeken we verder.' };
+  }
+  if (r.outcome === 'ok') {
+    const zin = { spf: 'Er staat een lijst met wie namens jou mag mailen.', dkim: 'Je mail wordt ondertekend.', dmarc: 'Nepmail uit jouw naam wordt tegengehouden.', mtasts: 'Mail aan jou komt altijd versleuteld binnen.' }[key];
+    return { key, naam, status: 'goed', zin };
+  }
+  const zin =
+    key === 'spf'
+      ? keys.has('spf.missing') || keys.has('spf.missing_no_mail')
+        ? 'Er staat geen lijst met wie namens jou mag mailen.'
+        : keys.has('spf.plus_all')
+          ? 'De lijst staat iedereen toe om namens jou te mailen.'
+          : 'De lijst met wie namens jou mag mailen bevat een fout.'
+      : key === 'dkim'
+        ? 'De handtekening is te zwak.'
+        : key === 'dmarc'
+          ? keys.has('dmarc.missing') || keys.has('dmarc.missing_no_mail')
+            ? 'Staat niet aan: nepmail uit jouw naam wordt gewoon afgeleverd.'
+            : keys.has('dmarc.p_none')
+              ? 'Kijkt alleen mee: nepmail wordt nog afgeleverd.'
+              : 'Staat aan, maar nog niet voor alle mail.'
+          : keys.has('mtasts.mx_mismatch')
+            ? 'Fout in het beleid: mail aan jou kan geweigerd worden.'
+            : keys.has('mtasts.missing')
+              ? 'Nog niet ingesteld: de volgende stap voor jouw mail.'
+              : 'Staat aan, maar nog niet helemaal goed.';
+  return { key, naam, status: 'aandacht', zin };
+}
+
+/** "Kan iemand mail sturen alsof die van jou komt?" uit de SPF- en DMARC-uitkomst. */
+export function mailOpOrdeUit(report: Pick<ScanReport, 'checks' | 'domain'>): MailOpOrde | null {
+  const van = (k: string) => report.checks.find((c) => c.checkKey === k);
+  const dmarc = van('mail.dmarc');
+  const spf = van('mail.spf');
+  if (!dmarc && !spf) return null;
+  const onderdelen = [onderdeel('spf', spf), onderdeel('dkim', van('mail.dkim')), onderdeel('dmarc', dmarc), onderdeel('mtasts', van('mail.mtasts'))];
+  const dk = new Set(dmarc?.findings.map((f) => f.key) ?? []);
+  const sk = new Set(spf?.findings.map((f) => f.key) ?? []);
+  const d = report.domain;
+  if (!dmarc || dmarc.outcome === 'unknown' || dmarc.outcome === 'error') {
+    return { antwoord: 'onbekend', kop: 'Dat konden we nu niet vaststellen', zin: 'Niet gecontroleerd is niet hetzelfde als beschermd. Probeer het later opnieuw.', onderdelen };
+  }
+  if (sk.has('spf.plus_all') || dk.has('dmarc.missing') || dk.has('dmarc.missing_no_mail') || dk.has('dmarc.syntax') || dk.has('dmarc.multiple') || dk.has('dmarc.p_none')) {
+    return {
+      antwoord: 'ja',
+      kop: 'Ja, dat kan nu',
+      zin: `Iemand kan mail sturen die van ${d} lijkt te komen, en die wordt gewoon afgeleverd. Zo komen nepfacturen bij je klanten terecht. In je gratis account staat precies wat je moet aanpassen.`,
+      onderdelen,
+    };
+  }
+  if (dk.has('dmarc.partial') || dk.has('dmarc.sp_none')) {
+    return { antwoord: 'deels', kop: 'Grotendeels niet', zin: `Nepmail uit naam van ${d} wordt meestal tegengehouden, maar nog niet altijd.`, onderdelen };
+  }
+  return { antwoord: 'nee', kop: 'Nee, dat wordt tegengehouden', zin: `Nepmail uit naam van ${d} wordt door ontvangers geweigerd of in de spam gezet.`, onderdelen };
 }
 
 /** Maakt van een scanrapport de samenvatting voor de gratis check: één getal, één zin, drie koppen. */
@@ -179,6 +279,7 @@ export function samenvattingUit(report: ScanReport): GratisCheckSamenvatting {
     dekkingPct: s.coverage.pct,
     gecontroleerdOp: report.finishedAt,
     scannerVersie: report.scannerVersion,
+    mail: mailOpOrdeUit(report),
   };
 }
 

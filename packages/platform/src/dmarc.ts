@@ -17,6 +17,7 @@ import {
   type Oordeel,
   type Plan,
 } from '@qbicle/dmarc';
+import { normaliseerSelector } from '@qbicle/scanner';
 import { OntvangstFout, pakUit, type InkomendBericht } from '@qbicle/ontvangst';
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
@@ -24,6 +25,7 @@ import { many, one, withTransaction } from './db.ts';
 import { PlatformError } from './errors.ts';
 import { ontvangstAan, ontvangstAdres, registreerVerwerker, type VerwerkerContext, type VerwerkResultaat } from './ontvangst.ts';
 import { authorize } from './organizations.ts';
+import { bewaarDkimSelectors, dkimNamenVan, type DkimNaam } from './dkimselector.ts';
 
 /**
  * Mail namens jou (DMARC). Zie docs/mail-namens-jou.md.
@@ -145,6 +147,13 @@ export async function slaRapportOp(p: Platform, organisatieId: string, r: DmarcR
       if (!ok) a.mis += rij.aantal;
       perAfzender.set(h.sleutel, a);
     }
+    // DKIM-namen die we in de rapporten zien (geslaagde handtekening op precies dit domein):
+    // daarmee vindt de scanner de sleutel ook als de naam niet in onze vaste lijst staat.
+    const selectors = new Set(
+      r.rijen.flatMap((rij) => rij.dkimHandtekeningen.filter((x) => x.uitslag === 'pass' && x.domein === d.name && x.selector).map((x) => normaliseerSelector(x.selector!))),
+    );
+    selectors.delete(null);
+    if (selectors.size) await bewaarDkimSelectors(q, organisatieId, d.id, [...selectors] as string[], 'rapport', r.eind);
     const nieuweAfzenders: OpslagUitkomst['nieuweAfzenders'] = [];
     for (const [sleutel, a] of perAfzender) {
       const n = await one<{ nieuw: boolean }>(
@@ -255,6 +264,11 @@ export interface DomeinDmarc {
   rapporten: number;
   rapporteurs: string[];
   laatsteRapport: Date | null;
+  /**
+   * Handtekening (DKIM): uitkomst van de laatste controle en de extra namen die we kennen
+   * (uit de rapporten of door jullie opgegeven). 'onbekend' = we vonden geen sleutel.
+   */
+  dkim: { stand: 'gevonden' | 'onbekend' | 'niet_gecontroleerd'; namen: DkimNaam[] };
 }
 
 export interface MailNamensJou {
@@ -280,7 +294,7 @@ export async function getMailNamensJou(p: Platform, userId: string, organisatieI
   const domeinen = await many<{ id: string; name: string; bevestigd: boolean }>(p.pool, 'SELECT id, name, verified_at IS NOT NULL AS bevestigd FROM domain WHERE organization_id = $1 ORDER BY verified_at IS NULL, name', [organisatieId]);
   const uit: DomeinDmarc[] = [];
   for (const d of domeinen) {
-    const [dns, stats, afz] = await Promise.all([
+    const [dns, stats, afz, dkimNamen, dkimRun] = await Promise.all([
       dmarcRecords(p, d.name),
       one<{ eerste: Date | null; laatste: Date | null; rapporten: number; rapporteurs: string[] | null }>(
         p.pool,
@@ -305,6 +319,14 @@ export async function getMailNamensJou(p: Platform, userId: string, organisatieI
          HAVING coalesce(sum(r.aantal), 0) > 0 OR a.oordeel IS NOT NULL
           ORDER BY coalesce(sum(r.aantal), 0) DESC LIMIT 100`,
         [d.id, WACHTDAGEN],
+      ),
+      dkimNamenVan(p.pool, d.id),
+      one<{ outcome: string }>(
+        p.pool,
+        `SELECT c.outcome FROM check_run c JOIN scan s ON s.id = c.scan_id
+          WHERE s.domain_id = $1 AND c.check_key = 'mail.dkim' AND s.status = 'klaar'
+          ORDER BY s.created_at DESC LIMIT 1`,
+        [d.id],
       ),
     ]);
     // Sinds wanneer zien de rapporten het beleid dat nu in DNS staat? (voor de wachttijd tussen stappen)
@@ -335,6 +357,10 @@ export async function getMailNamensJou(p: Platform, userId: string, organisatieI
       rapporten: stats?.rapporten ?? 0,
       rapporteurs: stats?.rapporteurs ?? [],
       laatsteRapport: stats?.laatste ?? null,
+      dkim: {
+        stand: dkimRun?.outcome === 'ok' || dkimRun?.outcome === 'finding' ? 'gevonden' : dkimRun?.outcome === 'unknown' ? 'onbekend' : 'niet_gecontroleerd',
+        namen: dkimNamen,
+      },
     });
   }
   return {

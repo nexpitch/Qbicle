@@ -92,7 +92,7 @@ export const mxCheck: Check = {
   title: 'Mailservers (MX)',
   async run(ctx) {
     const target = await mailTarget(ctx);
-    const profile = await mailProfile(ctx.net, target.name, ctx.memo);
+    const profile = await mailProfile(ctx.net, target.name, ctx.memo, ctx.dkimExtra);
     const note = measuredOnNote(ctx.domain, target);
     if (profile.mx === null) {
       return {
