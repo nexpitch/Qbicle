@@ -89,7 +89,7 @@ juridische vragen, mailinhoud, Engelse vragen, geheimen in de vraag, phishing.
 
 ## Aanzetten
 
-1. Migratie `0100_helpagent.sql`, daarna `db/rollen/app-rol.sql` opnieuw.
+1. Migratie `0100_helpagent.sql`, daarna `bash scripts/app-rol.sh` (lokaal doet `bash scripts/klantomgeving.sh` dit vanzelf).
 2. Optioneel in `.env`: `QBICLE_HELPAGENT_MODEL` (standaard `claude-haiku-5-5`).
 3. Wekelijkse concepten: in de API-omgeving `QBICLE_HELPAGENT_TOKEN` (minstens 32 tekens, bijvoorbeeld
    `openssl rand -hex 32`). In GitHub de geheimen `ANTHROPIC_API_KEY_HELPAGENT` (aparte sleutel met

@@ -36,7 +36,7 @@ firewalls herkennen echte bots aan hun IP-adres, dus zo'n proef zegt niets zeker
 3. Na de volgende scan staat het tabblad "Vindbaarheid" bij elke website. Voorbeelddata vult het
    tabblad ook zonder vlag (webshop met vier punten, www met AI-training geweerd, nieuws in orde).
 
-Het rapport staat in `asset_attribute` `web.vindbaarheid` (geen nieuwe tabel). Migratie 0098 is alleen voor de partnersoort; daarna `db/rollen/app-rol.sql` opnieuw draaien.
+Het rapport staat in `asset_attribute` `web.vindbaarheid` (geen nieuwe tabel). Migratie 0098 is alleen voor de partnersoort; daarna `bash scripts/app-rol.sh` (lokaal doet `bash scripts/klantomgeving.sh` dit vanzelf).
 
 ## Code
 

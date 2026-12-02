@@ -6,7 +6,7 @@
 -- applicatie het audit-log alleen lezen en aanvullen.
 --
 -- Eenmalig draaien als eigenaar/superuser, NA de migraties:
---   psql "$DATABASE_URL_EIGENAAR" -v wachtwoord="'...'" -f db/rollen/app-rol.sql
+--   bash scripts/app-rol.sh   (zie dat script; niet dit bestand zelf uitvoeren)
 -- Daarna draaien web, api, cockpit en worker met DATABASE_URL op qbicle_app.
 -- Migraties blijven draaien als eigenaar. Na elke nieuwe migratie dit script
 -- opnieuw draaien (het is idempotent), zodat nieuwe tabellen rechten krijgen.
