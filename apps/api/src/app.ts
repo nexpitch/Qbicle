@@ -165,7 +165,7 @@ import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registr
 import { voegDkimSelectorToe } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
-import { datalekAankondiging, datalekZichtbaar, datalekBronFromEnv, getDatalekInstelling, getDatalekken, handelDatalekAf, setDatalekInstelling, vraagDatalekControleAan, DATALEK_RITMES, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
+import { datalekAankondiging, datalekGratisAan, geldigHashBegin, nepPwnedFetch, pwnedPasswordsBereik, datalekZichtbaar, datalekBronFromEnv, getDatalekInstelling, getDatalekken, handelDatalekAf, setDatalekInstelling, vraagDatalekControleAan, DATALEK_RITMES, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { laadKennisbank, leerOverzicht } from '@qbicle/assistent';
@@ -1918,6 +1918,19 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
     return c.json(await getDatalekken(p, user(c).userId, param(c, 'org'), datalekBronFromEnv()));
   });
+  // Gratis wachtwoordcheck (k-anonimiteit, vlag QBICLE_DATALEK_GRATIS): alleen de eerste 5 tekens van de SHA-1-hash
+  // komen binnen; we geven het bereik van Pwned Passwords ongewijzigd door en loggen niets.
+  v1.get('/wachtwoordcheck/:begin', requireUser, async (c) => {
+    if (!datalekGratisAan()) throw new PlatformError('niet_gevonden', 'De wachtwoordcheck staat nog niet aan.');
+    const begin = (c.req.param('begin') ?? '').toUpperCase();
+    if (!geldigHashBegin(begin)) throw new PlatformError('ongeldige_invoer', 'Ongeldig begin van de hash.');
+    await hit(p.pool, LIMITS.wachtwoordcheckPerGebruiker, user(c).userId);
+    const soort = (process.env.QBICLE_DATALEK_BRON ?? '').trim().toLowerCase();
+    const nep = (soort === 'nep-hibp' || soort === 'test') && process.env.NODE_ENV !== 'production';
+    const tekst = await pwnedPasswordsBereik(begin, nep ? { fetch: nepPwnedFetch } : {});
+    return c.text(tekst, 200, { 'cache-control': 'no-store' });
+  });
+
   // Planning: instellen mag al tijdens de aankondiging ("kies alvast"); er gebeurt dan nog niets.
   v1.get('/organisaties/:org/datalekken/instelling', requireUser, async (c) => {
     if (!datalekAankondiging() && !(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');

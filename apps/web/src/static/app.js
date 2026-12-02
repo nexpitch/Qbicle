@@ -978,6 +978,45 @@
     } catch (err) { /* openen gaat altijd door */ }
   });
 
+  // Wachtwoordcheck (k-anonimiteit): de hash maken we hier in de browser. Alleen de eerste 5 tekens gaan naar
+  // de server; de vergelijking gebeurt hier. Het wachtwoord verlaat de browser nooit en wordt daarna gewist.
+  document.querySelectorAll('form[data-wachtwoordcheck]').forEach(function (form) {
+    var uit = form.querySelector('[data-wachtwoordcheck-uitkomst]');
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var veld = form.querySelector('input[type="password"]');
+      var ww = veld ? veld.value : '';
+      if (!ww) return;
+      uit.className = 'small';
+      uit.textContent = 'Bezig met controleren…';
+      try {
+        var buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(ww));
+        var hex = Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('').toUpperCase();
+        veld.value = '';
+        ww = '';
+        var res = await fetch(form.getAttribute('data-wachtwoordcheck') + hex.slice(0, 5), { credentials: 'same-origin', headers: { accept: 'text/plain' } });
+        if (!res.ok) throw new Error('status ' + res.status);
+        var rest = hex.slice(5);
+        var aantal = 0;
+        (await res.text()).split('\n').forEach(function (r) {
+          var d = r.trim().split(':');
+          if (d[0] === rest) aantal = parseInt(d[1], 10) || 0;
+        });
+        hex = '';
+        if (aantal > 0) {
+          uit.className = 'melding crit';
+          uit.textContent = 'Dit wachtwoord kwam ' + aantal.toLocaleString('nl-NL') + ' keer voor in datalekken. Gebruik het nergens meer en kies een nieuw, uniek wachtwoord.';
+        } else {
+          uit.className = 'melding';
+          uit.textContent = 'Niet gevonden in bekende datalekken. Dat zegt niet dat het sterk is: gebruik een lang, uniek wachtwoord met tweestapsverificatie.';
+        }
+      } catch (err) {
+        uit.className = 'melding warn';
+        uit.textContent = 'De controle lukte nu niet, dus dit is niet gecontroleerd. Probeer het zo opnieuw.';
+      }
+    });
+  });
+
   // Profielmenu sluiten bij een klik ernaast of Escape.
   var profiel = document.querySelector('details.profiel');
   if (profiel) {

@@ -69,6 +69,7 @@ export * from './gratischeck.ts';
 export * from './basis.ts';
 export * from './datalek.ts';
 export * from './datalek-planning.ts';
+export * from './datalek-gratis.ts';
 export * from './weekmail.ts';
 export * from './stand.ts';
 export * from './pakketfuncties.ts';

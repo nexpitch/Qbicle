@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { RITME_NAAM, type DatalekBewijs, type DatalekInstelling, type DatalekLancering, type DatalekOverzicht, type DatalekRitme } from '@qbicle/platform';
+import { RITME_NAAM, type OpenbaarLek, type DatalekBewijs, type DatalekInstelling, type DatalekLancering, type DatalekOverzicht, type DatalekRitme } from '@qbicle/platform';
 import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -7,7 +7,7 @@ import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout
  * Eén getal (open adressen), één zin, één knop. Nooit wachtwoorden: die hebben we niet.
  * Bron alleen onderaan (ontwerpregel), maar wel zichtbaar: dat vraagt de licentie (CC BY 4.0).
  */
-export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekOverzicht; magAfhandelen: boolean; lancering?: DatalekLancering | null; planning?: DatalekInstelling | null }) {
+export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekOverzicht; magAfhandelen: boolean; lancering?: DatalekLancering | null; planning?: DatalekInstelling | null; gratis?: DatalekGratis | null }) {
   const { o, org } = props;
   const base = `/o/${org.id}`;
   const bevestigd = o.domeinen.filter((d) => d.bevestigd);
@@ -129,6 +129,8 @@ export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekO
       ) : null}
 
       {props.planning ? <DatalekPlanningKaart orgId={org.id} i={props.planning} actief /> : null}
+      {props.gratis ? <WachtwoordcheckKaart /> : null}
+      {props.gratis ? <LekkenlijstKaart lekken={props.gratis.lekken} /> : null}
 
       {klaar.length ? (
         <details class="card more">
@@ -260,6 +262,75 @@ export function DatalekPlanningKaart(props: { orgId: string; i: DatalekInstellin
   );
 }
 
+/** Gratis, zonder HIBP-sleutel (QBICLE_DATALEK_GRATIS): wachtwoordcheck met k-anonimiteit en de openbare lekkenlijst. */
+export interface DatalekGratis {
+  lekken: OpenbaarLek[];
+}
+
+export function WachtwoordcheckKaart() {
+  return (
+    <section class="card stack" id="wachtwoord" aria-labelledby="wachtwoord-kop" data-wachtwoordcheck-kaart>
+      <h2 id="wachtwoord-kop">Is een wachtwoord ooit gelekt?</h2>
+      <p class="small">
+        Typ een wachtwoord dat jullie gebruiken. Je browser rekent er een code van uit en stuurt alleen de eerste 5 tekens daarvan. Het wachtwoord zelf
+        verlaat je browser nooit, ook niet naar Qbicle, en we bewaren niets.
+      </p>
+      <form class="stack-sm" data-wachtwoordcheck="/api/v1/wachtwoordcheck/" autocomplete="off">
+        <label class="stack-xs small">
+          Wachtwoord
+          <input type="password" name="ww" required maxlength={200} autocomplete="off" spellcheck={false} />
+        </label>
+        <div class="row">
+          <button class="btn secondary" type="submit">
+            Controleer
+          </button>
+        </div>
+        <p class="small" data-wachtwoordcheck-uitkomst aria-live="polite"></p>
+      </form>
+      <p class="small muted">
+        Bron:{' '}
+        <a href="https://haveibeenpwned.com/Passwords" rel="noopener noreferrer">
+          Pwned Passwords van Have I Been Pwned
+        </a>
+        .
+      </p>
+    </section>
+  );
+}
+
+export function LekkenlijstKaart(props: { lekken: OpenbaarLek[] }) {
+  if (!props.lekken.length) return null;
+  return (
+    <section class="card stack" id="recente-lekken" aria-labelledby="recente-lekken-kop" data-lekkenlijst>
+      <h2 id="recente-lekken-kop">Recente datalekken</h2>
+      <p class="small">Gebruiken jullie een van deze diensten? Wijzig daar dan het wachtwoord, en overal waar hetzelfde wachtwoord gebruikt werd.</p>
+      <ul class="list">
+        {props.lekken.map((l) => (
+          <li class="list-item">
+            <span class={`dot lvl-${l.wachtwoorden ? 'crit' : 'warn'}`} aria-hidden="true"></span>
+            <div class="stack-xs">
+              <p>
+                <b>{l.titel}</b>
+                {l.website ? <span class="small muted"> · {l.website}</span> : null}
+              </p>
+              <p class="small">
+                {l.datum ? `Lek uit ${l.datum.slice(0, 4)}, ` : ''}bekend sinds {DATUM.format(l.toegevoegd)}: {l.gegevens.join(', ')}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p class="small muted">
+        Gevoelige sites en spamlijsten laten we weg. Bron:{' '}
+        <a href="https://haveibeenpwned.com" rel="noopener noreferrer">
+          Have I Been Pwned
+        </a>{' '}
+        (CC BY 4.0).
+      </p>
+    </section>
+  );
+}
+
 const BEWIJS: Record<DatalekBewijs, { kind: 'ok' | 'warn' | 'unk'; label: string; zin: string }> = {
   klaar: { kind: 'ok', label: 'Klaar', zin: 'Het TXT-record staat. Laat het staan: we kijken elke dag of het er nog is.' },
   txt_nodig: { kind: 'warn', label: 'TXT-record nodig', zin: 'Bevestigd via e-mail. Voor de datalekcheck vragen we het TXT-record met jullie Qbicle-code.' },
@@ -271,7 +342,7 @@ const BEWIJS: Record<DatalekBewijs, { kind: 'ok' | 'warn' | 'unk'; label: string
  * Zolang de check niet aan staat: aankondiging "binnenkort beschikbaar" (QBICLE_DATALEK_AANKONDIGING), zonder getal
  * en zonder iets te beloven wat nog niet werkt. Wel wat de klant nu al kan klaarzetten: het TXT-record per domein.
  */
-export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondiging?: { verwacht: string } | null; domeinen?: { id: string; naam: string; bewijs: DatalekBewijs }[]; planning?: DatalekInstelling | null }) {
+export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondiging?: { verwacht: string } | null; domeinen?: { id: string; naam: string; bewijs: DatalekBewijs }[]; planning?: DatalekInstelling | null; gratis?: DatalekGratis | null }) {
   const { org } = props;
   const domeinen = props.domeinen ?? [];
   const klaar = domeinen.filter((d) => d.bewijs === 'klaar').length;
@@ -325,6 +396,9 @@ export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondi
           )}
         </section>
       ) : null}
+
+      {props.gratis ? <WachtwoordcheckKaart /> : null}
+      {props.gratis ? <LekkenlijstKaart lekken={props.gratis.lekken} /> : null}
 
       {props.aankondiging && props.planning ? <DatalekPlanningKaart orgId={org.id} i={props.planning} actief={false} /> : null}
 

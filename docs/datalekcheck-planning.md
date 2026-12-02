@@ -43,9 +43,9 @@ De vraag van Erik: niet steeds alles opnieuw controleren, maar slim inplannen bi
 
 Code: `packages/platform/src/datalek-planning.ts`, migratie `0103_datalek_planning.sql`, worker `datalekken()`.
 
-## 3. Gratis aanvulling zonder HIBP-sleutel (ontwerp, Erik akkoord 2-12)
+## 3. Gratis aanvulling zonder HIBP-sleutel (gebouwd, vlag `QBICLE_DATALEK_GRATIS=aan`, standaard uit)
 
-1. **Wachtwoordcheck (Pwned Passwords).** De browser maakt de SHA-1-hash. Alleen de eerste 5 tekens gaan via onze server naar `api.pwnedpasswords.com/range/` (met `Add-Padding: true`). De browser vergelijkt de rest zelf. Het wachtwoord en de volledige hash verlaten de browser nooit, en we slaan niets op en loggen niets. Uitkomst in één zin: "Dit wachtwoord kwam 3.861 keer voor in datalekken. Gebruik het nergens meer." of "Niet gevonden in bekende lekken. Dat zegt niet dat het sterk is." Via onze server, zodat de browser van de klant niet zelf met HIBP praat en de CSP dicht blijft. Limiet per bezoeker.
+1. **Wachtwoordcheck (Pwned Passwords).** De browser maakt de SHA-1-hash. Alleen de eerste 5 tekens gaan via onze server naar `api.pwnedpasswords.com/range/` (met `Add-Padding: true`). De browser vergelijkt de rest zelf. Het wachtwoord en de volledige hash verlaten de browser nooit, en we slaan niets op en loggen niets. Uitkomst in één zin: "Dit wachtwoord kwam 3.861 keer voor in datalekken. Gebruik het nergens meer." of "Niet gevonden in bekende lekken. Dat zegt niet dat het sterk is." Via onze server, zodat de browser van de klant niet zelf met HIBP praat en de CSP dicht blijft. Limiet: 30 per gebruiker per uur, alleen voor ingelogde gebruikers. Code: `packages/platform/src/datalek-gratis.ts`, `GET /api/v1/wachtwoordcheck/{5 tekens}`, `app.js` (`data-wachtwoordcheck`).
 2. **Openbare lekkenlijst** ("Recente datalekken"): de laatste lekken uit de gratis lijst, met naam, website, datum en soort gegevens in gewone taal, en "wachtwoorden gelekt" vooraan. Gevoelige lekken en spamlijsten laten we weg. Optioneel markeren we welke diensten de klant gebruikt (uit de assets en de koppelingen). Bronvermelding onderaan.
 3. **Mailcheck op adres** blijft voor later (HIBP-sleutel nodig), met een limiet per bezoeker en alleen voor een bevestigd adres.
 
@@ -68,7 +68,7 @@ Bijvoorbeeld de Gmail van de eigenaar. Er komt een knop "Adres toevoegen". Daaro
 |---|---|---|---|
 | 2 dec | Bewijs alleen via TXT-record, aankondiging in de portal | | PR 164 |
 | 2 dec | Slim plannen, instelling, budget, pakketschakelaar | PR 164 | deze PR |
-| dec, vóór freeze 8 jan | Gratis wachtwoordcheck en lekkenlijst (achter een vlag) | | volgt |
+| 2 dec | Gratis wachtwoordcheck en lekkenlijst (vlag `QBICLE_DATALEK_GRATIS`) | jurist 111-112 voor aanzetten | PR 164 |
 | dec, vóór freeze 8 jan | Losse adressen met bevestigingslink (achter een vlag) | | volgt |
 | dec, vóór freeze 8 jan | HIBP-verificatie per klantdomein (`generateDnsToken`/`verifyDnsToken`) bouwen tegen de nagemaakte HIBP. In het domeinscherm komt één extra TXT-regel. | | volgt |
 | 8 jan | Freeze 1.0. De aankondiging gaat mee live op 26 jan, de check blijft uit. | | |
@@ -87,5 +87,6 @@ QBICLE_DATALEK_AANKONDIGING=uit             # "binnenkort" verbergen (standaard 
 QBICLE_DATALEK_VERWACHT="medio februari 2027"
 QBICLE_DATALEK_MAANDBUDGET=50               # zoekopdrachten per maand voor alle klanten samen
 QBICLE_DATALEK_AUTOMATISCH_START=aan        # automatisch controleren ook in Qbicle Start (keuze Erik open)
+QBICLE_DATALEK_GRATIS=aan                   # gratis wachtwoordcheck en openbare lekkenlijst (geen sleutel nodig)
 QBICLE_HIBP_API_KEY=...                     # alleen .env/secrets, nooit in code of chat
 ```

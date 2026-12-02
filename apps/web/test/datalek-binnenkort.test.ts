@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addDomain, extractToken, verifyDomainByDns } from '@qbicle/platform';
+import { addDomain, extractToken, nepHibpFetch, verifyDomainByDns, werkLekkenlijstBij } from '@qbicle/platform';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../../packages/platform/test/support/db.ts';
 import { createWeb } from '../src/app.tsx';
 
@@ -11,7 +11,7 @@ describe.skipIf(!hasDb)('Datalekken: binnenkort beschikbaar', () => {
   let web: ReturnType<typeof createWeb>;
   let cookie: string;
   let org: string;
-  const oud = { d: process.env.QBICLE_DATALEK, a: process.env.QBICLE_DATALEK_AANKONDIGING };
+  const oud = { d: process.env.QBICLE_DATALEK, a: process.env.QBICLE_DATALEK_AANKONDIGING, g: process.env.QBICLE_DATALEK_GRATIS, b: process.env.QBICLE_DATALEK_BRON };
 
   const send = (method: string, path: string, body: unknown, c = cookie) =>
     web.request(path, { method, headers: { origin: ORIGIN, 'content-type': 'application/json', ...(c ? { cookie: c } : {}) }, body: JSON.stringify(body) });
@@ -36,6 +36,8 @@ describe.skipIf(!hasDb)('Datalekken: binnenkort beschikbaar', () => {
   afterAll(async () => {
     process.env.QBICLE_DATALEK = oud.d ?? '';
     process.env.QBICLE_DATALEK_AANKONDIGING = oud.a ?? '';
+    process.env.QBICLE_DATALEK_GRATIS = oud.g ?? '';
+    process.env.QBICLE_DATALEK_BRON = oud.b ?? '';
     await p?.close();
   });
 
@@ -64,6 +66,32 @@ describe.skipIf(!hasDb)('Datalekken: binnenkort beschikbaar', () => {
     const i = (await (await send('GET', `/api/v1/organisaties/${org}/datalekken/instelling`, undefined)).json()) as any;
     expect([i.ritme, i.bijNieuwLek]).toEqual(['maand', true]);
     expect((await send('POST', `/api/v1/organisaties/${org}/datalekken/aanvragen`, { domein: '00000000-0000-4000-8000-000000000000' })).status).toBeGreaterThanOrEqual(400);
+  });
+
+  it('gratis wachtwoordcheck en lekkenlijst: alleen met de vlag, alleen 5 tekens, bron erbij', async () => {
+    process.env.QBICLE_DATALEK_GRATIS = '';
+    expect(await page(`/o/${org}/datalekken`)).not.toContain('data-wachtwoordcheck-kaart');
+    expect((await send('GET', '/api/v1/wachtwoordcheck/9C202', undefined)).status).toBe(404);
+
+    process.env.QBICLE_DATALEK_GRATIS = 'aan';
+    process.env.QBICLE_DATALEK_BRON = 'nep-hibp';
+    await werkLekkenlijstBij(p.pool, { fetch: nepHibpFetch, force: true });
+    const html = await page(`/o/${org}/datalekken`);
+    expect(html).toContain('data-wachtwoordcheck-kaart');
+    expect(html).toContain('Nep Webwinkel (test)');
+    expect(html).not.toContain('Nep Datingsite');
+    expect(html).not.toContain('Nep Spamlijst');
+    expect(html).toContain('CC BY 4.0');
+    const r = await send('GET', '/api/v1/wachtwoordcheck/9C202', undefined);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(await r.text()).toContain('8963DC9F7FBB4CB30140428A210C61DBB2C:3861');
+    // Meer dan 5 tekens of geen hex: geweigerd.
+    expect((await send('GET', '/api/v1/wachtwoordcheck/9C2028', undefined)).status).toBe(400);
+    expect((await send('GET', '/api/v1/wachtwoordcheck/wacht', undefined)).status).toBe(400);
+    // Niet ingelogd: geweigerd.
+    expect((await send('GET', '/api/v1/wachtwoordcheck/9C202', undefined, '')).status).toBe(401);
+    process.env.QBICLE_DATALEK_GRATIS = '';
   });
 
   it('aankondiging uit: geen menu-item', async () => {

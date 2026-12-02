@@ -2,7 +2,7 @@
 import type { Child } from 'hono/jsx';
 import { poortscanAan } from '@qbicle/poortscan';
 import { shodanAan } from '@qbicle/shodan';
-import { backupAan, datalekAan, datalekAankondiging, dmarcAan } from '@qbicle/platform';
+import { backupAan, datalekAan, datalekAankondiging, datalekGratisAan, dmarcAan } from '@qbicle/platform';
 import { STATIC_VERSION } from './static-version.ts';
 
 const euroFmt = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
@@ -97,7 +97,7 @@ export function Layout(props: {
                 {org ? link(`/o/${org.id}/koppelingen`, 'Koppelingen', 'koppelingen') : null}
                 {org && poortscanAan() ? link(`/o/${org.id}/poortscan`, 'Poorten', 'poortscan') : null}
                 {org && shodanAan() ? link(`/o/${org.id}/shodan`, 'Van buiten', 'shodan') : null}
-                {org && (datalekAan() || datalekAankondiging()) ? link(`/o/${org.id}/datalekken`, 'Datalekken', 'datalekken') : null}
+                {org && (datalekAan() || datalekAankondiging() || datalekGratisAan()) ? link(`/o/${org.id}/datalekken`, 'Datalekken', 'datalekken') : null}
                 {org && dmarcAan() ? link(`/o/${org.id}/mail-namens-jou`, 'Mail namens jou', 'mail-namens-jou') : null}
                 {org && backupAan(org.id) ? link(`/o/${org.id}/backup`, 'Back-up', 'backup') : null}
                 {!org && props.partner ? <span class="org-name hide-sm">{props.partner.name}</span> : null}

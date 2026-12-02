@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { basisPakket, bewakingRitme, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, datalekPlanning, werkLekkenlijstBij, lekkenlijstFetch, datalekStand, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, pruneOffertes, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurProefHerinneringen, verstuurWeekmails, type Mailer } from '@qbicle/platform';
+import { basisPakket, bewakingRitme, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, datalekPlanning, werkLekkenlijstBij, lekkenlijstFetch, datalekStand, datalekGratisAan, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, pruneOffertes, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurProefHerinneringen, verstuurWeekmails, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
@@ -151,9 +151,11 @@ async function proefHerinneringen(): Promise<void> {
  * het maandbudget. Zie docs/datalekcheck-planning.md.
  */
 async function datalekken(): Promise<void> {
-  if (datalekStand() === 'uit') return;
+  // De openbare lijst is ook nodig voor de gratis lekkenlijst (QBICLE_DATALEK_GRATIS), los van de check zelf.
+  if (datalekStand() === 'uit' && !datalekGratisAan()) return;
   const lijst = await werkLekkenlijstBij(pool, { fetch: lekkenlijstFetch() }).catch((err) => (ctx.log!(`Lekkenlijst: ${(err as Error).message}`), null));
   if (lijst?.nieuw) ctx.log!(`Lekkenlijst: ${lijst.nieuw} nieuw(e) lek(ken).`);
+  if (datalekStand() === 'uit') return;
   const bron = datalekBronFromEnv();
   if (!bron) return;
   for (const { domainId, reden } of await datalekPlanning({ pool, catalog: loadCatalog() })) {
