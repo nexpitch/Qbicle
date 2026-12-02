@@ -56,8 +56,13 @@ export interface Plan {
   naam: string;
   kort: string;
   voorWie: string;
-  /** Prijs per maand excl. btw in centen, per betaalinterval. */
+  /** Prijs per maand excl. btw in centen, per betaalinterval. Bij alleenJaar is 'maand' gelijk aan 'jaar' (wordt nooit gekozen). */
   maandprijsCenten: Record<BillingInterval, number>;
+  /**
+   * Alleen als jaarabonnement af te sluiten (Erik, 2-12-2026: Qbicle Start "is alleen als jaar abo af te sluiten").
+   * Een keuze voor maandelijks bij dit pakket wordt jaarlijks (zie intervalVoorPakket).
+   */
+  alleenJaar: boolean;
   limieten: Limits;
   /** Mag je domeinen boven de limiet bijkopen (add-on)? Bij false is de limiet hard (Qbicle Start). */
   extraDomeinen: boolean;
@@ -181,6 +186,23 @@ function functies(v: unknown, path: string): PakketFunctie[] {
   return [...new Set(lijst)] as PakketFunctie[];
 }
 
+function maandprijzen(x: any, p: string): Record<BillingInterval, number> {
+  const jaar = euros(x.perMaandBijJaar, `${p}.perMaandBijJaar`);
+  if (x.alleenJaar === true) {
+    if (x.perMaandBijMaand !== undefined) fail(`${p}: een pakket met alleenJaar heeft geen perMaandBijMaand`);
+    return { jaar, maand: jaar };
+  }
+  return { jaar, maand: euros(x.perMaandBijMaand, `${p}.perMaandBijMaand`) };
+}
+
+/**
+ * Betaaltermijn die bij een pakket hoort: een pakket dat alleen per jaar kan (Qbicle Start) wordt
+ * altijd 'jaar', ook als de klant op de aanmeldpagina "Per maand" aan had staan.
+ */
+export function intervalVoorPakket(plan: Pick<Plan, 'alleenJaar'>, interval: BillingInterval): BillingInterval {
+  return plan.alleenJaar ? 'jaar' : interval;
+}
+
 /** Leest en controleert de catalogus. Een fout in het bestand stopt het opstarten met een duidelijke melding. */
 export function parseCatalog(raw: unknown): Catalog {
   const r = raw as Record<string, unknown>;
@@ -204,7 +226,8 @@ export function parseCatalog(raw: unknown): Catalog {
       naam: str(x.naam, `${p}.naam`),
       kort: str(x.kort, `${p}.kort`),
       voorWie: str(x.voorWie, `${p}.voorWie`),
-      maandprijsCenten: { jaar: euros(x.perMaandBijJaar, `${p}.perMaandBijJaar`), maand: euros(x.perMaandBijMaand, `${p}.perMaandBijMaand`) },
+      maandprijsCenten: maandprijzen(x, p),
+      alleenJaar: x.alleenJaar === true,
       limieten: { domeinen: int(l.domeinen, `${p}.limieten.domeinen`), gebruikers: int(l.gebruikers, `${p}.limieten.gebruikers`), itPartners: int(l.itPartners, `${p}.limieten.itPartners`) },
       extraDomeinen: x.extraDomeinen !== false,
       nietInbegrepen: functies(x.nietInbegrepen, `${p}.nietInbegrepen`),

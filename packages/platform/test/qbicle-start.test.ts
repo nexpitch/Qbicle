@@ -10,6 +10,8 @@ import {
   geldendPakket,
   getDatalekken,
   grantPartnerAccess,
+  intervalVoorPakket,
+  checkSignupChoice,
   loadCatalog,
   nietInPakketZin,
   pakketgrens,
@@ -32,12 +34,26 @@ describe('Qbicle Start in de catalogus', () => {
   const start = findPlan(c, 'start')!;
   const mkb = findPlan(c, 'mkb')!;
 
-  it('kost €29 bij jaar- en €35 bij maandbetaling, en blijft goedkoper dan MKB', () => {
-    expect(start.maandprijsCenten).toEqual({ jaar: 2900, maand: 3500 });
+  it('kost €29 per maand, alleen als jaarabonnement, en blijft goedkoper dan MKB', () => {
+    // Erik 2-12-2026: "Dit abo is alleen als jaar abo af te sluiten." De €35 bij maandbetaling is vervallen.
+    expect(start.alleenJaar).toBe(true);
+    expect(start.maandprijsCenten.jaar).toBe(2900);
     expect(start.product).toBe('mkb');
     expect(start.voorWie).toBe('1 tot 10 medewerkers');
     expect(start.maandprijsCenten.jaar).toBeLessThan(mkb.maandprijsCenten.jaar);
-    expect(start.maandprijsCenten.maand).toBeLessThan(mkb.maandprijsCenten.maand);
+    expect(mkb.alleenJaar).toBe(false);
+  });
+
+  it('zet maandelijks om naar jaarlijks bij Start, niet bij MKB', () => {
+    expect(intervalVoorPakket(start, 'maand')).toBe('jaar');
+    expect(intervalVoorPakket(start, 'jaar')).toBe('jaar');
+    expect(intervalVoorPakket(mkb, 'maand')).toBe('maand');
+  });
+
+  it('een pakket met alleenJaar mag geen maandprijs hebben', () => {
+    const pk = { id: 'x1', product: 'mkb', naam: 'X', kort: 'x', voorWie: 'x', perMaandBijJaar: 10, alleenJaar: true, limieten: { domeinen: 1, gebruikers: 1, itPartners: 1 }, functies: ['a'] };
+    expect(parseCatalog({ btwPercentage: 21, abonnementen: [pk] }).plans[0]!.maandprijsCenten).toEqual({ jaar: 1000, maand: 1000 });
+    expect(() => parseCatalog({ btwPercentage: 21, abonnementen: [{ ...pk, perMaandBijMaand: 12 }] })).toThrow(/alleenJaar/);
   });
 
   it('heeft 1 domein zonder add-on en sluit de verdiepende onderdelen uit', () => {
@@ -151,6 +167,17 @@ describe.skipIf(!hasDb)('Qbicle Start: grenzen in het platform', () => {
     const e = await fout(() => changePlan(p, eigenaar, groot, { plan: 'start', interval: 'jaar' }));
     expect(e.code).toBe('conflict');
     expect(e.message).toBe('In Qbicle Start zit 1 domein en je hebt er nu 2. Verwijder eerst 1 domein of kies een groter pakket.');
+  });
+
+  it('Start per maand kiezen wordt een jaarabonnement (aanmelden, starten en wijzigen)', async () => {
+    expect(checkSignupChoice(p, 'start', 'maand')).toBe('jaar');
+    expect(checkSignupChoice(p, 'mkb', 'maand')).toBe('maand');
+    const klein = (await createOrganization(p, eigenaar, { name: 'Fietsen Klein', kind: 'klant' })).id;
+    const sub = await startSubscription(p, eigenaar, klein, { plan: 'start', interval: 'maand' });
+    expect(sub).toMatchObject({ plan: 'start', interval: 'jaar', monthlyPriceCents: 2900 });
+    const preview = await previewPlanChange(p, eigenaar.userId, klein, { plan: 'start', interval: 'maand' });
+    expect(preview.naar.interval).toBe('jaar');
+    expect(preview.soort).toBe('gelijk');
   });
 
   it('het gratis basisaccount mist dezelfde onderdelen', async () => {

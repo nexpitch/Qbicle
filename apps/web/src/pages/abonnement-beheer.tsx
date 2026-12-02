@@ -253,7 +253,7 @@ function PakketKiezen(props: Ctx & { b: BillingOverview; catalog: Catalog }) {
               </ul>
               {b.magWijzigen ? (
                 <div class="stack tight">
-                  {(['jaar', 'maand'] as BillingInterval[]).map((iv) => {
+                  {(pl.alleenJaar ? (['jaar'] as BillingInterval[]) : (['jaar', 'maand'] as BillingInterval[])).map((iv) => {
                     const isNow = huidig && sub?.interval === iv;
                     return isNow ? (
                       <span class="keuze huidig">
@@ -262,7 +262,7 @@ function PakketKiezen(props: Ctx & { b: BillingOverview; catalog: Catalog }) {
                     ) : (
                       <a class="keuze" href={`/o/${org.id}/abonnement/wijzigen?pakket=${pl.id}&interval=${iv}`}>
                         {euroKort(pl.maandprijsCenten[iv])} p/m, {termijn(iv)}
-                        {iv === 'jaar' ? <span class="korting"> 2 maanden voordeliger</span> : null}
+                        {pl.alleenJaar ? <span class="small"> (alleen als jaarabonnement)</span> : iv === 'jaar' ? <span class="korting"> 2 maanden voordeliger</span> : null}
                         <span aria-hidden="true">→</span>
                       </a>
                     );
@@ -270,7 +270,9 @@ function PakketKiezen(props: Ctx & { b: BillingOverview; catalog: Catalog }) {
                 </div>
               ) : (
                 <p class="small">
-                  {euroKort(pl.maandprijsCenten.jaar)} p/m bij jaarbetaling, {euroKort(pl.maandprijsCenten.maand)} bij maandbetaling
+                  {pl.alleenJaar
+                    ? `${euroKort(pl.maandprijsCenten.jaar)} p/m, alleen als jaarabonnement (${euroKort(pl.maandprijsCenten.jaar * 12)} per jaar)`
+                    : `${euroKort(pl.maandprijsCenten.jaar)} p/m bij jaarbetaling, ${euroKort(pl.maandprijsCenten.maand)} bij maandbetaling`}
                 </p>
               )}
             </div>
@@ -631,8 +633,8 @@ export function OpzeggenPage(props: Ctx & { b: BillingOverview; catalog: Catalog
               <p class="melding">
                 Liever goedkoper?{' '}
                 {kleiner.map((k) => (
-                  <a href={`/o/${org.id}/abonnement/wijzigen?pakket=${k.id}&interval=${sub.interval}`}>
-                    Stap over naar {k.naam} ({euroKort(k.maandprijsCenten[sub.interval])} p/m)
+                  <a href={`/o/${org.id}/abonnement/wijzigen?pakket=${k.id}&interval=${k.alleenJaar ? 'jaar' : sub.interval}`}>
+                    Stap over naar {k.naam} ({euroKort(k.maandprijsCenten[k.alleenJaar ? 'jaar' : sub.interval])} p/m{k.alleenJaar ? ', jaarabonnement' : ''})
                   </a>
                 ))}
               </p>

@@ -25,7 +25,7 @@
       "Elke maand een controle, en 3 keer per maand opnieuw controleren na een oplossing"
     ]
   },
-  "_start": "Instapabonnement (Erik 1-12-2026: 'instap abonnement van 29,- per maand en volgende stap wel de 49', 'duidelijk de functies beperken'). Start = volgen en gewaarschuwd worden voor 1 domein; alles wat binnen of achter de systemen kijkt zit vanaf MKB. Maandprijs €35 is een voorstel (zelfde verhouding als MKB 49/59).",
+  "_start": "Instapabonnement (Erik 1-12-2026: 'instap abonnement van 29,- per maand en volgende stap wel de 49', 'duidelijk de functies beperken'). Start = volgen en gewaarschuwd worden voor 1 domein; alles wat binnen of achter de systemen kijkt zit vanaf MKB. Erik 2-12-2026: Start is ALLEEN als jaarabonnement af te sluiten ('alleenJaar': true, geen maandprijs): €29 per maand, jaarlijks vooruit betaald (€348 excl. btw per jaar), 1 jaar vast, daarna stilzwijgend met een jaar verlengd, opzegtermijn 1 maand. Wie bij aanmelden 'Per maand' kiest, krijgt bij Start toch het jaarabonnement.",
   "abonnementen": [
     {
       "id": "start",
@@ -34,7 +34,7 @@
       "kort": "Voor kleine bedrijven die willen weten waar ze staan en op tijd gewaarschuwd willen worden",
       "voorWie": "1 tot 10 medewerkers",
       "perMaandBijJaar": 29,
-      "perMaandBijMaand": 35,
+      "alleenJaar": true,
       "limieten": { "domeinen": 1, "gebruikers": 2, "itPartners": 1 },
       "extraDomeinen": false,
       "nietInbegrepen": ["koppelingen", "wordpress", "assistent", "meldkanalen", "servers", "datalekDetails"],
