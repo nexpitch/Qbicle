@@ -10,6 +10,9 @@ import {
   zoekAbonnementen,
   type PartnerLogboek,
   type PartnerLogFilter,
+  partnerLogFilterActief,
+  LOG_PERIODES,
+  LOG_PERIODE_LABELS,
   type AboBetaalwijze,
   type AboSortering,
   type AboStatusFilter,
@@ -1298,12 +1301,6 @@ export function PartnerOvereenkomstPage(props: { user: PageUser; a: PartnerAccou
   );
 }
 
-const LOG_PERIODES: [number, string][] = [
-  [7, 'Laatste 7 dagen'],
-  [30, 'Laatste 30 dagen'],
-  [90, 'Laatste 90 dagen'],
-  [365, 'Laatste 12 maanden'],
-];
 
 /**
  * Logboek van de partner: wie van het team deed wanneer wat bij welke klant. Alleen-toevoegen,
@@ -1312,7 +1309,7 @@ const LOG_PERIODES: [number, string][] = [
 export function PartnerLogboekPage(props: { user: PageUser; l: PartnerLogboek; f: PartnerLogFilter; query: string }) {
   const { l, f } = props;
   const base = `/p/${l.partner.id}`;
-  const gefilterd = Boolean((f.zoek ?? '').trim() || (f.klant && f.klant !== 'alle') || (f.wie && f.wie !== 'alle'));
+  const gefilterd = partnerLogFilterActief(f);
   return (
     <Layout title="Logboek" user={props.user} partner={nav({ ...l.partner, rol: l.rol })} active="partner">
       <div class="intro row between">
@@ -1322,7 +1319,7 @@ export function PartnerLogboekPage(props: { user: PageUser; l: PartnerLogboek; f
           <p class="lead">Wie van jullie team wanneer iets oppakte, afvinkte of terugzette, per klant. Niemand kan dit logboek wijzigen.</p>
         </div>
         <a class="btn secondary" href={`${base}/logboek.csv${props.query}`} download>
-          Download csv
+          {gefilterd ? 'Exporteer deze selectie als csv' : 'Download csv'}
         </a>
       </div>
       <KlantenNav base={base} actief="logboek" />
@@ -1356,9 +1353,9 @@ export function PartnerLogboekPage(props: { user: PageUser; l: PartnerLogboek; f
         <label>
           <span class="sr-only">Periode</span>
           <select name="periode" aria-label="Periode">
-            {LOG_PERIODES.map(([v, t]) => (
-              <option value={String(v)} selected={(f.periode ?? 90) === v}>
-                {t}
+            {[...LOG_PERIODES].reverse().map((v) => (
+              <option value={String(v)} selected={(f.periode ?? 365) === v}>
+                {LOG_PERIODE_LABELS[v]}
               </option>
             ))}
           </select>

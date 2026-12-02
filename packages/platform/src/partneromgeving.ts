@@ -1,4 +1,5 @@
 import { ACTIONS } from '@qbicle/score';
+import { LOG_PERIODES, type LogPeriode } from './logboek.ts';
 import { audit, listAudit, type Actor } from './audit.ts';
 import type { Session } from './auth.ts';
 import type { Platform } from './context.ts';
@@ -481,8 +482,9 @@ export async function bevestigItPartner(p: Platform, actor: UserActor, klantOrgI
 // welke klant. Bron is action_task_log met via_partner_org = deze partner; dat logboek is alleen-
 // toevoegen (migratie 0094). Iedere rol mag het zien: er staat geen geld in.
 
-export const PARTNERLOG_PERIODES = [7, 30, 90, 365] as const;
-export type PartnerLogPeriode = (typeof PARTNERLOG_PERIODES)[number];
+// Zelfde periodes en labels als het logboek van de klant (logboek.ts), standaard 12 maanden.
+export const PARTNERLOG_PERIODES = LOG_PERIODES;
+export type PartnerLogPeriode = LogPeriode;
 export const PARTNERLOG_MAX = 2000;
 
 export interface PartnerLogFilter {
@@ -527,7 +529,7 @@ export function isPartnerLogPeriode(x: unknown): x is PartnerLogPeriode {
 export async function getPartnerLogboek(p: Platform, session: Sessie, partnerOrgId: string, f: PartnerLogFilter = {}, now = new Date()): Promise<PartnerLogboek> {
   const t = await portaalToegang(p, session, partnerOrgId);
   eisSterkeSessie(t);
-  const periode = f.periode ?? 90;
+  const periode = f.periode ?? 365;
   const sinds = new Date(now.getTime() - periode * 24 * 3600 * 1000);
   const rows = await many<{ at: Date; org_id: string; org_naam: string; action_key: string; kind: string; from_status: string | null; to_status: string | null; text: string | null; email: string | null }>(
     p.pool,
@@ -568,4 +570,21 @@ export function partnerLogboekCsv(l: PartnerLogboek): string {
   const kop = ['Wanneer', 'Klant', 'Actie', 'Wat', 'Toelichting', 'Wie'];
   const regels = l.regels.map((r) => [r.at.toISOString(), r.klant.naam, r.actie, r.wat, r.toelichting ?? '', r.wie ?? ''].map(cel).join(';'));
   return '﻿' + [kop.join(';'), ...regels].join('\r\n') + '\r\n';
+}
+
+/** Staat er een filter aan (anders dan de standaard)? Zelfde regel als logFilterActief. */
+export function partnerLogFilterActief(f: PartnerLogFilter): boolean {
+  return Boolean((f.zoek ?? '').trim() || (f.klant && f.klant !== 'alle') || (f.wie && f.wie !== 'alle') || (f.periode ?? 365) !== 365);
+}
+
+/** Querystring voor links en de export; alleen wat afwijkt van de standaard (zoals logFilterQuery). */
+export function partnerLogFilterQuery(f: PartnerLogFilter): string {
+  const u = new URLSearchParams();
+  if ((f.zoek ?? '').trim()) u.set('zoek', f.zoek!.trim());
+  if (f.klant && f.klant !== 'alle') u.set('klant', f.klant);
+  if (f.wie && f.wie !== 'alle') u.set('wie', f.wie);
+  if ((f.periode ?? 365) !== 365) u.set('periode', String(f.periode));
+  if (f.volgorde === 'oud') u.set('volgorde', 'oud');
+  const q = u.toString();
+  return q ? `?${q}` : '';
 }
