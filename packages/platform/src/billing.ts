@@ -21,7 +21,7 @@ import { can } from './roles.ts';
 import { normalizeDomain } from '@qbicle/scanner';
 import { addDomain } from './domains.ts';
 import { gratisCheckIdVoorRegistratie } from './gratischeck.ts';
-import { BASIS_PAKKET, basisPakket, FUNCTIE_KORT } from './catalog.ts';
+import { BASIS_PAKKET, basisPakket, FUNCTIE_KORT, intervalVoorPakket } from './catalog.ts';
 import { meervoudDomein } from './basis.ts';
 import { checkVatNumber, normalizeVatNumber, refreshVatCheck, validateVatFormat, vatAmount, vatStatus, vatTreatment, type VatCode, type VatStatus, type VatTreatment } from './btw.ts';
 
@@ -368,8 +368,7 @@ export function checkSignupChoice(p: Platform, plan: string, interval?: string):
   // Gratis basisaccount (Erik, 1-12-2026): een organisatie zonder abonnement en zonder proef.
   if (plan === BASIS_PAKKET) return 'jaar';
   // Qbicle Audit is een apart product (Erik, 30-11-2026): niet te kiezen bij de gewone aanmelding.
-  planOrFail(p, plan);
-  return parseInterval(interval ?? 'jaar');
+  return intervalVoorPakket(planOrFail(p, plan), parseInterval(interval ?? 'jaar'));
 }
 
 /**
@@ -525,7 +524,7 @@ export async function startSubscription(
 ): Promise<Subscription> {
   const access = await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const plan = planOrFail(p, input.plan);
-  const interval = parseInterval(input.interval);
+  const interval = intervalVoorPakket(plan, parseInterval(input.interval));
   const price = plan.maandprijsCenten[interval];
 
   return withTransaction(p.pool, async (q) => {
@@ -761,7 +760,7 @@ export async function getProefKeuze(
   );
   const pakket = findPlan(p.catalog, kies.plan || o?.trial_plan || '');
   if (!pakket) return undefined;
-  const interval: BillingInterval = kies.interval === 'maand' || kies.interval === 'jaar' ? kies.interval : (o?.trial_interval ?? 'jaar');
+  const interval = intervalVoorPakket(pakket, kies.interval === 'maand' || kies.interval === 'jaar' ? kies.interval : (o?.trial_interval ?? 'jaar'));
   const vt = await vatTreatment(p, p.pool, organizationId);
   const excl = periodAmountCents(pakket.maandprijsCenten[interval], interval);
   return {
@@ -805,7 +804,7 @@ export async function startProefMetBetaalmethode(
       throw new PlatformError('conflict', 'Je hebt de gratis proef al gehad. Kies een pakket bij Abonnement om verder te gaan.');
     }
     const plan = planOrFail(p, input.plan || o.trial_plan || '');
-    const interval = parseInterval(input.interval || o.trial_interval || 'jaar');
+    const interval = intervalVoorPakket(plan, parseInterval(input.interval || o.trial_interval || 'jaar'));
     await assertPastInPakket(q, organizationId, plan);
     await q.query('UPDATE organization SET trial_plan = $2, trial_interval = $3, trial_chosen_at = coalesce(trial_chosen_at, now()) WHERE id = $1', [organizationId, plan.id, interval]);
 
@@ -1609,7 +1608,7 @@ export async function previewPlanChange(
 ): Promise<PlanChangePreview> {
   await authorize(p.pool, userId, organizationId, 'abonnement:lezen');
   const plan = planOrFail(p, input.plan);
-  const interval = parseInterval(input.interval);
+  const interval = intervalVoorPakket(plan, parseInterval(input.interval));
   const sub = await currentSubscription(p.pool, organizationId);
   const preview = computeChange(p, sub, plan, interval, await usageCounts(p.pool, organizationId), await vatTreatment(p, p.pool, organizationId));
   await addInvoiceWarning(p, p.pool, organizationId, sub, preview);
@@ -1629,7 +1628,7 @@ export async function changePlan(
 ): Promise<{ preview: PlanChangePreview; subscription: Subscription | null; payment?: Payment; checkoutUrl?: string }> {
   const access = await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const plan = planOrFail(p, input.plan);
-  const interval = parseInterval(input.interval);
+  const interval = intervalVoorPakket(plan, parseInterval(input.interval));
   const first = await currentSubscription(p.pool, organizationId);
   if (!first || accessState(first) === 'geen_abonnement') {
     const preview = computeChange(p, undefined, plan, interval, await usageCounts(p.pool, organizationId), await vatTreatment(p, p.pool, organizationId));

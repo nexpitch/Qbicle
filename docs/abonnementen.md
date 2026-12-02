@@ -18,9 +18,20 @@ Alle pakketten en prijzen staan in **`config/abonnementen.json`** (euro's per ma
 
 | Product | Pakket | Prijs (voorstel businessplan) |
 |---|---|---|
-| MKB | Qbicle Start | €29 p/m bij jaarbetaling, €35 bij maandbetaling, 1 domein (geen extra domeinen), 2 gebruikers, 1 IT-partner. Instap voor 1 tot 10 medewerkers (Erik, 1-12-2026) |
+| MKB | Qbicle Start | €29 p/m, **alleen als jaarabonnement** (€348 per jaar vooruit, Erik 2-12-2026), 1 domein (geen extra domeinen), 2 gebruikers, 1 IT-partner. Instap voor 1 tot 10 medewerkers (Erik, 1-12-2026) |
 | MKB | Qbicle MKB | €49 p/m bij jaarbetaling, €59 bij maandbetaling, tot 3 domeinen |
 | Corporate | Qbicle Business | €149 p/m bij jaarbetaling, €179 bij maandbetaling, tot 10 domeinen, inclusief infra-inventaris |
+
+## Qbicle Start alleen als jaarabonnement (Erik, 2-12-2026)
+
+"Dit abo is alleen als jaar abo af te sluiten." In `config/abonnementen.json` staat bij Start `"alleenJaar": true` en geen `perMaandBijMaand` (de €35 is vervallen).
+
+- **Betalen**: €29 per maand excl. btw, jaarlijks vooraf: €348 excl. btw (€421,08 incl. 21% btw). Dat is het bestaande jaarabonnement, dus incasso, facturen, verlengen en opzeggen werken zoals bij MKB en Business per jaar.
+- **Looptijd**: 1 jaar vast, daarna stilzwijgend met een jaar verlengd, opzegtermijn 1 maand (algemene regel).
+- **Proef**: de 14 dagen proef met betaalmethode vooraf blijft. Na de proef volgt de eerste jaarbetaling; Start je proef zegt dat je dan 1 jaar vastzit.
+- **In de code**: `intervalVoorPakket()` (catalog.ts) zet een keuze voor maandelijks bij Start om naar jaarlijks: bij aanmelden (ook als "Per maand" aan staat), proef, pakket wijzigen en partnerportaal. Pakket wijzigen toont bij Start alleen de jaaroptie. Van MKB per maand naar Start = Start per jaar, na de lopende periode.
+- **Teksten**: aanmeldpagina, Abonnement, Start je proef en de website zeggen "alleen als jaarabonnement (€348 per jaar)".
+- **Jurist**: punt 96 (jaarcontract voor een instappakket, verlenging met een jaar, informatie vooraf).
 
 ## Wat zit in welk pakket (Qbicle Start)
 

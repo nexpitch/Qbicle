@@ -17,14 +17,24 @@ function PlanCard(props: { plan: Plan; checked: boolean }) {
       {plan.aanbevolen ? <span class="badge aanbevolen">Meest gekozen</span> : null}
       <h3>{plan.naam}</h3>
       <p class="small">{plan.kort} · {plan.voorWie}</p>
-      <div class="price bij-jaar">
-        <b>{euroKort(jaar)}</b>
-        <span>per maand, {euroKort(jaar * 12)} per jaar</span>
-      </div>
-      <div class="price bij-maand">
-        <b>{euroKort(maand)}</b>
-        <span>per maand, maandelijks opzegbaar</span>
-      </div>
+      {plan.alleenJaar ? (
+        // Erik, 2-12-2026: Qbicle Start alleen als jaarabonnement; ook als "Per maand" aan staat.
+        <div class="price">
+          <b>{euroKort(jaar)}</b>
+          <span>per maand, alleen als jaarabonnement ({euroKort(jaar * 12)} per jaar)</span>
+        </div>
+      ) : (
+        <>
+          <div class="price bij-jaar">
+            <b>{euroKort(jaar)}</b>
+            <span>per maand, {euroKort(jaar * 12)} per jaar</span>
+          </div>
+          <div class="price bij-maand">
+            <b>{euroKort(maand)}</b>
+            <span>per maand, maandelijks opzegbaar</span>
+          </div>
+        </>
+      )}
       <ul>
         {plan.functies.map((f) => (
           <li>{f}</li>
@@ -59,7 +69,7 @@ export function AanmeldenPage(props: {
   const lijst = props.product === 'corporate' ? corp : mkb;
   const defaultPlan = props.plan ?? (lijst.find((p) => p.aanbevolen) ?? lijst[lijst.length - 1])?.id;
   const korting = (() => {
-    const p = mkb[0];
+    const p = mkb.find((x) => !x.alleenJaar);
     if (!p) return 0;
     return Math.round((1 - p.maandprijsCenten.jaar / p.maandprijsCenten.maand) * 100);
   })();

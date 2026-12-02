@@ -49,7 +49,7 @@ export function ProefStartenPage(props: Ctx & { k: ProefKeuze; magBeheren: boole
         )}
         <p class="small">
           Drie dagen voor het einde krijg je een mail met de datum en het bedrag. Daarna loopt je abonnement {per} door, met
-          een opzegtermijn van een maand. <a href={`/o/${org.id}/abonnement`}>Ander pakket kiezen</a>
+          een opzegtermijn van een maand.{k.pakket.alleenJaar ? ` ${k.pakket.naam} kan alleen als jaarabonnement: na de proef zit je 1 jaar vast.` : ''} <a href={`/o/${org.id}/abonnement`}>Ander pakket kiezen</a>
         </p>
         {props.testmodus ? <p class="small muted">Testmodus: er gaat geen echt geld over.</p> : null}
       </section>

@@ -8,7 +8,7 @@ De publieke website staat als één zelfstandig HTML-bestand in `apps/website/in
 
 Erik (1-12-2026): "4 is wel veel. Ik zou toch terug naar 3 willen gaan en de 0,- weglaten. Je op de homepage een simpele analyse doen en 14 dagen gratis een pakket naar keuze nemen." En over hoe mensen echt een abonnement nemen: de betaalmethode "direct in het begin", binnen 14 dagen opzeggen.
 
-- **Drie kaarten**: Start (€29/€35), MKB (€49/€59, "voor de meeste bedrijven") en Business (€149/€179). De €0-kaart "Gratis check" is weg; de gratis check blijft de ingang op de homepage (hero, kopbalk, slotblok).
+- **Drie kaarten**: Start (€29, alleen als jaarabonnement sinds 2-12-2026; de knop "Per maand betalen" verandert de Start-prijs niet), MKB (€49/€59, "voor de meeste bedrijven") en Business (€149/€179). De €0-kaart "Gratis check" is weg; de gratis check blijft de ingang op de homepage (hero, kopbalk, slotblok).
 - **Kop**: "Kies je pakket. De eerste 14 dagen zijn gratis." met "Eerst je gratis analyse, daarna 14 dagen een pakket naar keuze."
 - **Kleine lettertjes** beginnen met de zin die ertoe doet: **"Geen kosten als je binnen 14 dagen opzegt."** Daarna: betaalmethode bij de start, eerste betaling na de proef, mail drie dagen ervoor, een maand opzegtermijn.
 - **Vergelijkingstabel** zonder kolom Gratis.
@@ -20,7 +20,7 @@ Erik (1-12-2026): "4 is wel veel. Ik zou toch terug naar 3 willen gaan en de 0,-
 
 Erik koos een instapabonnement van €29 per maand. Afspraken in `config/abonnementen.json` (abonnemententhread):
 
-- **Qbicle Start**: €29 per maand bij jaarbetaling, €35 bij maandbetaling, 1 tot 10 medewerkers, 1 domein (geen extra domeinen, wel overstappen naar MKB), 2 gebruikers.
+- **Qbicle Start**: €29 per maand, alleen als jaarabonnement (Erik 2-12-2026; de eerdere €35 bij maandbetaling is vervallen), 1 tot 10 medewerkers, 1 domein (geen extra domeinen, wel overstappen naar MKB), 2 gebruikers.
 - **Wel**: elke week een controle van domein, website, e-mail en certificaat, urgentie en actielijst, meldingen en weekmail per e-mail, onbeperkt opnieuw controleren.
 - **Niet**: servers en IP-adressen, koppelingen (Microsoft 365, Google, cloud), WordPress-plug-in, Vraag Qbicle, Teams/Slack, extra domeinen. De IT-partner kijkt wel gratis mee (1 partner), zoals bij het gratis basisaccount (PR 128).
 
