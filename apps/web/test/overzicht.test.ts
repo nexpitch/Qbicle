@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { actiesPerUrgentie, actiesUrl, scoreZin } from '../src/pages/dashboard.tsx';
+import { actiesFilterUrl } from '@qbicle/platform';
+import { actiesPerUrgentie, scoreZin } from '../src/pages/dashboard.tsx';
 
 describe('overzicht: getal, acties en filters horen bij elkaar', () => {
   it('filter-URL gebruikt dezelfde parameters als de pagina Acties', () => {
-    expect(actiesUrl('/o/1')).toBe('/o/1/acties');
-    expect(actiesUrl('/o/1', { urgentie: 'crit' })).toBe('/o/1/acties?urgentie=crit');
-    expect(actiesUrl('/o/1', { onderdeel: 'websites' })).toBe('/o/1/acties?onderdeel=websites');
-    expect(actiesUrl('/o/1', { onderdeel: 'mail', urgentie: 'warn', wie: 'it-partner' })).toBe('/o/1/acties?onderdeel=mail&urgentie=warn&wie=it-partner');
+    expect(actiesFilterUrl('1')).toBe('/o/1/acties');
+    expect(actiesFilterUrl('1', { urgentie: 'crit' })).toBe('/o/1/acties?urgentie=crit');
+    expect(actiesFilterUrl('1', { onderdeel: 'websites' })).toBe('/o/1/acties?onderdeel=websites');
+    expect(actiesFilterUrl('1', { onderdeel: 'mail', urgentie: 'warn', wie: 'it-partner' })).toBe('/o/1/acties?onderdeel=mail&urgentie=warn&wie=it-partner');
   });
 
   it('telt de open acties per urgentie op tot het totaal; onbekend telt bij ter info', () => {
