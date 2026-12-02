@@ -78,7 +78,7 @@ function KanaalKaart(props: { c: Meldkanaal; api: string; magWijzigen: boolean }
         </div>
       ) : null}
       <details>
-        <summary>Instellingen en logboek</summary>
+        <summary>Instellingen en verstuurde berichten</summary>
         <div class="stack-sm">
           {magWijzigen ? (
             <form class="row" data-api={url} data-method="PATCH">
