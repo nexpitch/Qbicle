@@ -73,6 +73,8 @@ export interface Subscription {
   /** Wijziging die bij de volgende periode ingaat (downgrade of andere betaaltermijn). */
   pendingPlan: string | null;
   pendingInterval: BillingInterval | null;
+  /** Wanneer de geplande wijziging ingaat; null = bij de volgende periode (currentPeriodEnd). */
+  pendingFrom: Date | null;
   cancelReason: CancelReason | null;
   /** Proef gestart met een machtiging: na de proef volgt de eerste incasso vanzelf. */
   trialMandate: boolean;
@@ -112,6 +114,8 @@ export interface PlanChangeTarget {
   interval: BillingInterval;
   /** Andere betaaltermijn die pas bij de volgende periode ingaat. */
   pendingInterval?: BillingInterval;
+  /** Wanneer die andere betaaltermijn ingaat (ISO), als dat na de volgende periode is. */
+  pendingFrom?: string;
 }
 
 interface SubRow {
@@ -128,12 +132,13 @@ interface SubRow {
   created_at: Date;
   pending_plan: string | null;
   pending_interval: BillingInterval | null;
+  pending_from: Date | null;
   cancel_reason: CancelReason | null;
   ends_at: Date | null;
   trial_mandate: boolean;
 }
 const SUB_COLS = `id, organization_id, plan, billing_interval, monthly_price_cents, status, trial_ends_at,
-  current_period_start, current_period_end, cancel_at_period_end, created_at, pending_plan, pending_interval, cancel_reason, ends_at, trial_mandate`;
+  current_period_start, current_period_end, cancel_at_period_end, created_at, pending_plan, pending_interval, pending_from, cancel_reason, ends_at, trial_mandate`;
 const toSub = (r: SubRow): Subscription => ({
   id: r.id,
   organizationId: r.organization_id,
@@ -148,6 +153,7 @@ const toSub = (r: SubRow): Subscription => ({
   createdAt: r.created_at,
   pendingPlan: r.pending_plan,
   pendingInterval: r.pending_interval,
+  pendingFrom: r.pending_from,
   cancelReason: r.cancel_reason,
   endsAt: r.ends_at,
   trialMandate: r.trial_mandate,
@@ -265,6 +271,28 @@ export function noticeDeadline(end: Date, noticeMonths: number): Date {
   const d = new Date(end);
   d.setMonth(d.getMonth() - noticeMonths);
   return d;
+}
+
+/**
+ * Geldt de geplande wijziging (downgrade of andere termijn) voor de periode die op
+ * `periodStart` begint? Standaard vanaf de volgende periode; bij een overstap van een
+ * jaarcontract binnen de opzegtermijn pas een jaar later (pendingFrom, Erik 2-12-2026).
+ */
+export function pendingAppliesAt(sub: Pick<Subscription, 'pendingPlan' | 'pendingInterval' | 'pendingFrom' | 'currentPeriodEnd'>, periodStart: Date): boolean {
+  if (!sub.pendingPlan || !sub.pendingInterval) return false;
+  const from = sub.pendingFrom ?? sub.currentPeriodEnd;
+  return !from || periodStart.getTime() >= from.getTime();
+}
+
+/**
+ * Wanneer gaat een overstap in die pas na de betaalde periode mag (kleiner pakket of
+ * andere betaaltermijn)? Maandabonnement: na de lopende maand. Jaarcontract (Erik
+ * 2-12-2026): na het lopende jaar, mits uiterlijk de opzegtermijn vóór het einde gekozen;
+ * anders verlengt het jaar nog één keer, net als bij opzeggen.
+ */
+export function overstapPer(sub: Pick<Subscription, 'currentPeriodEnd' | 'interval'>, noticeMonths: number, now = new Date()): Date {
+  const end = sub.currentPeriodEnd ?? now;
+  return sub.interval === 'jaar' ? contractEnd(sub, noticeMonths, now) : end;
 }
 
 /**
@@ -627,9 +655,9 @@ export async function cancelSubscription(
       q,
       paidAndRunning
         ? `UPDATE subscription SET status = 'opgezegd', cancel_at_period_end = $4, ends_at = $5, canceled_at = now(),
-                  pending_plan = NULL, pending_interval = NULL, cancel_reason = $2, cancel_feedback = $3 WHERE id = $1 RETURNING ${SUB_COLS}`
+                  pending_plan = NULL, pending_interval = NULL, pending_from = NULL, cancel_reason = $2, cancel_feedback = $3 WHERE id = $1 RETURNING ${SUB_COLS}`
         : `UPDATE subscription SET status = 'beeindigd', canceled_at = now(),
-                  pending_plan = NULL, pending_interval = NULL, cancel_reason = $2, cancel_feedback = $3 WHERE id = $1 RETURNING ${SUB_COLS}`,
+                  pending_plan = NULL, pending_interval = NULL, pending_from = NULL, cancel_reason = $2, cancel_feedback = $3 WHERE id = $1 RETURNING ${SUB_COLS}`,
       paidAndRunning ? [cur.id, reason, feedback, lastPeriod, endsAt] : [cur.id, reason, feedback],
     );
     // Open betalingen vervallen alleen als er geen verlenging meer komt.
@@ -708,8 +736,9 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
   const teBetalen = state === 'betaling_nodig' && (sub?.status !== 'opgezegd' || needsRenewal(sub));
   if (sub && (state === 'proef' || (state === 'actief' && needsRenewal(sub)) || teBetalen)) {
     const datum = state === 'proef' ? sub.trialEndsAt! : teBetalen ? new Date() : sub.currentPeriodEnd!;
-    const pk = sub.pendingPlan ? pendingPlan : findPlan(p.catalog, sub.plan) ?? null;
-    const iv = sub.pendingInterval ?? sub.interval;
+    const gepland = pendingAppliesAt(sub, datum);
+    const pk = gepland ? pendingPlan : findPlan(p.catalog, sub.plan) ?? null;
+    const iv = gepland ? sub.pendingInterval! : sub.interval;
     const monthly = pk ? pk.maandprijsCenten[iv] : sub.monthlyPriceCents;
     const extra = pk ? extraDomainsFor(pk, (await usageCounts(p.pool, organizationId)).domeinen) : 0;
     const extraExcl = extra * p.catalog.extraDomeinCenten * (iv === 'jaar' ? 12 : 1);
@@ -719,7 +748,7 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
   const notice = p.catalog.opzegtermijnMaanden;
   const running = sub && state === 'actief' && sub.status !== 'opgezegd' && sub.currentPeriodEnd && sub.currentPeriodEnd > new Date() && !sub.cancelAtPeriodEnd;
   const verlenging = running
-    ? { datum: sub!.currentPeriodEnd!, interval: sub!.pendingInterval ?? sub!.interval, opzeggenUiterlijk: noticeDeadline(sub!.currentPeriodEnd!, notice) }
+    ? { datum: sub!.currentPeriodEnd!, interval: pendingAppliesAt(sub!, sub!.currentPeriodEnd!) ? sub!.pendingInterval! : sub!.interval, opzeggenUiterlijk: noticeDeadline(sub!.currentPeriodEnd!, notice) }
     : null;
   let opzeggen: BillingOverview['opzeggen'] = null;
   if (running) {
@@ -735,7 +764,7 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
     opzeggen,
     opzegtermijnMaanden: notice,
     btw: { verlegd: vt.reverseCharge, percentage: vt.rate, uitleg: vs.uitleg },
-    gepland: sub?.pendingPlan && sub.pendingInterval ? { pakket: pendingPlan, interval: sub.pendingInterval, per: sub.currentPeriodEnd } : null,
+    gepland: sub?.pendingPlan && sub.pendingInterval ? { pakket: pendingPlan, interval: sub.pendingInterval, per: sub.pendingFrom ?? sub.currentPeriodEnd } : null,
     volgendeBetaling: volgende,
     betaalwijze,
     gebruik: await usageCounts(p.pool, organizationId),
@@ -1014,7 +1043,7 @@ export async function checkoutSubscription(
     // nieuwe pakket, maar wijzig het abonnement nog niet. Dat gebeurt pas als de betaling binnen is
     // (syncPayment), net als bij de incassobatch. Wie de betaalpagina sluit, houdt zo zijn lopende
     // periode en kan de wissel nog terugdraaien (controle betaalproces, 2-12-2026).
-    const gepland = !!sub.pendingPlan && !!sub.pendingInterval && (!sub.currentPeriodEnd || start.getTime() >= sub.currentPeriodEnd.getTime());
+    const gepland = pendingAppliesAt(sub, start);
     const planId = gepland ? sub.pendingPlan! : sub.plan;
     const interval: BillingInterval = gepland ? sub.pendingInterval! : sub.interval;
     const plan = findPlan(p.catalog, planId);
@@ -1136,11 +1165,11 @@ export async function syncPayment(p: Platform, paymentId: string, actor: Actor =
           const was = await one<{ plan: string; billing_interval: BillingInterval }>(q, 'SELECT plan, billing_interval FROM subscription WHERE id = $1', [r.subscription_id]);
           await q.query(
             `UPDATE subscription SET plan = $2, billing_interval = $3, monthly_price_cents = $4,
-                    pending_plan = $5, pending_interval = $6,
+                    pending_plan = $5, pending_interval = $6, pending_from = $7,
                     cancel_at_period_end = false, ends_at = NULL, canceled_at = NULL,
                     status = CASE WHEN status = 'opgezegd' THEN 'actief' ELSE status END
               WHERE id = $1`,
-            [r.subscription_id, plan.id, t.interval, plan.maandprijsCenten[t.interval], t.pendingInterval ? plan.id : null, t.pendingInterval ?? null],
+            [r.subscription_id, plan.id, t.interval, plan.maandprijsCenten[t.interval], t.pendingInterval ? plan.id : null, t.pendingInterval ?? null, t.pendingInterval && t.pendingFrom ? new Date(t.pendingFrom) : null],
           );
           await q.query('UPDATE organization SET plan = $2 WHERE id = $1', [r.organization_id, plan.id]);
           await audit(q, actor, { organizationId: r.organization_id, action: 'abonnement.gewijzigd', subject: r.subscription_id, detail: { naar: plan.id, upgradeBetaald: true } });
@@ -1521,6 +1550,15 @@ export interface PlanChangePreview {
   waarschuwingen: string[];
   /** Btw-tarief in de bedragen incl. btw (0 bij btw verlegd). */
   btwPercentage: number;
+  /**
+   * Jaarcontract en de overstap komt later dan de opzegtermijn vóór het einde: het jaar
+   * verlengt eerst nog één keer met het huidige pakket en de huidige termijn (Erik 2-12-2026).
+   */
+  tussendoor: { datum: Date; interval: BillingInterval; exclCents: number; inclCents: number } | null;
+  /** Bij een upgrade met een andere betaaltermijn: wanneer die termijn ingaat. */
+  termijnPer: Date | null;
+  /** Opzegtermijn in maanden (voor de uitleg). */
+  opzegtermijnMaanden: number;
 }
 
 const DAY = 86_400_000;
@@ -1608,7 +1646,18 @@ function computeChange(
     return { exclCents: excl, inclCents: excl + vatAmount(vt, excl) };
   };
   const state = accessState(sub, now);
-  const base = { naar, waarschuwingen, bijbetalingExclCents: 0, bijbetalingInclCents: 0, restDagen: 0, btwPercentage: vt.rate };
+  const notice = p.catalog.opzegtermijnMaanden;
+  const base = {
+    naar,
+    waarschuwingen,
+    bijbetalingExclCents: 0,
+    bijbetalingInclCents: 0,
+    restDagen: 0,
+    btwPercentage: vt.rate,
+    tussendoor: null,
+    termijnPer: null,
+    opzegtermijnMaanden: notice,
+  };
 
   if (!sub || state === 'geen_abonnement') {
     return { ...base, soort: 'nieuw', van: null, ingang: 'direct', ingangsdatum: now, volgendeBetaling: { datum: now, interval, ...amount(naar.maandprijsCenten, interval) } };
@@ -1626,6 +1675,14 @@ function computeChange(
   }
   const end = sub.currentPeriodEnd!;
   const oldPlan = van.plan;
+  // Een jaar verlaten (andere termijn of kleiner pakket) mag pas na het jaar, en wie later dan
+  // de opzegtermijn kiest, krijgt nog één verlenging (Erik 2-12-2026).
+  const per = overstapPer(sub, notice, now);
+  const oudeVerlenging = (pl: Plan | null, monthly: number) => {
+    const ex = pl?.extraDomeinen ? extraDomainsFor(pl, usage.domeinen) : 0;
+    const excl = periodAmountCents(monthly, sub.interval) + ex * p.catalog.extraDomeinCenten * (sub.interval === 'jaar' ? 12 : 1);
+    return { datum: end, interval: sub.interval, exclCents: excl, inclCents: excl + vatAmount(vt, excl) };
+  };
   const isUpgrade = sub.plan !== plan.id && (!oldPlan || planRank(plan) > planRank(oldPlan));
   if (isUpgrade) {
     // Naar rato over de resterende betaalde tijd, in de huidige betaaltermijn. Het prijsverschil geldt
@@ -1646,7 +1703,14 @@ function computeChange(
       bijbetalingExclCents: excl,
       bijbetalingInclCents: excl + vatAmount(vt, excl),
       restDagen: Math.ceil(rest / DAY),
-      volgendeBetaling: { datum: end, interval, ...amount(naar.maandprijsCenten, interval) },
+      ...(interval !== sub.interval && per > end
+        ? {
+            // Eerst nog een jaar met het nieuwe pakket in de huidige termijn, daarna de nieuwe termijn.
+            termijnPer: per,
+            tussendoor: oudeVerlenging(plan, plan.maandprijsCenten[sub.interval]),
+            volgendeBetaling: { datum: per, interval, ...amount(naar.maandprijsCenten, interval) },
+          }
+        : { termijnPer: interval !== sub.interval ? end : null, volgendeBetaling: { datum: end, interval, ...amount(naar.maandprijsCenten, interval) } }),
     };
   }
   return {
@@ -1654,8 +1718,9 @@ function computeChange(
     soort: sub.plan === plan.id ? 'termijn' : 'downgrade',
     van,
     ingang: 'volgende_periode',
-    ingangsdatum: end,
-    volgendeBetaling: { datum: end, interval, ...amount(naar.maandprijsCenten, interval) },
+    ingangsdatum: per,
+    tussendoor: per > end ? oudeVerlenging(oldPlan, oldPlan?.maandprijsCenten[sub.interval] ?? sub.monthlyPriceCents) : null,
+    volgendeBetaling: { datum: per, interval, ...amount(naar.maandprijsCenten, interval) },
   };
 }
 
@@ -1716,7 +1781,7 @@ export async function changePlan(
 
     if (preview.soort === 'gelijk') {
       // Zelfde pakket kiezen: een geplande wijziging vervalt en een opzegging wordt ingetrokken.
-      const r = await one<SubRow>(q, `UPDATE subscription SET pending_plan = NULL, pending_interval = NULL, ${reactivate} WHERE id = $1 RETURNING ${SUB_COLS}`, [sub.id]);
+      const r = await one<SubRow>(q, `UPDATE subscription SET pending_plan = NULL, pending_interval = NULL, pending_from = NULL, ${reactivate} WHERE id = $1 RETURNING ${SUB_COLS}`, [sub.id]);
       if (sub.pendingPlan || sub.cancelAtPeriodEnd) {
         await audit(q, actor, { organizationId, action: 'abonnement.gewijzigd', subject: sub.id, detail: { geplandeWijzigingVervallen: true } });
       }
@@ -1729,9 +1794,9 @@ export async function changePlan(
       const r = await one<SubRow>(
         q,
         `UPDATE subscription SET plan = $2, billing_interval = $3, monthly_price_cents = $4,
-                pending_plan = $5, pending_interval = $6, ${reactivate}
+                pending_plan = $5, pending_interval = $6, pending_from = $7, ${reactivate}
           WHERE id = $1 RETURNING ${SUB_COLS}`,
-        [sub.id, plan.id, keepInterval, plan.maandprijsCenten[keepInterval], pendingIv ? plan.id : null, pendingIv],
+        [sub.id, plan.id, keepInterval, plan.maandprijsCenten[keepInterval], pendingIv ? plan.id : null, pendingIv, pendingIv ? preview.termijnPer : null],
       );
       await q.query('UPDATE organization SET plan = $2 WHERE id = $1', [organizationId, plan.id]);
       await audit(q, actor, { organizationId, action: 'abonnement.gewijzigd', subject: sub.id, detail: { van: sub.plan, naar: plan.id, interval, soort: preview.soort } });
@@ -1749,7 +1814,11 @@ export async function changePlan(
     }
 
     if (preview.soort === 'upgrade') {
-      const target: PlanChangeTarget = { plan: plan.id, interval: sub.interval, ...(interval !== sub.interval ? { pendingInterval: interval } : {}) };
+      const target: PlanChangeTarget = {
+        plan: plan.id,
+        interval: sub.interval,
+        ...(interval !== sub.interval ? { pendingInterval: interval, ...(preview.termijnPer ? { pendingFrom: preview.termijnPer.toISOString() } : {}) } : {}),
+      };
       const excl = preview.bijbetalingExclCents;
       const vat = vatAmount(vt, excl);
       const lastDay = new Date(sub.currentPeriodEnd!.getTime() - DAY);
@@ -1771,8 +1840,8 @@ export async function changePlan(
     // Downgrade of andere termijn: bij de volgende periode.
     const r = await one<SubRow>(
       q,
-      `UPDATE subscription SET pending_plan = $2, pending_interval = $3, ${reactivate} WHERE id = $1 RETURNING ${SUB_COLS}`,
-      [sub.id, plan.id, interval],
+      `UPDATE subscription SET pending_plan = $2, pending_interval = $3, pending_from = $4, ${reactivate} WHERE id = $1 RETURNING ${SUB_COLS}`,
+      [sub.id, plan.id, interval, sub.currentPeriodEnd && preview.ingangsdatum && preview.ingangsdatum > sub.currentPeriodEnd ? preview.ingangsdatum : null],
     );
     await audit(q, actor, {
       organizationId,
@@ -1791,7 +1860,7 @@ export async function cancelScheduledChange(p: Platform, actor: UserActor, organ
   await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const r = await one<SubRow>(
     p.pool,
-    `UPDATE subscription SET pending_plan = NULL, pending_interval = NULL
+    `UPDATE subscription SET pending_plan = NULL, pending_interval = NULL, pending_from = NULL
       WHERE organization_id = $1 AND status IN ('proef', 'actief', 'achterstallig', 'opgezegd') AND pending_plan IS NOT NULL
       RETURNING ${SUB_COLS}`,
     [organizationId],
@@ -1811,15 +1880,15 @@ export async function applyScheduledChange(p: Platform, q: Queryable, subscripti
   if (!s) return undefined;
   const sub = toSub(s);
   if (!sub.pendingPlan || !sub.pendingInterval) return sub;
-  if (sub.currentPeriodEnd && periodStart.getTime() < sub.currentPeriodEnd.getTime()) return sub;
+  if (!pendingAppliesAt(sub, periodStart)) return sub;
   const plan = findPlan(p.catalog, sub.pendingPlan);
   if (!plan) {
-    const r = await one<SubRow>(q, `UPDATE subscription SET pending_plan = NULL, pending_interval = NULL WHERE id = $1 RETURNING ${SUB_COLS}`, [sub.id]);
+    const r = await one<SubRow>(q, `UPDATE subscription SET pending_plan = NULL, pending_interval = NULL, pending_from = NULL WHERE id = $1 RETURNING ${SUB_COLS}`, [sub.id]);
     return toSub(r!);
   }
   const r = await one<SubRow>(
     q,
-    `UPDATE subscription SET plan = $2, billing_interval = $3, monthly_price_cents = $4, pending_plan = NULL, pending_interval = NULL
+    `UPDATE subscription SET plan = $2, billing_interval = $3, monthly_price_cents = $4, pending_plan = NULL, pending_interval = NULL, pending_from = NULL
       WHERE id = $1 RETURNING ${SUB_COLS}`,
     [sub.id, plan.id, sub.pendingInterval, plan.maandprijsCenten[sub.pendingInterval]],
   );

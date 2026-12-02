@@ -532,6 +532,9 @@ a.as-bron { color: var(--accent); }
 .help-titel { font-weight: 700; }
 .help-sam { color: var(--muted); font-size: .9rem; }
 .help-contact { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 18px; }
+.help-agent { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; border-left: 3px solid var(--accent, #1f5fbf); }
+.help-agent[hidden] { display: none; }
+.help-agent h2 { margin: 0 0 4px; }
 .help-contact h2 { margin: 0 0 4px; font-size: 1.05rem; }
 .help-contact p { margin: 0; }
 .help-kruimel { font-size: .88rem; color: var(--muted); margin: 0 0 12px; }

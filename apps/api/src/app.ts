@@ -167,6 +167,7 @@ import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout
 import { datalekZichtbaar, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
+import { laadKennisbank, leerOverzicht } from '@qbicle/assistent';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
 import {
   awsAccountSjabloon,
@@ -1237,6 +1238,19 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       return c.body(null, 503);
     }
     return c.body(null, 200);
+  });
+  // Helpagent: geschoonde leervragen voor de wekelijkse conceptagent (.github/workflows/helpagent.yml).
+  // Alleen met QBICLE_HELPAGENT_TOKEN (minstens 32 tekens); zonder token bestaat de route niet.
+  // Bevat geen organisatie, gebruiker of inhoud van gesprekken: alleen geschoonde vraagteksten en aantallen.
+  v1.get('/intern/helpagent/leervragen', async (c) => {
+    const token = process.env.QBICLE_HELPAGENT_TOKEN?.trim() ?? '';
+    if (token.length < 32) return c.body(null, 404);
+    const verwacht = Buffer.from(token);
+    const gekregen = Buffer.from(c.req.header('authorization')?.replace(/^Bearer\s+/i, '') ?? '');
+    if (verwacht.length !== gekregen.length || !timingSafeEqual(verwacht, gekregen)) return c.body(null, 404);
+    const weken = Math.max(1, Math.min(26, Number(c.req.query('weken')) || 1));
+    c.header('Cache-Control', 'no-store');
+    return c.json(await leerOverzicht(p.pool, p.assistent?.kennisbank ?? laadKennisbank(), { weken, max: 100 }));
   });
   // Shodan Monitor ---------------------------------------------------------------------
   // Antwoord 200 zodra het geheim klopt, ook als het adres bij niemand hoort (niets verklappen).

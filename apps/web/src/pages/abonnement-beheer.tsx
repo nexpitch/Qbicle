@@ -24,6 +24,14 @@ const per = (iv: BillingInterval) => (iv === 'jaar' ? 'per jaar' : 'per maand');
 const termijn = (iv: BillingInterval) => (iv === 'jaar' ? 'jaarlijks' : 'maandelijks');
 /** Laatste dag van een periode die op `end` eindigt (exclusief). */
 const totEnMet = (end: Date | string | null | undefined) => (end ? datum(new Date(new Date(end).getTime() - 86_400_000)) : '');
+/** "maandbetaling" of "jaarbetaling", voor titels als "Overstappen naar maandbetaling". */
+const betaling = (iv: BillingInterval) => (iv === 'jaar' ? 'jaarbetaling' : 'maandbetaling');
+
+/** Wat er op de ingangsdatum verandert, als bijzin: "stap je over naar maandbetaling". */
+function geplandeOverstap(vanNaam: string | null, vanIv: BillingInterval | null, naarNaam: string, naarIv: BillingInterval): string {
+  if (vanNaam === naarNaam) return `stap je over naar ${betaling(naarIv)}`;
+  return `stap je over naar ${naarNaam}${vanIv !== naarIv ? `, ${termijn(naarIv)} betaald` : ''}`;
+}
 
 export function StatusBadge(props: { b: BillingOverview }) {
   const { b } = props;
@@ -97,7 +105,9 @@ function MijnPakket(props: Ctx & { b: BillingOverview; extraDomeinCenten: number
           {b.verlenging ? (
             <>
               {' '}
-              Je contract verlengt op {datum(b.verlenging.datum)} met een {b.verlenging.interval === 'jaar' ? 'jaar' : 'maand'}, tenzij je uiterlijk op{' '}
+              {b.verlenging.interval !== sub.interval
+                ? `Vanaf ${datum(b.verlenging.datum)} loopt je contract per ${b.verlenging.interval === 'jaar' ? 'jaar' : 'maand'} door, tenzij je uiterlijk op`
+                : `Je contract verlengt op ${datum(b.verlenging.datum)} met een ${b.verlenging.interval === 'jaar' ? 'jaar' : 'maand'}, tenzij je uiterlijk op`}{' '}
               {datum(b.verlenging.opzeggenUiterlijk)} opzegt (opzegtermijn {b.opzegtermijnMaanden === 1 ? '1 maand' : `${b.opzegtermijnMaanden} maanden`}).
             </>
           ) : null}
@@ -126,16 +136,16 @@ function MijnPakket(props: Ctx & { b: BillingOverview; extraDomeinCenten: number
       ) : null}
 
       {b.gepland ? (
-        <div class="melding stack tight">
+        <div class="melding ok stack tight" role="status">
           <span>
-            Gepland: vanaf {datum(b.gepland.per)} wordt je pakket <b>{b.gepland.pakket?.naam ?? 'onbekend'}</b>, {termijn(b.gepland.interval)} betaald. Tot die tijd houd je wat je
-            nu hebt.
+            <b>Overstap gepland.</b> Op {datum(b.gepland.per)} {geplandeOverstap(sub?.pakket?.naam ?? null, sub?.interval ?? null, b.gepland.pakket?.naam ?? 'onbekend', b.gepland.interval)}.
+            Tot en met {totEnMet(b.gepland.per)} houd je wat je nu hebt{sub?.interval === 'jaar' ? ': je jaarabonnement loopt tot dan en is al betaald' : ''}.
           </span>
           {b.magWijzigen ? (
             <form data-api={`/api/v1/organisaties/${org.id}/abonnement/geplande-wijziging`} data-method="DELETE">
               <FormError />
               <button class="linkbtn" type="submit">
-                Toch niet wijzigen
+                Overstap terugdraaien
               </button>
             </form>
           ) : null}
@@ -232,7 +242,8 @@ function PakketKiezen(props: Ctx & { b: BillingOverview; catalog: Catalog }) {
       <h2>Pakket wijzigen</h2>
       <p class="small">
         Kies een pakket en betaaltermijn. Je ziet eerst wat het kost en wanneer het ingaat, pas daarna bevestig je. Groter pakket: meteen, je betaalt alleen het verschil voor
-        de resterende tijd. Kleiner pakket of andere termijn: gaat in na je betaalde periode.
+        de resterende tijd. Kleiner pakket of andere termijn: gaat in na je betaalde periode. Bij een jaarabonnement kies je dat uiterlijk{' '}
+        {b.opzegtermijnMaanden === 1 ? '1 maand' : `${b.opzegtermijnMaanden} maanden`} voor het einde, anders loopt het jaar nog één keer door.
       </p>
       <div class="plans">
         {catalog.plans.map((pl: Plan) => {
@@ -436,13 +447,25 @@ export function AbonnementPage(props: Ctx & { b: BillingOverview; catalog: Catal
 
 // Bevestigen van een wissel -----------------------------------------------------------------
 
+/** Gaat de wissel pas in na de betaalde periode (kleiner pakket of andere betaaltermijn)? */
+const naBetaaldePeriode = (w: PlanChangePreview) => w.soort === 'downgrade' || w.soort === 'termijn';
+
+const maanden = (n: number) => (n === 1 ? '1 maand' : `${n} maanden`);
+
 function Uitleg(props: { w: PlanChangePreview; proefTot: Date | null }) {
   const { w } = props;
+  const opzeg = maanden(w.opzegtermijnMaanden);
   const naam = w.naar.plan.naam;
   const nb = w.volgendeBetaling;
+  const bedrag = (
+    <>
+      {euro(nb.exclCents)} excl. btw {per(nb.interval)} ({w.btwPercentage === 0 ? 'btw verlegd, 0% btw' : `${euro(nb.inclCents)} incl. btw`})
+    </>
+  );
   const volgende = (
     <li>
-      Daarna betaal je {euro(nb.exclCents)} excl. btw {per(nb.interval)} ({w.btwPercentage === 0 ? 'btw verlegd, 0% btw' : `${euro(nb.inclCents)} incl. btw`}){nb.datum ? <>, voor het eerst op {datum(nb.datum)}</> : null}.
+      Daarna betaal je {bedrag}
+      {nb.datum ? <>, voor het eerst op {datum(nb.datum)}</> : null}.
     </li>
   );
   switch (w.soort) {
@@ -479,60 +502,115 @@ function Uitleg(props: { w: PlanChangePreview; proefTot: Date | null }) {
           ) : (
             <li>Je betaalt nu niets extra.</li>
           )}
-          {w.van && w.naar.interval !== w.van.interval ? <li>De nieuwe betaaltermijn ({termijn(w.naar.interval)}) gaat in bij je volgende periode.</li> : null}
+          {w.van && w.naar.interval !== w.van.interval ? (
+            <li>
+              {w.van.interval === 'jaar' ? 'Maandelijks betalen kan pas na afloop van je jaarabonnement' : 'Jaarlijks betalen begint na je lopende maand'}: vanaf{' '}
+              {datum(w.termijnPer ?? nb.datum)}. Tot die tijd blijf je {termijn(w.van.interval)} betalen.
+              {w.tussendoor
+                ? ` Je kiest dit later dan ${opzeg} voor het einde, daarom verlengt je jaarabonnement op ${datum(w.tussendoor.datum)} nog één keer (${euro(w.tussendoor.exclCents)} excl. btw voor dat jaar).`
+                : ''}
+            </li>
+          ) : null}
           {volgende}
         </ul>
       );
     case 'downgrade':
-    case 'termijn':
+    case 'termijn': {
+      const van = w.van!;
       return (
         <ul class="uitleg">
+          {w.tussendoor ? (
+            <>
+              <li>
+                Tot en met {totEnMet(w.tussendoor.datum)} verandert er niets: je houdt {van.plan?.naam ?? 'je huidige pakket'}, {termijn(van.interval)} betaald.
+              </li>
+              <li>
+                Op {datum(w.tussendoor.datum)} verlengt je jaarabonnement nog één keer, tot en met {totEnMet(w.ingangsdatum)}. Daarvoor betaal je dan{' '}
+                {euro(w.tussendoor.exclCents)} excl. btw ({w.btwPercentage === 0 ? 'btw verlegd, 0% btw' : `${euro(w.tussendoor.inclCents)} incl. btw`}). Dat is dezelfde regel als bij
+                opzeggen: de opzegtermijn is {opzeg}.
+              </li>
+            </>
+          ) : (
+            <li>
+              Tot en met {totEnMet(w.ingangsdatum)} verandert er niets: je houdt {van.plan?.naam ?? 'je huidige pakket'}, {termijn(van.interval)} betaald. Je krijgt niets terug en
+              betaalt niets extra.
+            </li>
+          )}
           <li>
-            Je houdt {w.van?.plan?.naam ?? 'je huidige pakket'} tot en met {totEnMet(w.ingangsdatum)}. Daarvoor heb je al betaald, dus je krijgt niets terug en betaalt niets extra.
+            Vanaf {datum(w.ingangsdatum)} betaal je {bedrag}{nb.interval === 'jaar' ? ', elk jaar vooraf' : ''}.
           </li>
-          <li>
-            Vanaf {datum(w.ingangsdatum)} geldt {naam}, {termijn(w.naar.interval)} betaald.
-          </li>
-          {volgende}
-          <li>Je kunt dit tot die datum terugdraaien.</li>
+          {van.interval === 'jaar' && w.naar.interval === 'maand' ? (
+            <li>Daarna loopt je abonnement per maand. Opzeggen kan dan elke maand, met een opzegtermijn van {opzeg}.</li>
+          ) : null}
+          {van.interval === 'maand' && w.naar.interval === 'jaar' ? (
+            <li>Daarna loopt je abonnement per jaar en verlengt het elk jaar automatisch, tenzij je uiterlijk {opzeg} voor het einde opzegt.</li>
+          ) : null}
+          <li>Bedenk je je? Tot {datum(w.ingangsdatum)} kun je de overstap op je abonnementspagina terugdraaien.</li>
         </ul>
       );
+    }
   }
 }
 
-export function WijzigenPage(props: Ctx & { w: PlanChangePreview; magBeheren: boolean; proefTot: Date | null }) {
+function titelVoor(w: PlanChangePreview): string {
+  const naam = w.naar.plan.naam;
+  if (w.soort === 'upgrade') return `Upgraden naar ${naam}`;
+  if (w.soort === 'termijn') return `Overstappen naar ${betaling(w.naar.interval)} per ${datum(w.ingangsdatum)}`;
+  if (w.soort === 'downgrade') return `Overstappen naar ${naam} per ${datum(w.ingangsdatum)}`;
+  return `${naam} kiezen`;
+}
+
+/** Eén zin onder de titel: waarom de overstap pas later ingaat. */
+function waaromLater(w: PlanChangePreview): string {
+  const tot = totEnMet(w.ingangsdatum);
+  if (w.tussendoor) {
+    return `Je kiest dit later dan ${maanden(w.opzegtermijnMaanden)} voor het einde van je jaarabonnement, daarom verlengt het op ${datum(w.tussendoor.datum)} nog één keer en stap je pas op ${datum(w.ingangsdatum)} over.`;
+  }
+  return w.van?.interval === 'jaar'
+    ? `Je jaarabonnement loopt tot en met ${tot} en daarvoor heb je al betaald, daarom kun je pas daarna overstappen.`
+    : `Je huidige maand loopt tot en met ${tot} en is al betaald, daarom gaat de overstap pas daarna in.`;
+}
+
+export function WijzigenPage(props: Ctx & { w: PlanChangePreview; magBeheren: boolean; proefTot: Date | null; alleenJaarGevraagd?: boolean }) {
   const { w, org } = props;
-  const titel =
-    w.soort === 'upgrade' ? `Upgraden naar ${w.naar.plan.naam}` : w.soort === 'downgrade' ? `Overstappen naar ${w.naar.plan.naam}` : w.soort === 'termijn' ? 'Betaaltermijn wijzigen' : `${w.naar.plan.naam} kiezen`;
+  const later = naBetaaldePeriode(w);
+  const titel = titelVoor(w);
   const knop =
     w.soort === 'upgrade' && w.bijbetalingExclCents > 0
       ? `Bevestigen en ${euro(w.bijbetalingInclCents)} betalen`
-      : w.soort === 'downgrade' || w.soort === 'termijn'
-        ? `Bevestigen, gaat in op ${datum(w.ingangsdatum)}`
+      : later
+        ? `Plan overstap in op ${datum(w.ingangsdatum)}`
         : 'Bevestigen';
+  const straksLabel = later ? `Vanaf ${datum(w.ingangsdatum)}` : w.soort === 'upgrade' && w.bijbetalingExclCents > 0 ? 'Na je bijbetaling' : 'Vanaf vandaag';
   return (
     <Layout title={titel} user={props.user} org={org} active="account">
       <a href={`/o/${org.id}/abonnement#wijzigen`}>← Terug naar abonnement</a>
       <section class="card narrow-wide">
-        <span class="eyebrow">Controleer je wijziging</span>
+        <span class="eyebrow">{later ? 'Overstap inplannen' : 'Controleer je wijziging'}</span>
         <h1>{titel}</h1>
+        {later ? <p class="lead">{waaromLater(w)}</p> : null}
+        {props.alleenJaarGevraagd ? (
+          <p class="melding">{w.naar.plan.naam} is er alleen als jaarabonnement, daarom zie je hieronder de jaarprijs.</p>
+        ) : null}
         {w.van ? (
           <div class="vannaar">
             <div>
-              <span class="small">Nu</span>
+              <span class="small">{later ? `Nu, tot en met ${totEnMet(w.ingangsdatum)}` : 'Nu'}</span>
               <b>{w.van.plan?.naam ?? '–'}</b>
               <span class="small">
-                {euroKort(w.van.maandprijsCenten)} p/m, {termijn(w.van.interval)}
+                {euroKort(w.van.maandprijsCenten)} p/m, {termijn(w.van.interval)} betaald
               </span>
             </div>
             <span aria-hidden="true" class="pijl">
               →
             </span>
             <div>
-              <span class="small">Straks</span>
+              <span class="small">{straksLabel}</span>
               <b>{w.naar.plan.naam}</b>
               <span class="small">
-                {euroKort(w.naar.maandprijsCenten)} p/m, {termijn(w.naar.interval)}
+                {w.soort === 'upgrade' && w.naar.interval !== w.van.interval && w.termijnPer
+                  ? `${euroKort(w.naar.plan.maandprijsCenten[w.van.interval])} p/m, ${termijn(w.van.interval)} betaald; vanaf ${datum(w.termijnPer)} ${euroKort(w.naar.maandprijsCenten)} p/m, ${termijn(w.naar.interval)}`
+                  : `${euroKort(w.naar.maandprijsCenten)} p/m, ${termijn(w.naar.interval)} betaald`}
               </span>
             </div>
           </div>
@@ -556,7 +634,7 @@ export function WijzigenPage(props: Ctx & { w: PlanChangePreview; magBeheren: bo
               {knop}
             </button>
             <a class="btn secondary" href={`/o/${org.id}/abonnement`}>
-              Annuleren
+              {later ? 'Niet overstappen' : 'Annuleren'}
             </a>
           </form>
         ) : (

@@ -63,6 +63,7 @@ docker compose up -d db
 
 echo "2/4 Database bijwerken..."
 docker compose --profile tools run --rm migrate
+bash scripts/app-rol.sh
 
 echo "3/4 Klantomgeving en scanner bouwen en starten (de eerste keer duurt dit een paar minuten)..."
 # --force-recreate: ook na een update draaien app en scanner zeker de nieuwe code.

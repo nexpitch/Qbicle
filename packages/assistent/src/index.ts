@@ -4,3 +4,6 @@ export * from './kennisbank.ts';
 export * from './prompt.ts';
 export * from './tools.ts';
 export * from './assistent.ts';
+export * from './schonen.ts';
+export * from './citaat.ts';
+export * from './leervragen.ts';

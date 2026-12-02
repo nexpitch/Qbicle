@@ -71,7 +71,8 @@ describe.skipIf(!hasDb)('afrekenen: juiste bedrag op het juiste moment', () => {
   });
 
   it('geplande downgrade gaat niet in bij het aanmaken van de betaling, pas als die betaald is', async () => {
-    const org = await betaald('Drukkerij Omlaag', 'business', 'jaar', { gehad: 360, over: 5 });
+    // Maandabonnement: de overstap gaat in na de lopende maand (bij een jaar geldt ook de opzegtermijn).
+    const org = await betaald('Drukkerij Omlaag', 'business', 'maand', { gehad: 25, over: 5 });
     await changePlan(p, eigenaar, org, { plan: 'mkb', interval: 'maand' });
     const { payment } = await checkoutSubscription(p, eigenaar, org);
     // Bedrag en periode horen bij het nieuwe pakket en de nieuwe termijn ...
@@ -79,7 +80,7 @@ describe.skipIf(!hasDb)('afrekenen: juiste bedrag op het juiste moment', () => {
     expect(payment.periodEnd!.getTime() - payment.periodStart!.getTime()).toBeLessThan(32 * DAY);
     // ... maar het abonnement verandert nog niet: wie niet betaalt, houdt zijn lopende jaar en kan terugdraaien.
     let b = await getBilling(p, eigenaar.userId, org);
-    expect(b.abonnement).toMatchObject({ plan: 'business', interval: 'jaar', pendingPlan: 'mkb', pendingInterval: 'maand' });
+    expect(b.abonnement).toMatchObject({ plan: 'business', interval: 'maand', pendingPlan: 'mkb', pendingInterval: 'maand' });
     expect(b.gepland).not.toBeNull();
     await settleTestPayment(p, eigenaar, payment.id, 'betaald');
     b = await getBilling(p, eigenaar.userId, org);
