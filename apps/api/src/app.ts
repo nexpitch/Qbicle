@@ -177,6 +177,11 @@ import {
   GraphClient,
   GraphFout,
   leesM365VoorOrganisatie,
+  appsToegangAan,
+  beoordeelAppsToegang,
+  leesM365Accounts,
+  leesM365AppsToegang,
+  testAppsToegang,
   controleerKlantArn,
   echteKoppelingAan,
   externeIdVoor,
@@ -1527,6 +1532,47 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'azure', e.message)));
     }
   });
+  // Apps met toegang (Microsoft 365): een aparte Entra-app met alleen Directory.Read.All
+  // (QBICLE_M365_APPS_CLIENT_ID/SECRET). Nooit via de gewone M365-app: die houdt zijn zes rechten.
+  const leesAppsM365 = async (tenant: string, accounts: Parameters<typeof leesM365AppsToegang>[1]) => {
+    const clientId = process.env.QBICLE_M365_APPS_CLIENT_ID;
+    const clientSecret = process.env.QBICLE_M365_APPS_CLIENT_SECRET;
+    if (!clientId || !clientSecret) {
+      return beoordeelAppsToegang({ bron: 'microsoft365', apps: null, accounts: accounts.gebruikers ? [] : null, laatsteInlogBekend: false, fouten: { apps: 'Qbicle heeft de app voor Apps met toegang nog niet ingesteld. Dit ligt aan ons, niet aan jullie.' } });
+    }
+    const ruw = await leesM365AppsToegang(new GraphClient({ tenantId: tenant, clientId, clientSecret }), accounts, { eigenAppIds: [clientId, process.env.QBICLE_M365_CLIENT_ID ?? ''] });
+    return beoordeelAppsToegang(ruw);
+  };
+  const appsVlag = (org: string) => {
+    if (!appsToegangAan(org)) throw new PlatformError('niet_gevonden', 'Apps met toegang staat voor jullie organisatie nog niet open.');
+  };
+  v1.post('/organisaties/:org/koppelingen/microsoft365/apps-controleren', requireUser, inPakket('koppelingen'), async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    appsVlag(org);
+    const s = koppelingen.get(org, 'microsoft365');
+    if (s.status !== 'actief' && s.status !== 'let_op') throw new PlatformError('conflict', 'Koppel eerst Microsoft 365.');
+    if (!s.appsToestemming || !s.cloud?.tenant) throw new PlatformError('conflict', 'Geef eerst toestemming voor Apps met toegang.');
+    let uitkomst;
+    if (!echteKoppelingAan('microsoft365', org)) uitkomst = testAppsToegang('microsoft365');
+    else {
+      const clientId = process.env.QBICLE_M365_CLIENT_ID;
+      const clientSecret = process.env.QBICLE_M365_CLIENT_SECRET;
+      if (!clientId || !clientSecret) throw new PlatformError('conflict', 'Qbicle heeft de Microsoft-app nog niet ingesteld. Dit ligt aan ons, niet aan jullie.');
+      const tenant = s.cloud.tenant;
+      uitkomst = await leesAppsM365(tenant, await leesM365Accounts(new GraphClient({ tenantId: tenant, clientId, clientSecret })));
+    }
+    const stand = viaKoppeling(() => koppelingen.appsGelezen(org, uitkomst, `Apps met toegang gelezen door ${user(c).email}: ${uitkomst.apps.regels.length} apps met toegang tot gegevens, ${uitkomst.accounts.regels.length} vergeten accounts.`));
+    await audit(p.pool, c.get('actor'), { organizationId: org, action: 'koppeling.apps_toegang_gelezen', subject: 'microsoft365', detail: { apps: uitkomst.apps.regels.length, accounts: uitkomst.accounts.regels.length } });
+    return c.json(stand);
+  });
+  v1.post('/organisaties/:org/koppelingen/microsoft365/apps-stoppen', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const stand = viaKoppeling(() => koppelingen.appsStoppen(org, user(c).email));
+    await audit(p.pool, c.get('actor'), { organizationId: org, action: 'koppeling.apps_toegang_gestopt', subject: 'microsoft365', detail: { email: user(c).email } });
+    return c.json(stand);
+  });
   // Microsoft 365: tenant komt alleen via de terugkeer van Microsoft (state gebonden aan de organisatie).
   // Daarna tenantverificatie op domein, te-veel-rechtencheck op het token en de vijf controles.
   v1.post('/organisaties/:org/koppelingen/microsoft365/controleren', requireUser, inPakket('koppelingen'), async (c) => {
@@ -1540,15 +1586,20 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     if (!clientId || !clientSecret) return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'microsoft365', 'Qbicle heeft de Microsoft-app nog niet ingesteld. Dit ligt aan ons, niet aan jullie.')));
     const domeinen = (await listDomains(p, user(c).userId, org)).filter((d) => d.verified).map((d) => d.name);
     try {
-      const r = await leesM365VoorOrganisatie(new GraphClient({ tenantId: tenant, clientId, clientSecret }), domeinen);
+      const graph = new GraphClient({ tenantId: tenant, clientId, clientSecret });
+      const r = await leesM365VoorOrganisatie(graph, domeinen);
       const ontbreekt = r.ruw.ontbrekendeRechten.length ? ` Ontbrekende rechten: ${r.ruw.ontbrekendeRechten.join(', ')}.` : '';
+      // Apps met toegang (vlag QBICLE_APPS_TOEGANG, standaard uit): alleen na de aparte toestemming
+      // voor de app "Qbicle Apps met toegang", en pas na de tenantverificatie hierboven.
+      const apps = appsToegangAan(org) && koppelingen.get(org, 'microsoft365').appsToestemming ? await leesAppsM365(tenant, r.ruw) : undefined;
       return c.json(
         viaKoppeling(() =>
           koppelingen.echtGecontroleerd(org, 'microsoft365', {
             teVeel: r.uitkomst.teVeelRechten,
             ontbrekend: r.ruw.ontbrekendeRechten,
             uitkomst: r.uitkomst,
-            notitie: `Tenant ${r.tenantNaam || tenant} hoort bij ${r.gedeeldeDomeinen.join(', ')}. Vijf controles gelezen.${ontbreekt}`,
+            ...(apps ? { appsToegang: apps } : {}),
+            notitie: `Tenant ${r.tenantNaam || tenant} hoort bij ${r.gedeeldeDomeinen.join(', ')}. Vijf controles gelezen.${apps ? ' Apps met toegang en vergeten accounts gelezen.' : ''}${ontbreekt}`,
           }),
         ),
       );

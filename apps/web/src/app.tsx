@@ -3,6 +3,7 @@ import { clientIp, createApi, SESSION_COOKIE, type ApiOptions } from '@qbicle/ap
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
   awsSnelleLink,
+  appsToegangAan,
   azureToestemmingsLink,
   echteKoppelingAan,
   externeIdVoor,
@@ -1037,9 +1038,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
 
   // Azure: Microsoft stuurt de beheerder na toestemming hierheen terug, met de tenant-ID.
   // state = organisatie + HMAC, zodat niemand een tenant aan een andere organisatie kan hangen.
-  const azureState = (org: string, doel: 'azure' | 'microsoft365' = 'azure') =>
-    `${org}.${createHmac('sha256', koppelGeheim()).update(`${doel === 'azure' ? 'azure' : 'm365'}-state:${org}`).digest('base64url').slice(0, 32)}`;
-  const azureStateOk = (state: string, doel: 'azure' | 'microsoft365' = 'azure') => {
+  type MsDoel = 'azure' | 'microsoft365' | 'microsoft365-apps';
+  const STATE_LABEL: Record<MsDoel, string> = { azure: 'azure', microsoft365: 'm365', 'microsoft365-apps': 'm365-apps' };
+  const azureState = (org: string, doel: MsDoel = 'azure') => `${org}.${createHmac('sha256', koppelGeheim()).update(`${STATE_LABEL[doel]}-state:${org}`).digest('base64url').slice(0, 32)}`;
+  const azureStateOk = (state: string, doel: MsDoel = 'azure') => {
     const org = state.split('.')[0] ?? '';
     const a = Buffer.from(azureState(org, doel));
     const b = Buffer.from(state);
@@ -1094,6 +1096,39 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.redirect(`/o/${ctx.org.id}/koppelingen/microsoft365`);
   });
 
+  // Apps met toegang: aparte toestemming voor de app "Qbicle Apps met toegang" (alleen Directory.Read.All).
+  // Eigen state; de tenant moet dezelfde zijn als die van de M365-koppeling. Vastgelegd in het audit-log.
+  app.get('/koppelingen/microsoft365-apps/terug', async (c) => {
+    const org = azureStateOk(c.req.query('state') ?? '', 'microsoft365-apps');
+    const ctx = org ? await withOrg(c, org) : null;
+    if (!ctx) return c.redirect('/inloggen');
+    const terug = `/o/${ctx.org.id}/koppelingen/microsoft365`;
+    const echt = echteKoppelingAan('microsoft365', ctx.org.id);
+    const tenant = c.req.query('tenant') ?? '';
+    if (!appsToegangAan(ctx.org.id) || (echt && c.req.query('test')) || c.req.query('admin_consent') !== 'True' || !/^[0-9a-f-]{36}$/i.test(tenant)) {
+      return c.redirect(`${terug}?apps=mislukt`);
+    }
+    const magWijzigen = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'domeinen:beheren').then(
+      () => true,
+      () => false,
+    );
+    if (!magWijzigen) return c.redirect(`${terug}?apps=mislukt`);
+    try {
+      koppelingen.appsToestemmingGegeven(ctx.org.id, tenant, ctx.user.email);
+    } catch (err) {
+      if (!(err instanceof KoppelingFout)) throw err;
+      return c.redirect(`${terug}?apps=mislukt`);
+    }
+    await auditLog(p.pool, { userId: ctx.s.user.id, email: ctx.s.user.email }, { organizationId: ctx.org.id, action: 'koppeling.apps_toegang_toestemming', subject: 'microsoft365', detail: { recht: 'Directory.Read.All' } });
+    return c.redirect(terug);
+  });
+
+  const appsLink = (org: string, echt: boolean) => {
+    const state = azureState(org, 'microsoft365-apps');
+    const link = echt ? azureToestemmingsLink(process.env.QBICLE_M365_APPS_CLIENT_ID, `${p.config.appOrigin}/koppelingen/microsoft365-apps/terug`, state) : null;
+    const tenant = koppelingen.get(org, 'microsoft365').cloud?.tenant ?? '11111111-2222-4333-8444-555555555555';
+    return link ?? `/koppelingen/microsoft365-apps/terug?test=1&admin_consent=True&tenant=${tenant}&state=${encodeURIComponent(state)}`;
+  };
   /** Wat de koppelpagina van een cloud extra nodig heeft (code, links). Geen geheimen. */
   const cloudInfo = (k: string, org: string, soort: string | undefined): CloudKoppelInfo | undefined => {
     if (k === 'aws') {
@@ -1122,6 +1157,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       return {
         toestemmingsLink: link ?? `/koppelingen/microsoft365/terug?test=1&admin_consent=True&tenant=11111111-2222-4333-8444-555555555555&state=${encodeURIComponent(state)}`,
         tenant: koppelingen.get(org, 'microsoft365').cloud?.tenant ?? null,
+        ...(appsToegangAan(org) ? { appsToestemmingsLink: appsLink(org, echt) } : {}),
       };
     }
     return undefined;
@@ -1151,7 +1187,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         beta={echteKoppelingAan(k.id, ctx.org.id)}
         cloud={(() => {
           const info = cloudInfo(k.id, ctx.org.id, c.req.query('soort'));
-          return info && c.req.query('toestemming') === 'mislukt' ? { ...info, toestemmingMislukt: true } : info;
+          return info && c.req.query('toestemming') === 'mislukt' ? { ...info, toestemmingMislukt: true } : info && c.req.query('apps') === 'mislukt' ? { ...info, appsMislukt: true } : info;
         })()}
       />,
     );
