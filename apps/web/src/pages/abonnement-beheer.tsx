@@ -211,8 +211,11 @@ function MijnPakket(props: Ctx & { b: BillingOverview; extraDomeinCenten: number
 
       {b.magBeheren && sub ? (
         <div class="row">
-          {b.toegang !== 'actief' && !(b.toegang === 'proef' && sub.trialMandate) ? <PayButton orgId={org.id} label={b.toegang === 'proef' ? 'Nu betalen' : 'Betalen'} /> : null}
-          {b.toegang === 'actief' && b.volgendeBetaling && !b.openBetaling ? <PayButton orgId={org.id} label="Volgende periode vooruitbetalen" secondary /> : null}
+          {b.toegang !== 'actief' && b.zelfBetalen.kan ? <PayButton orgId={org.id} label={b.toegang === 'proef' ? 'Nu betalen' : 'Betalen'} /> : null}
+          {/* Vooruitbetalen alleen in de laatste dagen voor de verlenging, en niet als de incasso het al doet. */}
+          {b.toegang === 'actief' && b.zelfBetalen.kan && !bw.mandaat && b.volgendeBetaling && !b.openBetaling ? (
+            <PayButton orgId={org.id} label="Volgende periode nu betalen" secondary />
+          ) : null}
         </div>
       ) : null}
       {!b.magBeheren && b.magWijzigen ? <p class="small">Je beheert dit abonnement als IT-partner. Betalen en de betaalwijze regelt de eigenaar van de klant.</p> : null}

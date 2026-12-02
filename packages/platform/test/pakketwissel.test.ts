@@ -92,10 +92,16 @@ describe.skipIf(!hasDb)('pakket wijzigen, opzeggen en betaalwijze', () => {
     await cancelScheduledChange(p, eigenaar, org);
     expect((await getBilling(p, eigenaar.userId, org)).gepland).toBeNull();
 
-    // Opnieuw plannen; bij het klaarzetten van de volgende periode gaat hij in.
+    // Opnieuw plannen. Halverwege het jaar vooruitbetalen kan niet (dat doet de incasso op de verlengdatum).
     await changePlan(p, eigenaar, org, { plan: 'mkb', interval: 'jaar' });
+    await expect(checkoutSubscription(p, eigenaar, org)).rejects.toMatchObject({ code: 'conflict' });
+    // In de laatste dagen wel: de betaling rekent met het nieuwe pakket, de wissel gaat pas in na betalen.
+    await p.pool.query(`UPDATE subscription SET current_period_end = now() + interval '5 days' WHERE organization_id = $1 AND status <> 'beeindigd'`, [org]);
     const next = await checkoutSubscription(p, eigenaar, org);
     expect(next.payment.amountExclCents).toBe(4900 * 12);
+    b = await getBilling(p, eigenaar.userId, org);
+    expect(b.abonnement).toMatchObject({ plan: 'business', pendingPlan: 'mkb' });
+    await settleTestPayment(p, eigenaar, next.payment.id, 'betaald');
     b = await getBilling(p, eigenaar.userId, org);
     expect(b.abonnement).toMatchObject({ plan: 'mkb', pendingPlan: null });
   });

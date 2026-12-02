@@ -66,7 +66,7 @@ export function WelkomPage(props: Ctx & { b: BillingOverview; catalog: Catalog; 
             Naar mijn overzicht
           </a>
         </section>
-        {sub && b.magBeheren && b.toegang === 'proef' ? (
+        {sub && b.magBeheren && b.toegang === 'proef' && b.zelfBetalen.kan ? (
           <section class="card">
             <h2>Liever meteen regelen?</h2>
             <p class="small">
