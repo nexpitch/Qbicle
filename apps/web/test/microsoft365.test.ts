@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { m365TestFetch, M365_TEST_TENANT, vindKoppeling, type M365TestVariant } from '@qbicle/koppelingen';
+import { APPS_TEST_CLIENT, m365TestFetch, M365_TEST_TENANT, vindKoppeling, type M365TestVariant } from '@qbicle/koppelingen';
 import { extractToken } from '@qbicle/platform';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../../packages/platform/test/support/db.ts';
 import { createWeb } from '../src/app.tsx';
@@ -99,6 +99,69 @@ describe.skipIf(!hasDb)('Microsoft 365 koppelen', () => {
     expect(s.status).toBe('fout');
     expect(s.melding).toContain('ander-bedrijf.nl');
     expect(s.controles).toBeUndefined();
+    await json(`${base()}/intrekken`, {});
+  });
+
+  it('apps met toegang: zonder eigen vlag geen kaart en geen extra lezen', async () => {
+    const s = await echt('normaal');
+    expect(s.appsToegang).toBeUndefined();
+    expect(await (await page(`/o/${org}/koppelingen/microsoft365`)).text()).not.toContain('Apps met toegang en vergeten accounts');
+    await json(`${base()}/intrekken`, {});
+  });
+
+  const appsLink = async () => /href="(\/koppelingen\/microsoft365-apps\/terug[^"]+|https:\/\/login\.microsoftonline\.com[^"]+microsoft365-apps[^"]+)"/.exec(await (await page(`/o/${org}/koppelingen/microsoft365`)).text())?.[1]?.replaceAll('&amp;', '&');
+
+  it('apps met toegang: aparte app met eigen toestemming, leest pas daarna, stoppen wist alles', async () => {
+    vi.stubEnv('QBICLE_APPS_TOEGANG', org);
+    vi.stubEnv('QBICLE_M365_APPS_CLIENT_ID', APPS_TEST_CLIENT);
+    vi.stubEnv('QBICLE_M365_APPS_CLIENT_SECRET', 'test-geheim-apps');
+    const s = await echt('normaal');
+    expect(s.status).toBe('actief');
+    // Zonder aparte toestemming: geen apps gelezen, wel de uitleg met het ene recht en de knop.
+    expect(s.appsToegang).toBeUndefined();
+    let html = await (await page(`/o/${org}/koppelingen/microsoft365`)).text();
+    expect(html).toContain('Directory.Read.All');
+    expect(html).toContain(`client_id=${APPS_TEST_CLIENT}`);
+    expect((await json(`${base()}/apps-controleren`, {})).status).toBe(409);
+    const link = (await appsLink())!;
+    const state = new URL(link).searchParams.get('state')!;
+    // Vervalste state, of een andere tenant: niets vastgelegd.
+    expect((await page(`/koppelingen/microsoft365-apps/terug?admin_consent=True&tenant=${M365_TEST_TENANT}&state=${org}.vals`)).headers.get('location')).toBe('/inloggen');
+    expect((await page(`/koppelingen/microsoft365-apps/terug?admin_consent=True&tenant=99999999-2222-4333-8444-555555555555&state=${state}`)).headers.get('location')).toContain('apps=mislukt');
+    expect((await page(`/koppelingen/microsoft365-apps/terug?admin_consent=True&tenant=${M365_TEST_TENANT}&state=${state}`)).headers.get('location')).toBe(`/o/${org}/koppelingen/microsoft365`);
+    const r = (await (await json(`${base()}/apps-controleren`, {})).json()) as any;
+    expect(r.appsToegang.apps.zin).toBe('4 apps kunnen bij jullie mail of bestanden. 2 daarvan vragen meer dan nodig.');
+    expect(r.appsToegang.accounts.regels.length).toBeGreaterThan(0);
+    html = await (await page(`/o/${org}/koppelingen/microsoft365`)).text();
+    expect(html).toContain('Meer dan nodig');
+    expect(html).toContain('Intrekken bij Microsoft');
+    expect(html).toContain('Blokkeren bij Microsoft');
+    expect(html).toContain('2 mensen'); // aantal, niet wie
+    const acties = (await p.pool.query(`SELECT action FROM audit_log WHERE organization_id = $1 AND action LIKE 'koppeling.apps_toegang_%' ORDER BY id`, [org])).rows.map((x: any) => x.action);
+    expect(acties).toEqual(['koppeling.apps_toegang_toestemming', 'koppeling.apps_toegang_gelezen']);
+    const gestopt = (await (await json(`${base()}/apps-stoppen`, {})).json()) as any;
+    expect(gestopt.appsToegang).toBeUndefined();
+    expect(gestopt.appsToestemming).toBeUndefined();
+    await json(`${base()}/intrekken`, {});
+  });
+
+  it('apps met toegang: de gewone M365-app met Directory.Read.All telt als te veel', async () => {
+    vi.stubEnv('QBICLE_APPS_TOEGANG', org);
+    const s = await echt('te_veel_rechten');
+    expect(s.status).toBe('let_op');
+    await json(`${base()}/intrekken`, {});
+  });
+
+  it('apps met toegang: testmodus met vlag, ook met eigen toestemmingsstap', async () => {
+    vi.stubEnv('QBICLE_APPS_TOEGANG', 'aan');
+    await json(`${base()}/starten`, {});
+    await page((await toestemmingsLink())!);
+    const s = (await (await json(`${base()}/controleren`, {})).json()) as any;
+    expect(s.appsToegang).toBeUndefined();
+    await page((await appsLink())!);
+    const r = (await (await json(`${base()}/apps-controleren`, {})).json()) as any;
+    expect(r.appsToegang.getal).toBeGreaterThan(0);
+    expect(await (await page(`/o/${org}/koppelingen/microsoft365`)).text()).toContain('Apps die bij jullie gegevens kunnen');
     await json(`${base()}/intrekken`, {});
   });
 

@@ -6,12 +6,13 @@
  *   DATABASE_URL=postgres://... npx tsx scripts/datalek-demo.ts
  */
 import { serve } from '@hono/node-server';
-import { controleerDatalekken, extractToken, TestDatalekBron } from '@qbicle/platform';
+import { controleerDatalekken, datalekBronFromEnv, extractToken } from '@qbicle/platform';
 import { createTestPlatform } from '../packages/platform/test/support/db.ts';
 import { createWeb } from '../apps/web/src/app.tsx';
 
-process.env.QBICLE_DATALEK = 'aan';
-process.env.QBICLE_DATALEK_BRON = 'test';
+process.env.QBICLE_DATALEK = 'test';
+process.env.QBICLE_DATALEK_TESTDOMEINEN = 'korenschoof.nl';
+process.env.QBICLE_DATALEK_BRON = 'nep-hibp';
 const ORIGIN = 'https://app.qbicle.test';
 const p = await createTestPlatform();
 const web = createWeb(p, { secureCookies: false, trustProxy: false });
@@ -30,6 +31,6 @@ const dom = (
     [org],
   )
 ).rows[0]!.id;
-if (process.env.DEMO_LEEG !== '1') await controleerDatalekken(p.pool, new TestDatalekBron(), dom);
+if (process.env.DEMO_LEEG !== '1') await controleerDatalekken(p.pool, datalekBronFromEnv()!, dom);
 
 serve({ fetch: web.fetch, port: 3079 }, () => console.log(JSON.stringify({ org, cookie })));

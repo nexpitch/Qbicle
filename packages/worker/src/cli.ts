@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { basisPakket, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, domeinenVoorDatalekcheck, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurWeekmails, type Mailer } from '@qbicle/platform';
+import { basisPakket, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, datalekRonde, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurProefHerinneringen, verstuurWeekmails, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
@@ -107,11 +107,18 @@ async function weekmail(): Promise<void> {
   if (r.verstuurd || r.mislukt) ctx.log!(`Weekmail: ${r.verstuurd} verstuurd, ${r.mislukt} mislukt, ${r.stil} zonder mail (alles in orde).`);
 }
 
+/** Proef met machtiging: een paar dagen voor de eerste incasso één herinneringsmail aan de eigenaar. */
+async function proefHerinneringen(): Promise<void> {
+  if (!mailer) return;
+  const n = await verstuurProefHerinneringen({ pool, mailer, config: { ...DEFAULT_CONFIG, appOrigin: ctx.appOrigin! }, catalog: loadCatalog() });
+  if (n) ctx.log!(`Proef: ${n} herinnering(en) verstuurd.`);
+}
+
 /** Datalekcheck (vlag QBICLE_DATALEK, standaard uit): elk bevestigd domein eens per week. */
 async function datalekken(): Promise<void> {
   const bron = datalekBronFromEnv();
   if (!bron) return;
-  for (const id of await domeinenVoorDatalekcheck(pool, new Date(), 7, 20)) {
+  for (const id of await datalekRonde(pool)) {
     const r = await controleerDatalekken(pool, bron, id);
     if (r.nieuw) ctx.log!(`Datalekcheck: ${r.nieuw} nieuwe treffer(s).`);
   }
@@ -153,6 +160,7 @@ try {
       await safely('Dreigingsnieuws', nieuws);
       await safely('Datalekcheck', datalekken);
       await safely('Weekmail', weekmail);
+      await safely('Proefherinnering', proefHerinneringen);
     }
     await safely('Wachtrij', work);
     if (values.eenmalig) break;

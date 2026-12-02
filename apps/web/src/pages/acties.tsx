@@ -1,6 +1,11 @@
 /** @jsxImportSource hono/jsx */
 import {
   FOR_WHO_LABELS,
+  actiesFilterUrl,
+  filterActies,
+  filterZin,
+  groepeerActies,
+  heeftFilter,
   UITSTEL_DAGEN,
   UITSTEL_HERINNERING_DAGEN,
   UITSTEL_REDEN_LABELS,
@@ -13,6 +18,8 @@ import {
   type Checklist,
   type ChecklistItem,
   type ChecklistSummary,
+  type ActieIndeling,
+  type ActiesFilter,
 } from '@qbicle/platform';
 import { FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { tijdstip } from './scan.tsx';
@@ -379,8 +386,76 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
   );
 }
 
-export function ActiesPage(props: Ctx & { c: Checklist }) {
+/**
+ * Open acties ingedeeld in groepen (Mail, Website en hosting, …) of per wie het oplost.
+ * Bovenaan een rij met elke groep en het aantal; klik springt naar de groep. Binnen een
+ * groep blijft de volgorde belangrijkste eerst, en de groep met de belangrijkste actie staat bovenaan.
+ */
+export function ActieGroepen(props: { items: ChecklistItem[]; orgId: string; mag: boolean; indeling: ActieIndeling; filter?: ActiesFilter }) {
+  const { orgId, indeling } = props;
+  const filter = props.filter ?? {};
+  const gefilterd = heeftFilter(filter);
+  const items = gefilterd ? filterActies(props.items, filter) : props.items;
+  const groepen = groepeerActies(items, indeling);
+  return (
+    <div class="stack actiegroepen">
+      <nav class="segment" aria-label="Indelen op">
+        <a href={actiesFilterUrl(orgId, filter, 'onderdeel')} aria-selected={indeling === 'onderdeel' ? 'true' : 'false'}>
+          Per onderdeel
+        </a>
+        <a href={actiesFilterUrl(orgId, filter, 'wie')} aria-selected={indeling === 'wie' ? 'true' : 'false'}>
+          Per wie het oplost
+        </a>
+      </nav>
+      {gefilterd ? (
+        <div class="filter-kop row between">
+          <p>
+            <strong>{filterZin(items.length, filter)}</strong> {items.length < props.items.length ? <span class="small muted">Van de {props.items.length} open acties.</span> : null}
+          </p>
+          <a class="btn secondary klein" href={actiesFilterUrl(orgId, {}, indeling)}>
+            Filter wissen
+          </a>
+        </div>
+      ) : null}
+      {gefilterd && !items.length ? <p class="melding ok">Hier staan geen open acties.</p> : null}
+      {groepen.length > 1 ? (
+        <nav class="groep-chips" aria-label="Spring naar">
+          {groepen.map((g) => {
+            const urgent = g.items.filter((i) => i.level === 'crit' || i.nogNietOpgelost).length;
+            return (
+              <a class={`groep-chip${urgent ? ' heeft-urgent' : ''}`} href={`#groep-${g.key}`}>
+                {g.naam} <b>{g.items.length}</b>
+              </a>
+            );
+          })}
+        </nav>
+      ) : null}
+      {groepen.map((g) => {
+        const urgent = g.items.filter((i) => i.level === 'crit' || i.nogNietOpgelost).length;
+        return (
+          <section class="actiegroep stack-sm" id={`groep-${g.key}`} aria-labelledby={`groep-${g.key}-kop`}>
+            <div class="row between">
+              <h2 id={`groep-${g.key}-kop`}>
+                {g.naam} <span class="groep-teller">{g.items.length}</span>
+              </h2>
+              {urgent ? <span class="small groep-urgent">{urgent} urgent</span> : null}
+            </div>
+            <p class="small muted">{g.zin}</p>
+            <ol class="checklist">
+              {g.items.map((i) => (
+                <Item i={i} orgId={orgId} mag={props.mag} />
+              ))}
+            </ol>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ActiesPage(props: Ctx & { c: Checklist; indeling?: ActieIndeling; filter?: ActiesFilter }) {
   const { c, org } = props;
+  const indeling = props.indeling ?? 'onderdeel';
   const todo = c.items.filter((i) => i.status !== 'bevestigd' && i.status !== 'genegeerd');
   const geaccepteerd = c.items.filter((i) => i.status === 'genegeerd');
   const done = c.items.filter((i) => i.status === 'bevestigd');
@@ -399,13 +474,7 @@ export function ActiesPage(props: Ctx & { c: Checklist }) {
       <section class="card stack">
         {c.summary.total || c.summary.genegeerd ? <ChecklistVoortgang s={c.summary} /> : <p class="melding ok">Er staan geen acties open.</p>}
         {!c.magBijwerken ? <p class="small muted">Je kunt meekijken. Afvinken kan een beheerder of de eigenaar.</p> : null}
-        {todo.length ? (
-          <ol class="checklist">
-            {todo.map((i) => (
-              <Item i={i} orgId={org.id} mag={c.magBijwerken} />
-            ))}
-          </ol>
-        ) : null}
+        {todo.length ? <ActieGroepen items={todo} orgId={org.id} mag={c.magBijwerken} indeling={indeling} filter={props.filter} /> : null}
       </section>
       {geaccepteerd.length ? (
         <section class="card stack">

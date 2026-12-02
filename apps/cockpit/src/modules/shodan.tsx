@@ -39,7 +39,7 @@ export function ShodanAlert(props: { g: ShodanGebruik }) {
   );
 }
 
-/** Querycredits deze maand: subdomeinen (1 per domein per week) en historie (eenmalig per adres). */
+/** Querycredits deze maand: alleen subdomeinen (1 per domein per week). Historie kost niets (meting 1-12-2026). */
 export function ShodanCreditKaart(props: { g: ShodanGebruik }) {
   const { g } = props;
   const d = drempels();
@@ -55,8 +55,8 @@ export function ShodanCreditKaart(props: { g: ShodanGebruik }) {
       <Meter pct={g.credits.procent} tone={TOON[g.credits.niveau]} label={`${g.credits.procent}% van de querycredits gebruikt`} />
       <p class="small">{g.credits.zin}</p>
       <p class="small muted">
-        Subdomeinen: {getal(g.dnsMaand)} opvragingen deze maand ({getal(g.domeinenMetDns)} domeinen bewaard, hooguit één credit per domein per week){shodanDnsAan() ? '' : ', staat uit'}. Historie:{' '}
-        {getal(g.historieMaand)} deze maand{shodanHistorieAan() ? '' : ', staat uit'}. Geel vanaf {Math.round(d.geel * 100)}%; vanaf {Math.round(d.rood * 100)}% vragen we geen nieuwe
+        Subdomeinen: {getal(g.dnsMaand)} opvragingen deze maand ({getal(g.domeinenMetDns)} domeinen bewaard, hooguit één credit per domein per week){shodanDnsAan() ? '' : ', staat uit'}. Historie
+        (kost geen credits): {getal(g.historieMaand)} adressen deze maand{shodanHistorieAan() ? '' : ', staat uit'}. Geel vanaf {Math.round(d.geel * 100)}%; vanaf {Math.round(d.rood * 100)}% vragen we geen nieuwe
         credits meer aan. Nieuwe credits op de eerste van de maand.
       </p>
     </section>

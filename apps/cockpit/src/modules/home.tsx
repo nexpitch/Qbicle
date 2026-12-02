@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import { shodanGebruik } from '@qbicle/platform';
 import { ShodanAlert } from './shodan.tsx';
+import { DatalekAlert } from './datalek.tsx';
 import { getAttention, getKpis, listCockpitAudit, type AttentionItem } from '../core/overview.ts';
 import { datum, datumTijd, Empty, euroKort, Kpi, Status, type StatusKind } from '../layout.tsx';
 import type { CockpitModule } from '../module.ts';
@@ -31,6 +32,7 @@ export const home: CockpitModule = {
         children: (
           <>
             <ShodanAlert g={shodanStand} />
+            <DatalekAlert />
             <section class="kpis" aria-label="Kerncijfers">
               <Kpi label="Klanten" value={String(k.klanten)} sub={`${k.nieuwDezeMaand} nieuw deze maand`} href="/klanten" />
               <Kpi label="MRR (excl. btw)" value={euroKort(k.mrrCents)} sub={`ARR ${euroKort(k.mrrCents * 12)}`} href="/abonnementen" />

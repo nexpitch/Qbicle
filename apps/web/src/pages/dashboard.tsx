@@ -18,10 +18,12 @@ import type {
   SysteemRegister,
   TrendPoint,
 } from '@qbicle/platform';
-import { PLATFORM_KEUZES, platformLabel, type PlatformKeuze, type WebsitePlatform } from '@qbicle/platform';
+import { actiesFilterUrl, PLATFORM_KEUZES, platformLabel, type PlatformKeuze, type WebsitePlatform } from '@qbicle/platform';
 import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, DEMO_DOMAIN, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
+import { LijstBediening, LijstGroep } from './lijstbediening.tsx';
+import { ASSET_INDELINGEN, ASSET_SORTERINGEN, ASSET_STATUS, ASSET_STATUSSEN, filterAssets, groepeerAssets, groepZin, heeftLijstFilter, sorteerAssets, statusVan, telPerStatus, type LijstFilter } from '@qbicle/platform';
 import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, tijd, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { DomeinScanBlok } from './scan.tsx';
 import { OplosBlok } from './oplossen.tsx';
@@ -262,19 +264,8 @@ export function bandVoorStand(b: { key: string; label: string }, level: Level, u
   return { label: b.key === 'direct' ? 'Veel open punten' : b.label, level: 'warn' };
 }
 
-/**
- * Filter-URL voor de pagina Acties, met dezelfde parameters als de indeling daar
- * (onderdeel = tegelgroep, urgentie = crit|warn|info, wie = ForWho). Wordt actiesFilterUrl
- * uit @qbicle/platform zodra de categorieën op Acties gemerged zijn.
- */
-export function actiesUrl(base: string, f: { onderdeel?: string; urgentie?: 'crit' | 'warn' | 'info'; wie?: string } = {}): string {
-  const q = new URLSearchParams();
-  if (f.onderdeel) q.set('onderdeel', f.onderdeel);
-  if (f.urgentie) q.set('urgentie', f.urgentie);
-  if (f.wie) q.set('wie', f.wie);
-  const qs = q.toString();
-  return `${base}/acties${qs ? `?${qs}` : ''}`;
-}
+/** Org-id uit de basis-URL "/o/<id>", voor actiesFilterUrl uit @qbicle/platform. */
+const orgVan = (base: string) => base.replace(/^\/o\//, '');
 
 /** Open acties per urgentie, zoals ze samen het getal maken. Onbekend telt mee bij ter info. */
 export function actiesPerUrgentie(actions: Pick<DashboardAction, 'level'>[]): { crit: number; warn: number; info: number } {
@@ -360,7 +351,7 @@ function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
           <a class="btn" href={s.href}>
             {s.label}
           </a>
-          {a && a.totaal > 1 ? <a href={actiesUrl(base)}>Alle {a.totaal} acties</a> : null}
+          {a && a.totaal > 1 ? <a href={actiesFilterUrl(orgVan(base))}>Alle {a.totaal} acties</a> : null}
         </div>
       </div>
       {d.hasData ? <Kerncijfers d={d} base={base} /> : null}
@@ -626,9 +617,9 @@ function Kerncijfers(props: { d: Dashboard; base: string }) {
   const { d, base } = props;
   const n = actiesPerUrgentie(d.actions);
   const items: { getal: number; label: string; sub: string; href: string; lvl: Level | 'opgelost' }[] = [
-    { getal: n.crit, label: 'urgent', sub: n.crit ? 'eerst oppakken' : 'niets urgents', href: actiesUrl(base, { urgentie: 'crit' }), lvl: 'crit' },
-    { getal: n.warn, label: 'aandacht', sub: 'binnen een paar weken', href: actiesUrl(base, { urgentie: 'warn' }), lvl: 'warn' },
-    { getal: n.info, label: 'ter info', sub: 'als je tijd hebt', href: actiesUrl(base, { urgentie: 'info' }), lvl: 'info' },
+    { getal: n.crit, label: 'urgent', sub: n.crit ? 'eerst oppakken' : 'niets urgents', href: actiesFilterUrl(orgVan(base), { urgentie: 'crit' }), lvl: 'crit' },
+    { getal: n.warn, label: 'aandacht', sub: 'binnen een paar weken', href: actiesFilterUrl(orgVan(base), { urgentie: 'warn' }), lvl: 'warn' },
+    { getal: n.info, label: 'ter info', sub: 'als je tijd hebt', href: actiesFilterUrl(orgVan(base), { urgentie: 'info' }), lvl: 'info' },
     { getal: d.counts.resolved, label: 'opgelost', sub: 'in 30 dagen', href: '#veranderd', lvl: 'opgelost' },
   ];
   return (
@@ -636,7 +627,7 @@ function Kerncijfers(props: { d: Dashboard; base: string }) {
       <p class="stand-acties-kop">
         {d.actions.length ? (
           <>
-            Je <a href={actiesUrl(base)}>{meervoud(d.actions.length, 'open actie', 'open acties')}</a>, samen goed voor de {d.urgency}
+            Je <a href={actiesFilterUrl(orgVan(base))}>{meervoud(d.actions.length, 'open actie', 'open acties')}</a>, samen goed voor de {d.urgency}
           </>
         ) : (
           'Geen open acties'
@@ -854,7 +845,7 @@ function AssetTable(props: { assets: DashboardAsset[]; base: string }) {
               <td class="hide-sm">{kort(a.lastSeen)}</td>
               <td class="num">{a.openFindings}</td>
               <td>
-                <Status kind={a.level}>{LEVEL_LABEL[a.level]}</Status>
+                <Status kind={a.level}>{ASSET_STATUS[statusVan(a.level)].label}</Status>
               </td>
             </tr>
           ))}
@@ -1018,7 +1009,7 @@ function AllesCard(props: { d: Dashboard; base: string; extra: DashSection[]; de
               level={level}
               status={status}
               aantal={leeg ? 'Nog niets in beeld' : meervoud(g.count, 'asset', 'assets')}
-              {...(leeg ? {} : { acties: { aantal: acties, href: actiesUrl(base, { onderdeel: g.key }) } })}
+              {...(leeg ? {} : { acties: { aantal: acties, href: actiesFilterUrl(orgVan(base), { onderdeel: g.key }) } })}
               dekking={o.dekking}
               toelichting={o.gekeken}
               nietGekeken={g.withIssues ? null : o.nietGekeken}
@@ -1110,32 +1101,32 @@ function EmptyState(props: { base: string; demo: boolean }) {
 
 // Alle assets -------------------------------------------------------------------------------
 
-export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; soort: string | undefined; gekoppeld?: string[]; mail?: { nagemaakt: NagemaaktOverzicht[]; oordelen: Map<string, NagemaaktBeoordeling>; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
-  const { d, org } = props;
+export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; filter: LijstFilter; gekoppeld?: string[]; mail?: { nagemaakt: NagemaaktOverzicht[]; oordelen: Map<string, NagemaaktBeoordeling>; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
+  const { d, org, filter } = props;
   const base = `/o/${org.id}`;
-  const group = ASSET_GROUPS.find((g) => g.key === props.soort);
+  const pad = `${base}/assets`;
+  const group = ASSET_GROUPS.find((g) => g.key === filter.onderdeel);
   const o = group ? dekkingVoor(d, props.gekoppeld ?? [], base).onderdelen.find((x) => x.key === group.key) : undefined;
-  const list = group ? d.assets.filter((a) => a.group === group.key) : d.assets;
+  const list = filterAssets(d.assets, filter);
+  // Tellers per chip: wat je zou zien als je die chip kiest (de andere filters blijven staan).
+  const perStatus = telPerStatus(filterAssets(d.assets, { ...filter, status: undefined }));
+  const zonderOnderdeel = filterAssets(d.assets, { ...filter, onderdeel: undefined });
+  const perGroep = (k: string) => zonderOnderdeel.filter((a) => a.group === k).length;
+  const ingedeeld = !group && filter.indeling !== 'lijst';
+  const groepen = ingedeeld ? groepeerAssets(list, filter.sortering) : [];
+  const gesorteerd = ingedeeld ? [] : sorteerAssets(list, filter.sortering);
+  const leeg = o && o.dekking === 'niet' ? 'Nog niet gecontroleerd, dus hier staat nog niets.' : 'Hier hebben we nog niets van in beeld.';
   return (
     <Layout title="Assets" user={props.user} org={org} active="assets" bron={list.some((a) => a.gevondenVia === VIA_SHODAN_DNS) ? <ShodanBron /> : undefined}>
       <div class="intro">
         <p class="small">
-          <a href={`${base}/overzicht`}>Overzicht</a> / Assets
+          <a href={`${base}/overzicht`}>Overzicht</a> / {group ? <a href={pad}>Assets</a> : 'Assets'}
+          {group ? ` / ${group.label}` : ''}
         </p>
         <h1>{group ? group.label : 'Wat we voor je bewaken'}</h1>
         <p class="lead">{group ? group.uitleg : bewaakZin(d)}</p>
       </div>
       <VoorbeeldMelding namen={d.domains.namen} base={base} />
-      <nav class="filters" aria-label="Soort asset">
-        <a href={`${base}/assets`} aria-current={group ? undefined : 'page'}>
-          Alles <span>{d.counts.assets}</span>
-        </a>
-        {d.groups.map((g) => (
-          <a href={`${base}/assets?soort=${g.key}`} aria-current={group?.key === g.key ? 'page' : undefined}>
-            {g.label} <span>{g.count}</span>
-          </a>
-        ))}
-      </nav>
       {o ? (
         <section class={`card dekking-kaart dk-${o.dekking}`} aria-labelledby="dekking-kop">
           <div class="row between">
@@ -1152,12 +1143,44 @@ export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; soor
         </section>
       ) : null}
       {group?.key === 'mail' && props.mail ? <MailbeschermingSectie d={d} base={base} google={props.mail.google} nagemaakt={props.mail.nagemaakt} oordelen={props.mail.oordelen} orgId={org.id} /> : null}
-      <section class="card">
-        {list.length ? (
-          <AssetTable assets={list} base={base} />
+      <section class="card stack assetlijst" aria-label="Assets">
+        <LijstBediening
+          pad={pad}
+          filter={filter}
+          zoek={{ label: 'Zoeken in je assets', placeholder: 'Zoek op naam, soort of platform' }}
+          rijen={[
+            {
+              param: 'onderdeel',
+              label: 'Onderdeel',
+              alles: 'Alles',
+              alleAantal: zonderOnderdeel.length,
+              opties: d.groups.filter((g) => g.count > 0 || g.key === filter.onderdeel).map((g) => ({ waarde: g.key, label: g.label, aantal: perGroep(g.key) })),
+            },
+            {
+              param: 'status',
+              label: 'Status',
+              alles: 'Elke status',
+              opties: ASSET_STATUSSEN.filter((s) => perStatus[s] > 0 || s === filter.status).map((s) => ({ waarde: s, label: ASSET_STATUS[s].label, aantal: perStatus[s] })),
+            },
+          ]}
+          keuzes={[
+            ...(group ? [] : [{ param: 'indeling' as const, label: 'Indelen', opties: ASSET_INDELINGEN, standaard: 'onderdeel' }]),
+            { param: 'sortering' as const, label: 'Sorteren', opties: ASSET_SORTERINGEN, standaard: 'belangrijk' },
+          ]}
+          teller={{ getoond: list.length, totaal: group ? d.assets.filter((a) => a.group === group.key).length : d.assets.length, een: 'asset', meer: 'assets' }}
+        />
+        {!list.length ? (
+          <p class="small">{heeftLijstFilter({ ...filter, onderdeel: undefined }) ? 'Niets gevonden met dit filter.' : leeg}</p>
+        ) : ingedeeld ? (
+          groepen.map((g) => (
+            <LijstGroep id={g.key} naam={g.label} aantal={g.assets.length} zin={groepZin(g)} urgent={g.urgent}>
+              <AssetTable assets={g.assets} base={base} />
+            </LijstGroep>
+          ))
         ) : (
-          <p class="small">{o && o.dekking === 'niet' ? 'Nog niet gecontroleerd, dus hier staat nog niets.' : 'Hier hebben we nog niets van in beeld.'}</p>
+          <AssetTable assets={gesorteerd} base={base} />
         )}
+        {d.assets.some((a) => a.level === 'unk') && !filter.status ? <p class="small muted">Wat we niet kunnen zien staat er bewust bij, als “niet gecontroleerd”. Dat betekent niet dat het in orde is.</p> : null}
       </section>
       {props.children as any}
     </Layout>
@@ -1421,6 +1444,10 @@ export function AssetPage(
     ),
   });
 
+  // Nog niet verbonden met de plug-in (en het pakket heeft hem): "Verbind WordPress" staat bovenaan,
+  // direct onder de status, niet weggestopt in een tabblad (Erik, 1-12-2026).
+  const wpBoven = Boolean(props.wp && props.wp.k.status !== 'gekoppeld' && !props.wp.grens);
+
   // 2. WordPress via de plug-in: wat de plug-in doorgeeft, en koppelen/ontkoppelen.
   if (w || props.wp) {
     const k = props.wp?.k;
@@ -1442,7 +1469,23 @@ export function AssetPage(
         <>
           {w ? <WordPressPluginSectie w={w} /> : null}
           {w ? <WpSignalenSectie c={w.controles} op={w.ontvangenOp} /> : null}
-          {props.wp ? <WpKoppelSectie orgId={org.id} assetId={a.asset.id} site={a.asset.label} k={props.wp.k} magBeheren={props.wp.magBeheren} grens={props.wp.grens ?? null} /> : null}
+          {props.wp && !wpBoven ? (
+            <WpKoppelSectie orgId={org.id} assetId={a.asset.id} site={a.asset.label} k={props.wp.k} magBeheren={props.wp.magBeheren} grens={props.wp.grens ?? null} />
+          ) : null}
+          {wpBoven && !w ? (
+            <section class="card stack-sm">
+              <div class="row">
+                <h2>WordPress via de plug-in</h2>
+                <span class="tile-niet">Niet gecontroleerd</span>
+              </div>
+              <p>Updates van plug-ins, back-ups en instellingen zien we pas als WordPress verbonden is. Niet gecontroleerd betekent niet dat het in orde is.</p>
+              <p>
+                <a class="btn secondary" href="#wpk-kop">
+                  Naar Verbind WordPress
+                </a>
+              </p>
+            </section>
+          ) : null}
         </>
       ),
     });
@@ -1474,8 +1517,8 @@ export function AssetPage(
           </p>
           <p class="small">Niet gecontroleerd betekent niet dat het in orde is.</p>
           {w ? null : (
-            <a class="btn secondary" href="?tab=wordpress#wpk-kop">
-              Plug-in koppelen
+            <a class="btn secondary" href={wpBoven ? '#wpk-kop' : '?tab=wordpress#wpk-kop'}>
+              Verbind WordPress
             </a>
           )}
         </section>
@@ -1625,7 +1668,12 @@ export function AssetPage(
     zin = 'Geen open punten gevonden, maar nog niet alles is gecontroleerd.';
     sub = `Niet gecontroleerd: ${niet.map((o) => o.titel.toLowerCase()).join(' en ')}. Dat betekent niet dat het in orde is.`;
     const viaPluginTab = niet.some((o) => o.key === 'wordpress' || o.key === 'persoonsgegevens') && props.wp;
-    knop = viaPluginTab ? { href: '?tab=wordpress#wpk-kop', label: 'Volledig zicht met de plug-in' } : { href: `?tab=${niet[0]!.key}#onderdelen`, label: `Bekijk ${niet[0]!.titel.toLowerCase()}` };
+    // Staat "Verbind WordPress" er direct onder, dan is dat de ene knop; geen tweede knop die ernaar wijst.
+    knop = viaPluginTab
+      ? wpBoven
+        ? null
+        : { href: '?tab=wordpress#wpk-kop', label: 'Volledig zicht met de plug-in' }
+      : { href: `?tab=${niet[0]!.key}#onderdelen`, label: `Bekijk ${niet[0]!.titel.toLowerCase()}` };
   } else {
     zin = 'Niets open. Alles wat we konden controleren is in orde.';
   }
@@ -1664,6 +1712,9 @@ export function AssetPage(
           ) : null}
         </div>
       </section>
+      {wpBoven && props.wp ? (
+        <WpKoppelSectie orgId={org.id} assetId={a.asset.id} site={a.asset.label} k={props.wp.k} magBeheren={props.wp.magBeheren} secundair={Boolean(knop)} />
+      ) : null}
       <AssetTabs items={items} actief={actief} />
     </Layout>
   );

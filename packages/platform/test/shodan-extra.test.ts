@@ -101,6 +101,7 @@ describe.skipIf(!hasDb)('Shodan: subdomeinen, historie en querycredits', () => {
   it('credits: eigen telling en /api-info, de hoogste telt; boven rood geen nieuwe verzoeken', async () => {
     await telShodanVerzoek(p.pool, 'dns', true);
     await telShodanVerzoek(p.pool, 'host', true); // kost geen credits
+    await telShodanVerzoek(p.pool, 'historie', true); // kost ook geen credits (meting 1-12-2026)
     expect((await shodanCredits(p.pool, env())).inGebruik).toBeGreaterThanOrEqual(1);
     await bewaarShodanApiStand(p.pool, { plan: 'freelancer', queryCredits: 2500, limietQueryCredits: 10000 });
     const c = await shodanCredits(p.pool, env());

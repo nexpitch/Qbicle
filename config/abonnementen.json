@@ -2,6 +2,8 @@
   "_uitleg": "Prijzen en pakketten van Qbicle. Bedragen in euro's per maand, exclusief btw. Wijzig hier een prijs en herstart de app; bestaande abonnementen houden hun prijs tot ze verlengd of gewijzigd worden. De ankerprijs van MKB staat nog open (49 of 39): pas alleen 'perMaandBijJaar' en 'perMaandBijMaand' van 'mkb' aan. Start (29) moet goedkoper blijven dan MKB.",
   "btwPercentage": 21,
   "proefDagen": 14,
+  "_proef": "Proef met betaalmethode vooraf (Erik 1-12-2026: drie pakketten zonder de €0-kaart; 'direct in het begin' een betaalmethode, binnen 14 dagen opzeggen zonder kosten). Na de gratis analyse kiest de klant een pakket en geeft een iDEAL-machtiging of kaart met een bevestiging van €0,01. De eerste incasso volgt op de einddatum van de proef; 'herinneringDagenVoorEinde' dagen ervoor krijgt de eigenaar een mail met de datum en een opzegknop. Geen betaalmethode gegeven of in de proef opgezegd = gratis basisaccount. betaalmethodeVooraf false = de oude proef zonder betaalgegevens.",
+  "proef": { "betaalmethodeVooraf": true, "bevestigingsbedrag": 0.01, "herinneringDagenVoorEinde": 3 },
   "_opzegtermijn": "Opzegtermijn in maanden voor maand- en jaarabonnementen. Niet tijdig opgezegd = stilzwijgend verlengd met dezelfde periode (keuze Erik 27-11).",
   "opzegtermijnMaanden": 1,
   "_extraDomein": "Add-on: prijs per domein boven de limiet van het pakket, per maand excl. btw (keuze Erik 27-11).",
@@ -10,7 +12,7 @@
   "partnerCommissie": { "procent": 20, "uitbetalenVanaf": 150 },
   "valuta": "EUR",
   "_nietInbegrepen": "Onderdelen die een pakket of het basisaccount NIET heeft; de code dwingt dit af en toont dan één zin met één knop naar het goedkoopste pakket waarin het wel zit. Mogelijke waarden: koppelingen (Microsoft 365, Google, clouds), wordpress (plug-in), assistent (Vraag Qbicle), meldkanalen (Teams, Slack, webhook; e-mail mag altijd), itPartner (IT-partner meekijken), servers (IP-adressen, Shodan, poortscan, kantooraansluiting, Connector), datalekDetails (welke mailadressen; het aantal zie je altijd). Weglaten = alles inbegrepen. 'extraDomeinen': false = geen extra domeinen bijkopen, de domeinlimiet is hard.",
-  "_basis": "Gratis basisaccount na de gratis check (Erik 1-12: 'basis gratis'). BESLOTEN door Erik 1-12-2026: 1 domein, elke 30 dagen een controle, 3 hercontroles per maand, met getal en acties. controleElkeDagen 0 = alleen de eerste controle na bevestiging. maxPerPartner (Erik 1-12: ja, max 5): zoveel gratis basisaccounts mag een IT-partner tegelijk hebben; een klant die een abonnement neemt telt niet meer mee.",
+  "_basis": "Gratis basisaccount na de gratis check (Erik 1-12: 'basis gratis'). Staat sinds 1-12 niet meer als pakket op de website: het is de terugval voor wie de proef niet voortzet, en het account voor partner-gratisaccounts. BESLOTEN door Erik 1-12-2026: 1 domein, elke 30 dagen een controle, 3 hercontroles per maand, met getal en acties. controleElkeDagen 0 = alleen de eerste controle na bevestiging. maxPerPartner (Erik 1-12: ja, max 5): zoveel gratis basisaccounts mag een IT-partner tegelijk hebben; een klant die een abonnement neemt telt niet meer mee.",
   "basis": {
     "naam": "Qbicle Basis",
     "limieten": { "domeinen": 1, "gebruikers": 1, "itPartners": 1 },

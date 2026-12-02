@@ -105,6 +105,16 @@ export function GratisCheckResultaatPage(props: {
           </p>
         </section>
 
+        {s.platform?.naam === 'WordPress' ? (
+          <section class="card gc-wordpress wp-verbind stack-xs" aria-labelledby="gc-wp-kop">
+            <h2 id="gc-wp-kop">Je website draait op WordPress</h2>
+            <p class="small">
+              Van buiten zien we maar een deel. In je account verbind je WordPress in één stap voor een scherpere check: dan zien we ook verborgen
+              plug-ins, updates en back-ups. Alleen-lezen, in de pakketten MKB en Business.
+            </p>
+          </section>
+        ) : null}
+
         <ul class="gc-koppen" aria-label="Wat we bekeken">
           {s.koppen.map((k) => (
             <Kop k={k} />

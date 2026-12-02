@@ -134,7 +134,7 @@ describe.skipIf(!hasDb)('partnerportaal', () => {
   it('partner wijzigt het pakket (tijdens de proef direct), maar betaalt niet namens de klant', async () => {
     const r = await changePlan(p, sanne, klant, { plan: 'mkb', interval: 'jaar' });
     expect(r.preview.soort).toBe('direct');
-    expect(r.subscription.plan).toBe('mkb');
+    expect(r.subscription?.plan).toBe('mkb');
     const b = await getBilling(p, sanne.userId, klant);
     expect(b).toMatchObject({ magWijzigen: true, magBeheren: false, viaPartner: true });
     await expect(checkoutSubscription(p, sanne, klant)).rejects.toMatchObject({ code: 'geen_toegang' });

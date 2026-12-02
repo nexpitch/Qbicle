@@ -157,13 +157,13 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { createNodeNet, type Net } from '@qbicle/scanner';
-import { setStartgidsStap, setWebsitePlatform } from '@qbicle/platform';
+import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode } from '@qbicle/platform';
 import { blokkeerLid, deblokkeerLid, listGeblokkeerd, verwijderGeblokkeerdLid } from '@qbicle/platform';
 import { accepteerPartnervoorwaarden, bevestigItPartner, getJeItPartners, getPartnerAccount, getTeDoen, slaPartnerProfielOp } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
-import { datalekAan, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
+import { datalekZichtbaar, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
@@ -179,6 +179,11 @@ import {
   GraphClient,
   GraphFout,
   leesM365VoorOrganisatie,
+  appsToegangAan,
+  beoordeelAppsToegang,
+  leesM365Accounts,
+  leesM365AppsToegang,
+  testAppsToegang,
   controleerKlantArn,
   echteKoppelingAan,
   externeIdVoor,
@@ -313,6 +318,7 @@ const schemas = {
     // Land en btw-nummer vragen we niet meer bij registreren, maar pas bij het afrekenen.
   }),
   checkout: z.object({ land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
+  proef: z.object({ pakket: z.string().max(40).nullish(), interval: z.enum(['maand', 'jaar']).nullish() }),
   subscription: z.object({ pakket: z.string().max(40), interval: z.enum(BILLING_INTERVALS) }),
   cancel: z.object({ reden: z.string().max(40).nullish(), toelichting: z.string().max(1000).nullish() }),
   invoiceRequest: z.object({ toelichting: z.string().max(600) }),
@@ -1166,6 +1172,13 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const r = await checkoutSubscription(p, user(c), org);
     return c.json({ herberekend: false, betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
   });
+  // Proef met betaalmethode vooraf (Erik, 1-12-2026): bevestigingsbetaling, of meteen starten met een bestaande machtiging.
+  v1.post('/organisaties/:org/proef', requireUser, async (c) => {
+    const input = await body(c, schemas.proef);
+    const org = param(c, 'org');
+    const r = await startProefMetBetaalmethode(p, user(c), org, { plan: input.pakket ?? null, interval: input.interval ?? null });
+    return c.json({ abonnement: r.abonnement, betaling: r.betaling ?? null, betaalpagina: r.betaalpagina ?? `/o/${org}/welkom` }, 201);
+  });
   v1.post('/organisaties/:org/abonnement/opzeggen', requireUser, async (c) => {
     const input = await body(c, schemas.cancel);
     const r = await cancelSubscription(p, user(c), param(c, 'org'), input);
@@ -1569,6 +1582,47 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'azure', e.message)));
     }
   });
+  // Apps met toegang (Microsoft 365): een aparte Entra-app met alleen Directory.Read.All
+  // (QBICLE_M365_APPS_CLIENT_ID/SECRET). Nooit via de gewone M365-app: die houdt zijn zes rechten.
+  const leesAppsM365 = async (tenant: string, accounts: Parameters<typeof leesM365AppsToegang>[1]) => {
+    const clientId = process.env.QBICLE_M365_APPS_CLIENT_ID;
+    const clientSecret = process.env.QBICLE_M365_APPS_CLIENT_SECRET;
+    if (!clientId || !clientSecret) {
+      return beoordeelAppsToegang({ bron: 'microsoft365', apps: null, accounts: accounts.gebruikers ? [] : null, laatsteInlogBekend: false, fouten: { apps: 'Qbicle heeft de app voor Apps met toegang nog niet ingesteld. Dit ligt aan ons, niet aan jullie.' } });
+    }
+    const ruw = await leesM365AppsToegang(new GraphClient({ tenantId: tenant, clientId, clientSecret }), accounts, { eigenAppIds: [clientId, process.env.QBICLE_M365_CLIENT_ID ?? ''] });
+    return beoordeelAppsToegang(ruw);
+  };
+  const appsVlag = (org: string) => {
+    if (!appsToegangAan(org)) throw new PlatformError('niet_gevonden', 'Apps met toegang staat voor jullie organisatie nog niet open.');
+  };
+  v1.post('/organisaties/:org/koppelingen/microsoft365/apps-controleren', requireUser, inPakket('koppelingen'), async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    appsVlag(org);
+    const s = koppelingen.get(org, 'microsoft365');
+    if (s.status !== 'actief' && s.status !== 'let_op') throw new PlatformError('conflict', 'Koppel eerst Microsoft 365.');
+    if (!s.appsToestemming || !s.cloud?.tenant) throw new PlatformError('conflict', 'Geef eerst toestemming voor Apps met toegang.');
+    let uitkomst;
+    if (!echteKoppelingAan('microsoft365', org)) uitkomst = testAppsToegang('microsoft365');
+    else {
+      const clientId = process.env.QBICLE_M365_CLIENT_ID;
+      const clientSecret = process.env.QBICLE_M365_CLIENT_SECRET;
+      if (!clientId || !clientSecret) throw new PlatformError('conflict', 'Qbicle heeft de Microsoft-app nog niet ingesteld. Dit ligt aan ons, niet aan jullie.');
+      const tenant = s.cloud.tenant;
+      uitkomst = await leesAppsM365(tenant, await leesM365Accounts(new GraphClient({ tenantId: tenant, clientId, clientSecret })));
+    }
+    const stand = viaKoppeling(() => koppelingen.appsGelezen(org, uitkomst, `Apps met toegang gelezen door ${user(c).email}: ${uitkomst.apps.regels.length} apps met toegang tot gegevens, ${uitkomst.accounts.regels.length} vergeten accounts.`));
+    await audit(p.pool, c.get('actor'), { organizationId: org, action: 'koppeling.apps_toegang_gelezen', subject: 'microsoft365', detail: { apps: uitkomst.apps.regels.length, accounts: uitkomst.accounts.regels.length } });
+    return c.json(stand);
+  });
+  v1.post('/organisaties/:org/koppelingen/microsoft365/apps-stoppen', requireUser, async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    const stand = viaKoppeling(() => koppelingen.appsStoppen(org, user(c).email));
+    await audit(p.pool, c.get('actor'), { organizationId: org, action: 'koppeling.apps_toegang_gestopt', subject: 'microsoft365', detail: { email: user(c).email } });
+    return c.json(stand);
+  });
   // Microsoft 365: tenant komt alleen via de terugkeer van Microsoft (state gebonden aan de organisatie).
   // Daarna tenantverificatie op domein, te-veel-rechtencheck op het token en de vijf controles.
   v1.post('/organisaties/:org/koppelingen/microsoft365/controleren', requireUser, inPakket('koppelingen'), async (c) => {
@@ -1582,15 +1636,20 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     if (!clientId || !clientSecret) return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'microsoft365', 'Qbicle heeft de Microsoft-app nog niet ingesteld. Dit ligt aan ons, niet aan jullie.')));
     const domeinen = (await listDomains(p, user(c).userId, org)).filter((d) => d.verified).map((d) => d.name);
     try {
-      const r = await leesM365VoorOrganisatie(new GraphClient({ tenantId: tenant, clientId, clientSecret }), domeinen);
+      const graph = new GraphClient({ tenantId: tenant, clientId, clientSecret });
+      const r = await leesM365VoorOrganisatie(graph, domeinen);
       const ontbreekt = r.ruw.ontbrekendeRechten.length ? ` Ontbrekende rechten: ${r.ruw.ontbrekendeRechten.join(', ')}.` : '';
+      // Apps met toegang (vlag QBICLE_APPS_TOEGANG, standaard uit): alleen na de aparte toestemming
+      // voor de app "Qbicle Apps met toegang", en pas na de tenantverificatie hierboven.
+      const apps = appsToegangAan(org) && koppelingen.get(org, 'microsoft365').appsToestemming ? await leesAppsM365(tenant, r.ruw) : undefined;
       return c.json(
         viaKoppeling(() =>
           koppelingen.echtGecontroleerd(org, 'microsoft365', {
             teVeel: r.uitkomst.teVeelRechten,
             ontbrekend: r.ruw.ontbrekendeRechten,
             uitkomst: r.uitkomst,
-            notitie: `Tenant ${r.tenantNaam || tenant} hoort bij ${r.gedeeldeDomeinen.join(', ')}. Vijf controles gelezen.${ontbreekt}`,
+            ...(apps ? { appsToegang: apps } : {}),
+            notitie: `Tenant ${r.tenantNaam || tenant} hoort bij ${r.gedeeldeDomeinen.join(', ')}. Vijf controles gelezen.${apps ? ' Apps met toegang en vergeten accounts gelezen.' : ''}${ontbreekt}`,
           }),
         ),
       );
@@ -1761,11 +1820,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
 
   // Datalekcheck (achter vlag QBICLE_DATALEK, standaard uit; zie docs/datalekcheck.md).
   v1.get('/organisaties/:org/datalekken', requireUser, async (c) => {
-    if (!datalekAan()) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
     return c.json(await getDatalekken(p, user(c).userId, param(c, 'org'), datalekBronFromEnv()));
   });
   v1.post('/organisaties/:org/datalekken/afgehandeld', requireUser, async (c) => {
-    if (!datalekAan()) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
     const { adres } = await body(c, schemas.datalekAdres);
     return c.json(await handelDatalekAf(p, user(c), param(c, 'org'), adres));
   });

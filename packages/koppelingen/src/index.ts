@@ -6,3 +6,4 @@ export * from './vlag.ts';
 export * from './cloud/index.ts';
 export * from './integraties.ts';
 export * from './microsoft365/index.ts';
+export * from './appstoegang/index.ts';

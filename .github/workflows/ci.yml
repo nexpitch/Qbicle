@@ -30,7 +30,7 @@ jobs:
       # Databasetests mogen in CI nooit stilletjes worden overgeslagen.
       QBICLE_REQUIRE_DB: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -63,7 +63,7 @@ jobs:
     env:
       DATABASE_URL: postgres://qbicle:qbicle@localhost:5432/qbicle
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Migraties toepassen
         run: bash scripts/db-migrate.sh
       - name: Nogmaals toepassen (moet niets doen)
@@ -72,7 +72,7 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Scanner-image bouwen
         run: docker build -t qbicle-scanner .
       - name: Image start (help-tekst)
