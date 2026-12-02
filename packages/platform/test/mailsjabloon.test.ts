@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aanhef, BrevoMailer, DEFAULT_CONFIG, maakMail, mailOmgevingFromEnv, opgemaakt, referentieVoor, tekstNaarOpmaak, type MailOmgeving } from '../src/index.ts';
+import { aanhef, BrevoMailer, isOpenbaarHttps, logoUrlVoor, DEFAULT_CONFIG, maakMail, mailOmgevingFromEnv, opgemaakt, referentieVoor, tekstNaarOpmaak, type MailOmgeving } from '../src/index.ts';
 
 const omg: MailOmgeving = { appOrigin: 'https://app.qbicle.nl', leverancier: DEFAULT_CONFIG.supplier };
 
@@ -47,6 +47,18 @@ describe('mailsjabloon', () => {
     expect(text).toContain('Dit klopt:\nhttps://app.qbicle.nl/o/1/bewaking#s');
     expect(text).toContain('Referentie: QB-F4C4C8FB');
     expect(text).toContain('Meldingen instellen: https://app.qbicle.nl/o/1/meldingen');
+  });
+
+  it('nooit een kapot logo: lokaal of op een privé-adres alleen de tekst "Qbicle"', () => {
+    for (const appOrigin of ['http://localhost:3300', 'https://localhost:3000', 'http://app.qbicle.nl', 'https://192.168.1.5', 'https://qbicle.test']) {
+      const { html } = maakMail('x', { kop: 'Hoi.', blokken: [] }, null, { ...omg, appOrigin });
+      expect(html).not.toMatch(/<img /);
+      expect(html).toMatch(/<span style="[^"]*color:#FFFFFF[^"]*">Qbicle<\/span>/);
+    }
+    expect(logoUrlVoor({ appOrigin: 'http://localhost:3300', logoUrl: 'https://cdn.qbicle.nl/woordmerk-mail.png' })).toBe('https://cdn.qbicle.nl/woordmerk-mail.png');
+    expect(logoUrlVoor({ appOrigin: 'https://app.qbicle.nl', logoUrl: 'http://cdn.qbicle.nl/x.png' })).toBeNull();
+    expect(isOpenbaarHttps('https://app.qbicle.nl/static/woordmerk-mail.png')).toBe(true);
+    expect(isOpenbaarHttps('https://10.0.0.1/x.png')).toBe(false);
   });
 
   it('escapet alles wat van buiten komt', () => {

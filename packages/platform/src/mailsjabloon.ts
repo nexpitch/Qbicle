@@ -136,8 +136,40 @@ export function referentieVoor(id: string): string {
   return `QB-${id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
 }
 
-export function logoUrlVoor(omg: Pick<MailOmgeving, 'appOrigin' | 'logoUrl'>): string {
-  return omg.logoUrl?.trim() || `${omg.appOrigin.replace(/\/+$/, '')}/static/woordmerk-mail.png`;
+/**
+ * Adres van het woordmerk, of null als een mailprogramma het niet kan ophalen. Alleen een openbaar
+ * https-adres telt (geen localhost, privé-IP of .local/.test); anders zou Gmail een kapot
+ * afbeeldingsicoon tonen en zetten we alleen de tekst "Qbicle" in de kop. Een data:-adres mag
+ * alleen voor de voorbeeldbestanden (mail-voorbeeld-cli), niet in verstuurde mail.
+ */
+export function logoUrlVoor(omg: Pick<MailOmgeving, 'appOrigin' | 'logoUrl'>): string | null {
+  const url = omg.logoUrl?.trim() || `${omg.appOrigin.replace(/\/+$/, '')}/static/woordmerk-mail.png`;
+  if (url.startsWith('data:image/png;base64,')) return url;
+  return isOpenbaarHttps(url) ? url : null;
+}
+
+export function isOpenbaarHttps(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password) return false;
+  const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h.includes('.') || h === 'localhost' || /\.(localhost|local|test|internal|lan|home|example|invalid)$/.test(h)) return false;
+  if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)) return false;
+  if (h.includes(':')) return false; // IPv6-adres: nooit als logo-adres
+  return true;
+}
+
+/** Kop links: het woordmerk als het kan laden, anders netjes de tekst (nooit een kapot icoon). */
+function logoHtml(omg: Pick<MailOmgeving, 'appOrigin' | 'logoUrl'>): string {
+  const url = logoUrlVoor(omg);
+  const tekst = `font-family:${KOPLETTER};font-size:22px;font-weight:700;line-height:44px;color:#FFFFFF;letter-spacing:-0.01em;`;
+  if (!url) return `<span style="${tekst}">Qbicle</span>`;
+  // Alt-tekst in dezelfde stijl: als het mailprogramma afbeeldingen blokkeert (Outlook doet dat vaak), staat er gewoon "Qbicle".
+  return `<img src="${esc(url)}" width="104" height="44" alt="Qbicle" style="display:block;width:104px;height:44px;border:0;outline:none;text-decoration:none;${tekst}">`;
 }
 
 const datumTijd = (d: Date) =>
@@ -238,7 +270,7 @@ a{color:${K.petrol};}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="q-kaart" style="max-width:560px;background:#FFFFFF;border:1px solid ${K.rand};border-radius:14px;overflow:hidden;">
 <tr><td bgcolor="${K.nacht}" style="background:${K.nacht};padding:20px 32px;" class="q-pad">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-<td align="left" valign="middle"><img src="${esc(logoUrlVoor(omg))}" width="104" height="44" alt="Qbicle" style="display:block;width:104px;height:44px;border:0;outline:none;text-decoration:none;color:#FFFFFF;font-family:${KOPLETTER};font-size:22px;font-weight:700;line-height:44px;"></td>
+<td align="left" valign="middle" height="44" style="height:44px;">${logoHtml(omg)}</td>
 ${o.label ? `<td align="right" valign="middle" style="font-family:${LETTER};font-size:13px;line-height:18px;color:${K.salie};font-weight:600;">${esc(o.label)}</td>` : ''}
 </tr></table></td></tr>
 <tr><td style="height:28px;line-height:28px;font-size:0;">&nbsp;</td></tr>

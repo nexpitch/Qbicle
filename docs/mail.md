@@ -35,8 +35,11 @@ parameters en er is geen pixel.
 
 - `QBICLE_APP_ORIGIN`: basis voor alle links en het logo. In productie verplicht en `https://`; anders start de
   app niet en weigert de mailer (anders gaan er links naar localhost uit).
-- `QBICLE_MAIL_LOGO_URL`: ander vast adres voor het woordmerk, bijv. als je lokaal test (mailprogramma's kunnen
-  `http://localhost` niet bereiken; zonder deze instelling zie je dan de alt-tekst "Qbicle").
+- Logo: alleen een openbaar `https://`-adres (geen localhost, privé-IP, `.local`/`.test`) komt als afbeelding in de
+  mail. Anders staat er netjes de tekst "Qbicle" in de kop, nooit een kapot afbeeldingsicoon. In productie is dat
+  `https://app.qbicle.nl/static/woordmerk-mail.png` (openbaar, zonder inloggen). Blokkeert een mailprogramma
+  afbeeldingen (Outlook doet dat vaak), dan toont het de alt-tekst "Qbicle" in dezelfde witte stijl.
+- `QBICLE_MAIL_LOGO_URL`: ander vast https-adres voor het woordmerk, bijv. om lokaal het echte logo te zien.
 - Leveranciersgegevens: `QBICLE_LEVERANCIER_NAAM`, `QBICLE_LEVERANCIER_ADRES`, `QBICLE_LEVERANCIER_POSTCODE_PLAATS`,
   `QBICLE_KVK_NUMMER` (standaard Nexpitch BV uit `context.ts`).
 
