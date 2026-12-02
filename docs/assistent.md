@@ -35,7 +35,7 @@ Niet in de MVP (1.1): acties met bevestiging (uitstellen, hercontrole, doorsture
 
 ## Aanzetten
 
-1. Migratie draaien (`db/migrations/0037_assistent.sql`), daarna `db/rollen/app-rol.sql` opnieuw (rechten voor de nieuwe tabel).
+1. Migratie draaien (`db/migrations/0037_assistent.sql`), daarna `bash scripts/app-rol.sh` (rechten voor de nieuwe tabel).
 2. In `.env`: `ANTHROPIC_API_KEY=...` en `QBICLE_ASSISTENT=beta`.
 3. Bèta per klant aanzetten (alleen Qbicle):
    `UPDATE organization SET assistent_stand = 'aan' WHERE id = '...';`

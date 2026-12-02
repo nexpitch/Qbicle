@@ -43,7 +43,7 @@ zonder expliciete beslissing van Erik (en een regel hier die zegt waarom).
   sleutelring met rotatie via `QBICLE_SECRETS_KEYS`), met context (organisatie + bron) als AAD.
 - Productie: sleutels uit een kluis (KMS/secret manager van de EU-hoster), niet in een `.env` op
   een server. Google: workload identity in plaats van een sleutelbestand.
-- De applicatie draait als databaserol `qbicle_app` (`db/rollen/app-rol.sql`): audit-log alleen
+- De applicatie draait als databaserol `qbicle_app` (`bash scripts/app-rol.sh`, voert `db/rollen/app-rol.sql` uit): audit-log alleen
   lezen en toevoegen.
 
 ## 4. Invoer, uitvoer en browser
