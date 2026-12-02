@@ -1,16 +1,18 @@
 /** @jsxImportSource hono/jsx */
 import { artikel as vindArtikel, zichtbareArtikelen, kopjes, naarHtml, ONDERWERPEN, populaireArtikelen, type Artikel, type HelpZoekUitslag, type Onderwerp } from '@qbicle/help';
 import { raw } from 'hono/html';
-import { FormError, Layout, type NavOrg, type PageUser } from '../layout.tsx';
+import { FormError, kopQuery, Layout, useKopQuery, type NavOrg, type NavPartner, type PageUser } from '../layout.tsx';
 
-function Zoekveld(props: { q?: string | undefined; org?: string | undefined }) {
+function Zoekveld(props: { q?: string | undefined }) {
+  // ?org= of ?partner= gaat mee, zodat het menu na het zoeken blijft staan.
+  const [naam, waarde] = useKopQuery().slice(1).split('=');
   return (
     <form class="help-zoek" action="/help" method="get" role="search">
       <label class="sr-only" for="help-q">
         Zoek in het helpcentrum
       </label>
       <input id="help-q" type="search" name="q" value={props.q ?? ''} placeholder="Waar heb je een vraag over?" autocomplete="off" maxlength={120} />
-      {props.org ? <input type="hidden" name="org" value={props.org} /> : null}
+      {naam && waarde ? <input type="hidden" name={naam} value={decodeURIComponent(waarde)} /> : null}
       <button class="btn" type="submit">
         Zoeken
       </button>
@@ -18,10 +20,10 @@ function Zoekveld(props: { q?: string | undefined; org?: string | undefined }) {
   );
 }
 
-function ArtikelRegel(props: { a: Artikel; org?: string | undefined }) {
+function ArtikelRegel(props: { a: Artikel }) {
   return (
     <li>
-      <a href={`/help/${props.a.slug}${props.org ? `?org=${props.org}` : ''}`}>
+      <a href={`/help/${props.a.slug}${useKopQuery()}`}>
         <span class="help-titel">{props.a.titel}</span>
         <span class="help-sam">{props.a.samenvatting}</span>
       </a>
@@ -29,14 +31,14 @@ function ArtikelRegel(props: { a: Artikel; org?: string | undefined }) {
   );
 }
 
-function ContactBlok(props: { user?: PageUser | undefined; org?: string | undefined }) {
+function ContactBlok(props: { user?: PageUser | undefined }) {
   return (
     <section class="card help-contact">
       <div>
         <h2>Kom je er niet uit?</h2>
         <p class="muted">Stel je vraag aan een mens van Qbicle. We antwoorden per mail.</p>
       </div>
-      <a class="btn secondary" href={props.user ? `/help/contact${props.org ? `?org=${props.org}` : ''}` : '/inloggen'}>
+      <a class="btn secondary" href={props.user ? `/help/contact${useKopQuery()}` : '/inloggen'}>
         {props.user ? 'Stel je vraag' : 'Log in om je vraag te stellen'}
       </a>
     </section>
@@ -67,10 +69,10 @@ function HelpagentBlok(props: { q: string; org?: string | undefined }) {
  * Zoekuitslag. Eerlijk: alleen artikelen die echt passen. Gaat geen artikel over de vraag,
  * dan zeggen we dat, met de knop naar support en de artikelen waar de meeste mensen mee beginnen.
  */
-function ZoekUitslag(props: { q: string; uitslag?: HelpZoekUitslag | undefined; user?: PageUser | undefined; org?: string | undefined }) {
+function ZoekUitslag(props: { q: string; uitslag?: HelpZoekUitslag | undefined; user?: PageUser | undefined }) {
   const treffers = props.uitslag?.treffers ?? [];
   const zeker = Boolean(props.uitslag?.zeker && treffers.length);
-  const supportHref = props.user ? `/help/contact${props.org ? `?org=${props.org}` : ''}` : '/inloggen';
+  const supportHref = props.user ? `/help/contact${useKopQuery()}` : '/inloggen';
   const supportKnop = (
     <a class="btn secondary" href={supportHref}>
       {props.user ? 'Stel je vraag aan support' : 'Log in om je vraag aan support te stellen'}
@@ -82,7 +84,7 @@ function ZoekUitslag(props: { q: string; uitslag?: HelpZoekUitslag | undefined; 
         <h2>Gevonden voor "{props.q}"</h2>
         <ul class="help-lijst">
           {treffers.map((t) => (
-            <ArtikelRegel a={t.artikel} org={props.org} />
+            <ArtikelRegel a={t.artikel} />
           ))}
         </ul>
       </section>
@@ -99,7 +101,7 @@ function ZoekUitslag(props: { q: string; uitslag?: HelpZoekUitslag | undefined; 
       <h3 class="klein-kop">{treffers.length ? 'Misschien helpt een van deze' : 'Hier beginnen de meeste mensen'}</h3>
       <ul class="help-lijst">
         {lijst.map((a) => (
-          <ArtikelRegel a={a} org={props.org} />
+          <ArtikelRegel a={a} />
         ))}
       </ul>
     </section>
@@ -107,20 +109,20 @@ function ZoekUitslag(props: { q: string; uitslag?: HelpZoekUitslag | undefined; 
 }
 
 /** Helpcentrum: zoeken bovenaan, daaronder de artikelen per onderwerp. */
-export function HelpPage(props: { user?: PageUser | undefined; org?: NavOrg | undefined; q?: string | undefined; uitslag?: HelpZoekUitslag | undefined }) {
+export function HelpPage(props: { user?: PageUser | undefined; org?: NavOrg | undefined; partner?: NavPartner | undefined; q?: string | undefined; uitslag?: HelpZoekUitslag | undefined }) {
   const orgId = props.org?.id;
   const perOnderwerp = (Object.keys(ONDERWERPEN) as Onderwerp[]).map((o) => ({ o, lijst: zichtbareArtikelen().filter((a) => a.onderwerp === o) })).filter((x) => x.lijst.length);
   return (
-    <Layout title="Helpcentrum" user={props.user} org={props.org} active="help">
+    <Layout title="Helpcentrum" user={props.user} org={props.org} partner={props.partner} active="help">
       <section class="help-held">
         <h1>Hoe kunnen we helpen?</h1>
-        <Zoekveld q={props.q} org={orgId} />
+        <Zoekveld q={props.q} />
       </section>
 
       {props.q !== undefined ? (
         <>
           {props.user ? <HelpagentBlok q={props.q} org={orgId} /> : null}
-          <ZoekUitslag q={props.q} uitslag={props.uitslag} user={props.user} org={orgId} />
+          <ZoekUitslag q={props.q} uitslag={props.uitslag} user={props.user} />
         </>
       ) : (
         <div class="help-onderwerpen">
@@ -129,7 +131,7 @@ export function HelpPage(props: { user?: PageUser | undefined; org?: NavOrg | un
               <h2>{ONDERWERPEN[o]}</h2>
               <ul class="help-lijst">
                 {lijst.map((a) => (
-                  <ArtikelRegel a={a} org={orgId} />
+                  <ArtikelRegel a={a} />
                 ))}
               </ul>
             </section>
@@ -137,27 +139,33 @@ export function HelpPage(props: { user?: PageUser | undefined; org?: NavOrg | un
         </div>
       )}
       {/* Bij geen artikel staat de supportknop al in de uitslag; niet twee keer. */}
-      {props.q !== undefined && !props.uitslag?.zeker ? null : <ContactBlok user={props.user} org={orgId} />}
+      {props.q !== undefined && !props.uitslag?.zeker ? null : <ContactBlok user={props.user} />}
     </Layout>
   );
 }
 
-export function HelpArtikelPage(props: { a: Artikel; user?: PageUser | undefined; org?: NavOrg | undefined }) {
+/** Interne links in een artikel (/help..., /status) houden ?org= of ?partner= vast. */
+function metKopQuery(html: string, kq: string): string {
+  if (!kq) return html;
+  return html.replace(/href="(\/help(?:\/[a-z0-9-]+)?|\/status)(#[^"]*)?"/g, (_m, pad: string, anker?: string) => `href="${pad}${kq}${anker ?? ''}"`);
+}
+
+export function HelpArtikelPage(props: { a: Artikel; user?: PageUser | undefined; org?: NavOrg | undefined; partner?: NavPartner | undefined }) {
   const { a } = props;
-  const orgId = props.org?.id;
+  const kq = kopQuery(props.org, props.partner);
   const k = kopjes(a.tekst);
   const zieOok = a.zieOok.map((s) => vindArtikel(s)).filter((x): x is Artikel => Boolean(x));
   return (
-    <Layout title={a.titel} user={props.user} org={props.org} active="help">
+    <Layout title={a.titel} user={props.user} org={props.org} partner={props.partner} active="help">
       <nav class="help-kruimel" aria-label="Kruimelpad">
-        <a href={`/help${orgId ? `?org=${orgId}` : ''}`}>Helpcentrum</a> <span aria-hidden="true">›</span> {ONDERWERPEN[a.onderwerp]}
+        <a href={`/help${kq}`}>Helpcentrum</a> <span aria-hidden="true">›</span> {ONDERWERPEN[a.onderwerp]}
       </nav>
       <div class="help-artikel-raster">
         <article class="card help-artikel">
           <h1>{a.titel}</h1>
           <p class="help-kort">{a.samenvatting}</p>
           {/* Eigen kennisbank; naarHtml escapet alles eerst en staat alleen eigen paden en https-links toe. */}
-          <div class="help-tekst">{raw(naarHtml(a.tekst)) /* nosemgrep: qbicle-geen-raw-html */}</div>
+          <div class="help-tekst">{raw(metKopQuery(naarHtml(a.tekst), kq)) /* nosemgrep: qbicle-geen-raw-html */}</div>
         </article>
         <aside class="help-zij">
           {k.length > 1 ? (
@@ -178,7 +186,7 @@ export function HelpArtikelPage(props: { a: Artikel; user?: PageUser | undefined
               <ul>
                 {zieOok.map((z) => (
                   <li>
-                    <a href={`/help/${z.slug}${orgId ? `?org=${orgId}` : ''}`}>{z.titel}</a>
+                    <a href={`/help/${z.slug}${kq}`}>{z.titel}</a>
                   </li>
                 ))}
               </ul>
@@ -186,7 +194,7 @@ export function HelpArtikelPage(props: { a: Artikel; user?: PageUser | undefined
           ) : null}
         </aside>
       </div>
-      <ContactBlok user={props.user} org={orgId} />
+      <ContactBlok user={props.user} />
     </Layout>
   );
 }
@@ -200,16 +208,16 @@ const CATEGORIE: { key: string; label: string }[] = [
   { key: 'factuur', label: 'Een factuur' },
 ];
 
-export function HelpContactPage(props: { user: PageUser; org?: NavOrg | undefined; orgs: NavOrg[]; van?: string | undefined; verstuurd?: string | undefined }) {
+export function HelpContactPage(props: { user: PageUser; org?: NavOrg | undefined; partner?: NavPartner | undefined; orgs: NavOrg[]; van?: string | undefined; verstuurd?: string | undefined }) {
   const orgId = props.org?.id ?? props.orgs[0]?.id;
   return (
-    <Layout title="Stel je vraag" user={props.user} org={props.org} active="help">
+    <Layout title="Stel je vraag" user={props.user} org={props.org} partner={props.partner} active="help">
       <section class="card narrow">
         {props.verstuurd ? (
           <>
             <h1>Je vraag is binnen</h1>
             <p>We hebben je vraag ontvangen onder nummer {props.verstuurd}. We antwoorden per mail aan {props.user.email}.</p>
-            <a class="btn" href={props.org ? `/o/${props.org.id}/overzicht` : '/overzicht'}>
+            <a class="btn" href={props.org ? `/o/${props.org.id}/overzicht` : props.partner ? `/p/${props.partner.id}` : '/overzicht'}>
               Terug naar je overzicht
             </a>
           </>
@@ -217,7 +225,7 @@ export function HelpContactPage(props: { user: PageUser; org?: NavOrg | undefine
           <>
             <h1>Stel je vraag</h1>
             <p class="muted">Een mens van Qbicle leest mee. We antwoorden per mail aan {props.user.email}.</p>
-            <form class="stack" data-api="/api/v1/support" data-next={`/help/contact?verstuurd={nummer}${props.org ? `&org=${props.org.id}` : ''}`}>
+            <form class="stack" data-api="/api/v1/support" data-next={`/help/contact?verstuurd={nummer}${kopQuery(props.org, props.partner).replace('?', '&')}`}>
               {props.orgs.length > 1 ? (
                 <label>
                   Over welke organisatie?
