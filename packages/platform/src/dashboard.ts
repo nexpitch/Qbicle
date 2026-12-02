@@ -27,7 +27,7 @@ import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { notFound } from './errors.ts';
 import { platformKeuzeUit, websitePlatform, type PlatformKeuze, type WebsitePlatform } from './websiteplatform.ts';
 import { authorize, isUuid } from './organizations.ts';
-import { bepaalKritiek, scoreContextAan, systeemAdressen, type KritiekReden } from './bedrijfscontext.ts';
+import { bepaalKritiek, hostVan, scoreContextAan, systeemAdressen, type KritiekReden } from './bedrijfscontext.ts';
 
 /**
  * Het klantdashboard: alles wat de hoofdpagina van een organisatie nodig heeft,
@@ -107,6 +107,8 @@ export interface DashboardAction {
   platform?: string;
   /** Urgentie als alleen deze actie is opgelost: zo zie je wat hij met het getal doet. */
   urgentieNa?: number;
+  /** Gaat over een onderdeel waar het bedrijf op draait (QBICLE_SCORE_CONTEXT): de naam daarvan. */
+  kritiek?: string;
 }
 
 /** Bevindingen die alleen een platform kan veranderen: geen taak, één regel per platform. */
@@ -696,11 +698,13 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
       };
       const refs = new Map<string, DashboardAssetRef>();
       let kev = false;
+      let kritiek: string | undefined;
       for (const fp of g.fps) {
         const f = byFingerprint.get(fp);
         if (!f) continue;
         const a = byId.get(f.asset_id)!;
         refs.set(a.id, { id: a.id, label: assetLabel(a), group: GROUP_OF.get(a.type) ?? 'servers' });
+        if (!kritiek && l.kritiek.has(a.id)) kritiek = assetLabel(a);
         kev ||= f.certainty === 'vastgesteld' && (l.vulns.get(f.id) ?? []).some((v) => v.in_kev);
       }
       const namen = [...refs.values()].map((r) => r.label);
@@ -722,6 +726,7 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
         assets: [...refs.values()],
         ...(g.platform ? { platform: g.platform } : {}),
         urgentieNa: urgentieZonder(current, key),
+        ...(kritiek ? { kritiek } : {}),
       };
     })
     .sort((x, y) => y.weight - x.weight);
@@ -1270,13 +1275,138 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
  * Eén zin: waarom deze actie bovenaan staat. Acties staan op gewicht (ernst, zekerheid,
  * bereikbaarheid vanaf internet, actief misbruik), niet per onderdeel waar je naar kijkt.
  */
-export function waaromBovenaan(a: Pick<DashboardAction, 'level'>, totaal: number, vanafInternet: boolean): string {
-  const reden =
-    a.level === 'crit'
+export function waaromBovenaan(a: Pick<DashboardAction, 'level' | 'kritiek'>, totaal: number, vanafInternet: boolean): string {
+  const reden = a.kritiek
+    ? `jullie bedrijf draait op ${a.kritiek}, dus problemen daar tellen zwaarder`
+    : a.level === 'crit'
       ? 'het is ernstig en moet snel opgelost worden'
       : vanafInternet
         ? 'het is vanaf internet bereikbaar, dus ook voor aanvallers'
         : 'het is de zwaarste bevinding die we nu zien';
   if (totaal <= 1) return `Dit is je enige open actie: ${reden}.`;
   return `Staat bovenaan van je ${totaal} acties, want ${reden}.`;
+}
+
+// Waar draait je bedrijf op? (Erik, 2-12-2026: "keep it stupid and simple") ----------------
+
+export type KernSoort = 'mail' | 'inlog-op-afstand' | 'systeem' | 'webshop' | 'website' | 'klant';
+
+export interface KernKandidaat {
+  assetId: string;
+  /** Volledige naam, zoals overal in Qbicle. */
+  label: string;
+  soort: KernSoort;
+  /** Twee à drie woorden: "Je e-mail". */
+  titel: string;
+  /** Eén zin in gewone taal: waarom dit ertoe doet. */
+  waarom: string;
+  /** Qbicle stelt dit zelf voor (zonder keuze van de klant). */
+  voorstel: boolean;
+  /** Telt nu zwaarder mee. */
+  gekozen: boolean;
+}
+
+export interface Bedrijfskern {
+  /** QBICLE_SCORE_CONTEXT staat aan voor deze organisatie. */
+  aan: boolean;
+  /** De klant heeft minstens één keer zelf gekozen. */
+  bevestigd: boolean;
+  kandidaten: KernKandidaat[];
+  /** Open acties die over een gekozen onderdeel gaan: die staan daardoor hoger. */
+  acties: number;
+  /** De bovenste van die acties, als voorbeeld. */
+  voorbeeld: string | null;
+  urgentieMet: number;
+  urgentieZonder: number;
+  /** Acties die door deze keuze urgent worden (zonder waren ze dat niet). */
+  nieuwUrgent: number;
+  /** Door deze keuze gaat de urgentie naar Direct oppakken (zonder was het lager). */
+  naarDirect: boolean;
+  /** Daarbij speelt een vastgesteld lek dat gijzelsoftwarebendes gebruiken. */
+  gijzelsoftware: boolean;
+}
+
+const KERN_TEKST: Record<KernSoort, { titel: string; waarom: string }> = {
+  mail: { titel: 'Je e-mail', waarom: 'Zonder mail ligt het werk stil.' },
+  'inlog-op-afstand': { titel: 'Inloggen op afstand', waarom: 'Hier loggen medewerkers van buitenaf in. Via deze deur komt gijzelsoftware het vaakst binnen.' },
+  systeem: { titel: 'Een systeem van jullie', waarom: 'Je hebt dit adres zelf vastgelegd als systeem waar jullie op draaien.' },
+  webshop: { titel: 'Je webshop', waarom: 'Valt die uit of lekt die, dan verkoop je niets en zijn klantgegevens in gevaar.' },
+  website: { titel: 'Je website', waarom: 'Kies dit als klanten hier bestellen, boeken of inloggen.' },
+  klant: { titel: 'Door jullie gekozen', waarom: 'Je hebt aangegeven dat jullie hierop draaien.' },
+};
+
+const KERN_VOLGORDE: KernSoort[] = ['mail', 'inlog-op-afstand', 'systeem', 'webshop', 'klant', 'website'];
+const MAX_KANDIDATEN = 6;
+
+/**
+ * Het voorstel "waar draait je bedrijf op?": wat Qbicle zelf al ziet (mail, inloggen op afstand,
+ * webshop, ...), met wat het doet: hoeveel acties daardoor hoger staan en de urgentie met en zonder.
+ * Alleen met QBICLE_SCORE_CONTEXT; anders aan=false en verder leeg.
+ */
+export async function getBedrijfskern(p: Pick<Platform, 'pool'>, userId: string, organizationId: string): Promise<Bedrijfskern> {
+  await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
+  const leeg: Bedrijfskern = { aan: false, bevestigd: false, kandidaten: [], acties: 0, voorbeeld: null, urgentieMet: 0, urgentieZonder: 0, nieuwUrgent: 0, naarDirect: false, gijzelsoftware: false };
+  if (!scoreContextAan(organizationId)) return leeg;
+  const l = await load(p, organizationId, new Date());
+  const actief = l.assets.filter((a) => a.status === 'actief');
+  const byId = new Map(l.assets.map((a) => [a.id, a]));
+  const open = l.findings.filter((f) => !f.resolved_at && !f.accepted_at);
+  // Wat Qbicle zelf zou kiezen, los van eerdere keuzes van de klant.
+  const voorstel = bepaalKritiek({
+    assets: actief.map((a) => ({ ...a, kritiek: null })),
+    findings: open,
+    systeemAdressen: await systeemAdressen(p, organizationId),
+  });
+  // Alleen als voorstel (telt pas mee na een klik): webshop en inlogadressen herkend aan de naam.
+  const NAAM_INLOG = /^(vpn|sslvpn|remote|citrix|rdp|rdweb|vdi|werkplek|thuiswerk)\d*\./i;
+  const NAAM_SHOP = /shop|winkel|bestel|store/i;
+  const kandidaten: KernKandidaat[] = [];
+  const gezienHost = new Set<string>();
+  for (const a of actief) {
+    const auto = voorstel.get(a.id);
+    const host = hostVan(a.value);
+    const naamInlog = (a.type === 'host' || a.type === 'website') && NAAM_INLOG.test(host);
+    const isWebsite = a.type === 'website';
+    if (!auto && !a.kritiek && !l.kritiek.has(a.id) && !isWebsite && !naamInlog) continue;
+    if (a.type !== 'mailserver' && gezienHost.has(host)) continue;
+    gezienHost.add(host);
+    const soort: KernSoort = auto ?? (naamInlog ? 'inlog-op-afstand' : isWebsite ? (NAAM_SHOP.test(host) ? 'webshop' : 'website') : 'klant');
+    const isVoorstel = Boolean(auto) || naamInlog || soort === 'webshop';
+    kandidaten.push({ assetId: a.id, label: assetLabel(a), soort, ...KERN_TEKST[soort], voorstel: isVoorstel, gekozen: l.kritiek.has(a.id) });
+  }
+  const bevestigd = l.assets.some((a) => a.kritiek != null);
+  // Nog niet bevestigd: het voorstel staat al aangevinkt, en we laten zien wat het voorstel doet.
+  if (!bevestigd) for (const k of kandidaten) k.gekozen ||= k.voorstel;
+  kandidaten.sort((x, y) => Number(y.gekozen) - Number(x.gekozen) || KERN_VOLGORDE.indexOf(x.soort) - KERN_VOLGORDE.indexOf(y.soort) || x.label.localeCompare(y.label));
+  const gekozen = new Map<string, KritiekReden>([...l.kritiek]);
+  for (const k of kandidaten) if (k.gekozen && !gekozen.has(k.assetId)) gekozen.set(k.assetId, 'klant');
+  const met = scoreAt({ ...l, kritiek: gekozen }, byId, null, []);
+  const zonder = scoreAt({ ...l, kritiek: new Map() }, byId, null, []);
+  const fpAsset = new Map(open.map((f) => [f.fingerprint, f.asset_id]));
+  const opKern = (fp: string) => gekozen.has(fpAsset.get(fp) ?? '');
+  const acties = new Set(met.contributions.filter((c) => c.weight > 0 && opKern(c.fingerprint)).map((c) => c.action));
+  const top = met.topActions.find((t) => t.fingerprints.some(opKern));
+  // Urgent zoals de actielijst het telt: gewicht vanaf CRIT_WEIGHT, of een vastgesteld KEV-lek (dat is het met én zonder).
+  const kevFp = new Set(open.filter((f) => f.certainty === 'vastgesteld' && (l.vulns.get(f.id) ?? []).some((v) => v.in_kev)).map((f) => f.fingerprint));
+  const perActie = (r: ScoreResult) => {
+    const m = new Map<string, number>();
+    for (const c of r.contributions) if (c.weight > 0) m.set(c.action, (m.get(c.action) ?? 0) + c.weight);
+    return m;
+  };
+  const kevActie = new Set(met.contributions.filter((c) => kevFp.has(c.fingerprint)).map((c) => c.action));
+  const wMet = perActie(met);
+  const wZonder = perActie(zonder);
+  const nieuwUrgent = [...wMet].filter(([a, w]) => !kevActie.has(a) && w >= CRIT_WEIGHT && (wZonder.get(a) ?? 0) < CRIT_WEIGHT).length;
+  return {
+    aan: true,
+    bevestigd,
+    kandidaten: kandidaten.slice(0, Math.max(MAX_KANDIDATEN, kandidaten.filter((k) => k.gekozen).length)),
+    acties: acties.size,
+    voorbeeld: top?.title ?? null,
+    urgentieMet: met.urgency,
+    urgentieZonder: zonder.urgency,
+    nieuwUrgent,
+    naarDirect: met.band.key === 'direct' && zonder.band.key !== 'direct',
+    gijzelsoftware: met.bandRaisedByRansomware,
+  };
 }

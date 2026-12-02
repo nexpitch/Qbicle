@@ -157,7 +157,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { createNodeNet, type Net } from '@qbicle/scanner';
-import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetKritiek } from '@qbicle/platform';
+import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetBedrijfskern, zetKritiek } from '@qbicle/platform';
 import { blokkeerLid, deblokkeerLid, listGeblokkeerd, verwijderGeblokkeerdLid } from '@qbicle/platform';
 import { accepteerPartnervoorwaarden, bevestigItPartner, getJeItPartners, getPartnerAccount, getTeDoen, slaPartnerProfielOp } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
@@ -984,6 +984,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const input = await body(c, z.object({ kritiek: z.enum(['ja', 'nee', 'automatisch']) }));
     await zetKritiek(p, user(c), param(c, 'org'), param(c, 'asset'), input.kritiek === 'automatisch' ? null : input.kritiek);
     return c.json({ ok: true });
+  });
+  // "Waar draait je bedrijf op?" in één keer: aangevinkt telt zwaarder, de rest niet.
+  v1.put('/organisaties/:org/bedrijfskern', requireUser, async (c) => {
+    const input = await body(c, z.object({ ja: z.array(z.string()).max(200).default([]), getoond: z.array(z.string()).max(200).default([]) }));
+    return c.json(await zetBedrijfskern(p, user(c), param(c, 'org'), { ja: input.ja, nee: input.getoond.filter((id) => !input.ja.includes(id)) }));
   });
   // WordPress-plug-in ---------------------------------------------------------------
   v1.get('/organisaties/:org/assets/:asset/wordpress', requireUser, async (c) =>

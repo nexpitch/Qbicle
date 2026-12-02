@@ -1115,3 +1115,14 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
 .groep-urgent { color: var(--st-crit); font-weight: 600; }
 .filter-kop { padding: 10px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); gap: 10px; flex-wrap: wrap; }
 .filter-kop p { margin: 0; }
+
+/* Waar draait je bedrijf op? (bedrijfskern.tsx): één getal, een voorstel om aan te vinken, één knop. */
+.kern-waarde { border-left: 4px solid var(--st-ok-dot, #2E8B57); }
+.kern-getal { font-size: 1.15rem; margin: 0; }
+.kern-getal strong { font-size: 1.6rem; }
+.kern-lijst { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.kern-lijst li { border-top: 1px solid var(--line); padding: 14px 0; }
+.kern-lijst li:first-child { border-top: 0; padding-top: 0; }
+.kern-keuze input { width: 18px; height: 18px; accent-color: var(--petrol); }
+.kern-naam { font-size: .9rem; overflow-wrap: anywhere; }
+.kern-tag { margin-left: 8px; font-size: .75rem; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--muted); vertical-align: middle; }

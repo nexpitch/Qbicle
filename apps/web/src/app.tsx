@@ -28,6 +28,7 @@ import {
   sterkBevestigdeDomeinen,
   getKantooraansluiting,
   listSystemen,
+  getBedrijfskern,
   listCloudPartijen,
   getBilling,
   getBillingDetails,
@@ -140,6 +141,7 @@ import { ActiesPage } from './pages/acties.tsx';
 import { LogboekPage } from './pages/logboek.tsx';
 import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
+import { BedrijfskernPage } from './pages/bedrijfskern.tsx';
 import { NieuweScanopdrachtPage, PoortscanPage, PoortscanUitPage, ScanadresBevestigdPage, ScanopdrachtPage } from './pages/poortscan.tsx';
 import { poortscanAan } from '@qbicle/poortscan';
 import { shodanAan } from '@qbicle/shodan';
@@ -589,7 +591,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const magWijzigen = Boolean(access && can(access, 'org:wijzigen'));
     // Websites waarop de scan zelf gehoste WordPress zag: dan meteen de stap "Verbind WordPress".
     const wpSites = d.assets.filter((a) => a.type === 'website' && a.platform?.status === 'herkend' && a.platform.naam === 'WordPress');
-    const [leden, uitnodigingen, contacten, keuzes, wpGekoppeld, wpGrens, profiel] = await Promise.all([
+    const [leden, uitnodigingen, contacten, keuzes, wpGekoppeld, wpGrens, profiel, kern] = await Promise.all([
       listMembers(p, ctx.s.user.id, ctx.org.id).catch(() => []),
       magWijzigen ? listInvitations(p, ctx.s.user.id, ctx.org.id).catch(() => []) : Promise.resolve([]),
       listContacts(p, ctx.s.user.id, ctx.org.id).catch(() => []),
@@ -597,6 +599,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       wpSites.length ? wpGekoppeldeWebsites(p, ctx.s.user.id, ctx.org.id) : Promise.resolve(new Set<string>()),
       wpSites.length ? pakketgrens(p, ctx.org.id, 'wordpress') : Promise.resolve(null),
       getBedrijfsprofiel(p, ctx.s.user.id, ctx.org.id),
+      getBedrijfskern(p, ctx.s.user.id, ctx.org.id),
     ]);
     const gids = bouwStartgids({
       base: `/o/${ctx.org.id}`,
@@ -610,6 +613,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       handmatig: keuzes,
       scanAdressen,
       wordpress: wpGrens ? [] : wpSites.map((a) => ({ assetId: a.id, site: a.label, gekoppeld: wpGekoppeld.has(a.id) })),
+      ...(kern.aan ? { bedrijfskern: { voorstel: kern.kandidaten.filter((k) => k.voorstel).map((k) => k.titel), bevestigd: kern.bevestigd } } : {}),
     });
     return c.html(
       <DashboardPage
@@ -974,6 +978,18 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const grens = await pakketgrens(p, ctx.org.id, 'servers');
     if (grens) return c.html(<NietInPakketPage user={ctx.user} org={ctx.org} titel="Apparaten op kantoor" grens={grens} />);
     return c.html(<ApparatenPage user={ctx.user} org={ctx.org} o={await listNetwerken(p, ctx.s.user.id, ctx.org.id)} />);
+  });
+  // Waar draait je bedrijf op? (QBICLE_SCORE_CONTEXT) ------------------------------------
+  app.get('/o/:org/waar-draait-je-bedrijf-op', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const kern = await getBedrijfskern(p, ctx.s.user.id, ctx.org.id);
+    if (!kern.aan) return c.redirect(`/o/${ctx.org.id}/overzicht`);
+    const magWijzigen = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(
+      () => true,
+      () => false,
+    );
+    return c.html(<BedrijfskernPage user={ctx.user} org={ctx.org} kern={kern} magWijzigen={magWijzigen} opgeslagen={c.req.query('opgeslagen') !== undefined} />);
   });
   // Register bedrijfskritische systemen ----------------------------------------------
   app.get('/o/:org/systemen', async (c) => {
