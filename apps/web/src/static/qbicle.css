@@ -553,6 +553,12 @@ a.as-bron { color: var(--accent); }
 .klein-kop { font: var(--t-label); color: var(--muted); margin: 0; text-transform: none; }
 @media (max-width: 820px) { .help-artikel-raster { grid-template-columns: minmax(0, 1fr); } .help-zij { position: static; } }
 
+/* Bewaking: "Qbicle kijkt mee · laatst gekeken ..." (1-12-2026) */
+.kijkt-mee { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--st-ok, #1A6547); }
+.kijkt-mee.uit { color: var(--muted, #4A6472); font-weight: 500; }
+.kijkt-mee-punt { width: 8px; height: 8px; border-radius: 50%; background: var(--st-ok-dot, #2E8A5F); animation: kijkt-mee-knip 1.6s steps(2) infinite; }
+@keyframes kijkt-mee-knip { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .kijkt-mee-punt { animation: none; } }
 /* ── Alles in beeld: kop met één klikbaar getal, tegels met pijl en gearceerde rand ─── */
 .alles { display: grid; gap: 14px; }
 .alles-kop { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; }

@@ -68,6 +68,7 @@ export * from './datalek.ts';
 export * from './weekmail.ts';
 export * from './stand.ts';
 export * from './pakketfuncties.ts';
+export * from './reputatie.ts';
 export * from './ontvangst.ts';
 export * from './dmarc.ts';
 export * from './backup.ts';

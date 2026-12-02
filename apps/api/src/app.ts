@@ -208,8 +208,9 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { BEWIJS_METHODES, FREQUENTIES } from '@qbicle/poortscan';
-import { SHODAN_METHODES } from '@qbicle/shodan';
-import { bevestigShodanEigenAdres, controleerShodanBewijs, shodanOverzicht, verwijderShodanAdres, voegShodanAdressenToe } from '@qbicle/platform';
+import { SHODAN_METHODES, shodanMonitorAan, shodanWebhookUrl } from '@qbicle/shodan';
+import { timingSafeEqual } from 'node:crypto';
+import { bevestigShodanEigenAdres, controleerShodanBewijs, porShodanAdres, shodanOverzicht, verwijderShodanAdres, voegShodanAdressenToe } from '@qbicle/platform';
 
 /**
  * Basis-API van Qbicle (JSON, /api/v1). Bewust los van een webframework
@@ -484,6 +485,11 @@ const WP_PLUGIN_PADEN = new Set(['/api/v1/wp/koppelen', '/api/v1/wp/overzicht', 
  * Origin of cookie. Veilig omdat we de inhoud niet vertrouwen: we halen de betaling zelf op bij Mollie.
  */
 const BETAAL_WEBHOOK_PAD = '/api/v1/betalingen/webhook';
+/**
+ * Seintje van Shodan Monitor (vlag QBICLE_SHODAN_MONITOR): server naar server, met een geheim in het
+ * pad. Ook hier vertrouwen we de inhoud niet: we zetten alleen het adres vooraan in de rij.
+ */
+const SHODAN_MONITOR_PAD = /^\/api\/v1\/shodan\/monitor\/[A-Za-z0-9_-]{24,}$/;
 /** Ontvangstadres: Brevo (of onze eigen mailserver) stuurt zonder Origin; het geheim is het bewijs. */
 const ONTVANGST_PADEN = new Set(['/api/v1/ontvangst/brevo', '/api/v1/ontvangst/mime']);
 
@@ -513,7 +519,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   // Uitzondering: de WordPress-plug-in (server naar server, geen cookie; bewijs is de code of de sleutel),
   // de betaalwebhook en het ontvangstadres (geheim in de URL).
   app.use('*', async (c, next) => {
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !WP_PLUGIN_PADEN.has(c.req.path) && c.req.path !== BETAAL_WEBHOOK_PAD && !ONTVANGST_PADEN.has(c.req.path)) {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && !WP_PLUGIN_PADEN.has(c.req.path) && c.req.path !== BETAAL_WEBHOOK_PAD && !SHODAN_MONITOR_PAD.test(c.req.path) && !ONTVANGST_PADEN.has(c.req.path)) {
       const origin = c.req.header('origin');
       if (!origin || !allowedOrigins.has(origin)) {
         return c.json({ fout: 'geen_toegang', bericht: 'Aanvraag van een onbekende herkomst geweigerd.' }, 403);
@@ -1209,6 +1215,30 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       await handlePaymentWebhook(p, id);
     } catch (err) {
       console.error(`Betaalwebhook niet verwerkt: ${err instanceof Error ? err.message : 'onbekende fout'}`);
+      return c.body(null, 503);
+    }
+    return c.body(null, 200);
+  });
+  // Shodan Monitor ---------------------------------------------------------------------
+  // Antwoord 200 zodra het geheim klopt, ook als het adres bij niemand hoort (niets verklappen).
+  v1.post('/shodan/monitor/:geheim', async (c) => {
+    const url = shodanWebhookUrl();
+    if (!shodanMonitorAan() || !url) return c.body(null, 404);
+    const verwacht = Buffer.from(url.slice(url.lastIndexOf('/') + 1));
+    const gekregen = Buffer.from(c.req.param('geheim') ?? '');
+    if (verwacht.length !== gekregen.length || !timingSafeEqual(verwacht, gekregen)) return c.body(null, 404);
+    const alertId = (c.req.header('shodan-alert-id') ?? '').trim();
+    let ip = '';
+    try {
+      const body = JSON.parse((await c.req.text()).slice(0, 200_000)) as { ip_str?: unknown };
+      ip = typeof body.ip_str === 'string' ? body.ip_str.trim() : '';
+    } catch {
+      return c.body(null, 200);
+    }
+    try {
+      if (alertId && ip) await porShodanAdres(p.pool, alertId, ip);
+    } catch (err) {
+      console.error(`Shodan-seintje niet verwerkt: ${err instanceof Error ? err.message : 'onbekende fout'}`);
       return c.body(null, 503);
     }
     return c.body(null, 200);

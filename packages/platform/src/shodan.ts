@@ -47,6 +47,7 @@ import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { systeemIpBron, sterkBevestigdeDomeinen, type IpBron } from './poortscan.ts';
 import { newVerificationCode } from './tokens.ts';
+import { poortSignaal } from './bewaking-ritme.ts';
 
 /**
  * Shodan-koppeling (docs/shodan.md). De klant voegt vaste IP-adressen toe, bevestigt dat
@@ -790,7 +791,7 @@ export async function bewaarShodanWaarneming(
   w: Waarneming,
   nu: Date,
   hulp: { vingerafdruk: (w: Waarneming) => string; verschil: (o: Waarneming | null, n: Waarneming) => Verschil; verschilZin: (v: Verschil) => string | null },
-): Promise<{ veranderd: boolean; zin: string | null }> {
+): Promise<{ veranderd: boolean; zin: string | null; melden: { id: string; ernst: 'crit' | 'warn'; titel: string }[] }> {
   const vorige = await one<{ id: string; vingerafdruk: string; gegevens: Waarneming }>(
     q,
     `SELECT id, vingerafdruk, gegevens FROM shodan_waarneming WHERE adres_id = $1 ORDER BY id DESC LIMIT 1`,
@@ -798,10 +799,10 @@ export async function bewaarShodanWaarneming(
   );
   const vinger = hulp.vingerafdruk(w);
   const volgende = new Date(nu.getTime() + (a.frequentie === 'dagelijks' ? 1 : 7) * 86_400_000);
-  let uit: { veranderd: boolean; zin: string | null };
+  let uit: { veranderd: boolean; zin: string | null; melden: { id: string; ernst: 'crit' | 'warn'; titel: string }[] };
   if (vorige && vorige.vingerafdruk === vinger) {
     await q.query(`UPDATE shodan_waarneming SET laatst_bevestigd_at = $2, gegevens = $3 WHERE id = $1`, [vorige.id, nu, JSON.stringify(w)]);
-    uit = { veranderd: false, zin: null };
+    uit = { veranderd: false, zin: null, melden: [] };
   } else {
     const v = hulp.verschil(vorige?.gegevens ?? null, w);
     const zin = vorige ? hulp.verschilZin(v) : null;
@@ -810,7 +811,24 @@ export async function bewaarShodanWaarneming(
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)`,
       [a.id, a.organizationId, w.bron, vinger, JSON.stringify(w), vorige ? JSON.stringify(v) : null, zin, nu],
     );
-    uit = { veranderd: true, zin };
+    uit = { veranderd: true, zin, melden: [] };
+    // Bewaking: elke nieuw geziene poort wordt een signaal. Niet bij de eerste waarneming (dan weten we
+    // nog niet wat normaal is) en niet als Shodan geen gegevens had (dat is geen "alles dicht").
+    if (vorige && !vorige.gegevens.geenGegevens && !w.geenGegevens) {
+      const adres = await one<{ adres: string }>(q, `SELECT host(adres) AS adres FROM shodan_adres WHERE id = $1`, [a.id]);
+      for (const d of v.nieuw) {
+        const sig = poortSignaal(adres?.adres ?? '', { poort: d.poort, transport: d.transport, product: d.product });
+        const r = await one<{ id: string; nieuw: boolean }>(
+          q,
+          `INSERT INTO bewaking_signaal AS x (organization_id, adres_id, feit, ernst, titel, uitleg, wat_nu, voor, na, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'false', 'true', $8)
+           ON CONFLICT (adres_id, feit) WHERE status IN ('nieuw', 'niet_herkend') AND adres_id IS NOT NULL DO UPDATE SET uitleg = EXCLUDED.uitleg
+           RETURNING id, (xmax = 0) AS nieuw`,
+          [a.organizationId, a.id, sig.feit, sig.ernst, sig.titel, sig.uitleg, sig.watNu, nu],
+        );
+        if (r?.nieuw) uit.melden.push({ id: r.id, ernst: sig.ernst, titel: sig.titel });
+      }
+    }
   }
   await q.query(`UPDATE shodan_adres SET laatst_opgehaald_at = $2, volgende_op = $3, laatste_fout = NULL WHERE id = $1`, [a.id, nu, volgende]);
   return uit;
@@ -832,4 +850,49 @@ export async function shodanRapport(p: Platform, userId: string, organizationId:
   const o = await shodanOverzicht(p, userId, organizationId);
   const org = await one<{ name: string }>(p.pool, `SELECT name FROM organization WHERE id = $1`, [organizationId]);
   return { ...o, organisatie: org?.name ?? '', opgesteldOp: new Date() };
+}
+
+
+// --- Shodan Monitor (vlag QBICLE_SHODAN_MONITOR) -------------------------------------
+
+/**
+ * Per organisatie de adressen die Shodan Monitor mag volgen: precies dezelfde voorwaarden als
+ * voor het verversen (klant bevestigd, geldig bewijs, regels per soort adres). Niets anders.
+ */
+export async function shodanMonitorAdressen(q: Queryable, nu = new Date()): Promise<Map<string, string[]>> {
+  const rows = await many<AdresRow>(
+    q,
+    `SELECT ${ADRES_COLS} FROM shodan_adres a
+      WHERE a.regel <> 'uitsluiten' AND a.klant_bevestigd_at IS NOT NULL AND a.bewijs_at IS NOT NULL
+        AND (a.regel = 'bewijs' OR a.eigen_adres_bevestigd)
+      ORDER BY a.organization_id, a.adres`,
+  );
+  const sterk = new Map<string, boolean>();
+  const uit = new Map<string, string[]>();
+  for (const r of rows) {
+    if (!sterk.has(r.organization_id)) sterk.set(r.organization_id, (await sterkBevestigdeDomeinen(q, r.organization_id)).length > 0);
+    if (!isActief(r, sterk.get(r.organization_id)!, nu)) continue;
+    const l = uit.get(r.organization_id) ?? [];
+    if (!l.includes(r.adres)) l.push(r.adres);
+    uit.set(r.organization_id, l);
+  }
+  return uit;
+}
+
+/**
+ * Shodan Monitor meldt "er is iets nieuws op dit adres". We vertrouwen de inhoud van die melding
+ * niet: we zetten het adres alleen vooraan in de rij, zodat de Shodan-worker het binnen een paar
+ * minuten zelf ophaalt en vergelijkt. Hooguit eens per 15 minuten per adres.
+ */
+export async function porShodanAdres(q: Queryable, alertId: string, ip: string, nu = new Date()): Promise<number> {
+  if (!/^[A-Za-z0-9]{1,64}$/.test(alertId) || ip.length > 64) return 0;
+  const r = await q.query(
+    `UPDATE shodan_adres a SET volgende_op = $3
+       FROM shodan_monitor m
+      WHERE m.alert_id = $1 AND a.organization_id = m.organization_id AND host(a.adres) = $2
+        AND a.regel <> 'uitsluiten'
+        AND (a.laatst_opgehaald_at IS NULL OR a.laatst_opgehaald_at < $3::timestamptz - interval '15 minutes')`,
+    [alertId, ip, nu],
+  );
+  return r.rowCount ?? 0;
 }

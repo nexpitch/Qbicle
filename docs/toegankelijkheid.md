@@ -25,13 +25,13 @@ Controleert van buitenaf de voorpagina van elke website op veelvoorkomende toega
 | Tekst bij links en knoppen (icoon zonder uitleg) | 2.4.4, 4.1.2 | |
 | Inzoomen op telefoon niet geblokkeerd | 1.4.4 | |
 | Titel bij iframes (video, kaart), alleen als die er zijn | 4.1.2 | |
-| Contrast van tekst | 1.4.3 | **altijd niet gecontroleerd** (kleuren komen uit CSS; vraagt een browserbezoek) |
+| Contrast van tekst | 1.4.3 | gemeten in een headless browser (zie hieronder); anders niet gecontroleerd |
 | Link naar toegankelijkheidsverklaring (ook logo van het register met status A-E) | – | |
 
 Eerlijk "niet gecontroleerd":
 - een pagina die pas in de browser wordt opgebouwd (bijna lege HTML): hele check `unknown`;
 - een pagina groter dan 256 kB: verklaring "niet gecontroleerd" als we geen link zagen;
-- contrast, toetsenbord, video's en de rest van de site: nooit gemeten. Automatisch vind je ongeveer een derde van de problemen.
+- toetsenbord, video's en de rest van de site: nooit gemeten; contrast alleen met de browsermeting. Automatisch vind je ongeveer een derde van de problemen.
 
 ## Score
 
@@ -44,6 +44,27 @@ en de status bovenaan de websitepagina noemt het alleen als er verder niets open
 Geen juridisch advies. De uitleg noemt dat een verklaring verplicht is voor overheden en sinds 28 juni 2025 voor veel
 webwinkels en online diensten (Europese toegankelijkheidswet), met een uitzondering voor de kleinste bedrijven. [jurist] tekst laten nalopen.
 
+## Contrast (WCAG 1.4.3)
+
+Uit de HTML alleen is contrast niet te meten: kleuren komen uit stylesheets, lettertypes en achtergronden die
+de browser pas bij het tonen samenvoegt. Daarom laadt de worker de voorpagina één keer in een headless Chromium
+(`meetContrast` in `packages/compliance/src/contrast.ts`):
+
+- zelfde spelregels als de cookiecheck: alleen http(s), geen interne adressen (al het verkeer door de eigen
+  uitgaande proxy, dus ook geen DNS-rebinding), pagina blijft op het eigen domein, niets aanklikken, niet inloggen,
+  geen video/geluid, maximaal 400 verzoeken, 20 s per pagina en 45 s in totaal per website;
+- per element met eigen tekst: tekstkleur (ook halfdoorzichtig), lettergrootte/vet en de achtergrond onder het
+  midden van de tekst (`elementsFromPoint`), via een canvas naar rgba;
+- het rekenwerk (`packages/scanner/src/contrast.ts`): verhouding volgens WCAG, norm 4,5:1 en 3:1 voor grote tekst
+  (24 px, of 18,66 px vet), fouten per kleurpaar met een voorgestelde tekstkleur (zelfde tint, donkerder of lichter).
+
+Niet te meten, eerlijk "onbekend": tekst op een foto, video, canvas of kleurverloop. Hover- en focuskleuren, tekst
+die pas na scrollen of klikken verschijnt en tekst in afbeeldingen meten we niet. Lukt laden niet, dan blijft
+contrast "niet gecontroleerd", nooit "in orde".
+
+Aan/uit: `QBICLE_BROWSER_CHECKS=aan` (in docker-compose standaard aan; het image heeft Chromium). Pad naar Chromium:
+`QBICLE_CHROMIUM_PATH`, anders `/usr/bin/chromium`.
+
 ## Later
 
-Contrast meten met de browser uit `packages/compliance`, meer pagina's dan alleen de voorpagina, inhoud van de verklaring lezen.
+Meer pagina's dan alleen de voorpagina, inhoud van de verklaring lezen, hover/focus-kleuren.

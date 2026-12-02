@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { BEWAKING_CHECKS, MemoryMailer, many, one } from '@qbicle/platform';
+import { BEWAKING_CHECKS, UUR_CHECKS, MemoryMailer, many, one } from '@qbicle/platform';
 import { healthSummary, loadUsageConfig } from '@qbicle/ops';
 import { scanDomain, type TlsInfo } from '@qbicle/scanner';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../platform/test/support/db.ts';
@@ -74,6 +74,36 @@ describe.skipIf(!hasDb)('scan-worker', () => {
     expect(a11y?.value).toMatchObject({ versie: 1, website: `https://${D}` });
     // Hartslag voor de cockpit.
     expect(await one(p.pool, `SELECT scans_klaar FROM worker_heartbeat WHERE worker_id = 'test-worker'`)).toEqual({ scans_klaar: 1 });
+  });
+
+  it('contrast: met browsermeting komt de uitkomst in het toegankelijkheidsrapport; mislukt = niet gecontroleerd', async () => {
+    const html = '<!doctype html><html lang="nl"><head><title>Drukkerij</title></head><body><h1>Drukkerij Eva</h1><p>' + 'Wij drukken alles. '.repeat(10) + '</p><a href="/c">Contact</a></body></html>';
+    cfg.http![`https://${D}/`] = { headers: { 'content-type': 'text/html' }, body: html, setCookies: [] };
+    const gevraagd: string[] = [];
+    await queue();
+    await drainQueue(
+      ctx({
+        contrast: async (u) => {
+          gevraagd.push(u);
+          return { resultaat: { gemeten: 4, onbekend: 1, fouten: [{ voorgrond: '#aaaaaa', achtergrond: '#ffffff', verhouding: 2.32, nodig: 4.5, groot: false, voorstel: '#767676', aantal: 2, voorbeelden: [{ tekst: 'Contact', element: 'a' }] }] } };
+        },
+      }),
+    );
+    expect(gevraagd).toEqual([`https://${D}/`]);
+    const rij = await one<{ value: { punten: { key: string; stand: string; zin: string }[]; contrast?: unknown } }>(
+      p.pool,
+      `SELECT aa.value FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id WHERE a.type = 'website' AND aa.key = 'web.toegankelijkheid'`,
+    );
+    expect(rij!.value.punten.find((x) => x.key === 'contrast')).toMatchObject({ stand: 'aandacht' });
+    expect(rij!.value.contrast).toBeTruthy();
+
+    await queue();
+    await drainQueue(ctx({ contrast: async () => { throw new Error('browser stuk'); } }));
+    const rij2 = await one<{ value: { punten: { key: string; stand: string; zin: string }[] } }>(
+      p.pool,
+      `SELECT aa.value FROM asset_attribute aa JOIN asset a ON a.id = aa.asset_id WHERE a.type = 'website' AND aa.key = 'web.toegankelijkheid'`,
+    );
+    expect(rij2!.value.punten.find((x) => x.key === 'contrast')).toMatchObject({ stand: 'niet' });
   });
 
   it('e-mail: één asset per maildienst met de MX-records; oude assets per server gaan erin op, met bevindingen', async () => {
@@ -312,23 +342,46 @@ describe.skipIf(!hasDb)('scan-worker', () => {
   it('plant elke dag een korte bewakingsronde met alleen de bewakingschecks', async () => {
     await queue();
     await drainQueue(ctx());
+    const alleenDagelijks = { ...DEFAULT_PLANNER, uurlijks: false };
     const morgen = new Date(Date.now() + 22 * 3600_000);
-    expect(await planScans(p.pool, undefined, morgen)).toEqual([]); // geen abonnement: geen bewaking
+    expect(await planScans(p.pool, alleenDagelijks, morgen)).toEqual([]); // geen abonnement: geen bewaking
     await p.pool.query(
       `INSERT INTO subscription (organization_id, plan, billing_interval, monthly_price_cents, status)
        VALUES ($1, 'mkb', 'jaar', 4900, 'actief')`,
       [org],
     );
-    expect(await planScans(p.pool, undefined, new Date(Date.now() + 3600_000))).toEqual([]); // net een volledige scan gehad
-    expect(await planScans(p.pool, undefined, morgen)).toEqual([expect.objectContaining({ reason: 'dagelijks' })]);
+    expect(await planScans(p.pool, alleenDagelijks, new Date(Date.now() + 3600_000))).toEqual([]); // net een volledige scan gehad
+    expect(await planScans(p.pool, alleenDagelijks, morgen)).toEqual([expect.objectContaining({ reason: 'dagelijks' })]);
     const r = (await one<{ check_keys: string[]; trigger: string }>(p.pool, `SELECT check_keys, trigger FROM scan WHERE status = 'wachtrij'`))!;
     expect(r.trigger).toBe('bewaking');
     expect(r.check_keys).toEqual([...BEWAKING_CHECKS]);
-    expect(await planScans(p.pool, undefined, morgen)).toEqual([]); // staat al in de wachtrij
+    expect(await planScans(p.pool, alleenDagelijks, morgen)).toEqual([]); // staat al in de wachtrij
     // De ronde draait als gedeeltelijke scan: geen eerste-scanmail, geen nieuwe score.
     await drainQueue(ctx());
     expect((await one<{ status: string }>(p.pool, `SELECT status FROM scan WHERE check_keys IS NOT NULL`))!.status).toBe('klaar');
     expect(await planScans(p.pool, { ...DEFAULT_PLANNER, dagelijks: false }, new Date(Date.now() + 2 * 86400_000))).toEqual([]);
+  });
+
+  it('plant elk uur een ronde voor mail, domein en certificaten (snel ritme)', async () => {
+    await queue();
+    await drainQueue(ctx());
+    await p.pool.query(
+      `INSERT INTO subscription (organization_id, plan, billing_interval, monthly_price_cents, status)
+       VALUES ($1, 'mkb', 'jaar', 4900, 'actief')`,
+      [org],
+    );
+    const snel = { ...DEFAULT_PLANNER, uurlijks: true, dagelijks: true };
+    // Net een volledige scan: binnen 55 minuten niets.
+    expect(await planScans(p.pool, snel, new Date(Date.now() + 30 * 60_000))).toEqual([]);
+    const overUur = new Date(Date.now() + 61 * 60_000);
+    expect(await planScans(p.pool, snel, overUur)).toEqual([expect.objectContaining({ reason: 'uurlijks' })]);
+    const r = (await one<{ check_keys: string[] }>(p.pool, `SELECT check_keys FROM scan WHERE status = 'wachtrij'`))!;
+    expect(r.check_keys).toEqual([...UUR_CHECKS]);
+    expect(await planScans(p.pool, snel, overUur)).toEqual([]); // staat al in de wachtrij
+    await drainQueue(ctx());
+    expect((await one<{ n: number }>(p.pool, `SELECT count(*)::int AS n FROM scan WHERE check_keys = $1 AND status = 'klaar'`, [[...UUR_CHECKS]]))!.n).toBe(1);
+    // Uit (dagelijks ritme): geen uurronde.
+    expect(await planScans(p.pool, { ...snel, uurlijks: false }, new Date(Date.now() + 3 * 3600_000))).toEqual([]);
   });
 
   it('wat de klant zelf start, gaat voor de geplande rondes', async () => {

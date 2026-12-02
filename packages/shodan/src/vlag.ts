@@ -10,6 +10,8 @@
  *   QBICLE_SHODAN_DNS=aan          subdomeinen uit Shodan DNS als tweede bron naast crt.sh (1 querycredit per domein)
  *   QBICLE_SHODAN_HISTORIE=aan     eenmalig de historie per gevolgd adres ophalen ("sinds wanneer open")
  *   QBICLE_SHODAN_CREDITS=10000    querycredits per maand in het abonnement (Freelancer: 10.000)
+ *   QBICLE_SHODAN_MONITOR=aan      Shodan Monitor: seintje bij nieuwe open poorten op bevestigde adressen
+ *   QBICLE_SHODAN_WEBHOOK_URL=...  openbaar adres van onze webhook, met het geheim erin (zie docs/bewaking.md)
  *
  * De API-sleutel blijft op de server van Qbicle. Hij gaat nooit mee naar de Connector,
  * de WordPress-plug-in, de browser of een klant (voorwaarde van Shodan, mail 1-12-2026).
@@ -51,6 +53,21 @@ export function shodanDnsAan(env: NodeJS.ProcessEnv = process.env): boolean {
 /** Historie per adres (GET /shodan/host/{ip}?history=true). Alleen samen met QBICLE_SHODAN=aan. */
 export function shodanHistorieAan(env: NodeJS.ProcessEnv = process.env): boolean {
   return shodanAan(env) && (env.QBICLE_SHODAN_HISTORIE ?? '').trim().toLowerCase() === 'aan';
+}
+
+/**
+ * Shodan Monitor (Network Monitoring, zit in Freelancer): Shodan stuurt een seintje naar onze
+ * webhook als het iets nieuws ziet op een gevolgd adres. Alleen samen met QBICLE_SHODAN=aan en
+ * een webhookadres. Het telt mee in dezelfde 5.120 adressen; meldingen kosten geen querycredits.
+ */
+export function shodanMonitorAan(env: NodeJS.ProcessEnv = process.env): boolean {
+  return shodanAan(env) && (env.QBICLE_SHODAN_MONITOR ?? '').trim().toLowerCase() === 'aan' && Boolean(shodanWebhookUrl(env));
+}
+
+/** https-adres van onze webhook (met het geheim als laatste deel van het pad), of null. */
+export function shodanWebhookUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+  const u = (env.QBICLE_SHODAN_WEBHOOK_URL ?? '').trim();
+  return /^https:\/\/[^\s]+\/[A-Za-z0-9_-]{24,}$/.test(u) ? u : null;
 }
 
 /** Querycredits per maand (Freelancer: 10.000, volgens account.shodan.io/billing op 1-12-2026). */

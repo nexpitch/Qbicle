@@ -3,7 +3,7 @@ import { hostname } from 'node:os';
 import type pg from 'pg';
 import { ctFeiten, datumKort, many, meldViaKanalen, one, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
-import { CHECKS, DomainNotFoundError, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
+import { CHECKS, DomainNotFoundError, metContrast, type ContrastResultaat, type ToegankelijkheidRapport, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
 import { ACTIONS, WEIGHTS } from '@qbicle/score';
 import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from './store.ts';
 
@@ -43,6 +43,11 @@ export interface WorkerContext {
   kanaalFetch?: typeof fetch;
   /** Voor tests: een andere scanner. */
   scan?: typeof scanDomain;
+  /**
+   * Contrastmeting in een headless browser (QBICLE_BROWSER_CHECKS=aan, zie meetContrast in
+   * packages/compliance). Zonder deze functie blijft contrast eerlijk "niet gecontroleerd".
+   */
+  contrast?: (url: string) => Promise<{ resultaat: ContrastResultaat | null }>;
   log?: (msg: string) => void;
 }
 
@@ -203,6 +208,8 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
       }),
       ctx.timeoutMinutes,
     );
+    // Contrast van de voorpagina in de browser (buiten de transactie; een trage site houdt niets vast).
+    if (ctx.contrast) await meetContrastVoorRapport(ctx, report);
     // Buiten de transactie: een trage of haperende zoekdienst houdt de database niet vast.
     const ct = ctEenmaal ? await ctEenmaal(organizationalDomain(job.domainName) ?? job.domainName) : null;
     await progress.saving();
@@ -373,38 +380,46 @@ async function mailNagemaaktVeranderd(ctx: WorkerContext, job: ScanJob, lijst: {
  * als er meer signalen zijn. Normale veranderingen (info) mailen we nooit.
  */
 async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): Promise<void> {
-  const melden = r.bewaking.melden;
-  await meldKanalen(ctx, job.organizationId, {
-    ernst: melden.some((m) => m.ernst === 'crit') ? 'crit' : 'warn',
+  await meldSignalen(ctx, job.organizationId, r.bewaking.melden, {
     titel: `Er is iets veranderd aan ${job.domainName}`,
-    regels: melden.map((m) => m.titel),
-    link: `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/bewaking`,
+    onderwerpUrgent: `Belangrijk: er is iets veranderd aan ${job.domainName} dat je moet nakijken`,
+    inleiding: `Bij de controle van ${job.domainName} zagen we iets anders dan normaal:`,
+    slot:
+      'Was dit een bewuste wijziging van jou, je IT-partner of webbouwer? Klik dan op "Dit klopt". ' +
+      'Herken je het niet, klik dan op "Dit herken ik niet" en volg de stappen.',
   });
+}
+
+/**
+ * Meldt nieuwe signalen (crit/warn) via de meldkanalen en per mail aan eigenaren en beheerders
+ * die meldingen per mail aan hebben. Gebruikt door de scans, de bereikbaarheid en de open poorten.
+ */
+export type MeldContext = Pick<WorkerContext, 'pool' | 'mailer' | 'kluis' | 'kanaalFetch' | 'appOrigin' | 'log'>;
+
+export async function meldSignalen(
+  ctx: MeldContext,
+  organizationId: string,
+  melden: { id: string; ernst: 'crit' | 'warn' | 'info'; titel: string }[],
+  tekst: { titel: string; onderwerpUrgent?: string; inleiding: string; slot: string },
+): Promise<void> {
+  if (!melden.length) return;
+  const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${organizationId}/bewaking`;
+  const urgent = melden.some((m) => m.ernst === 'crit');
+  await meldKanalen(ctx, organizationId, { ernst: urgent ? 'crit' : 'warn', titel: tekst.titel, regels: melden.map((m) => m.titel), link });
   if (!ctx.mailer) return;
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
       WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND u.meldingen_mail ORDER BY u.email LIMIT 10`,
-    [job.organizationId],
+    [organizationId],
   );
-  const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/bewaking`;
-  const urgent = melden.some((m) => m.ernst === 'crit');
-  const subject = urgent
-    ? `Belangrijk: er is iets veranderd aan ${job.domainName} dat je moet nakijken`
-    : `Er is iets veranderd aan ${job.domainName}`;
+  const subject = urgent ? (tekst.onderwerpUrgent ?? `Belangrijk: ${tekst.titel}`) : tekst.titel;
   const regels = melden.slice(0, 5).map((m) => `- ${m.ernst === 'crit' ? '[Direct nakijken] ' : ''}${m.titel}`).join('\n');
   const meer = melden.length > 5 ? `\n- en nog ${melden.length - 5} meer` : '';
   let verstuurd = false;
   for (const { email } of to) {
     try {
-      await ctx.mailer.send({
-        to: email,
-        subject,
-        text:
-          `Bij de controle van ${job.domainName} zagen we iets anders dan normaal:\n\n${regels}${meer}\n\n` +
-          `Was dit een bewuste wijziging van jou, je IT-partner of webbouwer? Klik dan op "Dit klopt". ` +
-          `Herken je het niet, klik dan op "Dit herken ik niet" en volg de stappen.\n\n${link}`,
-      });
+      await ctx.mailer.send({ to: email, subject, text: `${tekst.inleiding}\n\n${regels}${meer}\n\n${tekst.slot}\n\n${link}` });
       verstuurd = true;
     } catch {
       // LoggingMailer legt de fout al vast in de cockpit.
@@ -416,7 +431,7 @@ async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): P
 }
 
 /** Meldkanalen (Teams, Slack, e-mail IT-partner, webhook), naast de mail. Fouten komen bij het kanaal te staan en stoppen de worker niet. */
-export async function meldKanalen(ctx: WorkerContext, organizationId: string, m: Parameters<typeof meldViaKanalen>[3]): Promise<void> {
+export async function meldKanalen(ctx: MeldContext, organizationId: string, m: Parameters<typeof meldViaKanalen>[3]): Promise<void> {
   if (!ctx.kluis) return;
   try {
     await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, m, { fetch: ctx.kanaalFetch, mailer: ctx.mailer });
@@ -450,4 +465,26 @@ export async function drainQueue(ctx: WorkerContext, max = Infinity): Promise<{ 
     await heartbeat(ctx.pool, ctx.workerId, { klaar: r.status === 'klaar' ? 1 : 0, mislukt: r.status === 'mislukt' ? 1 : 0 });
   }
   return stats;
+}
+
+/** Hooguit zo lang per website; daarna blijft contrast "niet gecontroleerd". */
+const CONTRAST_TIMEOUT_MS = 45_000;
+
+/** Vult het contrastpunt van het toegankelijkheidsrapport per website, één site tegelijk. */
+async function meetContrastVoorRapport(ctx: WorkerContext, report: ScanReport): Promise<void> {
+  for (const c of report.checks) {
+    const r = c.evidence.toegankelijkheid as ToegankelijkheidRapport | undefined;
+    if (c.checkKey !== 'web.toegankelijkheid' || !r?.beoordeeld) continue;
+    let resultaat: ContrastResultaat | null = null;
+    try {
+      const m = await Promise.race([
+        ctx.contrast!(r.pagina),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('te lang')), CONTRAST_TIMEOUT_MS).unref()),
+      ]);
+      resultaat = m.resultaat;
+    } catch (e) {
+      ctx.log?.(`Contrast ${r.pagina} niet gemeten: ${e instanceof Error ? e.message : e}`);
+    }
+    c.evidence.toegankelijkheid = metContrast(r, resultaat, 'mislukt');
+  }
 }
