@@ -785,6 +785,7 @@ export function isDnsIngreep(i: Ingreep): boolean {
 }
 
 export const HERCONTROLE_CHECKS = [
+  'domein.verloop',
   'mail.spf',
   'mail.dmarc',
   'mail.dkim',

@@ -107,7 +107,9 @@ export const PLATFORM_TELT_MEE = new Set([
  * en krijgt een eigen status bij de website. Zo verandert een pagina die we niet kunnen lezen
  * (bijvoorbeeld een app die pas in de browser wordt opgebouwd) de securitydekking niet.
  */
-export const BUITEN_SCORE_CHECKS = new Set(['web.toegankelijkheid']);
+// domein.verloop: alleen de bevindingen tellen mee. RDAP antwoordt soms niet (drukte bij rdap.org);
+// dat mag de dekking niet omlaag halen, want het zegt niets over de beveiliging zelf.
+export const BUITEN_SCORE_CHECKS = new Set(['web.toegankelijkheid', 'domein.verloop']);
 
 /** Bevindingen die samen één probleem zijn: een certificaat dat browsers weigeren. */
 export const CERT_BROKEN_KEYS = new Set([
@@ -159,6 +161,11 @@ export const ACTIONS: Record<string, ActionDef> = {
     title: 'Laat oude, onveilige verbindingen (TLS 1.0 en 1.1) uitzetten',
     why: 'Je website accepteert nog versleuteling die sinds 2021 als onveilig geldt. Moderne browsers gebruiken die niet meer; aanvallers kunnen er soms wel misbruik van maken.',
     forWho: 'webbouwer',
+  },
+  'domein-verlengen': {
+    title: 'Zorg dat je domeinnaam op tijd verlengd wordt',
+    why: 'Verloopt je domeinnaam, dan stoppen website en mail tegelijk, en kan iemand anders de naam registreren.',
+    forWho: 'zelf',
   },
   'spf-instellen': {
     title: 'Leg vast welke servers namens jou mogen mailen (SPF)',
@@ -343,6 +350,10 @@ export const WEIGHTS: Record<string, WeightDef> = {
   // Iemand anders heeft een domein dat naar jullie website doorstuurt (klant zei "niet van ons").
   'lookalike.doorsturen': { b: 8, action: 'nagemaakt-domein', voorlopig: true },
 
+  // Domeinregistratie (2-12): verlopen domein legt website en mail plat.
+  'domein.opzegfase': { b: 45, action: 'domein-verlengen', voorlopig: true },
+  'domein.geblokkeerd': { b: 45, action: 'domein-verlengen', voorlopig: true },
+  'domein.verloopt_binnenkort': { b: 20, action: 'domein-verlengen', voorlopig: true },
   // Subdomeinen (30-11): vergeten verwijzingen en inlogpagina's.
   'subdomein.overname': { b: 40, action: 'subdomein-overname', voorlopig: true },
   'subdomein.dode_verwijzing': { b: 2, action: 'dns-opruimen', voorlopig: true },

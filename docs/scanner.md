@@ -48,3 +48,16 @@ Websitechecks draaien op het hoofddomein en `www`, als die een publiek IP-adres 
 - De DNSSEC-check gebruikt standaard de DNS-over-HTTPS-API van Cloudflare. Voor productie kiezen we een resolver die past bij de EU-hostingkeuze (instelbaar via `QBICLE_DOH_URL`).
 - Certificaatvalidatie gebruikt de vertrouwde CA-lijst van Node.js (Mozilla).
 - MTA-STS, TLS-RPT, CT-logs, RDAP (domeinverloop, registrar-lock), zwevende CNAME's en subdomeinen volgen in de volgende stap.
+
+
+## Domeinverloop (`domein.verloop`, 2-12-2026)
+
+Niveau 1, één RDAP-opvraging per hoofddomein (via rdap.org). Telt niet mee in de dekking (`BUITEN_SCORE_CHECKS`), alleen de bevindingen tellen.
+
+| Bevinding | Zekerheid | b | Wanneer |
+|---|---|---|---|
+| `domein.opzegfase` | vastgesteld | 45 | registry meldt redemption period / pending delete |
+| `domein.geblokkeerd` | vastgesteld | 45 | registry meldt client hold / server hold |
+| `domein.verloopt_binnenkort` | mogelijk | 20 | verloopdatum binnen 30 dagen (registrars verlengen meestal automatisch, dus nooit vastgesteld) |
+
+SIDN (.nl) publiceert geen verloopdatum; dan is de uitkomst "niet van toepassing" met die uitleg, nooit "in orde". Actie `domein-verlengen` (voor de klant zelf). Ook in de hercontrole.
