@@ -88,6 +88,7 @@ export type AuditAction =
   | 'betaalwijze.factuur_aangevraagd'
   | 'betaalwijze.terug_naar_incasso'
   | 'audit_opdracht.aangemaakt'
+  | 'asset.kritiek_gezet'
   | 'systeem.toegevoegd'
   | 'systeem.gewijzigd'
   | 'systeem.verwijderd'

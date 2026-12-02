@@ -74,3 +74,5 @@ export * from './backup.ts';
 export * from './lijstfilter.ts';
 export * from './assetlijst.ts';
 export * from './dkimselector.ts';
+export * from './bedrijfscontext.ts';
+export * from './bedrijfsprofiel.ts';

@@ -382,10 +382,10 @@ async function storeVulns(client: pg.PoolClient, findingId: string, f: Finding):
   for (const v of f.vulns ?? []) {
     if (!/^CVE-\d{4}-\d{4,}$/.test(v.cveId)) continue;
     await client.query(
-      `INSERT INTO vuln AS x (cve_id, cvss, in_kev, epss) VALUES ($1, $2, $3, $4)
+      `INSERT INTO vuln AS x (cve_id, cvss, in_kev, epss, ransomware) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (cve_id) DO UPDATE SET cvss = coalesce(EXCLUDED.cvss, x.cvss), in_kev = x.in_kev OR EXCLUDED.in_kev,
-         epss = coalesce(EXCLUDED.epss, x.epss), updated_at = now()`,
-      [v.cveId, v.cvss ?? null, v.inKev ?? false, v.epss ?? null],
+         epss = coalesce(EXCLUDED.epss, x.epss), ransomware = x.ransomware OR EXCLUDED.ransomware, updated_at = now()`,
+      [v.cveId, v.cvss ?? null, v.inKev ?? false, v.epss ?? null, v.ransomware ?? false],
     );
     await client.query('INSERT INTO finding_vuln (finding_id, cve_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [findingId, v.cveId]);
   }

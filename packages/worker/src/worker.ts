@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type pg from 'pg';
-import { ctFeiten, datumKort, dkimSelectorsVoorScan, many, meldViaKanalen, one, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
+import { BEWAKING_CHECKS, TWEEDE_METING_MINUTEN, TWEEDE_METING_UITERLIJK_UUR, ctFeiten, datumKort, dkimSelectorsVoorScan, many, meldViaKanalen, one, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
 import { CHECKS, DomainNotFoundError, metContrast, type ContrastResultaat, type ToegankelijkheidRapport, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
 import { ACTIONS, WEIGHTS } from '@qbicle/score';
@@ -65,7 +65,7 @@ export async function claimNextScan(pool: pg.Pool, workerId: string): Promise<Sc
   const r = await one<{ id: string; domain_id: string; domain_name: string; organization_id: string; max_level: number; attempts: number; check_keys: string[] | null }>(
     pool,
     `WITH next AS (
-       SELECT id FROM scan WHERE status = 'wachtrij' ORDER BY (trigger = 'handmatig') DESC, (check_keys IS NULL) DESC, created_at FOR UPDATE SKIP LOCKED LIMIT 1
+       SELECT id FROM scan WHERE status = 'wachtrij' AND (niet_voor IS NULL OR niet_voor <= now()) ORDER BY (trigger = 'handmatig') DESC, (check_keys IS NULL) DESC, created_at FOR UPDATE SKIP LOCKED LIMIT 1
      )
      UPDATE scan s SET status = 'bezig', started_at = now(), finished_at = NULL, claimed_by = $1
        FROM next, domain d
@@ -219,6 +219,10 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
     log(`${job.checkKeys ? 'Hercontrole' : 'Scan'} ${job.domainName} klaar: urgentie ${result.urgency}, ${result.nieuw} nieuw, ${result.opgelost} opgelost.`);
     if (result.eerste) await mailFirstScan(ctx, job, result);
     else if (result.bewaking.melden.length) await mailSignalen(ctx, job, result);
+    if (result.bewaking.wachten > 0) {
+      const gepland = await planTweedeMeting(ctx.pool, job.domainId);
+      log(`Bewaking ${job.domainName}: ${result.bewaking.wachten} afwijking(en), eerst een tweede meting${gepland ? '' : ' (stond al gepland)'}.`);
+    }
     if (result.herinneringen.length) await mailHerinneringen(ctx, job, result.herinneringen);
     if (result.nagemaaktVeranderd?.length) await mailNagemaaktVeranderd(ctx, job, result.nagemaaktVeranderd);
     if (result.uitstel?.uitstelVerlopen.length || result.uitstel?.uitstelBijnaVerlopen.length) await mailUitstel(ctx, job, result.uitstel);
@@ -375,6 +379,44 @@ async function mailNagemaaktVeranderd(ctx: WorkerContext, job: ScanJob, lijst: {
       // LoggingMailer legt de fout al vast in de cockpit.
     }
   }
+}
+
+/**
+ * Tweede meting: dezelfde lichte bewakingsronde, TWEEDE_METING_MINUTEN later. Geen nieuwe als er voor
+ * dit domein al een scan in de wachtrij staat of loopt (die meet het dan).
+ */
+export async function planTweedeMeting(pool: pg.Pool, domainId: string, minuten = TWEEDE_METING_MINUTEN): Promise<boolean> {
+  const r = await pool.query(
+    `INSERT INTO scan (domain_id, trigger, max_level, check_keys, niet_voor)
+     SELECT $1, 'bewaking', 1, $2::text[], now() + make_interval(mins => $3)
+      WHERE NOT EXISTS (SELECT 1 FROM scan WHERE domain_id = $1 AND status IN ('wachtrij', 'bezig'))`,
+    [domainId, [...BEWAKING_CHECKS], minuten],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+/**
+ * Vangnet: signalen die na TWEEDE_METING_UITERLIJK_UUR nog op een tweede meting wachten (de ronde
+ * mislukte, of het feit zit niet in de lichte ronde), melden we alsnog.
+ */
+export async function meldVerlopenTweedeMetingen(ctx: MeldContext, now = new Date(), uur = TWEEDE_METING_UITERLIJK_UUR): Promise<number> {
+  const rows = await many<{ id: string; organization_id: string; ernst: 'crit' | 'warn'; titel: string }>(
+    ctx.pool,
+    `UPDATE bewaking_signaal SET wacht_op_meting = false
+      WHERE wacht_op_meting AND status IN ('nieuw', 'niet_herkend') AND created_at < $1::timestamptz - make_interval(hours => $2)
+      RETURNING id, organization_id, ernst, titel`,
+    [now, uur],
+  );
+  const perOrg = new Map<string, typeof rows>();
+  for (const r of rows) perOrg.set(r.organization_id, [...(perOrg.get(r.organization_id) ?? []), r]);
+  for (const [org, lijst] of perOrg) {
+    await meldSignalen(ctx, org, lijst, {
+      titel: 'Er is iets veranderd dat je moet nakijken',
+      inleiding: 'We zagen een verandering en konden die nog niet opnieuw meten. Voor de zekerheid melden we hem nu:',
+      slot: 'Was dit een bewuste wijziging? Klik dan op "Dit klopt". Herken je het niet, klik dan op "Dit herken ik niet" en volg de stappen.',
+    });
+  }
+  return rows.length;
 }
 
 /**

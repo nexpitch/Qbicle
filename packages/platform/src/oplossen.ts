@@ -767,6 +767,28 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
           'Gebruikt niemand deze inlog meer? Laat hem dan uitzetten.',
         ],
       });
+    case 'domein-verlengen': {
+      const opzeg = findingKey === 'domein.opzegfase' || findingKey === 'domein.geblokkeerd';
+      return af(ctx, {
+        ingreep: 'instelling',
+        wie: 'zelf',
+        wieTekst: 'Kun je zelf als je kunt inloggen bij de partij waar je de domeinnaam hebt gekocht. Anders vraag je wie dat voor je regelt.',
+        duur: 'Ongeveer 5 minuten',
+        stappen: opzeg
+          ? [
+              `Log vandaag nog in bij de partij waar ${hoofddomein(ctx.naam)} geregistreerd is (vaak je hostingpartij).`,
+              'Verleng of herstel het domein en betaal een eventuele openstaande factuur.',
+              'Zet automatisch verlengen aan en controleer of je betaalgegevens kloppen.',
+            ]
+          : [
+              `Log in bij de partij waar ${hoofddomein(ctx.naam)} geregistreerd is (vaak je hostingpartij).`,
+              'Controleer of automatisch verlengen aanstaat voor dit domein.',
+              'Controleer of je betaalgegevens en je e-mailadres voor herinneringen kloppen.',
+            ],
+        wachten: 'Na het verlengen kan het een dag duren voordat de nieuwe verloopdatum openbaar zichtbaar is.',
+        waarschuwingen: opzeg ? ['Doe dit vandaag: daarna kan iemand anders de domeinnaam registreren.'] : [],
+      });
+    }
     case 'apparaat-in-beheer':
     case 'apparaat-vervangen':
       return af(ctx, {
@@ -902,6 +924,7 @@ export function isDnsIngreep(i: Ingreep): boolean {
 }
 
 export const HERCONTROLE_CHECKS = [
+  'domein.verloop',
   'mail.spf',
   'mail.dmarc',
   'mail.dkim',

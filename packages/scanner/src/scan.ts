@@ -6,6 +6,7 @@ import { mtaStsCheck } from './checks/mtasts.ts';
 import { dmarcCheck } from './checks/dmarc.ts';
 import { mailAssetValue, mailGroepen, mxCheck, type MailGroep, type MxRecord } from './checks/mx.ts';
 import { lookalikeCheck } from './checks/nagemaakt.ts';
+import { domeinVerloopCheck } from './checks/domeinverloop.ts';
 import { subdomeinOvernameCheck, subdomeinWebsiteCheck, webInlogCheck } from './checks/subdomein.ts';
 import { spfCheck } from './checks/spf.ts';
 import { softwareCheck } from './checks/software.ts';
@@ -37,6 +38,7 @@ export const CHECKS: Check[] = [
   mtaStsCheck,
   dnssecCheck,
   caaCheck,
+  domeinVerloopCheck,
   certificateCheck,
   tlsVersionsCheck,
   httpsRedirectCheck,
