@@ -289,9 +289,12 @@ export async function inviteMember(
     subject: `Uitnodiging voor ${result.orgName} op Qbicle`,
     text:
       `${actor.email ?? 'Een collega'} nodigt je uit voor ${result.orgName} op Qbicle, als ${input.role}.\n\n` +
-      `Accepteer de uitnodiging via deze link (${p.config.invitationDays} dagen geldig):\n` +
+      `De uitnodiging is ${p.config.invitationDays} dagen geldig.\n\n` +
+      `Uitnodiging accepteren:\n` +
       `${p.config.appOrigin}/uitnodiging#token=${token}\n\n` +
       `Ken je de afzender niet? Dan kun je deze mail negeren.`,
+    label: 'Uitnodiging',
+    reden: `Je ontvangt deze e-mail omdat ${actor.email ?? 'een collega'} je uitnodigde voor ${result.orgName} in Qbicle.`,
   });
   return { id: result.inv.id, email, role: input.role, expiresAt: result.inv.expires_at, createdAt: result.inv.created_at };
 }

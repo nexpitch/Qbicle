@@ -43,8 +43,6 @@ export function proefHerinneringTekst(i: {
       `Opzeggen of een ander pakket kiezen: ${i.abonnementUrl}`,
       '',
       'Zeg je op, dan houd je een gratis basisaccount voor één domein. Je overzicht en acties blijven staan.',
-      '',
-      'Je krijgt deze mail één keer, omdat je eigenaar bent van dit Qbicle-account.',
     ].join('\n'),
   };
 }
@@ -87,7 +85,7 @@ export async function verstuurProefHerinneringen(p: ProefHerinneringPlatform, no
       abonnementUrl: `${p.config.appOrigin}/o/${r.organization_id}/abonnement`,
     });
     for (const to of r.emails) {
-      await p.mailer.send({ to, ...mail, tag: 'qbicle-proef' });
+      await p.mailer.send({ to, ...mail, label: 'Abonnement', reden: 'Je ontvangt deze mail één keer, omdat je eigenaar bent van dit Qbicle-account.', tag: 'qbicle-proef' });
       n++;
     }
     await audit(p.pool, SYSTEM_ACTOR, { organizationId: r.organization_id, action: 'proef.herinnering_verstuurd', subject: r.id, detail: { ontvangers: r.emails.length } });

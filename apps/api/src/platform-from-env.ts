@@ -77,6 +77,9 @@ export function productionProblems(env: NodeJS.ProcessEnv = process.env): string
   if (env.QBICLE_SECURE_COOKIES === 'uit') problems.push('QBICLE_SECURE_COOKIES=uit (cookies zonder https)');
   if (env.QBICLE_DEMODATA === 'aan') problems.push('QBICLE_DEMODATA=aan (voorbeelddata)');
   if (env.QBICLE_MAIL_CONSOLE === 'aan') problems.push('QBICLE_MAIL_CONSOLE=aan (inloglinks in de log)');
+  // Links en het logo in mail gebruiken QBICLE_APP_ORIGIN: zonder wijzen ze naar localhost.
+  if (!env.QBICLE_APP_ORIGIN?.trim()) problems.push('QBICLE_APP_ORIGIN ontbreekt (links in mails zouden naar localhost wijzen)');
+  else if (/\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(env.QBICLE_APP_ORIGIN)) problems.push('QBICLE_APP_ORIGIN wijst naar localhost');
   for (const k of ['QBICLE_APP_ORIGIN', 'QBICLE_COCKPIT_ORIGIN'] as const) {
     const v = env[k];
     if (v && !v.startsWith('https://')) problems.push(`${k} moet met https:// beginnen`);

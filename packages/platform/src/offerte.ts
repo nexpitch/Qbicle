@@ -213,7 +213,7 @@ export async function vraagOfferteAan(
   ].join('\n');
   for (const to of ontvangers) {
     await p.mailer
-      .send({ to, subject: `Offerte-aanvraag: ${bedrijf.slice(0, 80)}`, text: melding, tag: 'qbicle-offerte' })
+      .send({ to, subject: `Offerte-aanvraag: ${bedrijf.slice(0, 80)}`, text: melding, label: 'Cockpit', reden: 'Je ontvangt deze melding omdat je beheerder bent in de Qbicle-cockpit.', tag: 'qbicle-offerte' })
       .catch((e: unknown) => console.error('Offerte-melding niet verstuurd:', e instanceof Error ? e.message : e));
   }
 
@@ -221,8 +221,6 @@ export async function vraagOfferteAan(
   const bevestiging =
     taal === 'en'
       ? [
-          'Hello,',
-          '',
           'Thank you for your request for a tailored proposal for Qbicle.',
           contact.offerte.reactieTekstEn,
           '',
@@ -234,8 +232,6 @@ export async function vraagOfferteAan(
           'Qbicle',
         ]
       : [
-          'Hallo,',
-          '',
           'Bedankt voor je aanvraag voor een voorstel op maat van Qbicle.',
           contact.offerte.reactieTekst,
           '',
@@ -251,6 +247,10 @@ export async function vraagOfferteAan(
       to: email,
       subject: taal === 'en' ? 'We received your request' : 'We hebben je aanvraag ontvangen',
       text: bevestiging.join('\n'),
+      naam,
+      taal,
+      label: taal === 'en' ? 'Tailored proposal' : 'Offerte op maat',
+      reden: taal === 'en' ? 'You are receiving this email because this address was used to request a proposal on qbicle.nl.' : 'Je ontvangt deze e-mail omdat dit adres is gebruikt voor een offerte-aanvraag op qbicle.nl.',
       tag: 'qbicle-offerte',
     })
     .catch((e: unknown) => console.error('Offerte-bevestiging niet verstuurd:', e instanceof Error ? e.message : e));
