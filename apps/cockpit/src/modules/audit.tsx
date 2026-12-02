@@ -70,6 +70,7 @@ const LABELS: Record<string, string> = {
   'domein.geverifieerd': 'Domein geverifieerd',
   'scan.aangevraagd': 'Scan aangevraagd',
   'scan.hercontrole': 'Hercontrole van een bevinding',
+  'dkim.selector': 'DKIM-naam opgegeven',
   'registratie.afgerond': 'Registratie afgerond',
   'registratie.bestaande_organisatie': 'Registratie: bestaande organisatie gebruikt',
   'abonnement.gestart': 'Abonnement gestart',

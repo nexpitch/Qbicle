@@ -99,3 +99,25 @@ export async function zetKritiek(
   if (!r) throw notFound('Dit asset');
   await audit(p.pool, actor, { organizationId, action: 'asset.kritiek_gezet', subject: r.value, detail: { kritiek } });
 }
+
+/**
+ * "Waar draait je bedrijf op?" in één keer opslaan: aangevinkt = 'ja', niet aangevinkt = 'nee'.
+ * Alleen assets van deze organisatie; onbekende ids worden genegeerd.
+ */
+export async function zetBedrijfskern(
+  p: Pick<Platform, 'pool'>,
+  actor: Actor & { userId: string },
+  organizationId: string,
+  input: { ja: string[]; nee: string[] },
+): Promise<{ ja: number; nee: number }> {
+  await authorize(p.pool, actor.userId, organizationId, 'bevindingen:accepteren');
+  const ja = [...new Set(input.ja.filter(isUuid))];
+  const nee = [...new Set(input.nee.filter(isUuid))].filter((id) => !ja.includes(id));
+  const zet = async (ids: string[], waarde: 'ja' | 'nee') =>
+    ids.length
+      ? (await p.pool.query(`UPDATE asset SET kritiek = $3 WHERE organization_id = $1 AND id = ANY($2::uuid[])`, [organizationId, ids, waarde])).rowCount ?? 0
+      : 0;
+  const r = { ja: await zet(ja, 'ja'), nee: await zet(nee, 'nee') };
+  await audit(p.pool, actor, { organizationId, action: 'asset.kritiek_gezet', subject: 'waar draait je bedrijf op', detail: r });
+  return r;
+}

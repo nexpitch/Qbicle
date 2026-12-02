@@ -34,6 +34,9 @@ const VAST: Record<string, ActieOnderdeel> = {
   'dmarc-instellen': 'mail',
   'dmarc-aanscherpen': 'mail',
   'mail-dichtzetten': 'mail',
+  'mta-sts-instellen': 'mail',
+  'mta-sts-repareren': 'mail',
+  'dkim-vernieuwen': 'mail',
 
   'cert-vernieuwen': 'website',
   'cert-automatisch': 'website',

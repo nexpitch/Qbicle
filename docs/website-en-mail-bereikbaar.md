@@ -38,7 +38,7 @@ zelf verbinding maken met de mailserver van de klant (geen SMTP-probes), en mail
 Alles staat standaard **uit**. Eerst de licentiekeuzes hieronder.
 
 1. Na het mergen: `git pull` en de klantomgeving herstarten (migratie 0090 draait vanzelf), daarna
-   `db/rollen/app-rol.sql` opnieuw draaien.
+   `bash scripts/app-rol.sh` draaien (lokaal doet `bash scripts/klantomgeving.sh` dit vanzelf).
 2. In `.env`:
    - `QBICLE_REPUTATIE=aan` zet de dienst aan. Zonder sleutels controleren we alleen of de mailserver te
      vinden is; de tegel zegt eerlijk dat spamlijsten en Google niet gecontroleerd zijn.

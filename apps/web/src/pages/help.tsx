@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { artikel as vindArtikel, zichtbareArtikelen, kopjes, naarHtml, ONDERWERPEN, type Artikel, type Onderwerp, type Treffer } from '@qbicle/help';
+import { artikel as vindArtikel, zichtbareArtikelen, kopjes, naarHtml, ONDERWERPEN, populaireArtikelen, type Artikel, type HelpZoekUitslag, type Onderwerp } from '@qbicle/help';
 import { raw } from 'hono/html';
 import { FormError, Layout, type NavOrg, type PageUser } from '../layout.tsx';
 
@@ -43,8 +43,71 @@ function ContactBlok(props: { user?: PageUser | undefined; org?: string | undefi
   );
 }
 
+/**
+ * Helpagent in het helpcentrum: dezelfde agent als "Vraag het Qbicle", met deze vraag al ingevuld.
+ * Verborgen tot app.js weet dat de assistent voor deze organisatie aanstaat (alleen ingelogd).
+ * Het antwoord komt pas na een klik: zo kost gewoon zoeken nooit AI-vragen.
+ */
+function HelpagentBlok(props: { q: string; org?: string | undefined }) {
+  if (!props.org) return null;
+  return (
+    <section class="card help-agent" data-as-vraag={props.q} hidden>
+      <div>
+        <h2>Laat de helpagent antwoorden</h2>
+        <p class="muted">Antwoordt alleen uit het helpcentrum en jouw gegevens in Qbicle, met bron. Weet hij het niet, dan zegt hij dat.</p>
+      </div>
+      <button class="btn" type="button">
+        Vraag de helpagent
+      </button>
+    </section>
+  );
+}
+
+/**
+ * Zoekuitslag. Eerlijk: alleen artikelen die echt passen. Gaat geen artikel over de vraag,
+ * dan zeggen we dat, met de knop naar support en de artikelen waar de meeste mensen mee beginnen.
+ */
+function ZoekUitslag(props: { q: string; uitslag?: HelpZoekUitslag | undefined; user?: PageUser | undefined; org?: string | undefined }) {
+  const treffers = props.uitslag?.treffers ?? [];
+  const zeker = Boolean(props.uitslag?.zeker && treffers.length);
+  const supportHref = props.user ? `/help/contact${props.org ? `?org=${props.org}` : ''}` : '/inloggen';
+  const supportKnop = (
+    <a class="btn secondary" href={supportHref}>
+      {props.user ? 'Stel je vraag aan support' : 'Log in om je vraag aan support te stellen'}
+    </a>
+  );
+  if (zeker) {
+    return (
+      <section class="card" aria-live="polite">
+        <h2>Gevonden voor "{props.q}"</h2>
+        <ul class="help-lijst">
+          {treffers.map((t) => (
+            <ArtikelRegel a={t.artikel} org={props.org} />
+          ))}
+        </ul>
+      </section>
+    );
+  }
+  const lijst: Artikel[] = treffers.length ? treffers.map((t) => t.artikel) : populaireArtikelen();
+  return (
+    <section class="card help-geen" aria-live="polite">
+      <h2>Hier hebben we geen artikel over</h2>
+      <p class="muted">
+        We vonden geen artikel dat echt over "{props.q}" gaat. Stel je vraag aan een mens van Qbicle, dan antwoorden we per mail.
+      </p>
+      <p>{supportKnop}</p>
+      <h3 class="klein-kop">{treffers.length ? 'Misschien helpt een van deze' : 'Hier beginnen de meeste mensen'}</h3>
+      <ul class="help-lijst">
+        {lijst.map((a) => (
+          <ArtikelRegel a={a} org={props.org} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** Helpcentrum: zoeken bovenaan, daaronder de artikelen per onderwerp. */
-export function HelpPage(props: { user?: PageUser | undefined; org?: NavOrg | undefined; q?: string | undefined; treffers?: Treffer[] | undefined }) {
+export function HelpPage(props: { user?: PageUser | undefined; org?: NavOrg | undefined; q?: string | undefined; uitslag?: HelpZoekUitslag | undefined }) {
   const orgId = props.org?.id;
   const perOnderwerp = (Object.keys(ONDERWERPEN) as Onderwerp[]).map((o) => ({ o, lijst: zichtbareArtikelen().filter((a) => a.onderwerp === o) })).filter((x) => x.lijst.length);
   return (
@@ -55,18 +118,10 @@ export function HelpPage(props: { user?: PageUser | undefined; org?: NavOrg | un
       </section>
 
       {props.q !== undefined ? (
-        <section class="card">
-          <h2>{props.treffers?.length ? `Gevonden voor "${props.q}"` : `Niets gevonden voor "${props.q}"`}</h2>
-          {props.treffers?.length ? (
-            <ul class="help-lijst">
-              {props.treffers.map((t) => (
-                <ArtikelRegel a={t.artikel} org={orgId} />
-              ))}
-            </ul>
-          ) : (
-            <p class="muted">Probeer een ander woord, of stel je vraag hieronder.</p>
-          )}
-        </section>
+        <>
+          {props.user ? <HelpagentBlok q={props.q} org={orgId} /> : null}
+          <ZoekUitslag q={props.q} uitslag={props.uitslag} user={props.user} org={orgId} />
+        </>
       ) : (
         <div class="help-onderwerpen">
           {perOnderwerp.map(({ o, lijst }) => (
@@ -81,7 +136,8 @@ export function HelpPage(props: { user?: PageUser | undefined; org?: NavOrg | un
           ))}
         </div>
       )}
-      <ContactBlok user={props.user} org={orgId} />
+      {/* Bij geen artikel staat de supportknop al in de uitslag; niet twee keer. */}
+      {props.q !== undefined && !props.uitslag?.zeker ? null : <ContactBlok user={props.user} org={orgId} />}
     </Layout>
   );
 }

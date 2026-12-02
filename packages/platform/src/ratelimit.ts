@@ -29,6 +29,10 @@ export const LIMITS = {
   gratisCheckTotaal: { bucket: 'gratischeck-totaal', max: 300, windowSeconds: 3600 },
   connectorKoppelenPerIp: { bucket: 'connector-koppelen-ip', max: 20, windowSeconds: 3600 },
   connectorCodePerOrg: { bucket: 'connector-code-org', max: 30, windowSeconds: 86400 },
+  // Offerte-aanvraag (openbaar formulier): per bezoeker, per e-mailadres en in totaal.
+  offertePerIp: { bucket: 'offerte-ip', max: 5, windowSeconds: 3600 },
+  offertePerEmail: { bucket: 'offerte-email', max: 3, windowSeconds: 86400 },
+  offerteTotaal: { bucket: 'offerte-totaal', max: 60, windowSeconds: 3600 },
   supportVraagPerGebruiker: { bucket: 'support-gebruiker', max: 10, windowSeconds: 3600 },
 } as const satisfies Record<string, Limit>;
 

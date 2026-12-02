@@ -157,15 +157,18 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { createNodeNet, type Net } from '@qbicle/scanner';
-import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetKritiek } from '@qbicle/platform';
+import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetBedrijfskern, zetKritiek } from '@qbicle/platform';
 import { blokkeerLid, deblokkeerLid, listGeblokkeerd, verwijderGeblokkeerdLid } from '@qbicle/platform';
+import { vraagOfferteAan } from '@qbicle/platform';
 import { accepteerPartnervoorwaarden, bevestigItPartner, getJeItPartners, getPartnerAccount, getTeDoen, slaPartnerProfielOp } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
+import { voegDkimSelectorToe } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
 import { datalekZichtbaar, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
+import { laadKennisbank, leerOverzicht } from '@qbicle/assistent';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
 import {
   awsAccountSjabloon,
@@ -323,6 +326,22 @@ const schemas = {
   subscription: z.object({ pakket: z.string().max(40), interval: z.enum(BILLING_INTERVALS) }),
   cancel: z.object({ reden: z.string().max(40).nullish(), toelichting: z.string().max(1000).nullish() }),
   invoiceRequest: z.object({ toelichting: z.string().max(600) }),
+  // Offerte op maat (groep of holding). Velden los gecontroleerd in platform/offerte.ts; hier alleen de grenzen.
+  offerte: z.object({
+    naam: z.string().max(300).optional(),
+    bedrijf: z.string().max(300).optional(),
+    email: z.string().max(300).optional(),
+    telefoon: z.string().max(60).optional(),
+    domeinen: z.union([z.string().max(10), z.number()]).optional(),
+    werkmaatschappijen: z.union([z.string().max(10), z.number()]).optional(),
+    voorkeur: z.string().max(20).optional(),
+    toelichting: z.string().max(4000).optional(),
+    akkoord: z.union([z.boolean(), z.string().max(10)]).optional(),
+    website: z.string().max(300).optional(),
+    geopend: z.union([z.string().max(20), z.number()]).optional(),
+    bron: z.string().max(40).optional(),
+    taal: z.string().max(5).optional(),
+  }),
   auditSignup: z.object({ email, organisatie: z.string().max(200), pakket: z.string().max(40), land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
   auditAccount: z.object({ organisatie: z.string().max(200), land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
   deal: z.object({
@@ -376,6 +395,7 @@ const schemas = {
   }),
   ontvangerToken: z.object({ token: z.string().trim().min(20).max(64) }),
   datalekAdres: z.object({ adres: z.string().trim().min(3).max(320) }),
+  dkimSelector: z.object({ selector: z.string().min(1).max(200) }),
   dmarcOordeel: z.object({ domainId: z.string().uuid(), sleutel: z.string().min(1).max(300), oordeel: z.enum(['van_ons', 'niet_van_ons', 'terug']) }),
   zelfopgave: z.object({ vraag: z.string().max(20), antwoord: z.string().max(10), toelichting: z.string().max(300).optional() }),
   meldkanaalWijzig: z.object({
@@ -983,6 +1003,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     await zetKritiek(p, user(c), param(c, 'org'), param(c, 'asset'), input.kritiek === 'automatisch' ? null : input.kritiek);
     return c.json({ ok: true });
   });
+  // "Waar draait je bedrijf op?" in één keer: aangevinkt telt zwaarder, de rest niet.
+  v1.put('/organisaties/:org/bedrijfskern', requireUser, async (c) => {
+    const input = await body(c, z.object({ ja: z.array(z.string()).max(200).default([]), getoond: z.array(z.string()).max(200).default([]) }));
+    return c.json(await zetBedrijfskern(p, user(c), param(c, 'org'), { ja: input.ja, nee: input.getoond.filter((id) => !input.ja.includes(id)) }));
+  });
   // WordPress-plug-in ---------------------------------------------------------------
   v1.get('/organisaties/:org/assets/:asset/wordpress', requireUser, async (c) =>
     c.json(await wpKoppeling(p, user(c).userId, param(c, 'org'), param(c, 'asset'))),
@@ -1088,6 +1113,13 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     gratisNet ??= createNodeNet({ timeoutMs: 8000, infoUrl: process.env.QBICLE_SCANNER_INFO_URL || undefined });
     const r = await runGratisCheck(p, { domein }, c.get('actor'), { net: gratisNet });
     return c.json({ resultaat: `/check/${r.token}`, domein: r.samenvatting.domein, hergebruikt: r.hergebruikt });
+  });
+
+  // Offerte op maat voor groepen en holdings (openbaar; zie platform/offerte.ts) ----------------
+  v1.post('/offerte-aanvraag', async (c) => {
+    const input = await body(c, schemas.offerte);
+    await vraagOfferteAan(p, input, c.get('actor'));
+    return c.json({ bericht: 'Bedankt, we hebben je aanvraag ontvangen.' }, 202);
   });
 
   // Qbicle Audit (apart M&A-product) ---------------------------------------------------
@@ -1230,6 +1262,19 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       return c.body(null, 503);
     }
     return c.body(null, 200);
+  });
+  // Helpagent: geschoonde leervragen voor de wekelijkse conceptagent (.github/workflows/helpagent.yml).
+  // Alleen met QBICLE_HELPAGENT_TOKEN (minstens 32 tekens); zonder token bestaat de route niet.
+  // Bevat geen organisatie, gebruiker of inhoud van gesprekken: alleen geschoonde vraagteksten en aantallen.
+  v1.get('/intern/helpagent/leervragen', async (c) => {
+    const token = process.env.QBICLE_HELPAGENT_TOKEN?.trim() ?? '';
+    if (token.length < 32) return c.body(null, 404);
+    const verwacht = Buffer.from(token);
+    const gekregen = Buffer.from(c.req.header('authorization')?.replace(/^Bearer\s+/i, '') ?? '');
+    if (verwacht.length !== gekregen.length || !timingSafeEqual(verwacht, gekregen)) return c.body(null, 404);
+    const weken = Math.max(1, Math.min(26, Number(c.req.query('weken')) || 1));
+    c.header('Cache-Control', 'no-store');
+    return c.json(await leerOverzicht(p.pool, p.assistent?.kennisbank ?? laadKennisbank(), { weken, max: 100 }));
   });
   // Shodan Monitor ---------------------------------------------------------------------
   // Antwoord 200 zodra het geheim klopt, ook als het adres bij niemand hoort (niets verklappen).
@@ -1858,6 +1903,12 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const b = await body(c, schemas.dmarcOordeel);
     await beoordeelAfzender(p, user(c), param(c, 'org'), b.domainId, b.sleutel, b.oordeel === 'terug' ? null : b.oordeel);
     return c.json({ ok: true });
+  });
+
+  // DKIM-naam die de klant zelf opgeeft, als Qbicle de sleutel niet vond (direct opnieuw controleren).
+  v1.post('/organisaties/:org/domeinen/:domain/dkim-selector', requireUser, async (c) => {
+    const b = await body(c, schemas.dkimSelector);
+    return c.json(await voegDkimSelectorToe(p, user(c), param(c, 'org'), param(c, 'domain'), b.selector), 202);
   });
 
   // Datalekcheck (achter vlag QBICLE_DATALEK, standaard uit; zie docs/datalekcheck.md).

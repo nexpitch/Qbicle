@@ -8,10 +8,12 @@ import { facturen } from './facturen.tsx';
 import { gebruik } from './gebruik.tsx';
 import { gebruikers } from './gebruikers.tsx';
 import { gezondheid } from './gezondheid.tsx';
+import { helpagent } from './helpagent.tsx';
 import { home } from './home.tsx';
 import { incasso } from './incasso.tsx';
 import { klanten } from './klanten.tsx';
 import { medewerkers } from './medewerkers.tsx';
+import { offertes } from './offertes.tsx';
 import { placeholder } from './placeholder.tsx';
 import { status } from './status.tsx';
 import { qbicleAudit } from './qbicle-audit.tsx';
@@ -27,6 +29,7 @@ export const MODULES: CockpitModule[] = [
 
   // Klanten
   klanten,
+  offertes,
   gebruikers,
   qbicleAudit,
 
@@ -42,6 +45,7 @@ export const MODULES: CockpitModule[] = [
   bronnen,
   status,
   support,
+  helpagent,
   agents,
   beveiliging,
 

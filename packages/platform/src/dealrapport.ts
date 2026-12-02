@@ -95,6 +95,9 @@ const HERSTEL_UREN: Record<string, [number, number]> = {
   'software-bijwerken': [8, 40],
   'server-bijwerken': [4, 24],
   'mail-dichtzetten': [1, 1],
+  'mta-sts-instellen': [1, 3],
+  'mta-sts-repareren': [1, 2],
+  'dkim-vernieuwen': [1, 2],
   'dnssec-aanzetten': [1, 2],
   'dnssec-repareren': [2, 4],
   'caa-instellen': [0.5, 1],
@@ -117,7 +120,7 @@ const VOOR_DE_DEAL_STANDAARD = 'Herstel opnemen in het 100-dagenplan; geen invlo
 const WIE: Record<string, string> = { zelf: 'Koper (nieuwe eigenaar)', 'it-partner': 'IT-partner', webbouwer: 'Webbouwer', hosting: 'Hostingpartij' };
 
 const SOFTWARE_KEYS = /^web\.(software|server|bibliotheek)_|^web\.version_disclosed$/;
-const MAIL_CHECKS = new Set(['mail.mx', 'mail.spf', 'mail.dmarc', 'mail.dkim', 'dns.dnssec', 'dns.caa', 'mail.nagemaakt']);
+const MAIL_CHECKS = new Set(['mail.mx', 'mail.spf', 'mail.dmarc', 'mail.dkim', 'mail.mtasts', 'dns.dnssec', 'dns.caa', 'mail.nagemaakt']);
 const COMPLIANCE_KEYS = /^web\.(securitytxt|cookie)_/;
 
 function tegelVoorFindings(

@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { BasisPakket, GratisCheckSamenvatting, GratisKop, KopStatus } from '@qbicle/platform';
+import type { BasisPakket, GratisCheckSamenvatting, GratisKop, KopStatus, MailOnderdeelStatus, MailOpOrde } from '@qbicle/platform';
 import { datum, FormError, Layout, Status, type PageUser } from '../layout.tsx';
 import { AanmeldMelding, AccountKnoppenBlok, type AccountKnoppen } from './aanmelden.tsx';
 
@@ -15,14 +15,18 @@ const STATUS: Record<KopStatus, { kind: 'ok' | 'warn' | 'unk'; label: string }> 
   niet_gecontroleerd: { kind: 'unk', label: 'Niet gecontroleerd' },
 };
 
-export function GratisCheckPage(props: { user?: PageUser | undefined; domein?: string | undefined }) {
+export function GratisCheckPage(props: { user?: PageUser | undefined; domein?: string | undefined; mail?: boolean }) {
   return (
-    <Layout title="Gratis check" user={props.user} minimal>
+    <Layout title={props.mail ? 'Gratis mailcheck' : 'Gratis check'} user={props.user} minimal>
       <div class="gc">
         <div class="intro center">
-          <span class="eyebrow">Gratis check · zonder account</span>
-          <h1>Hoe staat jouw domein ervoor?</h1>
-          <p class="lead">Vul je domeinnaam in. Binnen een minuut zie je één getal: hoe snel je iets moet doen.</p>
+          <span class="eyebrow">{props.mail ? 'Gratis mailcheck' : 'Gratis check'} · zonder account</span>
+          <h1>{props.mail ? 'Kan iemand mail sturen alsof die van jou komt?' : 'Hoe staat jouw domein ervoor?'}</h1>
+          <p class="lead">
+            {props.mail
+              ? 'Vul je domeinnaam in. Binnen een minuut weet je het, en zie je hoe je mail ervoor staat. Je hoeft zelf niets uit te zoeken.'
+              : 'Vul je domeinnaam in. Binnen een minuut zie je één getal: hoe snel je iets moet doen.'}
+          </p>
         </div>
         <form class="card narrow stack-sm gc-form" data-api="/api/v1/gratis-check" data-next-veld="resultaat" method="post" action="/check">
           <FormError />
@@ -54,6 +58,43 @@ export function GratisCheckPage(props: { user?: PageUser | undefined; domein?: s
         </p>
       </div>
     </Layout>
+  );
+}
+
+const MAIL_STATUS: Record<MailOnderdeelStatus, { kind: 'ok' | 'warn' | 'unk' | 'info'; label: string }> = {
+  goed: { kind: 'ok', label: 'Goed' },
+  aandacht: { kind: 'warn', label: 'Aandacht' },
+  niet_gecontroleerd: { kind: 'unk', label: 'Niet gecontroleerd' },
+  later: { kind: 'info', label: 'Later' },
+};
+const ANTWOORD: Record<MailOpOrde['antwoord'], 'ok' | 'warn' | 'crit' | 'unk'> = { nee: 'ok', deels: 'warn', ja: 'crit', onbekend: 'unk' };
+
+/** Mail op orde: één vraag, één antwoord, vier lampjes. De oplossing staat in het account (na domeinbevestiging). */
+function MailOpOrdeBlok(props: { m: MailOpOrde; domein: string }) {
+  const { m } = props;
+  return (
+    <section class={`card gc-mail gc-mail-${m.antwoord}`} aria-labelledby="gc-mail-kop">
+      <span class="eyebrow">Mail op orde</span>
+      <h2 id="gc-mail-kop">Kan iemand mail sturen alsof die van {props.domein} komt?</h2>
+      <p class="gc-mail-antwoord">
+        <Status kind={ANTWOORD[m.antwoord]}>{m.kop}</Status>
+      </p>
+      <p class="small">{m.zin}</p>
+      <ul class="gc-lampjes" aria-label="Hoe je mail ervoor staat">
+        {m.onderdelen.map((o) => (
+          <li class={`gc-lampje gc-${o.status}`}>
+            <span class={`gc-lamp st-${MAIL_STATUS[o.status].kind}`} aria-hidden="true">
+              <i />
+            </span>
+            <div>
+              <b>{o.naam}</b>
+              <p class="small muted">{o.zin}</p>
+            </div>
+            <span class="sr-only">{MAIL_STATUS[o.status].label}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -104,6 +145,8 @@ export function GratisCheckResultaatPage(props: {
               : 'Gratis account, zonder betaalgegevens. Na bevestiging dat het domein van jou is, zie je welke punten het zijn en hoe je ze oplost.'}
           </p>
         </section>
+
+        {s.mail ? <MailOpOrdeBlok m={s.mail} domein={s.domein} /> : null}
 
         {s.platform?.naam === 'WordPress' ? (
           <section class="card gc-wordpress wp-verbind stack-xs" aria-labelledby="gc-wp-kop">

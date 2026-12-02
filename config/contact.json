@@ -1,0 +1,16 @@
+{
+  "_uitleg": "Contactgegevens die op de pakkettenpagina's staan (platform en www.qbicle.nl). Erik gaf 2-12-2026 zijn nummer zelf voor publicatie: 'Bel met onze Client Service Director - Erik Bakermans'. Wijzig hier en herstart de app; nergens anders in de code staat het nummer. 'tel' is het nummer voor de tel:-link (internationaal, zonder spaties), 'telefoon' hoe het op het scherm staat.",
+  "clientServiceDirector": {
+    "naam": "Erik Bakermans",
+    "functie": "Client Service Director",
+    "functieEn": "Client Service Director",
+    "telefoon": "06 21 86 22 35",
+    "tel": "+31621862235"
+  },
+  "_offerte": "Offerte op maat voor groepen en holdings. 'reactieTekst' staat na het versturen en in de bevestigingsmail: beloof alleen wat in de praktijk haalbaar is (Erik beslist; '1 werkdag' alleen als dat elke week lukt). 'bewaarMaanden': aanvragen die niet tot een klant leiden, ruimt de worker zoveel maanden na de laatste wijziging op (juristpunt). Wie een melding krijgt staat NIET hier maar in de omgeving: QBICLE_OFFERTE_MELDING_AAN (kommagescheiden); leeg = alle actieve cockpit-beheerders.",
+  "offerte": {
+    "reactieTekst": "We nemen binnen twee werkdagen persoonlijk contact met je op.",
+    "reactieTekstEn": "We will contact you personally within two working days.",
+    "bewaarMaanden": 12
+  }
+}

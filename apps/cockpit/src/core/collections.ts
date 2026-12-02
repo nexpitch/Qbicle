@@ -208,10 +208,11 @@ export async function prepareRun(
       current_period_end: Date;
       pending_plan: string | null;
       pending_interval: 'maand' | 'jaar' | null;
+      pending_from: Date | null;
     }>(
       q,
       `SELECT s.id, s.organization_id, s.plan, s.billing_interval, s.monthly_price_cents,
-              coalesce(s.current_period_end, s.trial_ends_at) AS current_period_end, s.pending_plan, s.pending_interval
+              coalesce(s.current_period_end, s.trial_ends_at) AS current_period_end, s.pending_plan, s.pending_interval, s.pending_from
          FROM subscription s JOIN organization o ON o.id = s.organization_id
         -- Zelfde regel als needsRenewal() in billing.ts: ook een opgezegd abonnement binnen
         -- de opzegtermijn krijgt nog één verlenging.
@@ -251,7 +252,9 @@ export async function prepareRun(
     for (const due1 of due) {
       // Geplande downgrade of andere betaaltermijn: reken met het nieuwe pakket, maar wijzig nog niets.
       // De wissel gaat pas in als de betaling binnen is (syncPayment) of de klant zelf betaalt.
-      const pendingPlan = due1.pending_plan && due1.pending_interval ? findPlan(p.catalog, due1.pending_plan) : undefined;
+      // Overstap van een jaarcontract binnen de opzegtermijn (pending_from later): eerst nog een jaar zoals nu.
+      const pendingNu = !due1.pending_from || new Date(due1.pending_from).getTime() <= new Date(due1.current_period_end).getTime();
+      const pendingPlan = pendingNu && due1.pending_plan && due1.pending_interval ? findPlan(p.catalog, due1.pending_plan) : undefined;
       const s = pendingPlan
         ? { plan: pendingPlan.id, interval: due1.pending_interval!, monthlyPriceCents: pendingPlan.maandprijsCenten[due1.pending_interval!] }
         : { plan: due1.plan, interval: due1.billing_interval as 'maand' | 'jaar', monthlyPriceCents: due1.monthly_price_cents };
@@ -606,7 +609,8 @@ async function recheckItems(p: Platform, q: Queryable, runId: string, actor: Act
             i.period_start > now() + make_interval(days => $2) AS too_early,
             -- Pakket of termijn sinds klaarzetten gewijzigd (downgrade ingetrokken, upgrade, nieuwe wissel)?
             (i.plan IS NOT NULL AND (i.plan, i.billing_interval) IS DISTINCT FROM
-              (coalesce(s.pending_plan, s.plan), coalesce(s.pending_interval, s.billing_interval))) AS plan_changed
+              (CASE WHEN s.pending_plan IS NOT NULL AND (s.pending_from IS NULL OR s.pending_from <= i.period_start)
+                    THEN (s.pending_plan, s.pending_interval) ELSE (s.plan, s.billing_interval) END)) AS plan_changed
        FROM collection_item i
        JOIN subscription s ON s.id = i.subscription_id
        JOIN organization o ON o.id = i.organization_id

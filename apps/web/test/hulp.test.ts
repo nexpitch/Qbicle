@@ -75,6 +75,17 @@ describe.skipIf(!hasDb)('meldingen, systeemstatus en helpcentrum', () => {
   it('helpcentrum: openbaar, zoeken, artikel; vraag stellen wordt een ticket', async () => {
     expect(await (await web.request('/help')).text()).toContain('Hoe kunnen we helpen?');
     expect(await (await web.request('/help?q=dmarc')).text()).toContain('Wat is DMARC en waarom heb je het nodig?');
+    // Eerlijk zoeken (2-12-2026): de hackvraag vindt het eigen artikel, niet acht losse artikelen.
+    const hack = await (await web.request(`/help?q=${encodeURIComponent('kan ik Qbicle ook hacken en hoe moet ik dit doen?')}`)).text();
+    expect(hack).toContain('Kan ik Qbicle zelf testen of hacken?');
+    expect(hack).not.toContain('Wat is DMARC en waarom heb je het nodig?');
+    expect(hack).not.toContain('Hier hebben we geen artikel over');
+    // Geen artikel: dat zeggen we, met support en de populaire artikelen.
+    const geen = await (await web.request(`/help?q=${encodeURIComponent('Wat wordt het weer morgen in Utrecht?')}`)).text();
+    expect(geen).toContain('Hier hebben we geen artikel over');
+    expect(geen).toContain('Log in om je vraag aan support te stellen');
+    expect(geen).toContain('Wat het getal op je overzicht betekent');
+    expect(geen).not.toContain('Kom je er niet uit?');
     const art = await (await web.request('/help/domein-bevestigen')).text();
     expect(art).toContain('Bevestigen met een DNS-regel');
     expect((await web.request('/help/bestaat-niet')).status).toBe(404);
@@ -87,5 +98,37 @@ describe.skipIf(!hasDb)('meldingen, systeemstatus en helpcentrum', () => {
     expect(t).toEqual({ organization_id: org, channel: 'app', category: 'scan', requester_email: 'hulp@test.nl' });
     const klaar = await (await web.request(`/help/contact?verstuurd=${nummer}`, { headers: { cookie } })).text();
     expect(klaar).toContain('Je vraag is binnen');
+  });
+
+  it('helpagent: zoeken zonder artikel wordt een geschoonde les (alleen ingelogd), met knop naar de helpagent', async () => {
+    await p.pool.query('DELETE FROM help_leervraag');
+    // Anoniem zoeken legt niets vast.
+    await web.request(`/help?q=${encodeURIComponent('Hoe exporteer ik naar Excel?')}`);
+    expect((await p.pool.query('SELECT count(*)::int AS n FROM help_leervraag')).rows[0].n).toBe(0);
+    const html = await (await web.request(`/help?q=${encodeURIComponent('Kan ik exporteren naar Excel voor hulp-bv.nl?')}&org=${org}`, { headers: { cookie } })).text();
+    expect(html).toContain('data-as-vraag="Kan ik exporteren naar Excel voor hulp-bv.nl?"');
+    expect(html).toContain('Vraag de helpagent');
+    const { rows } = await p.pool.query('SELECT bron, tekst FROM help_leervraag');
+    expect(rows).toEqual([{ bron: 'zoeken', tekst: 'Kan ik exporteren naar Excel voor [domein]?' }]);
+    // Een zoekvraag met een goed artikel is geen les.
+    await web.request('/help?q=dmarc', { headers: { cookie } });
+    expect((await p.pool.query('SELECT count(*)::int AS n FROM help_leervraag')).rows[0].n).toBe(1);
+  });
+
+  it('helpagent: leervragen alleen met het juiste token, zonder organisatie', async () => {
+    const pad = '/api/v1/intern/helpagent/leervragen?weken=2';
+    delete process.env.QBICLE_HELPAGENT_TOKEN;
+    expect((await web.request(pad)).status).toBe(404);
+    process.env.QBICLE_HELPAGENT_TOKEN = 't'.repeat(40);
+    try {
+      expect((await web.request(pad, { headers: { authorization: 'Bearer fout' } })).status).toBe(404);
+      const res = await web.request(pad, { headers: { authorization: `Bearer ${'t'.repeat(40)}` } });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { totaal: number; onderwerpen: { vraag: string }[] };
+      expect(body.onderwerpen[0]!.vraag).toBe('Kan ik exporteren naar Excel voor [domein]?');
+      expect(JSON.stringify(body)).not.toContain(org);
+    } finally {
+      delete process.env.QBICLE_HELPAGENT_TOKEN;
+    }
   });
 });

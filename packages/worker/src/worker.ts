@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type pg from 'pg';
-import { BEWAKING_CHECKS, TWEEDE_METING_MINUTEN, TWEEDE_METING_UITERLIJK_UUR, ctFeiten, datumKort, many, meldViaKanalen, one, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
+import { BEWAKING_CHECKS, TWEEDE_METING_MINUTEN, TWEEDE_METING_UITERLIJK_UUR, ctFeiten, datumKort, dkimSelectorsVoorScan, many, meldViaKanalen, one, referentieVoor, signaalOpmaak, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
 import { CHECKS, DomainNotFoundError, metContrast, type ContrastResultaat, type ToegankelijkheidRapport, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
 import { ACTIONS, WEIGHTS } from '@qbicle/score';
@@ -204,6 +204,8 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
         onCheck: (r) => progress.checkDone(r),
         ...(ctEenmaal ? { ct: ctEenmaal } : {}),
         ...(ctx.extraSubdomeinen ? { extraSubdomeinen: ctx.extraSubdomeinen } : {}),
+        // DKIM-namen van de klant en uit de DMARC-rapporten (Mail namens jou), naast de vaste lijst.
+        dkimSelectors: () => dkimSelectorsVoorScan(ctx.pool, job.domainId).catch(() => []),
         ...(job.checkKeys ? { checks: checksFor(job) } : {}),
       }),
       ctx.timeoutMinutes,
@@ -269,6 +271,8 @@ async function mailFirstScan(ctx: WorkerContext, job: ScanJob, r: StoreResult): 
           `We hebben ${job.domainName} voor het eerst bekeken, zoals een gewone bezoeker dat doet. ${wat}\n\n` +
           `Bekijk het overzicht:\n${link}\n\n` +
           `Vanaf nu kijken we elke week opnieuw en laten we zien wat er veranderd is.`,
+        label: 'Eerste scan',
+        reden: 'Je ontvangt deze e-mail omdat je eigenaar of beheerder bent in Qbicle en meldingen per e-mail aan hebt.',
       });
     } catch {
       // LoggingMailer legt de fout al vast in de cockpit.
@@ -309,6 +313,7 @@ async function mailHerinneringen(ctx: WorkerContext, job: ScanJob, items: StoreR
             `${h.detail}\n\n` +
             `In Qbicle staat het bij je acties, met de stappen om het op te lossen:\n${link}\n\n` +
             'Je krijgt deze herinnering omdat Qbicle vervaldatums voor je bijhoudt: alles wat binnen twee weken verloopt, zetten we bij je acties. Geen mail meer over meldingen? Zet het uit bij Meldingen (het belletje).',
+          label: 'Herinnering',
         });
       } catch {
         // LoggingMailer legt de fout al vast in de cockpit.
@@ -449,19 +454,22 @@ export async function meldSignalen(
   const urgent = melden.some((m) => m.ernst === 'crit');
   await meldKanalen(ctx, organizationId, { ernst: urgent ? 'crit' : 'warn', titel: tekst.titel, regels: melden.map((m) => m.titel), link });
   if (!ctx.mailer) return;
-  const to = await many<{ email: string }>(
+  const to = await many<{ email: string; naam: string | null }>(
     ctx.pool,
-    `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
+    `SELECT u.email, NULLIF(trim(u.display_name), '') AS naam FROM membership m JOIN app_user u ON u.id = m.user_id
       WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND u.meldingen_mail ORDER BY u.email LIMIT 10`,
     [organizationId],
   );
   const subject = urgent ? (tekst.onderwerpUrgent ?? `Belangrijk: ${tekst.titel}`) : tekst.titel;
-  const regels = melden.slice(0, 5).map((m) => `- ${m.ernst === 'crit' ? '[Direct nakijken] ' : ''}${m.titel}`).join('\n');
+  const org = await one<{ name: string }>(ctx.pool, 'SELECT name FROM organization WHERE id = $1', [organizationId]);
+  const getoond = melden.slice(0, 5);
+  const regels = getoond.map((m) => `- ${m.ernst === 'crit' ? '[Direct nakijken] ' : ''}${m.titel} (${referentieVoor(m.id)})`).join('\n');
   const meer = melden.length > 5 ? `\n- en nog ${melden.length - 5} meer` : '';
+  const opmaak = signaalOpmaak(ctx.appOrigin ?? 'http://localhost:3000', organizationId, org?.name ?? null, melden, tekst);
   let verstuurd = false;
-  for (const { email } of to) {
+  for (const { email, naam } of to) {
     try {
-      await ctx.mailer.send({ to: email, subject, text: `${tekst.inleiding}\n\n${regels}${meer}\n\n${tekst.slot}\n\n${link}` });
+      await ctx.mailer.send({ to: email, naam, subject, text: `${tekst.inleiding}\n\n${regels}${meer}\n\n${tekst.slot}\n\n${link}`, opmaak, tag: 'qbicle-bewaking' });
       verstuurd = true;
     } catch {
       // LoggingMailer legt de fout al vast in de cockpit.
@@ -493,6 +501,8 @@ export async function heartbeat(pool: pg.Pool, workerId: string, delta: { klaar?
   // Bewaartermijn gesprekken met de Qbicle Assistent (standaard 90 dagen, zie docs/assistent.md).
   const bewaarDagen = Number(process.env.QBICLE_ASSISTENT_BEWAARDAGEN) > 0 ? Number(process.env.QBICLE_ASSISTENT_BEWAARDAGEN) : 90;
   await pool.query('DELETE FROM assistent_gesprek WHERE created_at < now() - make_interval(days => $1)', [bewaarDagen]);
+  // Bewaartermijn leervragen van de helpagent: 26 weken (geschoond en zonder organisatie, zie docs/helpagent.md).
+  await pool.query("DELETE FROM help_leervraag WHERE week < (current_date - interval '26 weeks')::date");
 }
 
 /** Werkt de wachtrij af tot hij leeg is (of tot `max` scans). */

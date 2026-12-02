@@ -19,7 +19,8 @@ Bestaat het domein niet in DNS, of werkt DNS niet, dan stopt de scan met een mel
 |---|---|---|
 | `mail.spf` | 0 | ontbreekt, meerdere records, syntaxfout, `+all`, `?all`, geen afsluiting, meer dan 10 lookups, verwijzing zonder SPF |
 | `mail.dmarc` | 0 | ontbreekt, meerdere records, geen geldig beleid, `p=none`, `pct` onder 100, `sp=none`, geen rapportage-adres |
-| `mail.dkim` | 0 | bekende selectors van grote providers; niets gevonden = Onbekend, nooit een bevinding |
+| `mail.dkim` | 0 | bekende selectors van grote providers, plus namen uit de DMARC-rapporten en door de klant opgegeven (zie [mail-op-orde.md](mail-op-orde.md)); sleutel korter dan 1024 bits; niets gevonden = Onbekend, nooit een bevinding |
+| `mail.mtasts` | 1 | MTA-STS en TLS-rapportage: ontbreekt (pas als DMARC streng staat), beleid onleesbaar (webadres weg, intern adres, certificaat, doorsturen, foutcode), beleid ongeldig, **mailserver ontbreekt in het beleid** (afdwingen = mail wordt geweigerd), testing, uitgeschakeld, geen TLS-rapportage; één GET naar `https://mta-sts.<domein>`, geen SMTP-verbinding |
 | `dns.dnssec` | 0 | ontbreekt, kapot (resolver weigert); via een validerende DNS-over-HTTPS-resolver |
 | `dns.caa` | 0 | ontbreekt |
 | `tls.certificate` | 1 | verlopen, keten onvolledig, zelfgemaakt, ongeldig, verkeerde naam, verloopt binnen 14 of 30 dagen |
@@ -44,10 +45,10 @@ Websitechecks draaien op het hoofddomein en `www`, als die een publiek IP-adres 
 
 ## Bekende beperkingen
 
-- DKIM-selectors zijn niet op te vragen; we kunnen alleen raden. Daarom is "niet gevonden" Onbekend.
+- DKIM-selectors zijn niet op te vragen; we raden (vaste lijst), lezen ze uit DMARC-rapporten of vragen de klant. "Niet gevonden" blijft Onbekend.
 - De DNSSEC-check gebruikt standaard de DNS-over-HTTPS-API van Cloudflare. Voor productie kiezen we een resolver die past bij de EU-hostingkeuze (instelbaar via `QBICLE_DOH_URL`).
 - Certificaatvalidatie gebruikt de vertrouwde CA-lijst van Node.js (Mozilla).
-- MTA-STS, TLS-RPT, CT-logs, RDAP (domeinverloop, registrar-lock), zwevende CNAME's en subdomeinen volgen in de volgende stap.
+- MTA-STS en TLS-RPT zitten erin (2-12-2026). Of de mailservers zelf STARTTLS goed doen, controleren we niet: dat vraagt een SMTP-verbinding met de servers van de mailpartij (scangrenzen). CT-logs, RDAP (domeinverloop, registrar-lock), zwevende CNAME's en subdomeinen volgen in de volgende stap.
 
 
 ## Domeinverloop (`domein.verloop`, 2-12-2026)

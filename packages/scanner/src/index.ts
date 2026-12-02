@@ -24,7 +24,12 @@ export { lookalikeCheck, varianten, nagemaaktUitleg, makkelijkNamaakbaar, spfSta
 export * from './rdap.ts';
 export * from './toegankelijkheid.ts';
 export { toegankelijkheidCheck } from './checks/toegankelijkheid.ts';
+export * from './vindbaarheid.ts';
+export { BEKENDE_BOTS, type BekendeBot, type BotSoort } from './kennis/ai-bots.ts';
+export { vindbaarheidCheck, vindbaarheidAan } from './checks/vindbaarheid.ts';
 export * from './nieuws.ts';
 export { PRODUCTS, productByKey, type ProductDef } from './kennis/software.ts';
 export * from './contrast.ts';
 export { platformHerkenningCheck, type PlatformHerkenning } from './platformherkenning.ts';
+export { mtaStsCheck, parseMtaStsPolicy, mxPastBijPatroon, mxNietInBeleid, mtaStsVoorstel, parseStsRecord, parseTlsRptRecord, type MtaStsPolicy, type MtaStsMode } from './checks/mtasts.ts';
+export { dkimCheck, normaliseerSelector, dkimSleutelBits, DKIM_SELECTORS, MAX_EXTRA_SELECTORS, type DkimBron, type DkimSleutel } from './checks/dkim.ts';

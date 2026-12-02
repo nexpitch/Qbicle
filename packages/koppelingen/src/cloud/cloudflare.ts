@@ -22,6 +22,9 @@ export const CLOUDFLARE_RECHTEN = [
   { naam: 'Zone → Zone-instellingen → Lezen', uitleg: 'Instellingen zoals de SSL/TLS-modus en "Altijd HTTPS gebruiken".' },
 ];
 
+/** Optioneel recht voor Vindbaarheid: of "AI-bots blokkeren" aanstaat. Zonder dit recht: niet gecontroleerd. */
+export const CLOUDFLARE_RECHT_VINDBAARHEID = { naam: 'Zone → Bot Management → Lezen (optioneel)', uitleg: 'Alleen om te zien of "AI-bots blokkeren" aanstaat, voor het tabblad Vindbaarheid.' };
+
 /** Herkent een Cloudflare-token aan de vorm (40 tekens). Geen echte controle: dat doet verifieer. */
 export function lijktCloudflareToken(t: string): boolean {
   return /^[A-Za-z0-9_-]{40}$/.test(t.trim());
@@ -37,6 +40,12 @@ export interface CfZoneRuw {
   /** null = niet kunnen lezen. */
   records: { naam: string; type: string; inhoud: string; proxied: boolean }[] | null;
   instellingen: { ssl?: string; altijdHttps?: string; minTls?: string } | null;
+  /**
+   * Vindbaarheid (2-12-2026): staat "AI-bots blokkeren" aan voor deze zone? Uit Bot Management
+   * (`ai_bots_protection`). Vraagt het extra, optionele recht Zone → Bot Management → Lezen;
+   * zonder dat recht null = niet gecontroleerd (nooit "niet geblokkeerd").
+   */
+  aiBots?: 'block' | 'disabled' | 'only_on_ad_pages' | null;
 }
 export interface CloudflareRuw {
   zones: CfZoneRuw[] | null;
@@ -163,7 +172,22 @@ export async function leesCloudflare(token: string, f: Fetch = fetch): Promise<C
         return { ssl: w('ssl'), altijdHttps: w('always_use_https'), minTls: w('min_tls_version') };
       })
       .catch(() => null);
-    uit.push({ naam: z.name, status: z.status, records, instellingen: inst });
+    const aiBots = await get<{ ai_bots_protection?: string }>(f, token, `/zones/${z.id}/bot_management`)
+      .then((b) => (b.ai_bots_protection === 'block' || b.ai_bots_protection === 'disabled' || b.ai_bots_protection === 'only_on_ad_pages' ? b.ai_bots_protection : null))
+      .catch(() => null);
+    uit.push({ naam: z.name, status: z.status, records, instellingen: inst, aiBots });
   }
   return { zones: uit, teVeel: [] };
+}
+
+/**
+ * Vindbaarheid: één zin over "AI-bots blokkeren" in Cloudflare, voor het tabblad Vindbaarheid.
+ * Dicht het gat dat we van buiten niet kunnen zien: een firewall die AI-bots tegenhoudt. Ter info,
+ * want het is vaak een bewuste keuze. null = niet gecontroleerd.
+ */
+export function cloudflareAiBotsZin(zone: Pick<CfZoneRuw, 'naam' | 'aiBots'>): { stand: 'info' | 'ok' | 'niet'; zin: string } {
+  if (zone.aiBots === 'block') return { stand: 'info', zin: `In Cloudflare staat "AI-bots blokkeren" aan voor ${zone.naam}: AI-diensten zoals ChatGPT en Claude komen er dan niet langs. Is dat bewust? Dan hoef je niets te doen.` };
+  if (zone.aiBots === 'only_on_ad_pages') return { stand: 'info', zin: `In Cloudflare blokkeert ${zone.naam} AI-bots alleen op pagina's met advertenties.` };
+  if (zone.aiBots === 'disabled') return { stand: 'ok', zin: `In Cloudflare staat "AI-bots blokkeren" uit voor ${zone.naam}.` };
+  return { stand: 'niet', zin: `Niet gecontroleerd: het Cloudflare-token mag de botinstellingen van ${zone.naam} niet lezen (Zone → Bot Management → Lezen).` };
 }

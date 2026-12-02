@@ -14,6 +14,13 @@ export interface AssistentConfig {
   modus: 'aan' | 'beta';
   /** Model voor vragen en uitleg. */
   model: string;
+  /**
+   * Helpagent: model voor helpvragen zonder klantgegevens (alleen kennisbank). Goedkoper;
+   * gaat de vraag toch over de eigen situatie, dan neemt `model` het over.
+   */
+  helpModel: string;
+  /** Zoveel kennisbankartikelen gaan mee naar het helpmodel. */
+  helpArtikelen: number;
   /** Harde cap per organisatie per kalendermaand (Europe/Amsterdam), in dollars. */
   capDollarPerMaand: number;
   /** Vanaf dit percentage van de cap tonen we een melding. */
@@ -35,6 +42,8 @@ export interface AssistentConfig {
 export const DEFAULT_ASSISTENT_CONFIG: AssistentConfig = {
   modus: 'beta',
   model: 'claude-sonnet-5-5',
+  helpModel: 'claude-haiku-5-5',
+  helpArtikelen: 3,
   capDollarPerMaand: 2,
   waarschuwingProcent: 80,
   maxRondes: 5,
@@ -56,6 +65,7 @@ export function assistentConfigFromEnv(env: NodeJS.ProcessEnv = process.env): As
     ...d,
     modus: env.QBICLE_ASSISTENT === 'aan' ? 'aan' : 'beta',
     model: env.QBICLE_ASSISTENT_MODEL?.trim() || d.model,
+    helpModel: env.QBICLE_HELPAGENT_MODEL?.trim() || d.helpModel,
     capDollarPerMaand: n('QBICLE_ASSISTENT_CAP_DOLLAR', d.capDollarPerMaand),
     bewaarDagen: n('QBICLE_ASSISTENT_BEWAARDAGEN', d.bewaarDagen),
   };

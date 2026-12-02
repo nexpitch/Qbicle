@@ -5,5 +5,6 @@ if (!defined('WP_UNINSTALL_PLUGIN')) {
 }
 delete_option('qbicle_sleutel');
 delete_option('qbicle_status');
+delete_option('qbicle_botbezoeken');
 wp_clear_scheduled_hook('qbicle_dagelijks');
 delete_transient('qbicle_signalen');

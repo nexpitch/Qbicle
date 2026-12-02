@@ -30,6 +30,14 @@ describe.skipIf(!hasDb)('register systemen (web)', () => {
   });
   afterAll(async () => p?.close());
 
+  it('menu-item Systemen alleen voor Business of vanaf 51 medewerkers', async () => {
+    const nav = async () => (await (await page(`/o/${org}/acties`)).text()).includes(`href="/o/${org}/systemen">Systemen</a>`);
+    expect(await nav()).toBe(false);
+    await p.pool.query(`UPDATE organization SET medewerkers = '51-250' WHERE id = $1`, [org]);
+    expect(await nav()).toBe(true);
+    await p.pool.query(`UPDATE organization SET medewerkers = NULL WHERE id = $1`, [org]);
+  });
+
   it('lege pagina nodigt uit om te beginnen', async () => {
     const html = await (await page(`/o/${org}/systemen`)).text();
     expect(html).toContain('Nog geen systemen');

@@ -117,7 +117,7 @@ describe.skipIf(!hasDb)('Qbicle Assistent (database)', () => {
         ? eind({ antwoord: 'DMARC houdt nepmail tegen.', bron_ids: ['kb:dmarc'] })(params)
         : tool('kennisbank_zoeken', { vraag: 'dmarc' })(params);
     const { a, m } = maak(Array.from({ length: DEFAULT_ASSISTENT_CONFIG.maxRondes }, () => blijfZoeken));
-    const r = await stelVraag(a, p, anna, { organizationId: orgA, vraag: 'Wat is DMARC?' });
+    const r = await stelVraag(a, p, anna, { organizationId: orgA, vraag: 'Staat DMARC bij mij goed?' });
     expect(r).toMatchObject({ weetNiet: false, antwoord: 'DMARC houdt nepmail tegen.' });
     expect(m.aanroepen).toHaveLength(DEFAULT_ASSISTENT_CONFIG.maxRondes);
     expect(m.aanroepen.slice(0, -1).every((x) => !('tool_choice' in x))).toBe(true);
@@ -168,13 +168,13 @@ describe.skipIf(!hasDb)('Qbicle Assistent (database)', () => {
     // $1,99 al verbruikt (in micro-euro's, zoals ai_call het opslaat).
     await p.pool.query("INSERT INTO ai_call (organization_id, feature, model, cost_micros) VALUES ($1, 'assistent-vraag', 'claude-sonnet-5-5', $2)", [org, Math.round(1.99 * usage.kosten.dollarNaarEuro * 1e6)]);
     const { a, m } = maak([eind({ antwoord: 'x', bron_ids: [] })]);
-    const r = await stelVraag(a, p, anna, { organizationId: org, vraag: 'Wat moet ik doen?' });
+    const r = await stelVraag(a, p, anna, { organizationId: org, vraag: 'Wat moet ik als eerste doen?' });
     expect(m.aanroepen).toHaveLength(0);
     expect(r.weetNiet).toBe(true);
     expect(r.antwoord).toMatch(/AI-vragen voor deze maand gebruikt/);
 
     await p.pool.query("INSERT INTO ai_call (organization_id, feature, model, cost_micros) VALUES ($1, 'assistent-vraag', 'claude-sonnet-5-5', $2)", [org, Math.round(0.02 * usage.kosten.dollarNaarEuro * 1e6)]);
-    await expect(stelVraag(a, p, anna, { organizationId: org, vraag: 'En nu?' })).rejects.toMatchObject({ code: 'te_veel_verzoeken' });
+    await expect(stelVraag(a, p, anna, { organizationId: org, vraag: 'En wat moet ik nu met mijn score?' })).rejects.toMatchObject({ code: 'te_veel_verzoeken' });
     const s = await assistentStatus(a, p, anna.userId, org);
     expect(s.cap).toMatchObject({ status: 'op', procent: 100 });
   });

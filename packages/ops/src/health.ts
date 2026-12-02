@@ -188,7 +188,8 @@ export class LoggingMailer implements Mailer {
     private readonly provider: MailProvider,
   ) {}
 
-  async send(mail: Mail): Promise<void> {
+  async send(input: Mail): Promise<void> {
+    const mail = input.naam === undefined ? { ...input, naam: await this.naamVan(input.to) } : input;
     try {
       await this.inner.send(mail);
     } catch (err) {
@@ -198,6 +199,16 @@ export class LoggingMailer implements Mailer {
       throw err;
     }
     await this.log(mail, 'verstuurd', null);
+  }
+
+  /** Naam voor "Beste <voornaam>," uit het account; geen account of naam: null ("Hallo,"). */
+  private async naamVan(email: string): Promise<string | null> {
+    try {
+      const r = await one<{ naam: string | null }>(this.pool, "SELECT NULLIF(trim(display_name), '') AS naam FROM app_user WHERE email = $1", [email]);
+      return r?.naam ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private async log(mail: Mail, status: 'verstuurd' | 'mislukt', error: string | null): Promise<void> {

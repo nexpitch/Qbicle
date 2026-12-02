@@ -124,6 +124,15 @@ describe.skipIf(!hasDb)('web-app', () => {
     const wijz = await (await web.request(`/o/${org}/abonnement/wijzigen?pakket=business&interval=maand`, { headers: { cookie } })).text();
     expect(wijz).toContain('Controleer je wijziging');
     expect((await web.request(`/o/${org}/abonnement/wijzigen?pakket=bestaatniet&interval=maand`, { headers: { cookie } })).status).toBe(302);
+    // Van jaar naar maand (Erik 2-12-2026): de datum staat in titel, kaart en knop.
+    const was = (await p.pool.query(`SELECT billing_interval, current_period_end FROM subscription WHERE organization_id = $1 AND status = 'actief'`, [org])).rows[0];
+    await p.pool.query(`UPDATE subscription SET billing_interval = 'jaar', current_period_end = '2027-12-10T23:00:00Z' WHERE organization_id = $1 AND status = 'actief'`, [org]);
+    const naarMaand = await (await web.request(`/o/${org}/abonnement/wijzigen?pakket=mkb&interval=maand`, { headers: { cookie } })).text();
+    expect(naarMaand).toContain('Overstappen naar maandbetaling per 11 december 2027');
+    expect(naarMaand).toContain('Nu, tot en met 10 december 2027');
+    expect(naarMaand).toContain('Plan overstap in op 11 december 2027');
+    expect(await (await web.request(`/o/${org}/abonnement/wijzigen?pakket=start&interval=maand`, { headers: { cookie } })).text()).toContain('alleen als jaarabonnement');
+    await p.pool.query(`UPDATE subscription SET billing_interval = $2, current_period_end = $3 WHERE organization_id = $1 AND status = 'actief'`, [org, was.billing_interval, was.current_period_end]);
     expect(await (await web.request(`/o/${org}/abonnement/opzeggen`, { headers: { cookie } })).text()).toContain('Wat er gebeurt');
     expect(abo).toContain('SEPA-machtiging');
     expect(abo).toContain('Je contract verlengt op');
@@ -176,6 +185,24 @@ describe.skipIf(!hasDb)('web-app', () => {
     expect(afr).toContain('name="btwNummer"');
     expect(afr).toContain('21%: €');
     expect(afr).toContain('Akkoord, naar betalen');
+    expect(afr).toContain('<dt>Periode</dt>');
+
+    // Betaald jaar met incasso (zoals de screenshot van Erik, 2-12-2026): niet een jaar vooruit laten betalen.
+    await p.pool.query(
+      `INSERT INTO payment_mandate (organization_id, provider, provider_mandate_id, method) VALUES ($1, $2, 'mdt_test_afr', 'sepa')`,
+      [org, p.payments.name],
+    );
+    await p.pool.query(
+      `UPDATE subscription SET status = 'actief', billing_interval = 'jaar', current_period_start = now() - interval '2 days', current_period_end = now() + interval '363 days' WHERE organization_id = $1`,
+      [org],
+    );
+    const jaar = await (await web.request(`/o/${org}/abonnement/afrekenen`, { headers: { cookie } })).text();
+    expect(jaar).toContain('Je hoeft nu niets te betalen');
+    expect(jaar).toContain('automatisch af');
+    expect(jaar).not.toContain('Akkoord, naar betalen');
+    const aboJaar = await (await web.request(`/o/${org}/abonnement`, { headers: { cookie } })).text();
+    expect(aboJaar).not.toContain('vooruitbetalen');
+    expect(aboJaar).not.toContain('Volgende periode nu betalen');
   });
 
   it('btw verlegd: Belgisch bedrijf vult land en btw-nummer in bij afrekenen, ziet 0% en krijgt een factuur met "btw verlegd"', async () => {
@@ -493,6 +520,34 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(metPunten).toMatch(/href="mailto:\?subject=Toegankelijkheid/);
       expect(a11y.some((x) => x.includes('pas in de browser opgebouwd'))).toBe(true);
       expect(a11y.join('')).not.toMatch(/style="/);
+
+      // Vindbaarheid: eigen tabblad (voorbeelddata), één zin per punt, eerlijk wat we niet controleren.
+      const vbPaginas = await Promise.all([...new Set(siteLinks)].map(async (l) => (await get(`${l}?tab=vindbaarheid`)).text()));
+      const vb = vbPaginas.map((t) => t.match(/<section class="card stack" aria-labelledby="vb-kop".*?<\/section>/s)?.[0] ?? '');
+      expect(vb.filter(Boolean).length).toBe(3);
+      const shop = vb.find((x) => x.includes('Stuur naar je webbouwer of marketingpartij'))!;
+      expect(shop).toContain('vraagt Google en Bing om de website niet te lezen');
+      expect(shop).toContain('om haar niet in zoekresultaten te tonen');
+      expect(shop).toContain('test.webbouwer-voorbeeld.example');
+      expect(shop).toMatch(/href="mailto:\?subject=Vindbaarheid/);
+      expect(shop).toContain('Wat we niet controleren: je plek in Google');
+      const www = vb.find((x) => x.includes('AI-training') && x.includes('OpenAI'))!;
+      expect(www).toContain('dat zoekmachines tegenhoudt');
+      // Via de WordPress-plug-in: echt bezoek van Google, gecontroleerd op afzender.
+      expect(www).toMatch(/Google las www\.voorbeeldbedrijf\.example voor het laatst op \d+ \w+\./);
+      expect(www).not.toContain('Stuur naar je webbouwer of marketingpartij');
+      expect(vb.join('')).not.toMatch(/style="/);
+      // Partnersoort: heeft de klant een partner voor webbouw of marketing, dan gaat de knop naar die partner.
+      const partner = (await p.pool.query<{ id: string }>(`INSERT INTO organization (name, kind, partner_soorten) VALUES ('Webbureau Zon', 'it-partner', '{webbouw,marketing}') RETURNING id`)).rows[0]!.id;
+      const pu = (await p.pool.query<{ id: string }>(`INSERT INTO app_user (email) VALUES ('info@webbureau-zon.example') RETURNING id`)).rows[0]!.id;
+      await p.pool.query(`INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')`, [partner, pu]);
+      await p.pool.query(`INSERT INTO partner_access (partner_org_id, client_org_id, access) VALUES ($1, $2, 'lezer')`, [partner, org]);
+      const shopLink = [...new Set(siteLinks)][vb.indexOf(shop)]!;
+      const metPartner = (await (await get(`${shopLink}?tab=vindbaarheid`)).text()).match(/<section class="card stack" aria-labelledby="vb-kop".*?<\/section>/s)![0];
+      expect(metPartner).toContain('Stuur naar Webbureau Zon');
+      expect(metPartner).toContain('href="mailto:info%40webbureau-zon.example?subject=Vindbaarheid');
+      expect(metPartner).toContain('Webbureau Zon helpt je ook met vindbaarheid.');
+      await p.pool.query(`DELETE FROM partner_access WHERE partner_org_id = $1`, [partner]);
 
       // Kop van het overzicht: één zin met één link, geen lijst met domeinnamen of "en 1 meer".
       const kop = html.match(/<p class="kop-domeinen">.*?<\/p>/s)![0];

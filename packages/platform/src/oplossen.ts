@@ -1,5 +1,5 @@
 import type { ForWho } from '@qbicle/score';
-import { hoofddomein } from '@qbicle/scanner';
+import { hoofddomein, mtaStsVoorstel } from '@qbicle/scanner';
 
 /**
  * "Zo los je het op": per bevinding een stap-voor-stapuitleg die een leek zelf
@@ -125,6 +125,8 @@ export interface OplosContext {
   rapportAdres?: RapportAdres | null;
   /** Adres voor security.txt (contact bij een urgent lek, anders als rapportAdres). */
   securityAdres?: RapportAdres | null;
+  /** MX-records van het domein uit de laatste scan (voor het MTA-STS-beleid). */
+  mxHosts?: string[];
   now?: Date;
 }
 
@@ -388,6 +390,25 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
         voorwaarde,
         wijzigingen: [{ waar, van: 'p=none', naar: 'p=quarantine' }],
         waarschuwingen: ['Eerst quarantine (verdachte mail naar de spam). Gaat dat een paar weken goed, dan kan p=reject (weigeren).'],
+      });
+    }
+    case 'mta-sts-instellen':
+    case 'mta-sts-repareren':
+      return mtaStsGids(findingKey, ctx);
+    case 'dkim-vernieuwen': {
+      const stap =
+        ctx.mail?.id === 'microsoft'
+          ? 'Microsoft 365: ga in Microsoft Defender naar E-mail en samenwerking > Beleid en regels > Bedreigingsbeleid > E-mailverificatie-instellingen > DKIM. Kies het domein en klik op "Nieuwe DKIM-sleutels draaien" (2048 bits).'
+          : ctx.mail?.id === 'google'
+            ? 'Google Workspace: ga in de Beheerconsole naar Apps > Google Workspace > Gmail > E-mail verifiëren. Kies het domein, maak een nieuwe sleutel van 2048 bits en zet de nieuwe DNS-regel. Klik daarna op "Verificatie starten".'
+            : 'Vraag de mailpartij of nieuwsbriefdienst die met deze sleutel ondertekent om een nieuwe DKIM-sleutel van 2048 bits, en zet de nieuwe DNS-regel die ze je geven.';
+      return af(ctx, {
+        ingreep: 'aanvragen',
+        wie: 'it-partner',
+        wieTekst: 'Stuur dit door naar je IT-partner of mailpartij.',
+        duur: 'Ongeveer 15 minuten, plus een dag wachten',
+        stappen: [stap, 'Laat de oude sleutel nog een week staan, zodat mail die al onderweg is goed aankomt. Haal hem daarna weg.'],
+        waarschuwingen: ['Een sleutel van 2048 bits past soms niet in één DNS-regel. De meeste DNS-partijen splitsen hem zelf; anders plak je hem als twee stukken tekst in dezelfde regel.'],
       });
     }
     case 'mail-dichtzetten': {
@@ -785,6 +806,102 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
   }
 }
 
+/**
+ * MTA-STS: het beleid kant-en-klaar uit de echte MX-records, de twee DNS-regels, en bij een
+ * fout precies wat er verandert. Altijd eerst testing; afdwingen pas als de rapporten schoon zijn.
+ */
+function mtaStsGids(findingKey: string, ctx: OplosContext): OplosGids {
+  const d = ctx.naam;
+  const mx = ctx.mxHosts ?? [];
+  const tlsRua = ctx.rapportAdres ? `mailto:${ctx.rapportAdres.email}` : undefined;
+  const v = mtaStsVoorstel(d, mx.length ? mx : [`<jullie mailserver>`], ctx.now ?? new Date(), tlsRua);
+  const zone = hoofd(ctx);
+  const stsRegel: DnsRegel = { type: 'TXT', naam: v.stsRegel.naam, kort: korteNaam(v.stsRegel.naam, zone), waarde: v.stsRegel.waarde };
+  const rptRegel: DnsRegel = { type: 'TXT', naam: v.tlsRptRegel.naam, kort: korteNaam(v.tlsRptRegel.naam, zone), waarde: v.tlsRptRegel.waarde };
+  const adres: GidsAdres | null = ctx.rapportAdres
+    ? { ...ctx.rapportAdres, waarvoor: 'De dagelijkse TLS-rapporten', anderDomein: false, domein: zone, wijzigVia: 'algemeen' }
+    : null;
+  const geenMx = mx.length ? [] : ['We kennen jullie mailservers nog niet uit een scan. Vervang <jullie mailserver> door de MX-records van je domein, of laat eerst een scan draaien.'];
+  const hosting = `Laat je webbouwer of IT-partner het webadres mta-sts.${d} aanmaken, met een geldig certificaat (bijvoorbeeld via je hostingpartij of Cloudflare).`;
+  const idWijziging: Wijziging = { waar: `de TXT-regel op ${v.stsRegel.naam}`, van: 'id=…', naar: v.stsRegel.waarde.replace(/^v=STSv1; /, '') };
+
+  if (findingKey === 'tlsrpt.missing') {
+    return af(ctx, {
+      ingreep: 'dns-toevoegen',
+      wie: 'zelf',
+      wieTekst: zelfOfIt(ctx),
+      duur: 'Ongeveer 5 minuten',
+      stappen: dnsStappen(ctx, 'TXT'),
+      regels: [rptRegel],
+      adres,
+      waarschuwingen: ['Je krijgt dan dagelijks een kort rapport van grote mailpartijen (zoals Google en Microsoft) als versleuteld afleveren mislukt.'],
+    });
+  }
+  if (findingKey === 'mtasts.testing' || findingKey === 'mtasts.mode_none') {
+    const van = findingKey === 'mtasts.testing' ? 'mode: testing' : 'mode: none';
+    const naar = findingKey === 'mtasts.testing' ? 'mode: enforce' : 'mode: testing';
+    return af(ctx, {
+      ingreep: 'bestand',
+      wie: 'it-partner',
+      wieTekst: 'Doe dit samen met je IT-partner of webbouwer.',
+      duur: 'Ongeveer 10 minuten',
+      stappen: [
+        `Pas in ${v.beleidsUrl} de regel "${van}" aan naar "${naar}".`,
+        `Zet daarna in de DNS-regel ${v.stsRegel.naam} een nieuwe id, anders zien verzenders de wijziging pas over weken.`,
+      ],
+      wijzigingen: [{ waar: v.beleidsUrl, van, naar }, idWijziging],
+      ...(findingKey === 'mtasts.testing'
+        ? { voorwaarde: 'Doe dit alleen als de TLS-rapporten van de afgelopen twee weken geen fouten laten zien, en Qbicle geen ontbrekende mailserver meldt.' }
+        : {}),
+    });
+  }
+  if (findingKey === 'mtasts.mx_mismatch' || findingKey === 'mtasts.mx_mismatch_testing' || findingKey === 'mtasts.policy_invalid' || findingKey === 'mtasts.policy_unreachable') {
+    const afdwingen = findingKey === 'mtasts.mx_mismatch';
+    return af(ctx, {
+      ingreep: 'bestand',
+      wie: 'it-partner',
+      wieTekst: afdwingen ? 'Vandaag nog: stuur dit direct door naar je IT-partner of webbouwer.' : 'Stuur dit door naar je IT-partner of webbouwer.',
+      duur: 'Ongeveer 15 minuten',
+      stappen: [
+        ...(afdwingen ? ['Snelste noodoplossing: zet in het beleid "mode: enforce" terug op "mode: testing" en geef de DNS-regel een nieuwe id. Dan wordt er niets meer geweigerd.'] : []),
+        ...(findingKey === 'mtasts.policy_unreachable'
+          ? [`Controleer dat ${v.beleidsUrl} bestaat, een geldig certificaat heeft en niet doorstuurt naar een ander adres.`]
+          : []),
+        `Vervang de inhoud van ${v.beleidsUrl} door het bestand hieronder. Daarin staan al jullie huidige mailservers.`,
+        `Zet in de DNS-regel ${v.stsRegel.naam} een nieuwe id, zodat verzenders het nieuwe beleid ophalen.`,
+        ...(afdwingen ? ['Laat het twee weken op testing staan. Melden de rapporten geen fouten, dan kan "mode: enforce" weer.'] : []),
+      ],
+      bestand: { pad: v.beleidsUrl, inhoud: v.beleidTesting },
+      wijzigingen: [idWijziging],
+      waarschuwingen: [
+        ...geenMx,
+        'Verhuis je later naar een andere mailpartij, pas dan eerst dit beleid aan. Qbicle waarschuwt je als een mailserver ontbreekt.',
+      ],
+    });
+  }
+  // mtasts.missing: nieuw instellen, altijd eerst meekijken (testing).
+  return af(ctx, {
+    ingreep: 'bestand',
+    wie: 'it-partner',
+    wieTekst: 'Stuur dit door naar je IT-partner of webbouwer. Het zijn drie kleine stappen.',
+    duur: 'Ongeveer 30 minuten',
+    stappen: [
+      hosting,
+      `Zet daar het bestand hieronder neer, op ${v.beleidsUrl}.`,
+      'Voeg de twee DNS-regels hieronder toe: de eerste zet MTA-STS aan, de tweede stuurt je dagelijks een rapport als er iets misgaat.',
+      'Laat het twee weken op testing staan. Qbicle controleert of al jullie mailservers in het beleid staan; daarna zet je "mode: enforce".',
+    ],
+    bestand: { pad: v.beleidsUrl, inhoud: v.beleidTesting },
+    regels: [stsRegel, rptRegel],
+    adres,
+    waarschuwingen: [
+      ...geenMx,
+      'Testing verandert niets aan het afleveren van mail. Je ziet alleen of het goed zou gaan.',
+      'Verhuis je later naar een andere mailpartij, pas dan eerst dit beleid aan. Qbicle waarschuwt je als een mailserver ontbreekt.',
+    ],
+  });
+}
+
 /** Checks die we voor één bevinding opnieuw kunnen draaien (sleutels uit de scanner). */
 /**
  * Acties die een klant zonder IT-partner zelf kan doen met onze uitleg: een regel in het
@@ -811,6 +928,7 @@ export const HERCONTROLE_CHECKS = [
   'mail.spf',
   'mail.dmarc',
   'mail.dkim',
+  'mail.mtasts',
   'dns.dnssec',
   'dns.caa',
   'tls.certificate',

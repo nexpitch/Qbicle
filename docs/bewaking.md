@@ -59,7 +59,7 @@ Standaard staat het ritme op **snel** (`QBICLE_BEWAKING_RITME`, voor worker én 
 ### Aanzetten (stappen voor Erik)
 
 1. Na het mergen: `git pull`, klantomgeving herstarten (migratie 0089 draait vanzelf), daarna
-   `db/rollen/app-rol.sql` opnieuw draaien.
+   `bash scripts/app-rol.sh` draaien (lokaal doet `bash scripts/klantomgeving.sh` dit vanzelf).
 2. Websites elke 5 minuten en de uurronde staan dan meteen aan (ritme snel). Niet gewenst in de test?
    Zet `QBICLE_BEWAKING_RITME=dagelijks` in `.env`.
 3. Shodan Monitor: **pas na akkoord jurist** (Shodan kan gemonitorde adressen vaker zelf scannen, dat

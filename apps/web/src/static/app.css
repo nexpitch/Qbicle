@@ -977,6 +977,18 @@ select.pg-keuze { max-width: 13em; padding: 8px 10px; }
 .gc-niet_gecontroleerd, .gc-deels { background: repeating-linear-gradient(135deg, var(--surface), var(--surface) 10px, var(--surface-2) 10px, var(--surface-2) 20px); }
 .gc-uitleg p { margin: 0 0 6px; }
 .gc-functies { margin: 0; padding-left: 18px; }
+.gc-mail { display: grid; gap: 8px; }
+.gc-mail h2 { font-size: 1.15rem; margin: 0; }
+.gc-mail p { margin: 0; }
+.gc-mail-ja { border-top: 3px solid var(--st-crit-dot); }
+.gc-mail-deels { border-top: 3px solid var(--st-warn-dot); }
+.gc-mail-nee { border-top: 3px solid var(--st-ok-dot); }
+.gc-lampjes { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.gc-lampje { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-tegel, 10px); background: var(--surface); }
+.gc-lampje b { font-size: .92rem; }
+.gc-lamp { width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center; margin-top: 3px; background: transparent; }
+.gc-lamp i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+.gc-lampje.gc-niet_gecontroleerd { background: repeating-linear-gradient(135deg, var(--surface), var(--surface) 10px, var(--surface-2) 10px, var(--surface-2) 20px); }
 /* Datalekken: adres, lekken en de knop "Gedaan" op één regel (op mobiel eronder). */
 .datalek-item { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
 .datalek-item p { margin: 0; overflow-wrap: anywhere; }
@@ -1103,3 +1115,29 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
 .groep-urgent { color: var(--st-crit); font-weight: 600; }
 .filter-kop { padding: 10px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); gap: 10px; flex-wrap: wrap; }
 .filter-kop p { margin: 0; }
+
+/* Waar draait je bedrijf op? (bedrijfskern.tsx): één getal, een voorstel om aan te vinken, één knop. */
+.kern-waarde { border-left: 4px solid var(--st-ok-dot, #2E8B57); }
+.kern-getal { font-size: 1.15rem; margin: 0; }
+.kern-getal strong { font-size: 1.6rem; }
+.kern-lijst { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.kern-lijst li { border-top: 1px solid var(--line); padding: 14px 0; }
+.kern-lijst li:first-child { border-top: 0; padding-top: 0; }
+.kern-keuze input { width: 18px; height: 18px; accent-color: var(--petrol); }
+.kern-naam { font-size: .9rem; overflow-wrap: anywhere; }
+.kern-tag { margin-left: 8px; font-size: .75rem; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--muted); vertical-align: middle; }
+
+/* Offerte op maat voor groepen en holdings: één zin, één knop, en direct bellen (tel:-link). */
+.groep-kaart .btn { justify-self: start; }
+.bel-link { display: inline-flex; align-items: center; gap: 8px; color: var(--petrol); font-size: .9rem; text-decoration: none; min-height: 44px; overflow-wrap: anywhere; }
+.bel-link:hover span, .bel-link:focus-visible span { text-decoration: underline; }
+.bel-link svg { flex: none; }
+.offerte-grid { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+@media (max-width: 760px) { .offerte-grid { grid-template-columns: 1fr; } .offerte-grid .bel-kaart { order: -1; } }
+.offerte-aantallen { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); align-items: end; }
+.offerte-grid fieldset { border: 0; padding: 0; margin: 0; }
+.offerte-grid legend { font-weight: 600; margin-bottom: 4px; }
+.offerte-grid label.vink { min-height: 32px; }
+.offerte-grid input[type=tel], .offerte-grid input[type=number] { width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: 11px 12px; font: 400 1rem var(--f-ui); background: #fff; color: var(--fg); }
+/* Verborgen veld tegen robots: buiten beeld, niet met display:none (dat slaan sommige robots over). */
+.hp { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }

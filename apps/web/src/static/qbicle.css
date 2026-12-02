@@ -532,6 +532,9 @@ a.as-bron { color: var(--accent); }
 .help-titel { font-weight: 700; }
 .help-sam { color: var(--muted); font-size: .9rem; }
 .help-contact { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 18px; }
+.help-agent { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; border-left: 3px solid var(--accent, #1f5fbf); }
+.help-agent[hidden] { display: none; }
+.help-agent h2 { margin: 0 0 4px; }
 .help-contact h2 { margin: 0 0 4px; font-size: 1.05rem; }
 .help-contact p { margin: 0; }
 .help-kruimel { font-size: .88rem; color: var(--muted); margin: 0 0 12px; }
@@ -603,3 +606,6 @@ a.as-bron { color: var(--accent); }
 .dmarc-afzender .form-fout[hidden] { display: none; }
 @media (max-width: 560px) { .dmarc-afzender { grid-template-columns: 16px minmax(0, 1fr); } .dmarc-afzender > .status { grid-column: 2; justify-self: start; } }
 @media (max-width: 560px) { .dmarc-stappen { grid-template-columns: 1fr; } }
+
+/* Bewaking: de melding waar een mail naar linkt (#signaal-<id>) valt op. */
+.finding:target { outline: 2px solid var(--petrol, #034D6C); outline-offset: 4px; scroll-margin-top: 96px; }

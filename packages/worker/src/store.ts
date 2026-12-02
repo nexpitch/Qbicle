@@ -276,6 +276,20 @@ export async function storeScanReport(
     );
   }
 
+  // Vindbaarheid voor zoekmachines en AI (eigen tabblad, telt niet mee in de score). Zelfde regel:
+  // alleen als de check deze keer een rapport maakte.
+  for (const c of report.checks) {
+    if (c.checkKey !== 'web.vindbaarheid' || !c.evidence.vindbaarheid) continue;
+    const assetId = assetIds.get(assetKey('website', c.asset.value));
+    if (!assetId) continue;
+    await client.query(
+      `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty)
+       VALUES ($1, 'web.vindbaarheid', $2, $3, 'vastgesteld')
+       ON CONFLICT (asset_id, key) DO UPDATE SET value = EXCLUDED.value, observed_at = EXCLUDED.observed_at, certainty = EXCLUDED.certainty`,
+      [assetId, JSON.stringify(c.evidence.vindbaarheid), now],
+    );
+  }
+
   // Inlogpagina's per website of subdomein, voor het overzicht "Wat we voor je bewaken".
   // Alleen als de controle deze keer echt keek.
   for (const c of report.checks) {

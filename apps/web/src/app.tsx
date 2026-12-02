@@ -28,6 +28,8 @@ import {
   sterkBevestigdeDomeinen,
   getKantooraansluiting,
   listSystemen,
+  systemenAlsOnderdeel,
+  getBedrijfskern,
   listCloudPartijen,
   getBilling,
   getBillingDetails,
@@ -123,6 +125,8 @@ import { AccountPage, UitnodigingPage } from './pages/account.tsx';
 import { BewakingKaart, BewakingPage } from './pages/bewaking.tsx';
 import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DekkingPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import type { NagemaaktBeoordeling } from '@qbicle/platform';
+import { loadContact } from '@qbicle/platform';
+import { OffertePage, OfferteVerstuurdPage } from './pages/offerte.tsx';
 import type { NagemaaktDomein } from '@qbicle/scanner';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TestAccountPage, TokenPage } from './pages/aanmelden.tsx';
 import { PrivacyPage, VoorwaardenPage } from './pages/juridisch.tsx';
@@ -140,12 +144,14 @@ import { ActiesPage } from './pages/acties.tsx';
 import { LogboekPage } from './pages/logboek.tsx';
 import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
+import { BedrijfskernPage } from './pages/bedrijfskern.tsx';
 import { NieuweScanopdrachtPage, PoortscanPage, PoortscanUitPage, ScanadresBevestigdPage, ScanopdrachtPage } from './pages/poortscan.tsx';
 import { poortscanAan } from '@qbicle/poortscan';
 import { shodanAan } from '@qbicle/shodan';
 import { ShodanPage, ShodanUitPage } from './pages/shodan.tsx';
 import { shodanPdf } from './shodanpdf.ts';
 import { shodanOverzicht, shodanRapport, shodanSuggesties } from '@qbicle/platform';
+import { webPartnersVanKlant } from '@qbicle/platform';
 import { leesAssetFilter } from '@qbicle/platform';
 import { getBedrijfsprofiel, profielCompleet } from '@qbicle/platform';
 import { aansluitingAan, bereikbaarheidAan, normaalIp, weergave } from '@qbicle/aansluiting';
@@ -164,7 +170,8 @@ import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien } from '
 import { standPdf } from './standpdf.ts';
 import { StatusPage } from './pages/status.tsx';
 import { HelpArtikelPage, HelpContactPage, HelpPage } from './pages/help.tsx';
-import { artikel as helpArtikel, zoek as helpZoek } from '@qbicle/help';
+import { artikel as helpArtikel, zoekHelp } from '@qbicle/help';
+import { registreerLeervraag } from '@qbicle/assistent';
 import { loadUsageConfig, statusJson, systeemStatus, type SysteemStatus, type UsageConfig } from '@qbicle/ops';
 import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
 import { KOPPELINGEN } from '@qbicle/koppelingen';
@@ -211,6 +218,8 @@ function loadStatic(): Map<string, StaticFile> {
   add('app.js', join(here, 'static/app.js'), 'text/javascript; charset=utf-8');
   add('woordmerk.png', join(here, 'static/woordmerk.png'), 'image/png');
   add('icoon.png', join(here, 'static/icoon.png'), 'image/png');
+  // Woordmerk voor mail: wit op Nacht, vast adres zonder parameters (geen tracking), zie mailsjabloon.ts.
+  add('woordmerk-mail.png', join(here, 'static/woordmerk-mail.png'), 'image/png');
   add('inter.woff2', require.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'), 'font/woff2');
   add('manrope.woff2', require.resolve('@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2'), 'font/woff2');
   return files;
@@ -341,6 +350,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
 
   // Gratis check zonder account (de API doet het werk, met limieten).
   app.get('/check', (c) => c.html(<GratisCheckPage user={c.get('session')?.user} domein={c.req.query('domein')?.slice(0, 253)} />));
+  // Dezelfde gratis check, met de vraag over mail voorop (voor wie via "mailcheck" binnenkomt).
+  app.get('/mailcheck', (c) => c.html(<GratisCheckPage user={c.get('session')?.user} domein={c.req.query('domein')?.slice(0, 253)} mail />));
   app.get('/check/:token', async (c) => {
     const token = c.req.param('token');
     try {
@@ -371,6 +382,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       <AanmeldenPage
         orgs={c.get('session') ? await listOrganizationChoices(p, c.get('session')!.user.id) : undefined}
         catalog={p.catalog}
+        contact={loadContact()}
         product={product}
         plan={q.pakket}
         interval={q.interval === 'maand' ? 'maand' : 'jaar'}
@@ -380,6 +392,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       />,
     );
   });
+  // Offerte op maat voor groepen en holdings (formulier + belknop; platform/offerte.ts).
+  app.get('/offerte', (c) => {
+    const pakket = c.req.query('pakket');
+    const bron = pakket && /^[a-z0-9-]{1,30}$/.test(pakket) ? `pakketten-${pakket}` : 'pakketten';
+    return c.html(<OffertePage contact={loadContact()} user={c.get('session')?.user} bron={bron.slice(0, 40)} geopend={Date.now()} />);
+  });
+  app.get('/offerte/verstuurd', (c) => c.html(<OfferteVerstuurdPage contact={loadContact()} user={c.get('session')?.user} />));
   // Lokale testpagina die doet alsof je bij Microsoft/Google inlogt. Bestaat alleen in testmodus.
   app.get('/aanmelden/test/:provider', (c) => {
     const provider = c.req.param('provider');
@@ -559,7 +578,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     // Voor "Kies een organisatie": de laatst geopende staat bovenaan. De verwijderpagina telt
     // niet mee, anders lijkt een lege organisatie ineens de actieve.
     if (opts.telAlsGebruik !== false) await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
-    return { s, org: { id: org.id, name: org.name }, user: s.user, access: org.access };
+    const systemen = await systemenAlsOnderdeel(p, org.id).catch(() => false);
+    return { s, org: { id: org.id, name: org.name, systemen }, user: s.user, access: org.access };
   };
 
   app.get('/o/:org/overzicht', async (c) => {
@@ -586,7 +606,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const magWijzigen = Boolean(access && can(access, 'org:wijzigen'));
     // Websites waarop de scan zelf gehoste WordPress zag: dan meteen de stap "Verbind WordPress".
     const wpSites = d.assets.filter((a) => a.type === 'website' && a.platform?.status === 'herkend' && a.platform.naam === 'WordPress');
-    const [leden, uitnodigingen, contacten, keuzes, wpGekoppeld, wpGrens, profiel] = await Promise.all([
+    const [leden, uitnodigingen, contacten, keuzes, wpGekoppeld, wpGrens, profiel, kern] = await Promise.all([
       listMembers(p, ctx.s.user.id, ctx.org.id).catch(() => []),
       magWijzigen ? listInvitations(p, ctx.s.user.id, ctx.org.id).catch(() => []) : Promise.resolve([]),
       listContacts(p, ctx.s.user.id, ctx.org.id).catch(() => []),
@@ -594,6 +614,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       wpSites.length ? wpGekoppeldeWebsites(p, ctx.s.user.id, ctx.org.id) : Promise.resolve(new Set<string>()),
       wpSites.length ? pakketgrens(p, ctx.org.id, 'wordpress') : Promise.resolve(null),
       getBedrijfsprofiel(p, ctx.s.user.id, ctx.org.id),
+      getBedrijfskern(p, ctx.s.user.id, ctx.org.id),
     ]);
     const gids = bouwStartgids({
       base: `/o/${ctx.org.id}`,
@@ -607,6 +628,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       handmatig: keuzes,
       scanAdressen,
       wordpress: wpGrens ? [] : wpSites.map((a) => ({ assetId: a.id, site: a.label, gekoppeld: wpGekoppeld.has(a.id) })),
+      ...(kern.aan ? { bedrijfskern: { voorstel: kern.kandidaten.filter((k) => k.voorstel).map((k) => k.titel), bevestigd: kern.bevestigd } } : {}),
     });
     return c.html(
       <DashboardPage
@@ -746,7 +768,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       const opWordPress = Boolean(a.wordpress) || Boolean(a.webProfiel?.onderdelen.some((o) => o.key === 'wordpress'));
       if (opWordPress || k.status !== 'geen') wp = { k, magBeheren: can(ctx.access, 'domeinen:beheren'), grens: await pakketgrens(p, ctx.org.id, 'wordpress') };
     }
-    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} tab={c.req.query('tab') ?? (c.req.query('pg') ? 'persoonsgegevens' : undefined)} nagemaakt={nagemaakt} wp={wp} />);
+    // Partners die helpen met websites of vindbaarheid: alleen nodig als er iets na te kijken is.
+    const webPartners = a.vindbaarheid?.punten.some((x) => x.stand === 'aandacht') ? await webPartnersVanKlant(p.pool, ctx.org.id) : undefined;
+    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} tab={c.req.query('tab') ?? (c.req.query('pg') ? 'persoonsgegevens' : undefined)} nagemaakt={nagemaakt} wp={wp} webPartners={webPartners} />);
   });
 
   app.get('/o/:org/domeinen', async (c) => {
@@ -906,7 +930,18 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       return c.redirect(`/o/${ctx.org.id}/proef?pakket=${encodeURIComponent(w.naar.plan.id)}&interval=${w.naar.interval}`);
     }
     const proefTot = b.toegang === 'proef' ? (b.abonnement?.trialEndsAt ?? null) : null;
-    return c.html(<WijzigenPage user={ctx.user} org={ctx.org} w={w} magBeheren={b.magWijzigen} proefTot={proefTot} />);
+    // Start is er alleen als jaarabonnement (Erik 2-12-2026): vroeg iemand maandelijks, zeg dat dan.
+    const alleenJaarGevraagd = c.req.query('interval') === 'maand' && w.naar.plan.alleenJaar === true;
+    return c.html(
+      <WijzigenPage
+        user={ctx.user}
+        org={ctx.org}
+        w={w}
+        magBeheren={b.magWijzigen}
+        proefTot={proefTot}
+        alleenJaarGevraagd={alleenJaarGevraagd}
+      />,
+    );
   });
 
   app.get('/o/:org/abonnement/afrekenen', async (c) => {
@@ -969,6 +1004,18 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const grens = await pakketgrens(p, ctx.org.id, 'servers');
     if (grens) return c.html(<NietInPakketPage user={ctx.user} org={ctx.org} titel="Apparaten op kantoor" grens={grens} />);
     return c.html(<ApparatenPage user={ctx.user} org={ctx.org} o={await listNetwerken(p, ctx.s.user.id, ctx.org.id)} />);
+  });
+  // Waar draait je bedrijf op? (QBICLE_SCORE_CONTEXT) ------------------------------------
+  app.get('/o/:org/waar-draait-je-bedrijf-op', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const kern = await getBedrijfskern(p, ctx.s.user.id, ctx.org.id);
+    if (!kern.aan) return c.redirect(`/o/${ctx.org.id}/overzicht`);
+    const magWijzigen = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(
+      () => true,
+      () => false,
+    );
+    return c.html(<BedrijfskernPage user={ctx.user} org={ctx.org} kern={kern} magWijzigen={magWijzigen} opgeslagen={c.req.query('opgeslagen') !== undefined} />);
   });
   // Register bedrijfskritische systemen ----------------------------------------------
   app.get('/o/:org/systemen', async (c) => {
@@ -1439,7 +1486,15 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   // Helpcentrum (openbaar; vragen stellen alleen ingelogd) ------------------------------------
   app.get('/help', async (c) => {
     const q = c.req.query('q')?.trim().slice(0, 120);
-    return c.html(<HelpPage user={c.get('session')?.user} org={await optioneleOrg(c)} q={q || undefined} treffers={q ? helpZoek(q) : undefined} />);
+    const uitslag = q ? zoekHelp(q) : undefined;
+    const user = c.get('session')?.user;
+    // Helpagent, leercyclus: een zoekvraag zonder goed artikel wordt (geschoond, zonder organisatie of
+    // gebruiker) een les voor de kennisbank. Alleen van ingelogde gebruikers, zodat het openbare
+    // zoekveld de lijst niet kan volspammen.
+    if (q && uitslag && !uitslag.zeker && user) {
+      await registreerLeervraag(p.pool, { bron: 'zoeken', vraag: q, reden: uitslag.treffers.length ? 'zwak' : 'geen' }).catch(() => false);
+    }
+    return c.html(<HelpPage user={user} org={await optioneleOrg(c)} q={q || undefined} uitslag={uitslag} />);
   });
   app.get('/help/contact', async (c) => {
     const s = needUser(c);

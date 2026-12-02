@@ -138,6 +138,16 @@ describe('Aan de slag', () => {
     expect(nietNu.stappen.find((s) => s.key === 'wordpress-verbinden')?.status).toBe('overgeslagen');
   });
 
+  it('waar draait je bedrijf op: noemt het voorstel en vinkt af na bevestigen', () => {
+    expect(bouwStartgids(input()).stappen.some((x) => x.key === 'bedrijfskern')).toBe(false);
+    expect(bouwStartgids(input({ bedrijfskern: { voorstel: [], bevestigd: false } })).stappen.some((x) => x.key === 'bedrijfskern')).toBe(false);
+    const open = bouwStartgids(input({ bedrijfskern: { voorstel: ['Je e-mail', 'Inloggen op afstand', 'Je webshop'], bevestigd: false } })).stappen.find((x) => x.key === 'bedrijfskern')!;
+    expect(open.status).toBe('open');
+    expect(open.uitleg).toBe('Wij denken: je e-mail, inloggen op afstand en je webshop. Problemen daar zetten we bovenaan je acties. Klopt dat?');
+    expect(open.knop!.href).toContain('/waar-draait-je-bedrijf-op');
+    expect(bouwStartgids(input({ bedrijfskern: { voorstel: ['Je e-mail'], bevestigd: true } })).stappen.find((x) => x.key === 'bedrijfskern')!.status).toBe('gedaan');
+  });
+
   it('bedrijfsprofiel: stap verschijnt alleen als de aanroeper hem meegeeft, en vinkt zichzelf af', () => {
     expect(bouwStartgids(input()).stappen.some((x) => x.key === 'bedrijfsprofiel')).toBe(false);
     const open = bouwStartgids(input({ bedrijfsprofiel: false })).stappen.find((x) => x.key === 'bedrijfsprofiel')!;

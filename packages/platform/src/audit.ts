@@ -65,6 +65,7 @@ export type AuditAction =
   | 'website.platform_opgegeven'
   | 'scan.aangevraagd'
   | 'scan.hercontrole'
+  | 'dkim.selector'
   | 'registratie.aangevraagd'
   | 'registratie.afgerond'
   | 'gratis_check.uitgevoerd'
@@ -133,7 +134,9 @@ export type AuditAction =
   | `ops.${string}`
   | `deal.${string}`
   // Partnercommissie: factuur ingediend, goedgekeurd, afgewezen, betaald.
-  | `commissie.${string}`;
+  | `commissie.${string}`
+  // Offerte op maat (groepen en holdings): aangevraagd, bijgewerkt, verwijderd.
+  | `offerte.${string}`;
 
 export interface AuditEntry {
   organizationId: string | null;

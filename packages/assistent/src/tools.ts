@@ -214,14 +214,19 @@ async function assetBekijken(ctx: ToolContext, input: { asset_id?: string }) {
 }
 
 function kennisbankZoeken(ctx: ToolContext, input: { vraag?: string }) {
-  const gevonden = ctx.kennisbank.zoek(String(input.vraag ?? '').slice(0, 300), 3);
-  if (gevonden.length === 0) return { artikelen: [], let_op: 'Niets gevonden in de kennisbank.' };
+  const { artikelen: gevonden, zeker } = ctx.kennisbank.zoekMetZekerheid(String(input.vraag ?? '').slice(0, 300), 3);
+  if (gevonden.length === 0) {
+    return { artikelen: [], let_op: 'Hier staat geen artikel over in de kennisbank. Zeg eerlijk dat je het niet weet (weet_niet true) en dat support kan helpen.' };
+  }
   return {
     artikelen: gevonden.map((a) => ({
       bron_id: bron(ctx, { id: `kb:${a.id}`, soort: 'kennisbank', label: a.titel, href: null }),
       titel: a.titel,
       tekst: a.tekst,
     })),
+    ...(zeker
+      ? {}
+      : { let_op: 'Deze artikelen passen maar half bij de vraag. Gebruik ze alleen als ze de vraag echt beantwoorden; anders weet_niet true en verwijs naar support.' }),
   };
 }
 

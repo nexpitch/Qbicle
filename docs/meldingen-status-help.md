@@ -40,7 +40,16 @@ Zonder JavaScript zijn het gewone links; `app.js` vult alleen het puntje en de k
   onderwerp, trefwoorden, volgorde, zieook). Iedereen kan ze aanpassen zonder code.
 - Beperkte Markdown (`##`, lijsten, `> tip`, **vet**, `code`, links naar `/...` of `https://`).
   Ruwe HTML wordt altijd ge-escaped.
-- Zoeken: `zoek(vraag)`; titel en trefwoorden wegen het zwaarst.
+- Zoeken (`src/zoeken.ts`, `zoekHelp(vraag)` geeft `{ treffers, zeker }`): één zoekmachine voor het
+  helpcentrum én de assistent (`maakZoeker`). Zeldzame woorden wegen zwaarder (IDF), dus "qbicle" of
+  "ook" halen niets naar boven; woordgroepen (hacken = inbreken = pentest) en Engelse woorden worden
+  herkend, net als kleine tikfouten en meervoud. Alleen artikelen met relevantie >= 0,3 en minstens de
+  helft van de beste komen terug. Is de beste lager dan 0,5 (`zeker: false`), dan zegt het helpcentrum
+  "Hier hebben we geen artikel over", met de knop naar support en de populaire artikelen (`POPULAIR`),
+  en krijgt de assistent een `let_op` om eerlijk "weet ik niet" te zeggen.
+  Lastige vragen (buiten Qbicle, tikfouten, Engels, hackvragen) staan in `test/zoeken.test.ts`; voeg
+  een vraag toe als iemand iets niet vindt. Een nieuw woord dat niet vindt: zet het als trefwoord in het
+  artikel, of in een woordgroep in `zoeken.ts`.
 - **Eén kennisbank met de AI-assistent.** `packages/help/artikelen` is de enige bron.
   `kennisbankArtikelen()` geeft alle artikelen als `{id, titel, acties, trefwoorden, tekst}` (platte tekst,
   samenvatting erboven), `voorActie(sleutel)` de artikelen bij een actie uit het scoremodel, en

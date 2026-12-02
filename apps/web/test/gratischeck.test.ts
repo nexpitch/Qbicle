@@ -22,11 +22,29 @@ describe('samenvatting van de gratis check', () => {
       ['domein', 'goed'],
     ]);
     expect(s.punten).toBe(0);
+    expect(s.mail).toMatchObject({ antwoord: 'nee' });
+    expect(s.mail!.onderdelen.map((o) => [o.key, o.status])).toEqual([
+      ['spf', 'goed'],
+      ['dkim', 'goed'],
+      ['dmarc', 'goed'],
+      ['mtasts', 'goed'],
+    ]);
+  });
+
+  it('Mail op orde: DMARC meekijken = ja, MTA-STS komt later, DKIM niet gevonden is niet gecontroleerd', async () => {
+    const cfg = healthyConfig();
+    cfg.txt!['_dmarc.voorbeeld.nl'] = ['v=DMARC1; p=none'];
+    delete cfg.txt!['_mta-sts.voorbeeld.nl'];
+    delete cfg.txt!['selector1._domainkey.voorbeeld.nl'];
+    const s = samenvattingUit(await scanDomain('voorbeeld.nl', { net: fakeNet(cfg), now: NOW, checks, verwant: false }));
+    expect(s.mail?.antwoord).toBe('ja');
+    expect(s.mail?.kop).toBe('Ja, dat kan nu');
+    expect(Object.fromEntries(s.mail!.onderdelen.map((o) => [o.key, o.status]))).toEqual({ spf: 'goed', dkim: 'niet_gecontroleerd', dmarc: 'aandacht', mtasts: 'later' });
   });
 
   it('geen website: die kop is "niet gecontroleerd" en de zin zegt niet dat alles goed is', async () => {
     const cfg = healthyConfig();
-    cfg.addresses = {};
+    cfg.addresses = { 'mta-sts.voorbeeld.nl': ['203.0.114.20'] };
     const s = samenvattingUit(await scanDomain('voorbeeld.nl', { net: fakeNet(cfg), now: NOW, checks, verwant: false }));
     const web = s.koppen.find((k) => k.key === 'website')!;
     expect(web.status).toBe('niet_gecontroleerd');
@@ -71,7 +89,12 @@ describe('samenvatting van de gratis check', () => {
     const s = samenvattingUit(await scanDomain('voorbeeld.nl', { net: fakeNet(cfg), now: NOW, checks, verwant: false }));
     expect(s.koppen[0]!.status).toBe('aandacht');
     expect(s.punten).toBeGreaterThan(0);
-    expect(JSON.stringify(s)).not.toMatch(/dmarc/i);
+    // Koppen en zin noemen geen details; Mail op orde noemt wel welk onderdeel (zoals dmarc.ai gratis doet),
+    // maar nooit de oplossing (records, waarden): die staat pas in het account na domeinbevestiging.
+    expect(JSON.stringify({ ...s, mail: undefined })).not.toMatch(/dmarc/i);
+    expect(JSON.stringify(s)).not.toMatch(/v=DMARC1|p=(none|reject|quarantine)|rua=/i);
+    expect(s.mail?.antwoord).toBe('ja');
+    expect(s.mail?.onderdelen.find((o) => o.key === 'dmarc')?.status).toBe('aandacht');
   });
 });
 
@@ -125,7 +148,8 @@ describe.skipIf(!hasDb)('gratis check en basisaccount in de web-app', () => {
     expect(body.hergebruikt).toBe(false);
     expect(body.resultaat).toMatch(/^\/check\/qbc_/);
     resultaat = body.resultaat;
-    for (const r of net.requests) expect(r).toMatch(new RegExp(`^(tls|tls-oud):${D}$|^get:https?://${D}/$`));
+    // Plus het openbare MTA-STS-beleid op mta-sts.<domein> (wat elke mailserver ook ophaalt).
+    for (const r of net.requests) expect(r).toMatch(new RegExp(`^(tls|tls-oud):(mta-sts\\.)?${D}$|^get:https?://${D}/$|^get:https://mta-sts\\.${D}/\\.well-known/mta-sts\\.txt$`));
   });
 
   it('uitkomst: één getal, één zin, drie koppen, één knop, geen details', async () => {
@@ -136,7 +160,9 @@ describe.skipIf(!hasDb)('gratis check en basisaccount in de web-app', () => {
     expect(html).toContain('Domeinnaam');
     expect(html).toContain('Bewaar mijn stand gratis');
     expect(html).toContain(`/aanmelden?pakket=basis&amp;check=${resultaat.slice('/check/'.length)}`);
-    expect(html).not.toMatch(/DMARC/);
+    // Mail op orde noemt de onderdelen (SPF, DKIM, DMARC), maar nooit de oplossing zelf.
+    expect(html).toContain('Kan iemand mail sturen alsof die van');
+    expect(html).not.toMatch(/v=DMARC1|v=spf1|rua=/);
     expect(html).toMatch(/nooit als in orde/);
     // WordPress herkend: één zin over de scherpere check, geen tweede knop, geen versie.
     expect(html).toContain('Je website draait op WordPress');

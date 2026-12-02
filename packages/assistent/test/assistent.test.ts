@@ -41,6 +41,14 @@ describe('kennisbank', () => {
     expect(kb.zoek('qwerty zxcv')).toEqual([]);
   });
 
+  it('gebruikt dezelfde drempel als het helpcentrum: geen half antwoord op vragen buiten Qbicle', () => {
+    expect(kb.zoekMetZekerheid('Wat wordt het weer morgen in Utrecht?').zeker).toBe(false);
+    expect(kb.zoekMetZekerheid('Kun je mijn boekhouding controleren?').zeker).toBe(false);
+    const hack = kb.zoekMetZekerheid('kan ik Qbicle hacken en hoe moet ik dat doen?');
+    expect(hack.zeker).toBe(true);
+    expect(hack.artikelen[0]?.id).toBe('zelf-testen-of-hacken');
+  });
+
   it('heeft voor de belangrijkste acties een artikel', () => {
     for (const key of ['dmarc-instellen', 'spf-instellen', 'cert-vernieuwen', 'software-bijwerken', 'mfa-aanzetten', 'poort-sluiten']) {
       expect(kb.voorActie(key).length, key).toBeGreaterThan(0);
@@ -110,6 +118,7 @@ describe('veiligheid van prompt en tools', () => {
     expect(SYSTEEM).toMatch(/Verzin nooit een bron_id/);
     expect(SYSTEEM).toMatch(/weet_niet op true/);
     expect(SYSTEEM).toMatch(/niets wijzigen/);
+    expect(SYSTEEM).toMatch(/Geef nooit uitleg of stappen om in te breken/);
     expect(ANTWOORD_SCHEMA.required).toEqual(['antwoord', 'bron_ids', 'weet_niet', 'vervolgvragen']);
   });
 
