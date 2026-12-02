@@ -495,6 +495,8 @@ export async function heartbeat(pool: pg.Pool, workerId: string, delta: { klaar?
   // Bewaartermijn gesprekken met de Qbicle Assistent (standaard 90 dagen, zie docs/assistent.md).
   const bewaarDagen = Number(process.env.QBICLE_ASSISTENT_BEWAARDAGEN) > 0 ? Number(process.env.QBICLE_ASSISTENT_BEWAARDAGEN) : 90;
   await pool.query('DELETE FROM assistent_gesprek WHERE created_at < now() - make_interval(days => $1)', [bewaarDagen]);
+  // Bewaartermijn leervragen van de helpagent: 26 weken (geschoond en zonder organisatie, zie docs/helpagent.md).
+  await pool.query("DELETE FROM help_leervraag WHERE week < (current_date - interval '26 weeks')::date");
 }
 
 /** Werkt de wachtrij af tot hij leeg is (of tot `max` scans). */

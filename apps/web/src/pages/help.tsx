@@ -44,6 +44,26 @@ function ContactBlok(props: { user?: PageUser | undefined; org?: string | undefi
 }
 
 /**
+ * Helpagent in het helpcentrum: dezelfde agent als "Vraag het Qbicle", met deze vraag al ingevuld.
+ * Verborgen tot app.js weet dat de assistent voor deze organisatie aanstaat (alleen ingelogd).
+ * Het antwoord komt pas na een klik: zo kost gewoon zoeken nooit AI-vragen.
+ */
+function HelpagentBlok(props: { q: string; org?: string | undefined }) {
+  if (!props.org) return null;
+  return (
+    <section class="card help-agent" data-as-vraag={props.q} hidden>
+      <div>
+        <h2>Laat de helpagent antwoorden</h2>
+        <p class="muted">Antwoordt alleen uit het helpcentrum en jouw gegevens in Qbicle, met bron. Weet hij het niet, dan zegt hij dat.</p>
+      </div>
+      <button class="btn" type="button">
+        Vraag de helpagent
+      </button>
+    </section>
+  );
+}
+
+/**
  * Zoekuitslag. Eerlijk: alleen artikelen die echt passen. Gaat geen artikel over de vraag,
  * dan zeggen we dat, met de knop naar support en de artikelen waar de meeste mensen mee beginnen.
  */
@@ -98,7 +118,10 @@ export function HelpPage(props: { user?: PageUser | undefined; org?: NavOrg | un
       </section>
 
       {props.q !== undefined ? (
-        <ZoekUitslag q={props.q} uitslag={props.uitslag} user={props.user} org={orgId} />
+        <>
+          {props.user ? <HelpagentBlok q={props.q} org={orgId} /> : null}
+          <ZoekUitslag q={props.q} uitslag={props.uitslag} user={props.user} org={orgId} />
+        </>
       ) : (
         <div class="help-onderwerpen">
           {perOnderwerp.map(({ o, lijst }) => (

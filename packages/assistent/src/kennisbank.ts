@@ -1,4 +1,4 @@
-import { kennisbankArtikelen, maakZoeker } from '@qbicle/help';
+import { kennisbankArtikelen, maakZoeker, zoekwoorden } from '@qbicle/help';
 
 /**
  * De kennisbank: dezelfde artikelen als het helpcentrum (packages/help/artikelen/*.md),
@@ -25,6 +25,12 @@ export interface Kennisbank {
   zoekMetZekerheid(vraag: string, max?: number): { artikelen: Artikel[]; zeker: boolean };
   voorActie(actionKey: string): Artikel[];
   get(id: string): Artikel | undefined;
+  /**
+   * Helpagent: ruimer zoeken voor de beslissing "wel of geen model". Eerst de hele vraag, dan elk
+   * inhoudswoord apart ("Leg SPF uit in gewone taal" vindt zo het SPF-artikel).
+   * woorden = 0 betekent: de vraag bestaat alleen uit vulwoorden, dus de zoeker kan niets zeggen.
+   */
+  zoekRuim(vraag: string, max?: number): { artikelen: Artikel[]; woorden: number };
 }
 
 export function maakKennisbank(artikelen: Artikel[]): Kennisbank {
@@ -34,6 +40,16 @@ export function maakKennisbank(artikelen: Artikel[]): Kennisbank {
     get: (id) => artikelen.find((a) => a.id === id),
     voorActie: (key) => artikelen.filter((a) => a.acties.includes(key.toLowerCase())),
     zoek: (vraag, max = 3) => zoeker.zoek(vraag, max).treffers.map((t) => t.doc),
+    zoekRuim(vraag, max = 3) {
+      const ws = [...new Set(zoekwoorden(vraag.slice(0, 300)))].slice(0, 12);
+      const uit: Artikel[] = zoeker.zoek(vraag, max).treffers.map((t) => t.doc);
+      const perWoord = ws
+        .flatMap((w) => zoeker.zoek(w, 2).treffers)
+        .sort((a, b) => b.relevantie - a.relevantie)
+        .map((t) => t.doc);
+      for (const a of perWoord) if (!uit.includes(a)) uit.push(a);
+      return { artikelen: uit.slice(0, max), woorden: ws.length };
+    },
     zoekMetZekerheid(vraag, max = 3) {
       const r = zoeker.zoek(vraag, max);
       return { artikelen: r.treffers.map((t) => t.doc), zeker: r.zeker };

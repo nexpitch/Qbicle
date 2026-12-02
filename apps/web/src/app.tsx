@@ -166,6 +166,7 @@ import { standPdf } from './standpdf.ts';
 import { StatusPage } from './pages/status.tsx';
 import { HelpArtikelPage, HelpContactPage, HelpPage } from './pages/help.tsx';
 import { artikel as helpArtikel, zoekHelp } from '@qbicle/help';
+import { registreerLeervraag } from '@qbicle/assistent';
 import { loadUsageConfig, statusJson, systeemStatus, type SysteemStatus, type UsageConfig } from '@qbicle/ops';
 import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
 import { KOPPELINGEN } from '@qbicle/koppelingen';
@@ -1444,7 +1445,15 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   // Helpcentrum (openbaar; vragen stellen alleen ingelogd) ------------------------------------
   app.get('/help', async (c) => {
     const q = c.req.query('q')?.trim().slice(0, 120);
-    return c.html(<HelpPage user={c.get('session')?.user} org={await optioneleOrg(c)} q={q || undefined} uitslag={q ? zoekHelp(q) : undefined} />);
+    const uitslag = q ? zoekHelp(q) : undefined;
+    const user = c.get('session')?.user;
+    // Helpagent, leercyclus: een zoekvraag zonder goed artikel wordt (geschoond, zonder organisatie of
+    // gebruiker) een les voor de kennisbank. Alleen van ingelogde gebruikers, zodat het openbare
+    // zoekveld de lijst niet kan volspammen.
+    if (q && uitslag && !uitslag.zeker && user) {
+      await registreerLeervraag(p.pool, { bron: 'zoeken', vraag: q, reden: uitslag.treffers.length ? 'zwak' : 'geen' }).catch(() => false);
+    }
+    return c.html(<HelpPage user={user} org={await optioneleOrg(c)} q={q || undefined} uitslag={uitslag} />);
   });
   app.get('/help/contact', async (c) => {
     const s = needUser(c);

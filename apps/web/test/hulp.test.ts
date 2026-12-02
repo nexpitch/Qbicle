@@ -99,4 +99,36 @@ describe.skipIf(!hasDb)('meldingen, systeemstatus en helpcentrum', () => {
     const klaar = await (await web.request(`/help/contact?verstuurd=${nummer}`, { headers: { cookie } })).text();
     expect(klaar).toContain('Je vraag is binnen');
   });
+
+  it('helpagent: zoeken zonder artikel wordt een geschoonde les (alleen ingelogd), met knop naar de helpagent', async () => {
+    await p.pool.query('DELETE FROM help_leervraag');
+    // Anoniem zoeken legt niets vast.
+    await web.request(`/help?q=${encodeURIComponent('Hoe exporteer ik naar Excel?')}`);
+    expect((await p.pool.query('SELECT count(*)::int AS n FROM help_leervraag')).rows[0].n).toBe(0);
+    const html = await (await web.request(`/help?q=${encodeURIComponent('Kan ik exporteren naar Excel voor hulp-bv.nl?')}&org=${org}`, { headers: { cookie } })).text();
+    expect(html).toContain('data-as-vraag="Kan ik exporteren naar Excel voor hulp-bv.nl?"');
+    expect(html).toContain('Vraag de helpagent');
+    const { rows } = await p.pool.query('SELECT bron, tekst FROM help_leervraag');
+    expect(rows).toEqual([{ bron: 'zoeken', tekst: 'Kan ik exporteren naar Excel voor [domein]?' }]);
+    // Een zoekvraag met een goed artikel is geen les.
+    await web.request('/help?q=dmarc', { headers: { cookie } });
+    expect((await p.pool.query('SELECT count(*)::int AS n FROM help_leervraag')).rows[0].n).toBe(1);
+  });
+
+  it('helpagent: leervragen alleen met het juiste token, zonder organisatie', async () => {
+    const pad = '/api/v1/intern/helpagent/leervragen?weken=2';
+    delete process.env.QBICLE_HELPAGENT_TOKEN;
+    expect((await web.request(pad)).status).toBe(404);
+    process.env.QBICLE_HELPAGENT_TOKEN = 't'.repeat(40);
+    try {
+      expect((await web.request(pad, { headers: { authorization: 'Bearer fout' } })).status).toBe(404);
+      const res = await web.request(pad, { headers: { authorization: `Bearer ${'t'.repeat(40)}` } });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { totaal: number; onderwerpen: { vraag: string }[] };
+      expect(body.onderwerpen[0]!.vraag).toBe('Kan ik exporteren naar Excel voor [domein]?');
+      expect(JSON.stringify(body)).not.toContain(org);
+    } finally {
+      delete process.env.QBICLE_HELPAGENT_TOKEN;
+    }
+  });
 });

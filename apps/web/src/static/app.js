@@ -888,6 +888,17 @@
       voegToe('assistent', res.ok ? 'Je gesprekken zijn gewist.' : 'Wissen is niet gelukt.');
     });
 
+    // Helpagent in het helpcentrum: "Vraag de helpagent" stelt de gezochte vraag in het paneel.
+    document.querySelectorAll('[data-as-vraag]').forEach(function (box) {
+      var q = box.getAttribute('data-as-vraag') || '';
+      if (!q.trim()) return;
+      box.hidden = false;
+      box.querySelector('button').addEventListener('click', function () {
+        open(true);
+        vraag(q);
+      });
+    });
+
     // "Leg uit" bij elke bevinding.
     document.querySelectorAll('[data-leg-uit]').forEach(function (box) {
       box.hidden = false;

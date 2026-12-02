@@ -3,6 +3,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { maakZoeker, normaal as normaalZoek, type Zoeker } from './zoeken.ts';
 
+export { alleenSpelling, hoogsteRisico, risicoVanWijziging, type Risico, type RisicoUitslag } from './risico.ts';
+export { woorden as zoekwoorden } from './zoeken.ts';
 export { maakZoeker, DREMPEL, ZEKER, type Zoekbaar, type ZoekTreffer, type ZoekUitslag, type Zoeker } from './zoeken.ts';
 
 /**
@@ -42,6 +44,11 @@ export interface Artikel {
   acties: string[];
   /** Wel in de kennisbank van de assistent, niet in de lijst en zoekresultaten van het helpcentrum. */
   verborgen: boolean;
+  /**
+   * Waar de inhoud vandaan komt (helpagent, 2-12-2026): bestanden in de repository (docs/…, config/…)
+   * of id's uit het bronnenregister (config/bronnen.json). Verplicht voor artikelen van de conceptagent.
+   */
+  bronnen: string[];
 }
 
 export interface Fragment {
@@ -81,6 +88,7 @@ export function leesArtikel(slug: string, bron: string): Artikel {
     zieOok: lijst(kop.zieook),
     acties: lijst(kop.acties).map((x) => x.toLowerCase()),
     verborgen: kop.verborgen === 'ja',
+    bronnen: lijst(kop.bronnen),
   };
 }
 
