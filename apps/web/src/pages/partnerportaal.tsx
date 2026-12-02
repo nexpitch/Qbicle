@@ -11,6 +11,16 @@ import {
   type PartnerLogboek,
   type PartnerLogFilter,
   partnerLogFilterActief,
+  partnerLogFilterQuery,
+  partnerLogSortering,
+  pagineerLog,
+  zoekLog,
+  sorteerLog,
+  leesLogSortering,
+  LOG_SORTERINGEN,
+  LOG_SORTERING_LABELS,
+  PARTNERLOG_SOORTEN,
+  PARTNERLOG_SOORT_LABELS,
   LOG_PERIODES,
   LOG_PERIODE_LABELS,
   type AboBetaalwijze,
@@ -29,6 +39,7 @@ import {
 } from '@qbicle/platform';
 import { raw } from 'hono/html';
 import { GeblokkeerdLijst } from './account.tsx';
+import { LogBladeren, LogTabel } from './logtabel.tsx';
 import { controleTijd, datum, datumTijd, euroKort, FormError, Layout, Status, type PageUser } from '../layout.tsx';
 
 /**
@@ -311,19 +322,10 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
         {pp.logboek.length === 0 ? (
           <p class="small muted">Nog niets.</p>
         ) : (
-          <ul class="kort-lijst pp-log">
-            {pp.logboek.map((l) => (
-              <li>
-                <b>{partnerLogTekst(l.actie)}</b>
-                {l.klant ? <span> · {l.klant}</span> : null}
-                <span class="small muted">
-                  {' '}
-                  · {datumTijd(l.at)}
-                  {l.door ? ` · ${l.door}` : ''}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <LogTabel
+            bijschrift="Laatst gedaan in jullie partneraccount"
+            rijen={pp.logboek.map((l) => ({ at: l.at, wie: l.door, wieLeeg: 'Qbicle', klant: l.klant, wat: <b>{partnerLogTekst(l.actie)}</b> }))}
+          />
         )}
       </section>
       <p class="small muted">
@@ -1035,7 +1037,7 @@ function AccountKop(props: { a: PartnerAccount; titel: string; lead?: string; ac
 
 const ibanKort = (iban: string) => iban.replace(/(.{4})/g, '$1 ').trim();
 
-export function PartnerAccountPage(props: { user: PageUser; a: PartnerAccount }) {
+export function PartnerAccountPage(props: { user: PageUser; a: PartnerAccount; q?: Record<string, string | undefined> }) {
   const { a } = props;
   const pr = a.profiel;
   const base = `/p/${a.partner.id}`;
@@ -1094,7 +1096,7 @@ export function PartnerAccountPage(props: { user: PageUser; a: PartnerAccount })
   );
 }
 
-export function PartnerGebruikersPage(props: { user: PageUser; a: PartnerAccount }) {
+export function PartnerGebruikersPage(props: { user: PageUser; a: PartnerAccount; q?: Record<string, string | undefined> }) {
   const { a } = props;
   const eigenaren = a.gebruikers.filter((g) => g.rol === 'eigenaar').length;
   const rollen: Role[] = ['eigenaar', 'beheerder', 'lezer'];
@@ -1241,27 +1243,36 @@ export function PartnerGebruikersPage(props: { user: PageUser; a: PartnerAccount
   );
 }
 
-export function PartnerOvereenkomstPage(props: { user: PageUser; a: PartnerAccount }) {
+/** Regels per pagina in het logboek onder Overeenkomst en logboek. */
+export const ACCOUNTLOG_PER_PAGINA = 25;
+
+export function PartnerOvereenkomstPage(props: { user: PageUser; a: PartnerAccount; q?: Record<string, string | undefined> }) {
   const { a } = props;
   const v = a.profiel.voorwaarden;
   const actueel = v?.versie === a.voorwaardenVersie;
-  const regel = (l: PartnerAccount['logboek'][number]) => {
-    const klant = l.subject ? a.klantNamen[l.subject] : undefined;
+  const q = props.q ?? {};
+  const zoek = (q.zoek ?? '').trim().slice(0, 100);
+  const sortering = leesLogSortering(q);
+  const alle = a.logboek.map((l) => {
     const naar = l.actie === 'partner.actie_bijgewerkt' && typeof l.detail?.naar === 'string' ? ACTIE_STATUS[l.detail.naar] : undefined;
-    return (
-      <li>
-        <b>
-          {partnerLogTekst(l.actie)}
-          {naar ? `: ${naar}` : ''}
-        </b>
-        {klant ? <span> · {klant}</span> : null}
-        <span class="small muted">
-          {' '}
-          · {datumTijd(l.at)}
-          {l.door ? ` · ${l.door}` : ''}
-        </span>
-      </li>
-    );
+    return { at: l.at, wie: l.door, klant: (l.subject ? a.klantNamen[l.subject] : undefined) ?? null, wat: `${partnerLogTekst(l.actie)}${naar ? `: ${naar}` : ''}` };
+  });
+  const regels = sorteerLog(
+    zoekLog(alle, zoek, (r) => [r.wat, r.klant, r.wie]),
+    sortering,
+    { klant: (r) => r.klant, wie: (r) => r.wie },
+  );
+  const blad = pagineerLog(regels, q.pagina, ACCOUNTLOG_PER_PAGINA);
+  const pad = `/p/${a.partner.id}/account/overeenkomst`;
+  const url = (w: { zoek?: string | null; sortering?: string | null; pagina?: number | null }) => {
+    const u = new URLSearchParams();
+    const z = 'zoek' in w ? w.zoek : zoek;
+    const s2 = 'sortering' in w ? w.sortering : sortering;
+    if (z) u.set('zoek', z);
+    if (s2 && s2 !== 'nieuw') u.set('sortering', s2);
+    if (w.pagina && w.pagina > 1) u.set('pagina', String(w.pagina));
+    const t = u.toString();
+    return `${pad}${t ? `?${t}` : ''}#logboek`;
   };
   return (
     <Layout title="Overeenkomst en logboek" user={props.user} partner={{ id: a.partner.id, name: a.partner.naam, eigenaar: true }} active="partner-account">
@@ -1292,31 +1303,81 @@ export function PartnerOvereenkomstPage(props: { user: PageUser; a: PartnerAccou
         )}
         <p class="small muted">De partnervoorwaarden zijn nog een concept en worden voor de livegang door een jurist nagelopen.</p>
       </section>
-      <section class="card">
-        <h2>Logboek</h2>
-        <p class="small muted">Alles wat jullie in Qbicle deden, nieuwste eerst. Het logboek kan niemand wijzigen.</p>
-        {a.logboek.length ? <ul class="kort-lijst pp-log">{a.logboek.map(regel)}</ul> : <p class="small muted">Nog niets.</p>}
+      <section class="card stack" id="logboek" aria-labelledby="logboek-kop">
+        <h2 id="logboek-kop">Logboek</h2>
+        <p class="small muted">Alles wat jullie in Qbicle deden, nieuwste eerst. Het logboek kan niemand wijzigen. Het is het bewijs van wat jullie voor je klanten deden.</p>
+        {alle.length >= 7 || zoek ? (
+          <form class="pp-zoekbalk" method="get" action={`${pad}#logboek`} role="search">
+            {sortering !== 'nieuw' ? <input type="hidden" name="sortering" value={sortering} /> : null}
+            <label class="pp-zoek">
+              <span class="sr-only">Zoeken in het logboek</span>
+              <input type="search" name="zoek" value={zoek} placeholder="Zoek op klant, naam of actie" maxlength={100} autocomplete="off" />
+            </label>
+            <button class="btn secondary" type="submit">
+              Zoeken
+            </button>
+          </form>
+        ) : null}
+        {alle.length === 0 ? (
+          <p class="small muted">Nog niets.</p>
+        ) : regels.length === 0 ? (
+          <p class="small muted">
+            Niets gevonden voor "{zoek}". <a href={url({ zoek: null, pagina: null })}>Zoeken wissen</a>
+          </p>
+        ) : (
+          <>
+            {zoek ? (
+              <p class="lijst-teller small" role="status">
+                <span>
+                  <b>
+                    {regels.length} van {alle.length}
+                  </b>{' '}
+                  gebeurtenissen
+                </span>
+                <a class="btn secondary klein" href={url({ zoek: null, pagina: null })}>
+                  Zoeken wissen
+                </a>
+              </p>
+            ) : null}
+            <LogTabel
+              bijschrift="Logboek van jullie partneraccount"
+              sortering={sortering}
+              sorteerUrl={(x) => url({ sortering: x, pagina: null })}
+              rijen={blad.regels.map((r) => ({ at: r.at, wie: r.wie, wieLeeg: 'Qbicle', klant: r.klant, wat: <b>{r.wat}</b> }))}
+            />
+            <LogBladeren p={blad} url={(n) => url({ pagina: n })} />
+            <p class="small muted">Tijden in Nederlandse tijd. Wat jullie team bij klanten afvinkte of oppakte, staat per actie onder Klanten, Logboek.</p>
+          </>
+        )}
       </section>
     </Layout>
   );
 }
 
 
+/** Regels per pagina in het partnerlogboek. */
+export const PARTNERLOG_PER_PAGINA = 50;
+
 /**
- * Logboek van de partner: wie van het team deed wanneer wat bij welke klant. Alleen-toevoegen,
- * te filteren op klant, medewerker en periode, en te downloaden als csv (met dezelfde filters).
+ * Logboek van de partner: wie van het team deed wanneer wat bij welke klant. Alleen-toevoegen.
+ * Tabel Wanneer | Wie | Klant | Wat (datum en tijd vooraan, nieuwste eerst), sorteren via de
+ * kolomkoppen, zoeken, filteren op klant, medewerker, soort en periode, bladeren per 50,
+ * en een csv-download met dezelfde filters en sortering.
  */
-export function PartnerLogboekPage(props: { user: PageUser; l: PartnerLogboek; f: PartnerLogFilter; query: string }) {
+export function PartnerLogboekPage(props: { user: PageUser; l: PartnerLogboek; f: PartnerLogFilter; query: string; pagina?: number }) {
   const { l, f } = props;
   const base = `/p/${l.partner.id}`;
   const gefilterd = partnerLogFilterActief(f);
+  const sortering = partnerLogSortering(f);
+  const blad = pagineerLog(l.regels, props.pagina, PARTNERLOG_PER_PAGINA);
+  const url = (extra: Record<string, string | number | null>) => `${base}/logboek${partnerLogFilterQuery(f, extra)}`;
   return (
     <Layout title="Logboek" user={props.user} partner={nav({ ...l.partner, rol: l.rol })} active="partner">
       <div class="intro row between">
         <div>
           <p class="eyebrow">{l.partner.naam}</p>
           <h1>Logboek</h1>
-          <p class="lead">Wie van jullie team wanneer iets oppakte, afvinkte of terugzette, per klant. Niemand kan dit logboek wijzigen.</p>
+          <p class="lead">Wie van jullie team wanneer iets oppakte, afvinkte of terugzette, per klant. Het logboek kan niemand wijzigen.</p>
         </div>
         <a class="btn secondary" href={`${base}/logboek.csv${props.query}`} download>
           {gefilterd ? 'Exporteer deze selectie als csv' : 'Download csv'}
@@ -1326,7 +1387,7 @@ export function PartnerLogboekPage(props: { user: PageUser; l: PartnerLogboek; f
       <form class="pp-zoekbalk" method="get" action={`${base}/logboek`} role="search">
         <label class="pp-zoek">
           <span class="sr-only">Zoeken</span>
-          <input type="search" name="zoek" value={f.zoek ?? ''} placeholder="Zoek op actie, klant of naam" maxlength={120} autocomplete="off" />
+          <input type="search" name="zoek" value={f.zoek ?? ''} placeholder="Zoek op klant, naam of actie" maxlength={120} autocomplete="off" />
         </label>
         <label>
           <span class="sr-only">Klant</span>
@@ -1351,6 +1412,17 @@ export function PartnerLogboekPage(props: { user: PageUser; l: PartnerLogboek; f
           </select>
         </label>
         <label>
+          <span class="sr-only">Soort</span>
+          <select name="soort" aria-label="Soort">
+            <option value="alle">Alle soorten</option>
+            {PARTNERLOG_SOORTEN.map((x) => (
+              <option value={x} selected={f.soort === x}>
+                {PARTNERLOG_SOORT_LABELS[x]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           <span class="sr-only">Periode</span>
           <select name="periode" aria-label="Periode">
             {[...LOG_PERIODES].reverse().map((v) => (
@@ -1361,14 +1433,13 @@ export function PartnerLogboekPage(props: { user: PageUser; l: PartnerLogboek; f
           </select>
         </label>
         <label>
-          <span class="sr-only">Volgorde</span>
-          <select name="volgorde" aria-label="Volgorde">
-            <option value="nieuw" selected={f.volgorde !== 'oud'}>
-              Nieuwste eerst
-            </option>
-            <option value="oud" selected={f.volgorde === 'oud'}>
-              Oudste eerst
-            </option>
+          <span class="sr-only">Sorteren</span>
+          <select name="sortering" aria-label="Sorteren">
+            {LOG_SORTERINGEN.map((x) => (
+              <option value={x} selected={sortering === x}>
+                {LOG_SORTERING_LABELS[x]}
+              </option>
+            ))}
           </select>
         </label>
         <button class="btn secondary" type="submit">
@@ -1381,43 +1452,39 @@ export function PartnerLogboekPage(props: { user: PageUser; l: PartnerLogboek; f
           {gefilterd ? <a href={`${base}/logboek`}>Filter wissen</a> : null}
         </section>
       ) : (
-        <section class="card">
-          <p class="small muted" aria-live="polite">
-            {l.regels.length} van {l.totaal} gebeurtenissen
+        <section class="card stack">
+          <p class="lijst-teller small" role="status">
+            <span>
+              <b>{gefilterd ? `${l.regels.length} van ${l.totaal}` : l.totaal}</b> {l.totaal === 1 ? 'gebeurtenis' : 'gebeurtenissen'}
+              {l.afgekapt ? ' · alleen de nieuwste worden getoond; kies een kortere periode' : ''}
+            </span>
             {gefilterd ? (
-              <>
-                {' · '}
-                <a href={`${base}/logboek`}>Filter wissen</a>
-              </>
+              <a class="btn secondary klein" href={`${base}/logboek`}>
+                Filter wissen
+              </a>
             ) : null}
-            {l.afgekapt ? ' · alleen de nieuwste worden getoond; kies een kortere periode' : ''}
           </p>
-          <div class="table-wrap">
-            <table class="table">
-              <thead>
-                <tr>
-                  <th>Wanneer</th>
-                  <th>Klant</th>
-                  <th>Wat</th>
-                  <th>Wie</th>
-                </tr>
-              </thead>
-              <tbody>
-                {l.regels.map((r) => (
-                  <tr>
-                    <td class="nowrap">{datumTijd(r.at)}</td>
-                    <td class="break">{r.klant.naam}</td>
-                    <td>
-                      <b>{r.wat}</b>: {r.actie}
-                      {r.toelichting ? <span class="small muted"> · {r.toelichting}</span> : null}
-                    </td>
-                    <td class="break">{r.wie ?? <span class="muted">verwijderde gebruiker</span>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p class="small muted">Alleen wat jullie team via het partnerportaal deed. Wat de klant zelf doet, staat in het logboek van de klant.</p>
+          <LogTabel
+            bijschrift="Logboek van jullie team, per klant"
+            sortering={sortering}
+            sorteerUrl={(x) => url({ sortering: x === 'nieuw' ? null : x, pagina: null })}
+            rijen={blad.regels.map((r) => ({
+              at: r.at,
+              wie: r.wie,
+              wieLeeg: 'Verwijderde gebruiker',
+              klant: r.klant.naam,
+              wat: (
+                <>
+                  <b>{r.wat}</b>: {r.actie}
+                  {r.toelichting ? <span class="small muted"> · {r.toelichting}</span> : null}
+                </>
+              ),
+            }))}
+          />
+          <LogBladeren p={blad} url={(n) => url({ pagina: n === 1 ? null : n })} />
+          <p class="small muted">
+            Tijden in Nederlandse tijd. Alleen wat jullie team via het partnerportaal deed; wat de klant zelf doet, staat in het logboek van de klant.
+          </p>
         </section>
       )}
     </Layout>

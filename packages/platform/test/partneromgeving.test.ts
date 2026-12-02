@@ -219,6 +219,10 @@ describe.skipIf(!hasDb)('partneromgeving: rollen, account, bevestiging en terugk
     expect((await getPartnerLogboek(p, mila.s, msp, { wie: 'sanne@omgeving-it.nl' })).regels).toHaveLength(0);
     expect((await getPartnerLogboek(p, mila.s, msp, { zoek: 'ongeluk' })).regels).toHaveLength(1);
     expect((await getPartnerLogboek(p, mila.s, msp, { volgorde: 'oud' })).regels[0]!.wat).toBe('Opgepakt');
+    expect((await getPartnerLogboek(p, mila.s, msp, { sortering: 'oud' })).regels[0]!.wat).toBe('Opgepakt');
+    expect((await getPartnerLogboek(p, mila.s, msp, { soort: 'afgevinkt' })).regels.map((r) => r.wat)).toEqual(['Afgevinkt', 'Afgevinkt']);
+    expect((await getPartnerLogboek(p, mila.s, msp, { soort: 'teruggezet' })).regels.map((r) => r.soort)).toEqual(['teruggezet', 'teruggezet']);
+    expect((await getPartnerLogboek(p, mila.s, msp, { zoek: 'drukkerij joris' })).regels.length).toBe(lb.regels.length);
     const csv = partnerLogboekCsv(lb);
     expect(csv.split('\r\n')[0]).toBe('\uFEFFWanneer;Klant;Actie;Wat;Toelichting;Wie');
     expect(csv).toContain('Teruggezet: Per ongeluk afgevinkt');

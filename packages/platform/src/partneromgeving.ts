@@ -1,5 +1,6 @@
 import { ACTIONS } from '@qbicle/score';
 import { LOG_PERIODES, type LogPeriode } from './logboek.ts';
+import { sorteerLog, zoekLog, type LogSortering } from './logtabel.ts';
 import { audit, listAudit, type Actor } from './audit.ts';
 import type { Session } from './auth.ts';
 import type { Platform } from './context.ts';
@@ -158,7 +159,8 @@ export async function getPartnerAccount(p: Platform, session: Sessie, partnerOrg
       'SELECT m.user_id FROM membership m JOIN user_mfa f ON f.user_id = m.user_id AND f.confirmed_at IS NOT NULL WHERE m.organization_id = $1',
       [partnerOrgId],
     ),
-    listAudit(p.pool, partnerOrgId, { limit: 50 }),
+    // De laatste 200 (het maximum van listAudit); de pagina bladert er per 25 doorheen.
+    listAudit(p.pool, partnerOrgId, { limit: 200 }),
     many<{ id: string; name: string }>(
       p.pool,
       'SELECT o.id, o.name FROM partner_access pa JOIN organization o ON o.id = pa.client_org_id WHERE pa.partner_org_id = $1',
@@ -491,14 +493,44 @@ export interface PartnerLogFilter {
   zoek?: string;
   klant?: string;
   wie?: string;
+  soort?: PartnerLogSoort | 'alle';
   periode?: PartnerLogPeriode;
+  /** Nieuwste eerst (standaard), oudste eerst, of op klant of wie (daarbinnen nieuwste eerst). */
+  sortering?: LogSortering;
+  /** Oud: alleen nog voor bestaande links (?volgorde=oud); gebruik sortering. */
   volgorde?: 'nieuw' | 'oud';
+}
+
+/** Soort gebeurtenis, om op te filteren. */
+export const PARTNERLOG_SOORTEN = ['opgepakt', 'afgevinkt', 'teruggezet', 'uitgesteld', 'bevestigd', 'toegewezen', 'notitie'] as const;
+export type PartnerLogSoort = (typeof PARTNERLOG_SOORTEN)[number];
+export const PARTNERLOG_SOORT_LABELS: Record<PartnerLogSoort, string> = {
+  opgepakt: 'Opgepakt',
+  afgevinkt: 'Afgevinkt',
+  teruggezet: 'Teruggezet',
+  uitgesteld: 'Uitgesteld',
+  bevestigd: 'Bevestigd',
+  toegewezen: 'Toegewezen',
+  notitie: 'Notities',
+};
+export function isPartnerLogSoort(x: unknown): x is PartnerLogSoort {
+  return (PARTNERLOG_SOORTEN as readonly unknown[]).includes(x);
+}
+function logSoort(kind: string, from: string | null, to: string | null): PartnerLogSoort {
+  if (kind === 'notitie') return 'notitie';
+  if (kind === 'toewijzing') return 'toegewezen';
+  if (to === 'gedaan') return 'afgevinkt';
+  if (to === 'genegeerd') return 'uitgesteld';
+  if (to === 'bevestigd') return 'bevestigd';
+  if (to === 'open' || from === 'gedaan') return 'teruggezet';
+  return 'opgepakt';
 }
 export interface PartnerLogRegel {
   at: Date;
   klant: { id: string; naam: string };
   actie: string;
   wat: string;
+  soort: PartnerLogSoort;
   toelichting: string | null;
   wie: string | null;
 }
@@ -545,19 +577,20 @@ export async function getPartnerLogboek(p: Platform, session: Sessie, partnerOrg
     klant: { id: r.org_id, naam: r.org_naam },
     actie: ACTIONS[r.action_key]?.title ?? 'Bevinding laten beoordelen',
     wat: logWat(r.kind, r.from_status, r.to_status),
+    soort: logSoort(r.kind, r.from_status, r.to_status),
     toelichting: r.text,
     wie: r.email,
   }));
   const klanten = [...new Map(alle.map((r) => [r.klant.id, r.klant])).values()].sort((a, b) => a.naam.localeCompare(b.naam, 'nl'));
   const medewerkers = [...new Set(alle.map((r) => r.wie).filter((x): x is string => Boolean(x)))].sort();
-  const z = (f.zoek ?? '').trim().toLocaleLowerCase('nl');
-  let regels = alle.filter((r) => {
+  const gekozen = alle.filter((r) => {
     if (f.klant && f.klant !== 'alle' && r.klant.id !== f.klant) return false;
     if (f.wie && f.wie !== 'alle' && r.wie !== f.wie) return false;
-    if (z && ![r.actie, r.wat, r.toelichting ?? '', r.klant.naam, r.wie ?? ''].some((x) => x.toLocaleLowerCase('nl').includes(z))) return false;
+    if (f.soort && f.soort !== 'alle' && r.soort !== f.soort) return false;
     return true;
   });
-  if (f.volgorde === 'oud') regels = regels.reverse();
+  const gevonden = zoekLog(gekozen, f.zoek, (r) => [r.actie, r.wat, r.toelichting, r.klant.naam, r.wie]);
+  const regels = sorteerLog(gevonden, partnerLogSortering(f), { klant: (r) => r.klant.naam, wie: (r) => r.wie });
   return { partner: t.partner, rol: t.rol, regels, totaal: alle.length, afgekapt, klanten, medewerkers };
 }
 
@@ -572,19 +605,32 @@ export function partnerLogboekCsv(l: PartnerLogboek): string {
   return '﻿' + [kop.join(';'), ...regels].join('\r\n') + '\r\n';
 }
 
-/** Staat er een filter aan (anders dan de standaard)? Zelfde regel als logFilterActief. */
+/** De gekozen sortering; oude links met ?volgorde=oud blijven werken. */
+export function partnerLogSortering(f: PartnerLogFilter): LogSortering {
+  return f.sortering ?? (f.volgorde === 'oud' ? 'oud' : 'nieuw');
+}
+
+/** Staat er een filter aan (anders dan de standaard)? Zelfde regel als logFilterActief. Sorteren telt niet als filter. */
 export function partnerLogFilterActief(f: PartnerLogFilter): boolean {
-  return Boolean((f.zoek ?? '').trim() || (f.klant && f.klant !== 'alle') || (f.wie && f.wie !== 'alle') || (f.periode ?? 365) !== 365);
+  return Boolean(
+    (f.zoek ?? '').trim() || (f.klant && f.klant !== 'alle') || (f.wie && f.wie !== 'alle') || (f.soort && f.soort !== 'alle') || (f.periode ?? 365) !== 365,
+  );
 }
 
 /** Querystring voor links en de export; alleen wat afwijkt van de standaard (zoals logFilterQuery). */
-export function partnerLogFilterQuery(f: PartnerLogFilter): string {
+export function partnerLogFilterQuery(f: PartnerLogFilter, extra: Record<string, string | number | null> = {}): string {
   const u = new URLSearchParams();
   if ((f.zoek ?? '').trim()) u.set('zoek', f.zoek!.trim());
   if (f.klant && f.klant !== 'alle') u.set('klant', f.klant);
   if (f.wie && f.wie !== 'alle') u.set('wie', f.wie);
+  if (f.soort && f.soort !== 'alle') u.set('soort', f.soort);
   if ((f.periode ?? 365) !== 365) u.set('periode', String(f.periode));
-  if (f.volgorde === 'oud') u.set('volgorde', 'oud');
+  const s = partnerLogSortering(f);
+  if (s !== 'nieuw') u.set('sortering', s);
+  for (const [k, v] of Object.entries(extra)) {
+    if (v === null) u.delete(k);
+    else u.set(k, String(v));
+  }
   const q = u.toString();
   return q ? `?${q}` : '';
 }
