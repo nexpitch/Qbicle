@@ -34,6 +34,7 @@ export const LIMITS = {
   offertePerEmail: { bucket: 'offerte-email', max: 3, windowSeconds: 86400 },
   offerteTotaal: { bucket: 'offerte-totaal', max: 60, windowSeconds: 3600 },
   supportVraagPerGebruiker: { bucket: 'support-gebruiker', max: 10, windowSeconds: 3600 },
+  datalekAdresmailPerOrg: { bucket: 'datalekadres-org', max: 10, windowSeconds: 86400 },
   wachtwoordcheckPerGebruiker: { bucket: 'wachtwoordcheck-gebruiker', max: 30, windowSeconds: 3600 },
 } as const satisfies Record<string, Limit>;
 

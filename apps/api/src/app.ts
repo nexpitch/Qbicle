@@ -165,7 +165,7 @@ import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registr
 import { voegDkimSelectorToe } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
-import { datalekAankondiging, datalekGratisAan, geldigHashBegin, nepPwnedFetch, pwnedPasswordsBereik, datalekZichtbaar, datalekBronFromEnv, getDatalekInstelling, getDatalekken, handelDatalekAf, setDatalekInstelling, vraagDatalekControleAan, DATALEK_RITMES, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
+import { eisDatalekcheck, bevestigDatalekAdres, getLosseAdressen, verwijderDatalekAdres, voegDatalekAdresToe, datalekAankondiging, datalekGratisAan, geldigHashBegin, nepPwnedFetch, pwnedPasswordsBereik, datalekZichtbaar, datalekBronFromEnv, getDatalekInstelling, getDatalekken, handelDatalekAf, setDatalekInstelling, vraagDatalekControleAan, DATALEK_RITMES, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { laadKennisbank, leerOverzicht } from '@qbicle/assistent';
@@ -1916,6 +1916,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   // Datalekcheck (achter vlag QBICLE_DATALEK, standaard uit; zie docs/datalekcheck.md).
   v1.get('/organisaties/:org/datalekken', requireUser, async (c) => {
     if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    await eisDatalekcheck(p, p.pool, param(c, 'org'));
     return c.json(await getDatalekken(p, user(c).userId, param(c, 'org'), datalekBronFromEnv()));
   });
   // Gratis wachtwoordcheck (k-anonimiteit, vlag QBICLE_DATALEK_GRATIS): alleen de eerste 5 tekens van de SHA-1-hash
@@ -1929,6 +1930,24 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const nep = (soort === 'nep-hibp' || soort === 'test') && process.env.NODE_ENV !== 'production';
     const tekst = await pwnedPasswordsBereik(begin, nep ? { fetch: nepPwnedFetch } : {});
     return c.text(tekst, 200, { 'cache-control': 'no-store' });
+  });
+
+  // Losse adressen (buiten een domein met TXT-record): bevestigingslink naar het adres zelf.
+  v1.get('/organisaties/:org/datalekken/adressen', requireUser, async (c) => {
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    return c.json(await getLosseAdressen(p, user(c).userId, param(c, 'org')));
+  });
+  v1.post('/organisaties/:org/datalekken/adressen', requireUser, async (c) => {
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    const { adres } = await body(c, schemas.datalekAdres);
+    return c.json(await voegDatalekAdresToe(p, user(c), param(c, 'org'), adres));
+  });
+  v1.delete('/organisaties/:org/datalekken/adressen/:id', requireUser, async (c) => {
+    return c.json(await verwijderDatalekAdres(p, user(c), param(c, 'org'), param(c, 'id')));
+  });
+  v1.post('/datalek-adres/bevestigen', async (c) => {
+    const { token } = await body(c, schemas.token);
+    return c.json(await bevestigDatalekAdres(p, token, c.get('actor')));
   });
 
   // Planning: instellen mag al tijdens de aankondiging ("kies alvast"); er gebeurt dan nog niets.
@@ -1948,6 +1967,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   });
   v1.post('/organisaties/:org/datalekken/afgehandeld', requireUser, async (c) => {
     if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    await eisDatalekcheck(p, p.pool, param(c, 'org'));
     const { adres } = await body(c, schemas.datalekAdres);
     return c.json(await handelDatalekAf(p, user(c), param(c, 'org'), adres));
   });

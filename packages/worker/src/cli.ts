@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { basisPakket, bewakingRitme, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, datalekPlanning, werkLekkenlijstBij, lekkenlijstFetch, datalekStand, datalekGratisAan, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, pruneOffertes, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurProefHerinneringen, verstuurWeekmails, type Mailer } from '@qbicle/platform';
+import { basisPakket, bewakingRitme, BrevoMailer, checkPendingDomains, controleerDatalekken, createPool, datalekBronFromEnv, DEFAULT_CONFIG, datalekPlanning, werkLekkenlijstBij, lekkenlijstFetch, datalekStand, datalekGratisAan, losseAdressenVoorControle, controleerLosAdres, kluisFromEnv, loadCatalog, mailerFromEnv, pruneGratisChecks, pruneOffertes, reverifyDomains, ruimKantooraansluitingenOp, systemTxtResolver, verstuurProefHerinneringen, verstuurWeekmails, type Mailer } from '@qbicle/platform';
 import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
@@ -163,6 +163,8 @@ async function datalekken(): Promise<void> {
     const r = await controleerDatalekken(pool, bron, domainId, new Date(), domainDeps, reden);
     if (r.nieuw) ctx.log!(`Datalekcheck: ${r.nieuw} nieuwe treffer(s).`);
   }
+  // Losse, bevestigde adressen (eens per kwartaal; valt onder de minuutlimiet van HIBP, niet het domeinbudget).
+  for (const id of await losseAdressenVoorControle({ pool, catalog: loadCatalog() })) await controleerLosAdres(pool, bron, id);
 }
 async function work(): Promise<void> {
   const stats = await drainQueue(ctx);

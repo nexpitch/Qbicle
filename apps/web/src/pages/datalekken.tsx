@@ -1,13 +1,13 @@
 /** @jsxImportSource hono/jsx */
-import { RITME_NAAM, type OpenbaarLek, type DatalekBewijs, type DatalekInstelling, type DatalekLancering, type DatalekOverzicht, type DatalekRitme } from '@qbicle/platform';
-import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { RITME_NAAM, type LosAdres, type OpenbaarLek, type DatalekBewijs, type DatalekInstelling, type DatalekLancering, type DatalekOverzicht, type DatalekRitme } from '@qbicle/platform';
+import { FormError, Layout, PakketgrensKaart, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
  * Datalekken: kwamen zakelijke mailadressen voor in een bekend datalek?
  * Eén getal (open adressen), één zin, één knop. Nooit wachtwoorden: die hebben we niet.
  * Bron alleen onderaan (ontwerpregel), maar wel zichtbaar: dat vraagt de licentie (CC BY 4.0).
  */
-export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekOverzicht; magAfhandelen: boolean; lancering?: DatalekLancering | null; planning?: DatalekInstelling | null; gratis?: DatalekGratis | null }) {
+export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekOverzicht; magAfhandelen: boolean; lancering?: DatalekLancering | null; planning?: DatalekInstelling | null; gratis?: DatalekGratis | null; losseAdressen?: { adressen: LosAdres[]; magBeheren: boolean; max: number } | null }) {
   const { o, org } = props;
   const base = `/o/${org.id}`;
   const bevestigd = o.domeinen.filter((d) => d.bevestigd);
@@ -128,6 +128,7 @@ export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekO
         </section>
       ) : null}
 
+      {props.losseAdressen ? <LosseAdressenKaart orgId={org.id} l={props.losseAdressen} /> : null}
       {props.planning ? <DatalekPlanningKaart orgId={org.id} i={props.planning} actief /> : null}
       {props.gratis ? <WachtwoordcheckKaart /> : null}
       {props.gratis ? <LekkenlijstKaart lekken={props.gratis.lekken} /> : null}
@@ -331,6 +332,78 @@ export function LekkenlijstKaart(props: { lekken: OpenbaarLek[] }) {
   );
 }
 
+/** Losse adressen buiten een domein met TXT-record: pas na bevestiging via een link naar dat adres zelf. */
+export function LosseAdressenKaart(props: { orgId: string; l: { adressen: LosAdres[]; magBeheren: boolean; max: number } }) {
+  const { l, orgId } = props;
+  const api = `/api/v1/organisaties/${orgId}/datalekken/adressen`;
+  const terug = `/o/${orgId}/datalekken#losse-adressen`;
+  if (!l.adressen.length && !l.magBeheren) return null;
+  return (
+    <section class="card stack" id="losse-adressen" aria-labelledby="losse-adressen-kop" data-losse-adressen>
+      <h2 id="losse-adressen-kop">Losse adressen</h2>
+      <p class="small">
+        Een adres buiten jullie domein, zoals een Gmail van de eigenaar? We sturen eerst een bevestigingslink naar dat adres zelf. Pas na bevestiging
+        controleren we het, een jaar lang.
+      </p>
+      {l.adressen.length ? (
+        <ul class="list">
+          {l.adressen.map((a) => (
+            <li class="list-item" data-los-adres={a.stand}>
+              <span class={`dot lvl-${a.stand !== 'bevestigd' ? 'unk' : a.lekken.length ? (a.inlog ? 'crit' : 'warn') : a.gecontroleerd ? 'ok' : 'unk'}`} aria-hidden="true"></span>
+              <div class="row between">
+                <div class="stack-xs">
+                  <b>{a.adres}</b>
+                  {a.stand === 'wacht_op_bevestiging' ? <p class="small muted">Wacht op bevestiging via de link in de mail. Niet gecontroleerd.</p> : null}
+                  {a.stand === 'verlopen' ? <p class="small muted">Bevestiging verlopen na een jaar. Voeg het adres opnieuw toe. Niet gecontroleerd.</p> : null}
+                  {a.stand === 'bevestigd' && !a.gecontroleerd ? <p class="small muted">Bevestigd. De eerste controle staat ingepland.</p> : null}
+                  {a.stand === 'bevestigd' && a.gecontroleerd && !a.lekken.length ? <p class="small">Niet gevonden in bekende datalekken.</p> : null}
+                  {a.lekken.map((x) => (
+                    <p class="small">
+                      {x.titel}
+                      {x.datum ? ` (${x.datum.slice(0, 4)})` : ''}: {x.gegevens.join(', ')}
+                    </p>
+                  ))}
+                </div>
+                {l.magBeheren ? (
+                  <form data-api={`${api}/${a.id}`} data-method="DELETE" data-next={terug}>
+                    <button class="btn secondary" type="submit" aria-label={`Verwijderen: ${a.adres}`}>
+                      Verwijderen
+                    </button>
+                    <FormError />
+                  </form>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {l.magBeheren && l.adressen.length < l.max ? (
+        <form class="row" data-api={api} data-next={terug}>
+          <label class="stack-xs small">
+            Mailadres
+            <input type="email" name="adres" required maxlength={320} autocomplete="off" />
+          </label>
+          <button class="btn secondary" type="submit">
+            Bevestigingslink sturen
+          </button>
+          <FormError />
+        </form>
+      ) : null}
+    </section>
+  );
+}
+
+export function DatalekAdresBevestigdPage() {
+  return (
+    <Layout title="Adres bevestigd" minimal>
+      <section class="card narrow stack">
+        <h1>Bedankt, het adres is bevestigd</h1>
+        <p>We controleren dit adres nu een jaar lang op bekende datalekken. Wachtwoorden zien we nooit. Intrekken kan bij de organisatie die het aanvroeg.</p>
+      </section>
+    </Layout>
+  );
+}
+
 const BEWIJS: Record<DatalekBewijs, { kind: 'ok' | 'warn' | 'unk'; label: string; zin: string }> = {
   klaar: { kind: 'ok', label: 'Klaar', zin: 'Het TXT-record staat. Laat het staan: we kijken elke dag of het er nog is.' },
   txt_nodig: { kind: 'warn', label: 'TXT-record nodig', zin: 'Bevestigd via e-mail. Voor de datalekcheck vragen we het TXT-record met jullie Qbicle-code.' },
@@ -342,22 +415,30 @@ const BEWIJS: Record<DatalekBewijs, { kind: 'ok' | 'warn' | 'unk'; label: string
  * Zolang de check niet aan staat: aankondiging "binnenkort beschikbaar" (QBICLE_DATALEK_AANKONDIGING), zonder getal
  * en zonder iets te beloven wat nog niet werkt. Wel wat de klant nu al kan klaarzetten: het TXT-record per domein.
  */
-export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondiging?: { verwacht: string } | null; domeinen?: { id: string; naam: string; bewijs: DatalekBewijs }[]; planning?: DatalekInstelling | null; gratis?: DatalekGratis | null }) {
+export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondiging?: { verwacht: string } | null; domeinen?: { id: string; naam: string; bewijs: DatalekBewijs }[]; planning?: DatalekInstelling | null; gratis?: DatalekGratis | null; grens?: { zin: string; upgrade?: { knop: string; url: string } } | null }) {
   const { org } = props;
   const domeinen = props.domeinen ?? [];
   const klaar = domeinen.filter((d) => d.bewijs === 'klaar').length;
   return (
     <Layout title="Datalekken" user={props.user} org={org} active="datalekken">
       <div class="intro" data-datalek-binnenkort>
-        <span class="eyebrow">Datalekken · {props.aankondiging ? `binnenkort beschikbaar, ${props.aankondiging.verwacht}` : 'binnenkort'}</span>
+        <span class="eyebrow">
+          Datalekken{props.aankondiging ? ` · binnenkort beschikbaar in Qbicle Business, ${props.aankondiging.verwacht}` : props.grens ? '' : ' · binnenkort'}
+        </span>
         <h1>Staan jullie mailadressen in een bekend datalek?</h1>
         <p class="lead">
-          We gaan controleren of zakelijke mailadressen van jullie domein voorkomen in bekende datalekken. Dan weet je wie een nieuw wachtwoord en
-          tweestapsverificatie nodig heeft. Deze controle staat nog niet aan: er is nog niets gecontroleerd.
+          {props.aankondiging && props.grens
+            ? `Vanaf ${props.aankondiging.verwacht} controleert Qbicle Business of zakelijke mailadressen van je domein voorkomen in bekende datalekken. Jullie domeinen zijn niet gecontroleerd. De wachtwoordcheck hieronder kun je wel gebruiken.`
+            : props.aankondiging
+            ? 'We gaan controleren of zakelijke mailadressen van jullie domein voorkomen in bekende datalekken. Dan weet je wie een nieuw wachtwoord en tweestapsverificatie nodig heeft. Deze controle staat nog niet aan: er is nog niets gecontroleerd.'
+            : props.grens
+              ? 'Qbicle Business controleert of zakelijke mailadressen van jullie domein voorkomen in bekende datalekken. Jullie domeinen zijn niet gecontroleerd.'
+              : 'We gaan controleren of zakelijke mailadressen van jullie domein voorkomen in bekende datalekken. Deze controle staat nog niet aan.'}
         </p>
       </div>
+      {props.grens ? <PakketgrensKaart grens={props.grens} /> : null}
 
-      {props.aankondiging ? (
+      {props.aankondiging && !props.grens ? (
         <section class="card stack" aria-labelledby="klaarzetten-kop">
           <div class="row between">
             <h2 id="klaarzetten-kop">Alvast klaarzetten</h2>
@@ -400,7 +481,7 @@ export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondi
       {props.gratis ? <WachtwoordcheckKaart /> : null}
       {props.gratis ? <LekkenlijstKaart lekken={props.gratis.lekken} /> : null}
 
-      {props.aankondiging && props.planning ? <DatalekPlanningKaart orgId={org.id} i={props.planning} actief={false} /> : null}
+      {props.aankondiging && props.planning && !props.grens ? <DatalekPlanningKaart orgId={org.id} i={props.planning} actief={false} /> : null}
 
       {props.aankondiging ? (
         <section class="card stack">

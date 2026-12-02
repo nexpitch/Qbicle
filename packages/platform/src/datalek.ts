@@ -149,6 +149,8 @@ export interface DatalekBron {
   /** Bronvermelding onder het overzicht (verplicht bij HIBP, CC BY 4.0). */
   vermelding: { tekst: string; url: string };
   zoekDomein(domein: string): Promise<BronAntwoord>;
+  /** Lekken van één bevestigd los adres (HIBP breachedaccount). Treffers hebben alias = het deel vóór de @. */
+  zoekAdres?(adres: string): Promise<BronAntwoord>;
 }
 
 /** Soorten gegevens (Engelse namen bij HIBP) in gewone taal. Onbekend = 'overige gegevens'. */
@@ -258,6 +260,35 @@ export class HibpBron implements DatalekBron {
     }
     return { status: 'ok', treffers: vertaalHibp(perAlias, catalogus) };
   }
+
+  zoekAdres(adres: string): Promise<BronAntwoord> {
+    return hibpZoekAdres(this.#fetch, this.#sleutel, adres);
+  }
+}
+
+/** Zoekt één adres op (GET /breachedaccount/{adres}?truncateResponse=false). Gevoelige lekken geeft HIBP hier niet. */
+export async function hibpZoekAdres(f: typeof fetch, sleutel: string, adres: string): Promise<BronAntwoord> {
+  let res: Response;
+  try {
+    res = await f(`https://haveibeenpwned.com/api/v3/breachedaccount/${encodeURIComponent(adres)}?truncateResponse=false`, {
+      headers: { 'hibp-api-key': sleutel, 'user-agent': 'Qbicle-datalekcheck', accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (err) {
+    return { status: 'mislukt', reden: `bron niet bereikbaar: ${(err as Error).name}` };
+  }
+  if (res.status === 404) return { status: 'ok', treffers: [] };
+  if (res.status === 401 || res.status === 403) return { status: 'niet_toegestaan', reden: `HTTP ${res.status}` };
+  if (!res.ok) return { status: 'mislukt', reden: `HTTP ${res.status}` };
+  let lijst: HibpLek[];
+  try {
+    lijst = (await res.json()) as HibpLek[];
+  } catch {
+    return { status: 'mislukt', reden: 'antwoord onleesbaar' };
+  }
+  const alias = adres.slice(0, adres.lastIndexOf('@'));
+  const catalogus = new Map((Array.isArray(lijst) ? lijst : []).map((l) => [l.Name, l]));
+  return { status: 'ok', treffers: vertaalHibp({ [alias]: [...catalogus.keys()] }, catalogus) };
 }
 
 /** Puur, voor tests: HIBP-antwoord + catalogus naar treffers, zonder gevoelige/verzonnen lekken en spamlijsten. */
@@ -301,6 +332,10 @@ export class TestDatalekBron implements DatalekBron {
       ],
     };
   }
+  async zoekAdres(adres: string): Promise<BronAntwoord> {
+    const alias = adres.slice(0, adres.lastIndexOf('@'));
+    return { status: 'ok', treffers: [{ alias, lek: 'VoorbeeldWebwinkel', titel: 'Voorbeeld Webwinkel', datum: '2025-03-14', gegevens: ['wachtwoorden', 'e-mailadres', 'namen'] }] };
+  }
 }
 
 /**
@@ -316,6 +351,15 @@ export const nepHibpFetch: typeof fetch = async (input) => {
       { Name: 'NepWebwinkel', Title: 'Nep Webwinkel (test)', BreachDate: '2025-03-14', DataClasses: ['Email addresses', 'Passwords', 'Names', 'Phone numbers'] },
       { Name: 'NepForum', Title: 'Nep Forum (test)', BreachDate: '2023-08-02', DataClasses: ['Email addresses', 'Usernames', 'IP addresses'] },
       { Name: 'NepDating', Title: 'Nep Datingsite (test)', BreachDate: '2024-05-01', DataClasses: ['Email addresses', 'Passwords'], IsSensitive: true },
+      { Name: 'NepSpam', Title: 'Nep Spamlijst (test)', BreachDate: '2022-01-01', DataClasses: ['Email addresses'], IsSpamList: true },
+    ]);
+  }
+  const acc = /\/api\/v3\/breachedaccount\/([^/?]+)/.exec(url);
+  if (acc) {
+    const adres = decodeURIComponent(acc[1]!);
+    if (adres.startsWith('schoon')) return new Response(null, { status: 404 });
+    return json([
+      { Name: 'NepWebwinkel', Title: 'Nep Webwinkel (test)', BreachDate: '2025-03-14', DataClasses: ['Email addresses', 'Passwords', 'Names', 'Phone numbers'] },
       { Name: 'NepSpam', Title: 'Nep Spamlijst (test)', BreachDate: '2022-01-01', DataClasses: ['Email addresses'], IsSpamList: true },
     ]);
   }

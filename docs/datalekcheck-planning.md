@@ -2,7 +2,7 @@
 
 Voorstel van 2 december 2026, op vraag van Erik. Hoort bij [datalekcheck.md](datalekcheck.md), waar de spelregels en het aanzetten staan.
 
-**Kort:** de check zelf staat uit. In de portal staat nu "binnenkort beschikbaar, medio februari 2027". De klant kan alvast het TXT-record zetten en kiezen hoe vaak we straks controleren. De echte HIBP-koppeling gaat aan als drie dingen geregeld zijn: ongeveer 10 betalende klanten, HIBP Pro afgenomen, en de jurist akkoord.
+**Kort:** de check zelf staat uit. **Besluit Erik (2-12-2026): de volledige datalekcheck via HIBP zit voor nu alleen in Business (en Corporate).** MKB en Start krijgen alleen de gratis wachtwoordcheck en de lekkenlijst. In de portal staat nu "binnenkort beschikbaar in Qbicle Business, medio februari 2027". Een Business-klant kan alvast het TXT-record zetten en kiezen hoe vaak we straks controleren. MKB en Start zien één zin met een knop naar Business. De HIBP-koppeling gaat aan als drie dingen geregeld zijn: genoeg Business-klanten om HIBP Pro te dekken (zie §8), HIBP Pro afgenomen, en de jurist akkoord.
 
 ## 1. Hoe HIBP werkt (gelezen op 2-12-2026: API v3, voorwaarden van 27-10-2026, abonnementspagina)
 
@@ -39,7 +39,7 @@ De vraag van Erik: niet steeds alles opnieuw controleren, maar slim inplannen bi
 - **Nooit vaker dan eens per 7 dagen per domein**, ook niet op verzoek.
 - **Maandbudget** voor alle klanten samen: `QBICLE_DATALEK_MAANDBUDGET` (standaard 50). De volgorde is eerst nieuwe domeinen, dan aanvragen, dan nieuwe lekken, dan het ritme. Wat niet past, schuift door. De klant ziet dan "in de wachtrij, schuift door naar volgende maand", nooit "in orde".
 - **Instelling in het dashboard** (pagina Datalekken, kaart "Automatisch controleren"): ritme kiezen, "eerder kijken bij een nieuw lek" aan of uit, per domein de laatste en de volgende controle, en een knop "Nu controleren". Tijdens de aankondiging kiest de klant alvast; er gebeurt dan nog niets.
-- **Pakketschakelaar:** automatisch controleren zit in MKB en Business. Voor Qbicle Start en het basisaccount alleen als `QBICLE_DATALEK_AUTOMATISCH_START=aan` (keuze Erik nog open; hij denkt van niet). Zonder automatisch controleren krijg je de eerste controle en daarna alleen een controle op verzoek, met één zin en een upgradeknop.
+- **Pakketschakelaar:** het onderdeel `datalekcheck` in `config/abonnementen.json` (bij `nietInbegrepen` voor Start, MKB en het basisaccount). Zonder dat onderdeel vragen we niets op, ook geen eerste controle, en zie je één zin met een knop naar Business. Dit geldt voor domeinen, losse adressen en het inplannen. Terugdraaien naar MKB is één regel in de config.
 
 Code: `packages/platform/src/datalek-planning.ts`, migratie `0103_datalek_planning.sql`, worker `datalekken()`.
 
@@ -49,7 +49,7 @@ Code: `packages/platform/src/datalek-planning.ts`, migratie `0103_datalek_planni
 2. **Openbare lekkenlijst** ("Recente datalekken"): de laatste lekken uit de gratis lijst, met naam, website, datum en soort gegevens in gewone taal, en "wachtwoorden gelekt" vooraan. Gevoelige lekken en spamlijsten laten we weg. Optioneel markeren we welke diensten de klant gebruikt (uit de assets en de koppelingen). Bronvermelding onderaan.
 3. **Mailcheck op adres** blijft voor later (HIBP-sleutel nodig), met een limiet per bezoeker en alleen voor een bevestigd adres.
 
-## 4. Losse mailadressen buiten een bevestigd domein (ontwerp)
+## 4. Losse mailadressen buiten een bevestigd domein (gebouwd, alleen Business, migratie 0104)
 
 Bijvoorbeeld de Gmail van de eigenaar. Er komt een knop "Adres toevoegen". Daarop sturen we een bevestigingslink naar dat adres zelf (24 uur geldig, één keer te gebruiken; alleen de hash bewaren we). Pas na bevestiging controleren we het, via `breachedaccount`. Per organisatie mogen er maximaal 10 adressen zijn, en een bevestiging vervalt na een jaar. Wie de uitkomst mag zien, is jurist-punt 109: voorstel is alleen de beheerders en de eigenaar van het adres.
 
@@ -69,11 +69,12 @@ Bijvoorbeeld de Gmail van de eigenaar. Er komt een knop "Adres toevoegen". Daaro
 | 2 dec | Bewijs alleen via TXT-record, aankondiging in de portal | | PR 164 |
 | 2 dec | Slim plannen, instelling, budget, pakketschakelaar | PR 164 | deze PR |
 | 2 dec | Gratis wachtwoordcheck en lekkenlijst (vlag `QBICLE_DATALEK_GRATIS`) | jurist 111-112 voor aanzetten | PR 164 |
-| dec, vóór freeze 8 jan | Losse adressen met bevestigingslink (achter een vlag) | | volgt |
+| 2 dec | Losse adressen met bevestigingslink (alleen Business) | | PR 164 |
+| 2 dec | Besluit: volledige check alleen in Business en Corporate | | PR 164 |
 | dec, vóór freeze 8 jan | HIBP-verificatie per klantdomein (`generateDnsToken`/`verifyDnsToken`) bouwen tegen de nagemaakte HIBP. In het domeinscherm komt één extra TXT-regel. | | volgt |
 | 8 jan | Freeze 1.0. De aankondiging gaat mee live op 26 jan, de check blijft uit. | | |
 | jan | Jurist: punten 35-41 en 107-114 | jurist geboekt | open |
-| zodra ~10 betalende klanten | HIBP Pro 1 afnemen ($379/mnd, Stripe, jaarlijks verlengd, prijs kan met 60 dagen vooraankondiging omhoog). Sleutel alleen in `.env` en secrets. | akkoord Erik | open |
+| zodra 4 Business-klanten (of toezeggingen van bèta-klanten), zie §8 | Eerst de mail aan HIBP (pakket bij ca. 100 domeinen, wisselen toegestaan?). Daarna HIBP Pro 1 afnemen ($379/mnd, Stripe, jaarlijks verlengd, prijs kan met 60 dagen vooraankondiging omhoog). Sleutel alleen in `.env` en secrets. | akkoord Erik | open |
 | 1 tot 2 weken daarna | Testmodus op Eriks eigen domein: `QBICLE_DATALEK=test`, echte bron. HIBP-verificatie en weergave nalopen. | Pro en sleutel | |
 | medio feb | `QBICLE_DATALEK_JURIST=akkoord`, dan `QBICLE_DATALEK=aan`. Bètaklanten eerst. | jurist, test | |
 
@@ -86,7 +87,20 @@ QBICLE_DATALEK=uit|test|aan                 # check zelf
 QBICLE_DATALEK_AANKONDIGING=uit             # "binnenkort" verbergen (standaard zichtbaar zolang de check niet aan is)
 QBICLE_DATALEK_VERWACHT="medio februari 2027"
 QBICLE_DATALEK_MAANDBUDGET=50               # zoekopdrachten per maand voor alle klanten samen
-QBICLE_DATALEK_AUTOMATISCH_START=aan        # automatisch controleren ook in Qbicle Start (keuze Erik open)
 QBICLE_DATALEK_GRATIS=aan                   # gratis wachtwoordcheck en openbare lekkenlijst (geen sleutel nodig)
 QBICLE_HIBP_API_KEY=...                     # alleen .env/secrets, nooit in code of chat
 ```
+
+## 8. Rekenschets: vanaf hoeveel Business-klanten dekt de omzet HIBP Pro?
+
+Aannames: HIBP Pro 1 kost $379 per maand, ongeveer **€350** (koers rond $1,08 per euro; het jaarbedrag van $4.548 betalen we vooruit). Business kost €149 per maand bij een jaarabonnement en €179 per maand bij maandbetaling. Bedragen zijn exclusief btw.
+
+| Rekenwijze | Per Business-klant per maand | Nodig voor €350 |
+|---|---|---|
+| Hele Business-prijs (jaar) | €149 | **3 klanten** (€447) |
+| Via een partner (20% commissie) | €119 | **3 klanten** (€358) |
+| Alleen de meerprijs ten opzichte van MKB (€149 − €49 = €100), als de datalekcheck de reden is om Business te nemen | €100 | **4 klanten** (€400) |
+
+**Advies:** neem HIBP Pro 1 af zodra er **4 betalende Business-klanten** zijn, of toezeggingen van bèta-klanten die samen zo veel opleveren. Dan is de bron gedekt, ook als we alleen de meerprijs meetellen. Andere vaste kosten (hoster, Shodan, mail, betalen, AI: samen ongeveer €300 tot €360 per maand) staan hier los van.
+
+**Ruimte in Pro 1:** 50 domeinen tegelijk, en alleen domeinen met meer dan 10 gelekte adressen tellen mee. Business heeft maximaal 10 domeinen per klant, dus 5 klanten met allemaal grote domeinen vullen Pro 1 al. Bij MKB-domeinen is dat zelden zo. Pro 2 kost $699 per maand (ongeveer €650) voor 100 domeinen en is gedekt vanaf 5 Business-klanten (6 als je alleen de meerprijs telt). Welk plan bij ongeveer 100 klantdomeinen past, vragen we HIBP eerst per mail (concept in de projectmap: `datalekcheck/mail-aan-hibp.md`).
