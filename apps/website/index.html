@@ -231,7 +231,7 @@ section{padding-block:96px}
 .bill{display:inline-flex;border:1px solid var(--border);background:#fff;border-radius:999px;padding:3px;margin-bottom:26px}
 .bill button{background:none;border:0;padding:7px 16px;border-radius:999px;font-weight:600;font-size:14px;color:var(--muted)}
 .bill button[aria-pressed="true"]{background:var(--nacht);color:#fff}
-.plans{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:stretch}
+.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch}
 .plan{background:#fff;border:1px solid var(--border);border-radius:var(--r-card);padding:24px;display:flex;flex-direction:column;gap:16px;position:relative}
 .plan.feat{border:2px solid var(--nacht);box-shadow:var(--shadow)}
 .plan .badge{position:absolute;top:-13px;left:24px;background:var(--salie);color:var(--nacht);font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px}
@@ -244,12 +244,14 @@ section{padding-block:96px}
 .plan li svg{color:var(--ok);margin-top:5px}
 .plan li .when{margin-left:4px}
 .plan .btn{margin-top:auto}
+.trial-box{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;margin-top:20px;padding:20px 22px;border:2px solid var(--nacht);border-radius:var(--r-card);background:#fff}
+.trial-box h3{margin:0 0 4px}
+.trial-box p{margin:0;color:var(--muted);font-size:14.5px}
 .fine{font-size:13px;color:var(--muted)}
 .groups-line{margin-top:26px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:18px 22px;border-radius:14px;background:#fff;border:1px solid var(--border)}
 .groups-line p{flex:1;min-width:240px}
 .plan .not{font-size:13.5px;color:var(--muted);border-top:1px dashed var(--border);padding-top:12px}
-@media (max-width:1120px){.plans{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:640px){.plans{grid-template-columns:1fr}}
+@media (max-width:900px){.plans{grid-template-columns:1fr;max-width:520px}}
 .cmp-wrap{margin-top:40px;min-width:0;max-width:100%}
 .cmp-wrap h3{margin:0 0 6px}
 .cmp-scroll{position:relative;overflow-x:auto;max-width:100%;border:1px solid var(--border);border-radius:14px;background:#fff;margin-top:14px}
@@ -645,21 +647,9 @@ footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-to
 
 <section class="bg-canvas" id="pakketten" style="padding-top:0">
   <div class="wrap">
-    <div class="sec-head"><span class="eyebrow">Pakketten</span><h2>Begin gratis. Kies daarna wat bij je past.</h2><p class="lead">Vaste prijs per maand, vanaf €29. Subdomeinen en gevonden onderdelen tellen niet extra.</p></div>
+    <div class="sec-head"><span class="eyebrow">Pakketten</span><h2>Kies je pakket. De eerste 14 dagen zijn gratis.</h2><p class="lead">Eerst je gratis analyse, daarna 14 dagen een pakket naar keuze. Vaste prijs per maand, vanaf €29. Subdomeinen en gevonden onderdelen tellen niet extra.</p></div>
     <div class="bill" role="group" aria-label="Betaalperiode"><button data-bill="jaar" aria-pressed="true">Per jaar betalen</button><button data-bill="maand" aria-pressed="false">Per maand betalen</button></div>
     <div class="plans">
-      <div class="plan">
-        <h3>Gratis check</h3>
-        <p class="for">Voor iedereen die wil weten hoe het er nu voor staat.</p>
-        <div class="price"><b>€0</b><span>zonder einddatum</span></div>
-        <ul>
-          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Eén domein</span></li>
-          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Wat we vonden, de urgentie en je top 3 acties</span></li>
-          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Samenvatting per e-mail</span></li>
-          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span>Daarna elke 30 dagen een gratis controle</span></li>
-        </ul>
-        <button class="btn btn-ghost" data-go="check">Doe de gratis check</button>
-      </div>
       <div class="plan">
         <h3>Qbicle Start</h3>
         <p class="for">Voor kleine bedrijven, 1 tot 10 medewerkers, met één domein.</p>
@@ -706,28 +696,28 @@ footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-to
         <button class="btn btn-ghost" data-go="check">Probeer 14 dagen gratis</button>
       </div>
     </div>
-    <p class="fine" style="margin-top:16px">Prijzen excl. btw en nog indicatief. Extra domein €5 per maand bij MKB en Business; bij Start stap je over naar MKB. Opzeggen kan met een maand opzegtermijn.</p>
+    <p class="fine" style="margin-top:16px"><b>Geen kosten als je binnen 14 dagen opzegt.</b> Bij de start kies je je betaalmethode (iDEAL of creditcard); de eerste betaling volgt pas na de proef en drie dagen ervoor krijg je een mail. Daarna een maand opzegtermijn. Prijzen excl. btw en nog indicatief. Extra domein €5 per maand bij MKB en Business; bij Start stap je over naar MKB.</p>
     <div class="cmp-wrap" id="vergelijk">
       <h3>Vergelijk de pakketten</h3>
       <p class="fine">Schuif opzij om alles te zien op je telefoon.</p>
       <div class="cmp-scroll" tabindex="0" role="region" aria-label="Vergelijking van de pakketten">
         <table class="cmp">
-          <thead><tr><th scope="col"><span class="sr">Onderdeel</span></th><th scope="col">Gratis<small>€0</small></th><th scope="col">Start<small>€29</small></th><th scope="col" class="hl">MKB<small>€49</small></th><th scope="col">Business<small>€149</small></th></tr></thead>
+          <thead><tr><th scope="col"><span class="sr">Onderdeel</span></th><th scope="col">Start<small>€29</small></th><th scope="col" class="hl">MKB<small>€49</small></th><th scope="col">Business<small>€149</small></th></tr></thead>
           <tbody>
-            <tr><th scope="row">Voor wie</th><td>Iedereen</td><td>1 tot 10 medewerkers</td><td class="hl">10 tot 50</td><td>50 tot 250</td></tr>
-            <tr><th scope="row">Domeinen</th><td>1</td><td>1</td><td class="hl">3 (+ €5 per extra)</td><td>10 (+ €5 per extra)</td></tr>
-            <tr><th scope="row">Gebruikers</th><td>1</td><td>2</td><td class="hl">5</td><td>25</td></tr>
-            <tr><th scope="row">Controle</th><td>Elke 30 dagen</td><td>Elke week</td><td class="hl">Elke week, plus bewaking</td><td>Elke week, plus bewaking</td></tr>
-            <tr><th scope="row">Domein, website, e-mail en certificaat</th><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
-            <tr><th scope="row">Urgentie en actielijst in gewone taal</th><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
-            <tr><th scope="row">Opnieuw controleren na een oplossing</th><td>3 keer per maand</td><td>Onbeperkt</td><td class="hl">Onbeperkt</td><td>Onbeperkt</td></tr>
-            <tr><th scope="row">Meldingen</th><td>E-mail</td><td>E-mail</td><td class="hl">E-mail, Teams, Slack</td><td>E-mail, Teams, Slack</td></tr>
-            <tr><th scope="row">Subdomeinen, servers en IP-adressen</th><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
-            <tr><th scope="row">IT-partner kijkt gratis mee</th><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
-            <tr><th scope="row">WordPress-plug-in <span class="when w-beta">Bèta</span></th><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
-            <tr><th scope="row">Vraag Qbicle, de assistent <span class="when w-beta">Bèta</span></th><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
-            <tr><th scope="row">Microsoft 365, Google en cloud koppelen <span class="when w-beta">Bèta</span></th><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td class="hl"><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
-            <tr><th scope="row">Overzicht Cyberbeveiligingswet (NIS2)</th><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td class="hl"><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
+            <tr><th scope="row">Voor wie</th><td>1 tot 10 medewerkers</td><td class="hl">10 tot 50</td><td>50 tot 250</td></tr>
+            <tr><th scope="row">Domeinen</th><td>1</td><td class="hl">3 (+ €5 per extra)</td><td>10 (+ €5 per extra)</td></tr>
+            <tr><th scope="row">Gebruikers</th><td>2</td><td class="hl">5</td><td>25</td></tr>
+            <tr><th scope="row">Controle</th><td>Elke week</td><td class="hl">Elke week, plus bewaking</td><td>Elke week, plus bewaking</td></tr>
+            <tr><th scope="row">Domein, website, e-mail en certificaat</th><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
+            <tr><th scope="row">Urgentie en actielijst in gewone taal</th><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
+            <tr><th scope="row">Opnieuw controleren na een oplossing</th><td>Onbeperkt</td><td class="hl">Onbeperkt</td><td>Onbeperkt</td></tr>
+            <tr><th scope="row">Meldingen</th><td>E-mail</td><td class="hl">E-mail, Teams, Slack</td><td>E-mail, Teams, Slack</td></tr>
+            <tr><th scope="row">Subdomeinen, servers en IP-adressen</th><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
+            <tr><th scope="row">IT-partner kijkt gratis mee</th><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
+            <tr><th scope="row">WordPress-plug-in <span class="when w-beta">Bèta</span></th><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
+            <tr><th scope="row">Vraag Qbicle, de assistent <span class="when w-beta">Bèta</span></th><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td class="hl"><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
+            <tr><th scope="row">Microsoft 365, Google en cloud koppelen <span class="when w-beta">Bèta</span></th><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td class="hl"><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
+            <tr><th scope="row">Overzicht Cyberbeveiligingswet (NIS2)</th><td><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td class="hl"><span class="n" aria-hidden="true">–</span><span class="sr">Nee</span></td><td><span class="y" aria-hidden="true">✓</span><span class="sr">Ja</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -761,6 +751,7 @@ footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-to
     <div class="sec-head"><span class="eyebrow">Vragen</span><h2>Goed om te weten</h2></div>
     <div class="faq">
       <details><summary>Wanneer kan ik beginnen?</summary><p>Qbicle start in januari 2027. De gratis check kun je straks direct doen. Wil je eerder meedoen? Vanaf 17 december testen we met een kleine groep bedrijven op uitnodiging.</p></details>
+      <details><summary>Hoe werkt de proef van 14 dagen?</summary><p>Je doet eerst gratis de analyse van je domein. Daarna kies je een pakket en je betaalmethode: iDEAL voor automatische incasso of een creditcard. We schrijven alleen €0,01 af om je rekening te bevestigen. Drie dagen voor het einde krijg je een mail met de datum en het bedrag. Zeg je vóór die datum op, dan betaal je niets en houd je een gratis account voor één domein.</p></details>
       <details><summary>Welk pakket past bij mij?</summary><p>Heb je één domein en minder dan tien mensen? Dan is Start genoeg. Heb je meer domeinen, eigen servers, een IT-partner of een WordPress-site? Kies MKB. Werk je met Microsoft 365, Google of een cloudomgeving die je wilt laten meekijken? Kies Business. Je kunt altijd direct overstappen.</p></details>
       <details><summary>Doen jullie een hack of pentest?</summary><p>Nee. We kijken naar wat openbaar is: DNS-gegevens, certificaatlogboeken en wat je systemen zelf laten zien. We proberen niet in te loggen en testen geen systemen.</p></details>
       <details><summary>Moet ik iets installeren of een wachtwoord geven?</summary><p>Nee. Voor de check is alleen je domeinnaam nodig. Koppelingen met je cloud, Microsoft 365, Google of WordPress zijn een extra keuze, altijd alleen lezen en zonder dat je ons een wachtwoord geeft.</p></details>
@@ -873,12 +864,12 @@ footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-to
             <input type="email" id="lead-email" placeholder="naam@jouwbedrijf.nl" autocomplete="email">
             <button class="btn btn-primary" type="submit">Stuur mij de uitkomst</button>
           </div>
-          <label class="chk"><input type="checkbox" id="lead-watch" checked> Houd mijn domein 14 dagen gratis in de gaten met Qbicle MKB</label>
           <p class="err" id="leadErr" role="alert" hidden></p>
         </form>
         <div class="ok-msg" id="leadOk" hidden>Gelukt. In het echte product staat de uitkomst nu in je mailbox. In dit ontwerp wordt er niets verstuurd.</div>
       </div>
-      <div class="panel-actions"><button class="btn btn-ghost" data-step-go="1">Nieuwe check</button><button class="btn btn-ghost" data-go="home" data-then="pakketten">Bekijk de pakketten</button></div>
+      <div class="trial-box"><div><h3>Wil je dit elke week in de gaten houden?</h3><p>Kies een pakket en probeer het 14 dagen gratis. Geen kosten als je binnen 14 dagen opzegt.</p></div><button class="btn btn-primary" data-go="home" data-then="pakketten">Kies je pakket <span class="arrow" aria-hidden="true">→</span></button></div>
+      <div class="panel-actions"><button class="btn btn-ghost" data-step-go="1">Nieuwe check</button></div>
     </div>
   </div>
 </div>

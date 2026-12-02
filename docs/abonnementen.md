@@ -58,7 +58,7 @@ Overstappen naar Start kan pas als de organisatie erin past (1 domein, hooguit 1
 
 ## Hoe het werkt
 
-1. **Registreren** (`/aanmelden`): pakket en betaalinterval kiezen, e-mailadres en bedrijfsnaam. Er komt een inloglink; pas bij het eerste inloggen maakt Qbicle de organisatie aan (gebruiker wordt eigenaar) en start de proef van 14 dagen, zonder betaalgegevens.
+1. **Registreren** (`/aanmelden`): pakket en betaalinterval kiezen, e-mailadres en bedrijfsnaam. Er komt een inloglink; pas bij het eerste inloggen maakt Qbicle de organisatie aan (gebruiker wordt eigenaar). Met de proef met betaalmethode vooraf (standaard, zie hieronder) is dat eerst een gratis basisaccount met de pakketkeuze erbij; de proef start na de betaalmethode. Met de vlag uit start de proef meteen, zonder betaalgegevens.
 2. **Betalen**: de eigenaar kan tijdens de proef al betalen; de betaalde periode begint pas als de proef afloopt. Jaarbetaling rekent 12 maanden vooruit.
 3. **Factuur**: bij een geslaagde betaling komt er automatisch een factuur (`QB-jaar-nummer`) met een momentopname van de factuurgegevens. Facturen zijn in de database onwijzigbaar. Testbetalingen krijgen een eigen reeks (`TEST-jaar-nummer`, kolom `invoice.test`), zodat de echte reeks bij de start met Mollie schoon begint. Testmachtigingen staan met provider `nep` in `payment_mandate`; bij de overstap naar Mollie mogen alleen Mollie-machtigingen meetellen (reviewpunt I7, vóór Mollie).
 4. **Opzeggen**: een proef stopt direct; een betaald abonnement loopt door tot het einde van de periode, mits uiterlijk 1 maand (opzegtermijn) vóór dat einde opgezegd. Anders verlengt het nog één keer met een maand of een jaar. Een tweede proef is er niet.
@@ -66,6 +66,26 @@ Overstappen naar Start kan pas als de organisatie erin past (1 domein, hooguit 1
 **Qbicle Audit** (M&A) is een apart product en hoort niet in deze flow (Erik, 30-11-2026). Een gewone klant ziet het niet bij aanmelden, abonnement of in de klantomgeving, en `registerSignup` weigert de Audit-pakketten. De pakketten staan nog in `auditPakketten` in hetzelfde bestand en `createAuditOrder` blijft in het platform als bouwsteen voor de eigen Audit-ingang (dealomgeving per overname), die nog gebouwd wordt.
 
 Rechten: alleen de **eigenaar** betaalt, wijzigt het pakket of zegt op. Een beheerder ziet abonnement en facturen. Via een IT-partner kan niemand betalen; met het partnerportaal aan (`QBICLE_PARTNERPORTAAL`) kan een partner het pakket wijzigen of opzeggen als de klant dat toestond, zie [partnerportaal.md](partnerportaal.md).
+
+## Proef met betaalmethode vooraf (Erik, 1-12-2026)
+
+Erik: drie pakketten, de €0-kaart weg, op de homepage een gratis analyse en daarna 14 dagen gratis een pakket naar keuze, met de betaalmethode "direct in het begin" en binnen 14 dagen opzeggen. Zo werkt het:
+
+| Stap | Wat de klant ziet | In de code |
+|---|---|---|
+| 1. Aanmelden met een pakket | Inloglink, daarna **Start je proef** (`/o/:org/proef`): "Geen kosten als je opzegt vóór [datum]", wat er na de proef wordt afgeschreven, één knop "Kies je betaalmethode" | Organisatie = gratis basisaccount, keuze in `organization.trial_plan`/`trial_interval` (migratie 0093). `/o/:org/welkom` stuurt door naar `/proef` zolang de keuze openstaat. |
+| 2. Betaalmethode | iDEAL (machtiging voor incasso) of creditcard, €0,01 om de rekening te bevestigen. Met een bestaande machtiging start de proef zonder betaling. | `startProefMetBetaalmethode`: betaling met `purpose = 'bevestiging'`, soort `eerste` bij de provider, geen factuur. |
+| 3. Proef loopt (14 dagen) | Alles van het gekozen pakket. Bij Abonnement: "Geen kosten als je opzegt vóór [datum]", geen knop "Nu betalen". | `syncPayment` legt de machtiging vast en maakt het abonnement: `status = 'proef'`, `trial_mandate = true`. |
+| 4. Herinnering | Drie dagen voor het einde één mail: eerste regel "Geen kosten als je opzegt vóór [datum]", bedrag, link naar Abonnement. | `verstuurProefHerinneringen` (worker, elke planronde, één keer per proef via `trial_reminder_sent_at`). |
+| 5. Eerste incasso | Op de einddatum automatisch. Zolang de bank bezig is (tot 7 dagen) houdt de klant alles. | Cockpit-incassobatch (ook de dagelijkse agent, PR 131) neemt proeven met machtiging mee, periode vanaf `trial_ends_at`. Daarna gewone verlenging. |
+| Opzeggen in de proef | Stopt direct, niets betaald, geen incasso. Klant houdt het gratis basisaccount (1 domein, elke 30 dagen een controle). | `cancelSubscription`: `beeindigd` + `basis_since`. |
+| Geen betaalmethode gegeven | Blijft het gratis basisaccount, met de keuze klaar op `/o/:org/proef`. | |
+
+Instellen in `config/abonnementen.json` onder `proef`: `betaalmethodeVooraf` (aan/uit), `bevestigingsbedrag` (0,01) en `herinneringDagenVoorEinde` (3). Een basisaccount dat later een pakket kiest (Abonnement, Pakket wijzigen), gaat ook via Start je proef. Een organisatie die al eens een abonnement had, krijgt geen tweede proef. Factuurklanten (cockpit) en klanten die een IT-partner aanmaakt, krijgen de oude proef zonder machtiging; voor partnerklanten volgt dat nog (de klant geeft dan zelf de betaalmethode na het accepteren van de uitnodiging).
+
+**Samen met de abonnementsregels**: upgrade tijdens de proef gaat direct in (geen bijbetaling, er is nog niets betaald); downgrade en termijnwissel ook direct, omdat er nog geen betaalde periode is. Na de eerste incasso gelden de gewone regels: upgrade direct naar rato, downgrade na de betaalde periode, opzegtermijn 1 maand, stilzwijgend verlengd met dezelfde termijn. Een jaarcontract begint dus op de einddatum van de proef. Juristvragen: punten 90 tot en met 95 in `website/juridisch/5-open-punten-jurist.md` (projectbestanden).
+
+**Waarom zo** (gangbare SaaS-praktijk): met betaalmethode vooraf starten minder mensen een proef, maar wordt een veel groter deel betalend klant, omdat niemand na de proef nog een stap hoeft te zetten. Het bekende nadeel (klanten voelen zich overvallen door een afschrijving) vangen we op met de ene zin over kosten bij de start, de mail drie dagen vooraf en opzeggen met één klik.
 
 ## Betaalprovider
 

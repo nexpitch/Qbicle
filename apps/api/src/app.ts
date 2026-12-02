@@ -157,7 +157,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { createNodeNet, type Net } from '@qbicle/scanner';
-import { setStartgidsStap, setWebsitePlatform } from '@qbicle/platform';
+import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
@@ -296,6 +296,7 @@ const schemas = {
     // Land en btw-nummer vragen we niet meer bij registreren, maar pas bij het afrekenen.
   }),
   checkout: z.object({ land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
+  proef: z.object({ pakket: z.string().max(40).nullish(), interval: z.enum(['maand', 'jaar']).nullish() }),
   subscription: z.object({ pakket: z.string().max(40), interval: z.enum(BILLING_INTERVALS) }),
   cancel: z.object({ reden: z.string().max(40).nullish(), toelichting: z.string().max(1000).nullish() }),
   invoiceRequest: z.object({ toelichting: z.string().max(600) }),
@@ -1115,6 +1116,13 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     if (v.tariefGewijzigd) return c.json({ herberekend: true, btw: v.btw, betaalpagina: `/o/${org}/abonnement/afrekenen?herberekend=1` });
     const r = await checkoutSubscription(p, user(c), org);
     return c.json({ herberekend: false, betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
+  });
+  // Proef met betaalmethode vooraf (Erik, 1-12-2026): bevestigingsbetaling, of meteen starten met een bestaande machtiging.
+  v1.post('/organisaties/:org/proef', requireUser, async (c) => {
+    const input = await body(c, schemas.proef);
+    const org = param(c, 'org');
+    const r = await startProefMetBetaalmethode(p, user(c), org, { plan: input.pakket ?? null, interval: input.interval ?? null });
+    return c.json({ abonnement: r.abonnement, betaling: r.betaling ?? null, betaalpagina: r.betaalpagina ?? `/o/${org}/welkom` }, 201);
   });
   v1.post('/organisaties/:org/abonnement/opzeggen', requireUser, async (c) => {
     const input = await body(c, schemas.cancel);

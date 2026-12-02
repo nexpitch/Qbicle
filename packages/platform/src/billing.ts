@@ -29,8 +29,14 @@ import { checkVatNumber, normalizeVatNumber, refreshVatCheck, validateVatFormat,
  * Abonnementen, betalingen en facturen.
  *
  * Levensloop van een abonnement:
- *   registreren → proef (14 dagen, zonder betaalgegevens) → betalen → actief
+ *   registreren → betaalmethode geven (iDEAL-machtiging of kaart, €0,01) → proef (14 dagen)
+ *   → eerste incasso op de einddatum van de proef → actief
  *   → verlengen (volgende betaling) of opzeggen (loopt door tot het einde van de periode).
+ *
+ * Proef met betaalmethode vooraf (Erik, 1-12-2026; catalog.proef.betaalmethodeVooraf): tot de klant
+ * een betaalmethode geeft, is de organisatie een gratis basisaccount met de pakketkeuze in
+ * organization.trial_plan. Wie in de proef opzegt, valt terug op het basisaccount. Staat de vlag
+ * uit, dan start de proef zoals vroeger meteen en zonder betaalgegevens.
  *
  * Wie een betaling start terwijl de proef nog loopt, verliest geen proefdagen:
  * de betaalde periode begint pas als de proef afloopt.
@@ -68,6 +74,8 @@ export interface Subscription {
   pendingPlan: string | null;
   pendingInterval: BillingInterval | null;
   cancelReason: CancelReason | null;
+  /** Proef gestart met een machtiging: na de proef volgt de eerste incasso vanzelf. */
+  trialMandate: boolean;
 }
 
 export const CANCEL_REASONS = ['te_duur', 'niet_gebruikt', 'mist_functie', 'ander_product', 'tijdelijk', 'anders'] as const;
@@ -91,9 +99,13 @@ export interface Payment {
   paidAt: Date | null;
   subscriptionId: string | null;
   auditOrderId: string | null;
-  /** Bij een bijbetaling voor een upgrade: naar welk pakket. */
+  /** Bij een bijbetaling voor een upgrade: naar welk pakket. Bij een bevestiging: welke proef. */
   planChange: PlanChangeTarget | null;
+  /** 'bevestiging' = de kleine eerste betaling waarmee de klant bij de start van de proef de machtiging geeft. */
+  purpose: PaymentPurpose;
 }
+
+export type PaymentPurpose = 'periode' | 'bevestiging';
 
 export interface PlanChangeTarget {
   plan: string;
@@ -118,9 +130,10 @@ interface SubRow {
   pending_interval: BillingInterval | null;
   cancel_reason: CancelReason | null;
   ends_at: Date | null;
+  trial_mandate: boolean;
 }
 const SUB_COLS = `id, organization_id, plan, billing_interval, monthly_price_cents, status, trial_ends_at,
-  current_period_start, current_period_end, cancel_at_period_end, created_at, pending_plan, pending_interval, cancel_reason, ends_at`;
+  current_period_start, current_period_end, cancel_at_period_end, created_at, pending_plan, pending_interval, cancel_reason, ends_at, trial_mandate`;
 const toSub = (r: SubRow): Subscription => ({
   id: r.id,
   organizationId: r.organization_id,
@@ -137,6 +150,7 @@ const toSub = (r: SubRow): Subscription => ({
   pendingInterval: r.pending_interval,
   cancelReason: r.cancel_reason,
   endsAt: r.ends_at,
+  trialMandate: r.trial_mandate,
 });
 
 interface PayRow {
@@ -161,10 +175,11 @@ interface PayRow {
   vat_code: VatCode;
   vat_rate: string | null;
   vat_check_id: string | null;
+  purpose: PaymentPurpose;
 }
 const PAY_COLS = `id, organization_id, subscription_id, audit_order_id, description, period_start, period_end,
   amount_excl_cents, vat_cents, amount_incl_cents, status, provider, provider_payment_id, checkout_url, created_at, paid_at, plan_change, lines,
-  vat_code, vat_rate, vat_check_id`;
+  vat_code, vat_rate, vat_check_id, purpose`;
 const toPay = (r: PayRow): Payment => ({
   id: r.id,
   description: r.description,
@@ -183,6 +198,7 @@ const toPay = (r: PayRow): Payment => ({
   subscriptionId: r.subscription_id,
   auditOrderId: r.audit_order_id,
   planChange: r.plan_change,
+  purpose: r.purpose,
 });
 
 export function parseInterval(x: unknown): BillingInterval {
@@ -199,6 +215,12 @@ function planOrFail(p: Platform, id: string): Plan {
 /** Dagen respijt na het einde van de betaalde periode als een verlenging mislukt. */
 export const GRACE_DAYS = 3;
 
+/**
+ * Proef met machtiging: de eerste incasso loopt na de einddatum nog een paar werkdagen bij de
+ * bank. Zolang houdt de klant alles; mislukt de incasso, dan volgt de gewone betaalherinnering.
+ */
+export const INCASSO_RESPIJT_DAGEN = 7;
+
 export function accessState(sub: Subscription | undefined, now = new Date()): AccessState {
   if (!sub || sub.status === 'beeindigd') return 'geen_abonnement';
   // Opgezegd en de einddatum is voorbij: klaar.
@@ -207,6 +229,7 @@ export function accessState(sub: Subscription | undefined, now = new Date()): Ac
   // Mislukte verlenging: de betaalde periode loopt gewoon door, plus een paar dagen respijt.
   if (sub.status === 'achterstallig' && sub.currentPeriodEnd && sub.currentPeriodEnd.getTime() + GRACE_DAYS * 86_400_000 > now.getTime()) return 'actief';
   if (sub.status === 'proef' && sub.trialEndsAt && sub.trialEndsAt > now) return 'proef';
+  if (sub.status === 'proef' && sub.trialMandate && sub.trialEndsAt && sub.trialEndsAt.getTime() + INCASSO_RESPIJT_DAGEN * 86_400_000 > now.getTime()) return 'proef';
   return 'betaling_nodig';
 }
 
@@ -357,7 +380,7 @@ export function checkSignupChoice(p: Platform, plan: string, interval?: string):
 export async function completeSignup(
   p: Platform,
   actor: UserActor & { email: string },
-): Promise<{ organizationId: string; plan: string; product: 'mkb' | 'corporate' | 'audit'; bestaand?: true; basis?: true } | undefined> {
+): Promise<{ organizationId: string; plan: string; product: 'mkb' | 'corporate' | 'audit'; bestaand?: true; basis?: true; betaalmethodeNodig?: true } | undefined> {
   const s = await one<{
     id: string;
     org_name: string;
@@ -426,13 +449,14 @@ export async function completeSignup(
     await p.pool.query('UPDATE signup SET organization_id = $2 WHERE id = $1', [s.id, bestaand.id]);
     // Alleen een proef starten als deze organisatie nog nooit een abonnement had;
     // een lopend of eerder abonnement laten we zoals het is (wijzigen kan bij Abonnement).
+    let wacht = false;
     if (plan && !bestaand.has_sub && !bestaand.ever_sub) {
-      await startSubscription(p, actor, bestaand.id, { plan: plan.id, interval: s.billing_interval });
+      wacht = await startProefOfKeuze(p, actor, bestaand.id, plan, s.billing_interval);
     }
     if (basis && !bestaand.has_sub) await p.pool.query('UPDATE organization SET basis_since = coalesce(basis_since, now()) WHERE id = $1', [bestaand.id]);
     if (s.gratis_check_id) await bewaarGratisCheck(p, actor, bestaand.id, s.gratis_check_id);
     await audit(p.pool, actor, { organizationId: bestaand.id, action: 'registratie.bestaande_organisatie', subject: bestaand.id, detail: { pakket: s.plan } });
-    return { organizationId: bestaand.id, plan: s.plan, product, bestaand: true, ...extra };
+    return { organizationId: bestaand.id, plan: s.plan, product, bestaand: true, ...extra, ...(wacht ? { betaalmethodeNodig: true as const } : {}) };
   }
 
   const org = await createOrganization(p, actor, { name: s.org_name, kind: soort });
@@ -442,11 +466,30 @@ export async function completeSignup(
     // Btw-nummer uit een ander EU-land: meteen bij VIES controleren. Lukt dat niet, dan gewoon btw tot het wel lukt.
     if (s.vat_number) await checkVatNumber(p, org.id, 'registratie', actor);
   }
-  if (plan) await startSubscription(p, actor, org.id, { plan: plan.id, interval: s.billing_interval });
+  const wacht = plan ? await startProefOfKeuze(p, actor, org.id, plan, s.billing_interval) : false;
   if (basis) await p.pool.query('UPDATE organization SET basis_since = now() WHERE id = $1', [org.id]);
   if (s.gratis_check_id) await bewaarGratisCheck(p, actor, org.id, s.gratis_check_id);
   await audit(p.pool, actor, { organizationId: org.id, action: 'registratie.afgerond', subject: org.id, detail: { pakket: s.plan } });
-  return { organizationId: org.id, plan: s.plan, product, ...extra };
+  return { organizationId: org.id, plan: s.plan, product, ...extra, ...(wacht ? { betaalmethodeNodig: true as const } : {}) };
+}
+
+/**
+ * Na het aanmelden met een pakket. Met betaalmethode vooraf: de organisatie wordt een gratis
+ * basisaccount met de pakketkeuze erbij, en de proef start pas als de betaalmethode er is
+ * (startProefMetBetaalmethode). Zonder: de proef start meteen, zoals vroeger. Geeft true als de
+ * keuze op een betaalmethode wacht.
+ */
+async function startProefOfKeuze(p: Platform, actor: UserActor, organizationId: string, plan: Plan, interval: BillingInterval): Promise<boolean> {
+  if (!p.catalog.proef.betaalmethodeVooraf) {
+    await startSubscription(p, actor, organizationId, { plan: plan.id, interval });
+    return false;
+  }
+  await p.pool.query(
+    `UPDATE organization SET trial_plan = $2, trial_interval = $3, trial_chosen_at = now(), basis_since = coalesce(basis_since, now()) WHERE id = $1`,
+    [organizationId, plan.id, interval],
+  );
+  await audit(p.pool, actor, { organizationId, action: 'proef.pakket_gekozen', subject: organizationId, detail: { pakket: plan.id, interval } });
+  return true;
 }
 
 /**
@@ -561,7 +604,8 @@ export async function cancelSubscription(
         [cur.id],
       );
     }
-    if (!paidAndRunning) await q.query(`UPDATE organization SET plan = 'gratis' WHERE id = $1`, [organizationId]);
+    // Proef opgezegd (of nooit betaald): terug naar het gratis basisaccount (Erik, 1-12-2026).
+    if (!paidAndRunning) await q.query(`UPDATE organization SET plan = 'gratis', basis_since = coalesce(basis_since, now()) WHERE id = $1`, [organizationId]);
     await audit(q, actor, { organizationId, action: 'abonnement.opgezegd', subject: cur.id, detail: { directStoppen: !paidAndRunning, reden: reason, eindigtOp: endsAt?.toISOString() ?? null } });
     return toSub(r!);
   });
@@ -661,6 +705,181 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
     magWijzigen: can(access, 'abonnement:wijzigen'),
     viaPartner: access.via === 'partner',
   };
+}
+
+// Proef met betaalmethode vooraf ----------------------------------------------------
+
+/** Pakketkeuze die wacht op een betaalmethode (na aanmelden, vóór de proef). */
+export interface ProefKeuze {
+  pakket: Plan;
+  interval: BillingInterval;
+  proefDagen: number;
+  /** Einde van de proef als de klant nu zijn betaalmethode geeft (exclusief: de proef loopt tot dit moment). */
+  proefTot: Date;
+  /** Eerste incasso na de proef (excl. en incl. btw), voor één maand of één jaar. */
+  eersteBetaling: { exclCents: number; inclCents: number };
+  /** Kleine bevestigingsbetaling (centen, incl.). */
+  bevestigingCents: number;
+  /** Er is al een geldige machtiging: de proef start zonder bevestigingsbetaling. */
+  heeftMachtiging: boolean;
+}
+
+/** Vraagt een nieuwe proef in deze organisatie om een betaalmethode vooraf? */
+async function proefVraagtBetaalmethode(p: Platform, q: Queryable, organizationId: string): Promise<boolean> {
+  if (!p.catalog.proef.betaalmethodeVooraf) return false;
+  const r = await one<{ ooit: boolean; factuur: boolean }>(
+    q,
+    `SELECT EXISTS (SELECT 1 FROM subscription s WHERE s.organization_id = o.id) AS ooit, o.payment_method = 'factuur' AS factuur
+       FROM organization o WHERE o.id = $1`,
+    [organizationId],
+  );
+  // Wie al eens een abonnement had, krijgt geen tweede proef (gewoon afrekenen). Factuurklanten (cockpit) geen machtiging.
+  return !!r && !r.ooit && !r.factuur;
+}
+
+async function heeftMachtiging(p: Platform, q: Queryable, organizationId: string): Promise<boolean> {
+  return !!(await one(q, `SELECT 1 FROM payment_mandate WHERE organization_id = $1 AND status = 'geldig' AND provider = $2`, [organizationId, p.payments.name]));
+}
+
+/**
+ * Wat de klant ziet op "Start je proef": de pakketkeuze van het aanmelden (of een ander pakket via
+ * `kies`), de einddatum en wat er na de proef wordt afgeschreven. Undefined als er geen proef met
+ * betaalmethode te starten is (vlag uit, al eens een abonnement, factuurklant) of er niets gekozen is.
+ */
+export async function getProefKeuze(
+  p: Platform,
+  userId: string,
+  organizationId: string,
+  kies: { plan?: string | null; interval?: string | null } = {},
+): Promise<ProefKeuze | undefined> {
+  await authorize(p.pool, userId, organizationId, 'abonnement:lezen');
+  if (!(await proefVraagtBetaalmethode(p, p.pool, organizationId))) return undefined;
+  const o = await one<{ trial_plan: string | null; trial_interval: BillingInterval | null }>(
+    p.pool,
+    'SELECT trial_plan, trial_interval FROM organization WHERE id = $1',
+    [organizationId],
+  );
+  const pakket = findPlan(p.catalog, kies.plan || o?.trial_plan || '');
+  if (!pakket) return undefined;
+  const interval: BillingInterval = kies.interval === 'maand' || kies.interval === 'jaar' ? kies.interval : (o?.trial_interval ?? 'jaar');
+  const vt = await vatTreatment(p, p.pool, organizationId);
+  const excl = periodAmountCents(pakket.maandprijsCenten[interval], interval);
+  return {
+    pakket,
+    interval,
+    proefDagen: p.catalog.proefDagen,
+    proefTot: new Date(Date.now() + p.catalog.proefDagen * 86_400_000),
+    eersteBetaling: { exclCents: excl, inclCents: excl + vatAmount(vt, excl) },
+    bevestigingCents: p.catalog.proef.bevestigingCenten,
+    heeftMachtiging: await heeftMachtiging(p, p.pool, organizationId),
+  };
+}
+
+/** Moet een nieuw pakket in deze organisatie eerst een betaalmethode krijgen (proef met betaalmethode vooraf)? */
+export async function proefMetBetaalmethodeNodig(p: Platform, organizationId: string): Promise<boolean> {
+  return proefVraagtBetaalmethode(p, p.pool, organizationId);
+}
+
+/**
+ * Start de proef met betaalmethode vooraf. Is er al een geldige machtiging, dan start de proef
+ * meteen. Anders een bevestigingsbetaling van €0,01 (iDEAL of kaart, 'eerste' betaling bij de
+ * provider): zodra die binnen is, ligt de machtiging vast en start de proef (syncPayment).
+ * Zonder pakket in de invoer geldt de keuze van het aanmelden.
+ */
+export async function startProefMetBetaalmethode(
+  p: Platform,
+  actor: UserActor,
+  organizationId: string,
+  input: { plan?: string | null; interval?: string | null } = {},
+): Promise<{ abonnement: Subscription | null; betaling?: Payment; betaalpagina?: string }> {
+  await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+  if (!p.catalog.proef.betaalmethodeVooraf) throw new PlatformError('conflict', 'Kies je pakket bij Abonnement.');
+  return withTransaction(p.pool, async (q) => {
+    const o = await one<{ trial_plan: string | null; trial_interval: BillingInterval | null }>(
+      q,
+      'SELECT trial_plan, trial_interval FROM organization WHERE id = $1 FOR UPDATE',
+      [organizationId],
+    );
+    if (!o) throw notFound('Deze organisatie');
+    if (!(await proefVraagtBetaalmethode(p, q, organizationId))) {
+      throw new PlatformError('conflict', 'Je hebt de gratis proef al gehad. Kies een pakket bij Abonnement om verder te gaan.');
+    }
+    const plan = planOrFail(p, input.plan || o.trial_plan || '');
+    const interval = parseInterval(input.interval || o.trial_interval || 'jaar');
+    await assertPastInPakket(q, organizationId, plan);
+    await q.query('UPDATE organization SET trial_plan = $2, trial_interval = $3, trial_chosen_at = coalesce(trial_chosen_at, now()) WHERE id = $1', [organizationId, plan.id, interval]);
+
+    if (await heeftMachtiging(p, q, organizationId)) {
+      const sub = await insertProef(p, q, actor, organizationId, plan, interval, null);
+      return { abonnement: sub };
+    }
+
+    // Eerdere, niet afgemaakte bevestiging vervalt.
+    await q.query(`UPDATE payment SET status = 'geannuleerd' WHERE organization_id = $1 AND purpose = 'bevestiging' AND status = 'open'`, [organizationId]);
+    const cents = p.catalog.proef.bevestigingCenten;
+    const description = `Bevestiging betaalmethode voor ${plan.naam} (proef van ${p.catalog.proefDagen} dagen)`;
+    const row = await one<{ id: string }>(
+      q,
+      `INSERT INTO payment (organization_id, subscription_id, description, amount_excl_cents, vat_cents, amount_incl_cents, status, provider,
+                            created_by, plan_change, purpose, vat_code, vat_rate)
+       VALUES ($1, NULL, $2, $3, 0, $3, 'open', $4, $5, $6, 'bevestiging', 'nl_standaard', 0) RETURNING id`,
+      [organizationId, description.slice(0, 200), cents, p.payments.name, actor.userId, JSON.stringify({ plan: plan.id, interval })],
+    );
+    const r = await p.payments.createPayment({
+      paymentId: row!.id,
+      amountInclCents: cents,
+      description,
+      redirectUrl: `${p.config.appOrigin}/betaling/${row!.id}`,
+      webhookUrl: `${p.config.appOrigin}/api/v1/betalingen/webhook`,
+      organizationId,
+      sequence: 'eerste',
+    });
+    await q.query('UPDATE payment SET provider_payment_id = $2, checkout_url = $3 WHERE id = $1', [row!.id, r.providerPaymentId, r.checkoutUrl]);
+    await audit(q, actor, { organizationId, action: 'proef.betaalmethode_gevraagd', subject: row!.id, detail: { pakket: plan.id, interval } });
+    const pay = await one<PayRow>(q, `SELECT ${PAY_COLS} FROM payment WHERE id = $1`, [row!.id]);
+    return { abonnement: null, betaling: toPay(pay!), betaalpagina: r.checkoutUrl };
+  });
+}
+
+/** Nieuwe proef met machtiging: loopt vanaf nu proefDagen, daarna de eerste incasso. */
+async function insertProef(
+  p: Platform,
+  q: Queryable,
+  actor: Actor,
+  organizationId: string,
+  plan: Plan,
+  interval: BillingInterval,
+  bevestigingId: string | null,
+): Promise<Subscription> {
+  const r = await one<SubRow>(
+    q,
+    `INSERT INTO subscription (organization_id, plan, billing_interval, monthly_price_cents, status, trial_ends_at, trial_mandate, created_by)
+     VALUES ($1, $2, $3, $4, 'proef', now() + make_interval(days => $5), $7, $6)
+     RETURNING ${SUB_COLS}`,
+    // Zonder vastgelegde machtiging (provider gaf er geen) loopt de proef gewoon, maar betaalt de klant daarna zelf.
+    [organizationId, plan.id, interval, plan.maandprijsCenten[interval], p.catalog.proefDagen, actor.userId, await heeftMachtiging(p, q, organizationId)],
+  );
+  await q.query(`UPDATE organization SET plan = $2, trial_plan = NULL, trial_interval = NULL WHERE id = $1`, [organizationId, plan.id]);
+  if (bevestigingId) await q.query('UPDATE payment SET subscription_id = $2 WHERE id = $1', [bevestigingId, r!.id]);
+  await audit(q, actor, {
+    organizationId,
+    action: 'abonnement.gestart',
+    subject: r!.id,
+    detail: { pakket: plan.id, interval, proefdagen: p.catalog.proefDagen, metMachtiging: r!.trial_mandate },
+  });
+  return toSub(r!);
+}
+
+/** Na een geslaagde bevestigingsbetaling: de proef start (eenmalig; een tweede melding doet niets). */
+async function startProefNaBevestiging(p: Platform, q: Queryable, pay: PayRow, actor: Actor): Promise<void> {
+  await q.query('SELECT 1 FROM organization WHERE id = $1 FOR UPDATE', [pay.organization_id]);
+  const al = await one(q, 'SELECT 1 FROM subscription WHERE organization_id = $1', [pay.organization_id]);
+  const plan = pay.plan_change ? findPlan(p.catalog, pay.plan_change.plan) : undefined;
+  if (al || !plan || !pay.plan_change) {
+    await audit(q, actor, { organizationId: pay.organization_id, action: 'proef.bevestiging_zonder_proef', subject: pay.id, detail: { reden: al ? 'al_abonnement' : 'pakket_onbekend' } });
+    return;
+  }
+  await insertProef(p, q, actor, pay.organization_id, plan, pay.plan_change.interval, pay.id);
 }
 
 // Betalen ------------------------------------------------------------------------
@@ -849,7 +1068,11 @@ export async function syncPayment(p: Platform, paymentId: string, actor: Actor =
     await q.query(`UPDATE payment SET status = $2, paid_at = CASE WHEN $2 = 'betaald' THEN now() END WHERE id = $1`, [paymentId, status]);
     await audit(q, actor, { organizationId: r.organization_id, action: 'betaling.status', subject: paymentId, detail: { status } });
 
-    if (status === 'betaald') {
+    if (status === 'betaald' && r.purpose === 'bevestiging') {
+      // Bevestiging van de betaalmethode: machtiging vastleggen en de proef starten. Geen factuur.
+      await recordMandate(p, q, r, actor);
+      await startProefNaBevestiging(p, q, r, actor);
+    } else if (status === 'betaald') {
       if (r.subscription_id && r.plan_change) {
         // Bijbetaling voor een upgrade: het nieuwe pakket geldt nu, de periode blijft.
         const t = r.plan_change;
@@ -1403,14 +1626,21 @@ export async function changePlan(
   actor: UserActor,
   organizationId: string,
   input: { plan: string; interval: string },
-): Promise<{ preview: PlanChangePreview; subscription: Subscription; payment?: Payment; checkoutUrl?: string }> {
+): Promise<{ preview: PlanChangePreview; subscription: Subscription | null; payment?: Payment; checkoutUrl?: string }> {
   const access = await authorize(p.pool, actor.userId, organizationId, 'abonnement:wijzigen');
   const plan = planOrFail(p, input.plan);
   const interval = parseInterval(input.interval);
   const first = await currentSubscription(p.pool, organizationId);
   if (!first || accessState(first) === 'geen_abonnement') {
+    const preview = computeChange(p, undefined, plan, interval, await usageCounts(p.pool, organizationId), await vatTreatment(p, p.pool, organizationId));
+    // Eerste pakket vanuit het basisaccount: met betaalmethode vooraf eerst de machtiging.
+    if (access.via !== 'partner' && (await proefVraagtBetaalmethode(p, p.pool, organizationId))) {
+      await authorize(p.pool, actor.userId, organizationId, 'abonnement:beheren');
+      const r = await startProefMetBetaalmethode(p, actor, organizationId, { plan: plan.id, interval });
+      return { preview, subscription: r.abonnement, ...(r.betaling ? { payment: r.betaling } : {}), ...(r.betaalpagina ? { checkoutUrl: r.betaalpagina } : {}) };
+    }
     const subscription = await startSubscription(p, actor, organizationId, { plan: plan.id, interval });
-    return { preview: computeChange(p, undefined, plan, interval, await usageCounts(p.pool, organizationId), await vatTreatment(p, p.pool, organizationId)), subscription };
+    return { preview, subscription };
   }
   // Een upgrade kan een bijbetaling worden: btw-nummer zo nodig eerst opnieuw bij VIES controleren.
   await refreshVatCheck(p, organizationId, 'betaling', actor);
