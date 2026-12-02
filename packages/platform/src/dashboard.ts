@@ -27,6 +27,7 @@ import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { notFound } from './errors.ts';
 import { platformKeuzeUit, websitePlatform, type PlatformKeuze, type WebsitePlatform } from './websiteplatform.ts';
 import { authorize, isUuid } from './organizations.ts';
+import { bepaalKritiek, scoreContextAan, systeemAdressen, type KritiekReden } from './bedrijfscontext.ts';
 
 /**
  * Het klantdashboard: alles wat de hoofdpagina van een organisatie nodig heeft,
@@ -294,6 +295,8 @@ interface AssetRow {
   domain_id: string | null;
   first_seen: Date;
   last_seen: Date;
+  /** Wat de klant zelf zei over bedrijfskritisch (NULL = Qbicle bepaalt het). */
+  kritiek?: 'ja' | 'nee' | null;
 }
 
 interface FindingRow {
@@ -321,6 +324,7 @@ interface VulnRow {
   cvss: string | null;
   in_kev: boolean;
   epss: string | null;
+  ransomware?: boolean;
 }
 
 export function assetLabel(a: { type: string; value: string }): string {
@@ -349,6 +353,7 @@ function vulnsOf(rows: VulnRow[]): LinkedVuln[] {
     cvss: v.cvss === null ? undefined : Number(v.cvss),
     inKev: v.in_kev,
     epss: v.epss === null ? undefined : Number(v.epss),
+    ...(v.ransomware ? { ransomware: true } : {}),
   }));
 }
 
@@ -364,7 +369,7 @@ export function sourcesFor(stored: Source[], vulns: VulnRow[]): Source[] {
   return out.filter((s) => typeof s?.url === 'string' && /^https:\/\//.test(s.url) && !seen.has(s.url) && Boolean(seen.add(s.url)));
 }
 
-function toScoreFinding(f: FindingRow, a: AssetRow, vulns: VulnRow[]): ScoreFinding {
+function toScoreFinding(f: FindingRow, a: AssetRow, vulns: VulnRow[], kritiek = false): ScoreFinding {
   return {
     key: f.finding_key,
     checkKey: f.check_key,
@@ -377,6 +382,7 @@ function toScoreFinding(f: FindingRow, a: AssetRow, vulns: VulnRow[]): ScoreFind
     z: zFor(a),
     ...(f.owner ? { owner: f.owner } : {}),
     ...(f.platform ? { platform: f.platform } : {}),
+    ...(kritiek ? { kritiek: true } : {}),
   };
 }
 
@@ -388,7 +394,7 @@ function levelFromWeight(weight: number, kev: boolean): Level {
 /** Niveau van één bevinding uit zijn bijdrage aan de score (zonder herhalingskorting). */
 function levelOf(c: Contribution | undefined, kev: boolean): Level {
   if (!c) return 'unk';
-  const raw = c.b * c.m * c.z * c.k * c.p;
+  const raw = c.b * c.m * c.z * c.k * c.p * (c.c ?? 1);
   if (kev || raw >= CRIT_WEIGHT) return 'crit';
   if (c.k === 0) return 'unk';
   if (c.p === 0 || c.info || raw === 0) return 'info';
@@ -419,12 +425,15 @@ interface Loaded {
   assets: AssetRow[];
   findings: FindingRow[];
   vulns: Map<string, VulnRow[]>;
+  /** Bedrijfscontext (QBICLE_SCORE_CONTEXT): bedrijfskritische assets en waarom. Leeg als de vlag uit staat. */
+  kritiek: Map<string, KritiekReden>;
+  context: boolean;
 }
 
 async function load(p: Pick<Platform, 'pool'>, organizationId: string, historySince: Date): Promise<Loaded> {
   const assets = await many<AssetRow>(
     p.pool,
-    `SELECT id, type, value, visibility, exposure, managed, status, domain_id, first_seen, last_seen
+    `SELECT id, type, value, visibility, exposure, managed, status, domain_id, first_seen, last_seen, kritiek
        FROM asset WHERE organization_id = $1 ORDER BY first_seen, value`,
     [organizationId],
   );
@@ -440,14 +449,22 @@ async function load(p: Pick<Platform, 'pool'>, organizationId: string, historySi
   const vulnRows = findings.length
     ? await many<VulnRow>(
         p.pool,
-        `SELECT fv.finding_id, v.cve_id, v.euvd_id, v.cvss::text AS cvss, v.in_kev, v.epss::text AS epss
+        `SELECT fv.finding_id, v.cve_id, v.euvd_id, v.cvss::text AS cvss, v.in_kev, v.epss::text AS epss, v.ransomware
            FROM finding_vuln fv JOIN vuln v ON v.cve_id = fv.cve_id WHERE fv.finding_id = ANY($1::uuid[])`,
         [findings.map((f) => f.id)],
       )
     : [];
   const vulns = new Map<string, VulnRow[]>();
   for (const v of vulnRows) vulns.set(v.finding_id, [...(vulns.get(v.finding_id) ?? []), v]);
-  return { assets, findings, vulns };
+  const context = scoreContextAan(organizationId);
+  const kritiek = context
+    ? bepaalKritiek({
+        assets,
+        findings: findings.filter((f) => !f.resolved_at && !f.accepted_at),
+        systeemAdressen: await systeemAdressen(p, organizationId),
+      })
+    : new Map<string, KritiekReden>();
+  return { assets, findings, vulns, kritiek, context };
 }
 
 /** Open op moment t: toen al gezien, nog niet opgelost en nog niet geaccepteerd. */
@@ -460,9 +477,10 @@ function scoreAt(l: Loaded, byId: Map<string, AssetRow>, t: Date | null, outcome
   return score({
     findings: open.flatMap((f) => {
       const a = byId.get(f.asset_id);
-      return a && a.status === 'actief' ? [toScoreFinding(f, a, l.vulns.get(f.id) ?? [])] : [];
+      return a && a.status === 'actief' ? [toScoreFinding(f, a, l.vulns.get(f.id) ?? [], l.kritiek.has(a.id))] : [];
     }),
     outcomes,
+    context: l.context,
   });
 }
 
@@ -1014,6 +1032,11 @@ export interface AssetDetail {
   toegankelijkheid: (ToegankelijkheidRapport & { gezienOp: Date }) | null;
   open: AssetFindingDetail[];
   closed: AssetFindingDetail[];
+  /**
+   * Bedrijfscontext (alleen met QBICLE_SCORE_CONTEXT): telt dit asset als bedrijfskritisch, waarom,
+   * en wat de klant er zelf over zei. null als de vlag uit staat.
+   */
+  bedrijfskritisch: { aan: boolean; reden: KritiekReden | null; klant: 'ja' | 'nee' | null } | null;
 }
 
 export async function getAssetDetail(p: Platform, userId: string, organizationId: string, assetId: string): Promise<AssetDetail> {
@@ -1021,7 +1044,7 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
   if (!isUuid(assetId)) throw notFound('Dit asset');
   const a = await one<AssetRow & { source: string }>(
     p.pool,
-    `SELECT id, type, value, visibility, exposure, managed, status, first_seen, last_seen, source
+    `SELECT id, type, value, visibility, exposure, managed, status, first_seen, last_seen, source, kritiek
        FROM asset WHERE id = $1 AND organization_id = $2`,
     [assetId, organizationId],
   );
@@ -1036,7 +1059,7 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
   const vulnRows = findings.length
     ? await many<VulnRow>(
         p.pool,
-        `SELECT fv.finding_id, v.cve_id, v.euvd_id, v.cvss::text AS cvss, v.in_kev, v.epss::text AS epss
+        `SELECT fv.finding_id, v.cve_id, v.euvd_id, v.cvss::text AS cvss, v.in_kev, v.epss::text AS epss, v.ransomware
            FROM finding_vuln fv JOIN vuln v ON v.cve_id = fv.cve_id WHERE fv.finding_id = ANY($1::uuid[])
           ORDER BY v.in_kev DESC, v.cvss DESC NULLS LAST`,
         [findings.map((f) => f.id)],
@@ -1046,7 +1069,28 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
   for (const v of vulnRows) vulns.set(v.finding_id, [...(vulns.get(v.finding_id) ?? []), v]);
 
   const openRows = findings.filter((f) => !f.resolved_at && !f.accepted_at);
-  const scored = score({ findings: openRows.map((f) => toScoreFinding(f, a, vulns.get(f.id) ?? [])), outcomes: [] });
+  const context = scoreContextAan(organizationId);
+  let kritiekReden: KritiekReden | null = null;
+  if (context) {
+    // Inlog op afstand kan op een ander asset met dezelfde hostnaam staan (subdomein naast website).
+    const opAfstand = await many<{ id: string; type: string; value: string }>(
+      p.pool,
+      `SELECT DISTINCT a.id, a.type, a.value FROM finding f JOIN asset a ON a.id = f.asset_id
+        WHERE a.organization_id = $1 AND f.finding_key = 'inlog.op_afstand' AND f.resolved_at IS NULL AND f.accepted_at IS NULL`,
+      [organizationId],
+    );
+    const k = bepaalKritiek({
+      assets: [a, ...opAfstand.filter((x) => x.id !== a.id)],
+      findings: [...openRows, ...opAfstand.map((x) => ({ asset_id: x.id, finding_key: 'inlog.op_afstand' }))],
+      systeemAdressen: await systeemAdressen(p, organizationId),
+    });
+    kritiekReden = k.get(a.id) ?? null;
+  }
+  const scored = score({
+    findings: openRows.map((f) => toScoreFinding(f, a, vulns.get(f.id) ?? [], kritiekReden !== null)),
+    outcomes: [],
+    context,
+  });
   const contribution = new Map(scored.contributions.map((c) => [c.fingerprint, c]));
 
   const label = assetLabel(a);
@@ -1115,6 +1159,7 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
     toegankelijkheid: a.type === 'website' ? toegankelijkheidUit(attributes) : null,
     open,
     closed: findings.filter((f) => f.resolved_at || f.accepted_at).map(detail),
+    bedrijfskritisch: context ? { aan: kritiekReden !== null, reden: kritiekReden, klant: a.kritiek ?? null } : null,
   };
 }
 

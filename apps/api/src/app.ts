@@ -157,7 +157,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { createNodeNet, type Net } from '@qbicle/scanner';
-import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode } from '@qbicle/platform';
+import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetKritiek } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
@@ -920,6 +920,12 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const input = await body(c, z.object({ actie: z.enum(['klopt', 'keuze']), keuze: z.string().max(40).optional() }));
     const k = input.actie === 'klopt' ? { klopt: true as const } : input.keuze === 'herkennen' ? { herkennen: true as const } : { keuze: input.keuze ?? '' };
     return c.json(await setWebsitePlatform(p, user(c), param(c, 'org'), param(c, 'asset'), k));
+  });
+  // Bedrijfscontext: de klant zegt of een asset bedrijfskritisch is (scoremodel v0.9).
+  v1.post('/organisaties/:org/assets/:asset/kritiek', requireUser, async (c) => {
+    const input = await body(c, z.object({ kritiek: z.enum(['ja', 'nee', 'automatisch']) }));
+    await zetKritiek(p, user(c), param(c, 'org'), param(c, 'asset'), input.kritiek === 'automatisch' ? null : input.kritiek);
+    return c.json({ ok: true });
   });
   // WordPress-plug-in ---------------------------------------------------------------
   v1.get('/organisaties/:org/assets/:asset/wordpress', requireUser, async (c) =>

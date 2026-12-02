@@ -10,6 +10,8 @@
  */
 
 export const MODEL_VERSION = 'light-2026.11-v0.8';
+/** Versie als de bedrijfscontext meeweegt (ScoreInput.context). */
+export const MODEL_VERSION_CONTEXT = 'light-2026.12-v0.9-context';
 
 /**
  * v0.2, na de eerste testset (22 domeinen, 26-11-2026):
@@ -63,6 +65,16 @@ export const COVERAGE_WARN_PCT = 80;
  * - nieuwe trap in de misbruikfactor: EPSS vanaf EPSS_HOOG telt 1,75 (tussen 1,5 en KEV 2,0).
  */
 export const EPSS_HOOG = 0.5;
+
+/**
+ * v0.9 (bedrijfscontext, 2-12-2026):
+ * - misbruikfactor 2,25 als CISA KEV meldt dat gijzelsoftwarebendes het lek gebruiken;
+ * - factor c = KRITIEK_FACTOR voor bevindingen op een bedrijfskritisch asset;
+ * - een vastgesteld gijzelsoftwarelek op een bedrijfskritisch asset zet de band minimaal op Direct oppakken.
+ * Zonder ransomware- of kritiek-gegevens rekent het model precies als v0.8.
+ */
+export const RANSOMWARE_FACTOR = 2.25;
+export const KRITIEK_FACTOR = 1.3;
 
 /**
  * v0.8, eigenaar per hostingtype (27-11-2026, besluit Erik):

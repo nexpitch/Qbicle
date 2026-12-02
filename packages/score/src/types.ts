@@ -49,6 +49,11 @@ export interface LinkedVuln {
   ncscHigh?: boolean;
   /** Waarschuwing van het Digital Trust Center. */
   dtcWarning?: boolean;
+  /**
+   * CISA KEV meldt dat gijzelsoftwarebendes (ransomware) dit lek gebruiken
+   * (knownRansomwareCampaignUse = Known). Alleen zinvol samen met inKev.
+   */
+  ransomware?: boolean;
 }
 
 /** Bron waar een bevinding op steunt (bronvermelding in het rapport). */
@@ -91,6 +96,11 @@ export interface Finding {
   owner?: Owner;
   /** Naam van het platform of de hostingpartij waar het asset draait, bijvoorbeeld "Wix". */
   platform?: string;
+  /**
+   * Het asset is bedrijfskritisch: mail, inlog op afstand, een systeem uit het
+   * systeemregister, of door de klant zo aangemerkt. Factor c = KRITIEK_FACTOR.
+   */
+  kritiek?: boolean;
 }
 
 /**

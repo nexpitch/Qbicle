@@ -1283,6 +1283,46 @@ function FindingCard(props: {
   );
 }
 
+const KRITIEK_REDEN: Record<string, string> = {
+  klant: 'Je hebt aangegeven dat jullie hierop draaien.',
+  mail: 'Zonder mail ligt het werk stil, dus dit telt als bedrijfskritisch.',
+  'inlog-op-afstand': 'Hier loggen medewerkers van buitenaf in. Dat is de ingang die aanvallers het vaakst proberen, dus dit telt als bedrijfskritisch.',
+  systeem: 'Dit is het webadres van een systeem uit je lijst met bedrijfssystemen.',
+};
+
+/**
+ * "Draait jullie bedrijf hierop?" Eén zin en één knop. Bedrijfskritische assets wegen zwaarder
+ * in het getal (scoremodel v0.9, alleen met QBICLE_SCORE_CONTEXT).
+ */
+function KritiekVraag(props: { k: { aan: boolean; reden: string | null; klant: 'ja' | 'nee' | null }; api: string; terug: string }) {
+  const { k } = props;
+  const knop = (waarde: 'ja' | 'nee' | 'automatisch', label: string) => (
+    <button class="btn secondary small-btn" type="submit" name="kritiek" value={waarde}>
+      {label}
+    </button>
+  );
+  return (
+    <form class="kritiek-vraag stack-sm" data-api={props.api} data-next={props.terug}>
+      <FormError />
+      <p class="small">
+        {k.aan ? (
+          <>
+            <strong>Bedrijfskritisch.</strong> {KRITIEK_REDEN[k.reden ?? ''] ?? ''} Problemen hier wegen zwaarder in je getal.
+          </>
+        ) : k.klant === 'nee' ? (
+          <>Je hebt aangegeven dat dit niet bedrijfskritisch is.</>
+        ) : (
+          <>Draait jullie bedrijf hierop? Dan wegen problemen hier zwaarder in je getal.</>
+        )}
+      </p>
+      <div class="row">
+        {k.aan ? knop('nee', 'Niet bedrijfskritisch') : knop('ja', 'Ja, we draaien hierop')}
+        {k.klant ? knop('automatisch', 'Laat Qbicle het bepalen') : null}
+      </div>
+    </form>
+  );
+}
+
 /** Domeinnaam uit de titel van een bevinding "<domein> lijkt op ...". */
 export function nagemaaktDomeinUitTitel(title: string): string | null {
   return /^(\S+) lijkt op /.exec(title)?.[1]?.toLowerCase() ?? null;
@@ -1704,6 +1744,9 @@ export function AssetPage(
           </p>
           {a.asset.platform && a.asset.platform.status !== 'niet-bekeken' ? (
             <PlatformVraag w={a.asset.platform} keuze={a.platformKeuze} api={`/api/v1/organisaties/${org.id}/assets/${a.asset.id}/platform`} terug={`/o/${org.id}/assets/${a.asset.id}`} />
+          ) : null}
+          {a.bedrijfskritisch ? (
+            <KritiekVraag k={a.bedrijfskritisch} api={`/api/v1/organisaties/${org.id}/assets/${a.asset.id}/kritiek`} terug={`/o/${org.id}/assets/${a.asset.id}`} />
           ) : null}
         </div>
       </section>

@@ -12,7 +12,10 @@ import {
   INFO_MAX_B,
   MAX_ACTIONS,
   PLATFORM_TELT_MEE,
+  KRITIEK_FACTOR,
+  RANSOMWARE_FACTOR,
   MODEL_VERSION,
+  MODEL_VERSION_CONTEXT,
   VISIBILITY_FACTOR,
   WEIGHTS,
   type Band,
@@ -39,7 +42,9 @@ export interface Contribution {
    * behalve bij PLATFORM_TELT_MEE en een actief misbruikt lek; anders 1.
    */
   p: number;
-  /** b × m × z × k × r × p, vóór het plafond per actie */
+  /** Bedrijfscontext: KRITIEK_FACTOR op een bedrijfskritisch asset, anders 1. */
+  c: number;
+  /** b × m × z × k × r × p × c, vóór het plafond per actie */
   weight: number;
   /** Wie het kan oplossen: Finding.owner, of anders de doelgroep van de actie. */
   owner: Owner;
@@ -87,6 +92,11 @@ export interface ScoreResult {
   band: Pick<Band, 'key' | 'label'>;
   /** True als een KEV-bevinding de band minimaal op Hoge urgentie zette. */
   bandRaisedByKev: boolean;
+  /**
+   * True als een vastgesteld gijzelsoftwarelek op een bedrijfskritisch asset de band
+   * minimaal op Direct oppakken zette.
+   */
+  bandRaisedByRansomware: boolean;
   totalWeight: number;
   coverage: Coverage;
   contributions: Contribution[];
@@ -111,11 +121,17 @@ export interface ScoreInput {
   findings: Finding[];
   /** Uitkomsten van alle uitgevoerde checks, voor de dekking. */
   outcomes: Outcome[];
+  /**
+   * Bedrijfscontext meewegen (v0.9): gijzelsoftware-signaal uit CISA KEV en bedrijfskritische
+   * assets. Standaard uit; het platform zet het aan met QBICLE_SCORE_CONTEXT=aan.
+   */
+  context?: boolean;
 }
 
 /** Misbruikfactor m uit het ontwerp. */
-export function exploitFactor(vulns: LinkedVuln[] | undefined): number {
+export function exploitFactor(vulns: LinkedVuln[] | undefined, context = false): number {
   if (!vulns || vulns.length === 0) return 1.0;
+  if (context && vulns.some((v) => v.inKev && v.ransomware)) return RANSOMWARE_FACTOR;
   if (vulns.some((v) => v.inKev)) return 2.0;
   // v0.6: grote kans op misbruik binnen 30 dagen (EPSS) weegt bijna zo zwaar als bewezen misbruik.
   if (vulns.some((v) => (v.epss ?? 0) >= EPSS_HOOG)) return 1.75;
@@ -156,12 +172,13 @@ export function score(input: ScoreInput): ScoreResult {
       unknownKeys.add(f.key);
       def = FALLBACK_WEIGHT;
     }
-    const m = exploitFactor(f.vulns);
+    const m = exploitFactor(f.vulns, input.context);
     const z = f.z ?? VISIBILITY_FACTOR[f.asset.visibility];
     const k = CERTAINTY_FACTOR[f.certainty];
     const kev = f.vulns?.some((v) => v.inKev) === true;
     const owner: Owner = f.owner ?? ACTIONS[def.action]?.forWho ?? 'it-partner';
     const p = owner === 'platform' && !PLATFORM_TELT_MEE.has(f.key) && !kev ? 0 : 1;
+    const c = input.context && f.kritiek ? KRITIEK_FACTOR : 1;
     if (p === 0) {
       const naam = f.platform ?? 'je platform';
       platformNotes.set(naam, [...(platformNotes.get(naam) ?? []), f.fingerprint]);
@@ -175,7 +192,8 @@ export function score(input: ScoreInput): ScoreResult {
       z,
       k,
       p,
-      weight: def.b * m * z * k * p,
+      c,
+      weight: def.b * m * z * k * p * c,
       owner,
       ...(f.platform ? { platform: f.platform } : {}),
       info: def.b <= INFO_MAX_B && !kev,
@@ -229,6 +247,16 @@ export function score(input: ScoreInput): ScoreResult {
     band = hoog;
     bandRaisedByKev = true;
   }
+  // Een ingang voor gijzelsoftware op een systeem waar het bedrijf op draait: altijd Direct oppakken.
+  const hasRansomwareKritiek = input.context === true && input.findings.some(
+    (f) => f.kritiek && f.certainty === 'vastgesteld' && f.vulns?.some((v) => v.inKev && v.ransomware),
+  );
+  let bandRaisedByRansomware = false;
+  const direct = BANDS[BANDS.length - 1]!;
+  if (hasRansomwareKritiek && band.min < direct.min) {
+    band = direct;
+    bandRaisedByRansomware = true;
+  }
 
   // Groepeer per actie: één actie lost vaak meerdere bevindingen op.
   const byAction = new Map<string, TopAction>();
@@ -271,10 +299,11 @@ export function score(input: ScoreInput): ScoreResult {
       : null;
 
   return {
-    modelVersion: MODEL_VERSION,
+    modelVersion: input.context ? MODEL_VERSION_CONTEXT : MODEL_VERSION,
     urgency,
     band: { key: band.key, label: band.label },
     bandRaisedByKev,
+    bandRaisedByRansomware,
     totalWeight: Math.round(totalWeight * 100) / 100,
     coverage,
     contributions,
