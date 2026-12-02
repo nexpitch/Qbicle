@@ -16,6 +16,17 @@ Per open bevinding *i*: `w = b × m × z × k × r`
 
 Per actie geldt een plafond (website-headers 10, cookies 5, softwareversies 5, mail-dichtzetten 18). Urgentie = `round(100 × (1 − e^(−Σw / 60)))`, dezelfde afvlakking als in het prototype.
 
+## Bedrijfscontext (v0.9, achter vlag `QBICLE_SCORE_CONTEXT`)
+
+Akkoord Erik 2-12-2026. Standaard uit; dan rekent het model precies als v0.8.
+
+- **Gijzelsoftware-signaal.** CISA KEV meldt per lek of gijzelsoftwarebendes het gebruiken (`knownRansomwareCampaignUse`). Zo'n lek krijgt misbruikfactor m = 2,25 (gewoon KEV 2,0). Opgeslagen in `vuln.ransomware` (migratie 0095).
+- **Bedrijfskritisch asset**, factor c = 1,3 (`Finding.kritiek`). Automatisch: mail, inlog op afstand (VPN, Citrix, extern bureaublad, bevinding `inlog.op_afstand` op dezelfde hostnaam) en het webadres van een systeem uit het systeemregister. De klant kan het per asset zelf aan- of uitzetten op de assetpagina ("Draait jullie bedrijf hierop?", `asset.kritiek`). Code: `packages/platform/src/bedrijfscontext.ts`.
+- **Ondergrens.** Een vastgesteld gijzelsoftwarelek op een bedrijfskritisch asset zet de band minimaal op Direct oppakken (`bandRaisedByRansomware`).
+- Versie in de snapshot: `light-2026.12-v0.9-context`.
+
+Aanzetten: `QBICLE_SCORE_CONTEXT=<org-id>` voor één organisatie (bèta) of `aan` voor iedereen.
+
 ## Wijzigingen in v0.2
 
 Na de eerste testset (22 domeinen, 26 november 2026): herhalingsfactor r, kapotte certificaatbevindingen niet stapelen, plafond per actie, en `cert.untrusted_ca` los van `cert.self_signed`. Google ging in v0.1 naar Hoge urgentie door dubbeltelling van apex en www; dat was niet de bedoeling.

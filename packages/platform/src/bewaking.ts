@@ -58,7 +58,30 @@ export interface BewaakResultaat {
   melden: { id: string; ernst: Ernst; titel: string }[];
   info: number;
   hersteld: number;
+  /** Nieuwe signalen die eerst nog een keer gemeten worden (QBICLE_TWEEDE_METING). */
+  wachten: number;
 }
+
+/**
+ * Twee keer meten vóór een alarm. Standaard uit; dan meldt Qbicle zoals voorheen meteen.
+ *
+ *   QBICLE_TWEEDE_METING=aan               voor iedereen
+ *   QBICLE_TWEEDE_METING=<org-id>,...      alleen voor deze organisaties (bèta)
+ *
+ * Aan: een nieuw urgent- of aandachtssignaal uit een scan gaat pas naar mail en meldkanalen als een
+ * tweede meting (TWEEDE_METING_MINUTEN later) het bevestigt. Komt de oude waarde terug, dan sluit
+ * het als "vanzelf hersteld" zonder melding. Lukt de tweede meting niet binnen
+ * TWEEDE_METING_UITERLIJK_UUR, dan melden we alsnog: liever een melding te laat dan nooit.
+ */
+export function tweedeMetingAan(organizationId?: string | null, env: Record<string, string | undefined> = process.env): boolean {
+  const v = (env.QBICLE_TWEEDE_METING ?? '').trim();
+  if (!v || v === 'uit') return false;
+  if (v === 'aan') return true;
+  if (!organizationId) return false;
+  return v.split(',').map((x) => x.trim()).includes(organizationId);
+}
+export const TWEEDE_METING_MINUTEN = 10;
+export const TWEEDE_METING_UITERLIJK_UUR = 3;
 
 /**
  * Legt de waarnemingen van één scan vast en maakt signalen. Draait in de transactie
@@ -72,7 +95,8 @@ export async function bewaakScan(
   extra: { domeinFeiten?: Feiten } = {},
 ): Promise<BewaakResultaat> {
   const now = new Date(report.finishedAt);
-  const res: BewaakResultaat = { waarnemingen: 0, melden: [], info: 0, hersteld: 0 };
+  const res: BewaakResultaat = { waarnemingen: 0, melden: [], info: 0, hersteld: 0, wachten: 0 };
+  const tweede = tweedeMetingAan(job.organizationId);
   const lijst = waarnemingen(report);
   // Feiten van buiten de scan (openbare certificaatlogboeken) horen bij het domein.
   if (extra.domeinFeiten && Object.keys(extra.domeinFeiten).length) {
@@ -99,34 +123,41 @@ export async function bewaakScan(
     res.waarnemingen++;
 
     // Vanzelf hersteld: een open signaal waarvan de oude waarde terug is.
-    const open = await many<{ id: string; feit: string; voor: FeitWaarde }>(
+    const open = await many<{ id: string; feit: string; voor: FeitWaarde; ernst: Ernst; titel: string; wacht_op_meting: boolean }>(
       client,
-      `SELECT id, feit, voor FROM bewaking_signaal WHERE asset_id = $1 AND status IN ('nieuw', 'niet_herkend')`,
+      `SELECT id, feit, voor, ernst, titel, wacht_op_meting FROM bewaking_signaal WHERE asset_id = $1 AND status IN ('nieuw', 'niet_herkend')`,
       [assetId],
     );
+    const bevestigd = new Set<string>();
     for (const o of open) {
       const nu = w.feiten[o.feit];
       if (nu !== undefined && JSON.stringify(nu) === JSON.stringify(o.voor)) {
-        await client.query(`UPDATE bewaking_signaal SET status = 'vanzelf_hersteld', afgehandeld_at = $2 WHERE id = $1`, [o.id, now]);
+        await client.query(`UPDATE bewaking_signaal SET status = 'vanzelf_hersteld', afgehandeld_at = $2, wacht_op_meting = false WHERE id = $1`, [o.id, now]);
         res.hersteld++;
+      } else if (o.wacht_op_meting && nu !== undefined) {
+        // Tweede meting: de afwijking is er nog. Nu pas melden.
+        await client.query(`UPDATE bewaking_signaal SET wacht_op_meting = false WHERE id = $1`, [o.id]);
+        bevestigd.add(o.id);
+        if (o.ernst !== 'info') res.melden.push({ id: o.id, ernst: o.ernst, titel: o.titel });
       }
     }
 
     for (const s of signalenVoorAsset(w.asset, w.feiten, eerder.map((e) => e.feiten), { caa })) {
       // Eén open signaal per asset en feit: een volgende wijziging werkt het bij.
-      const r = await one<{ id: string }>(
+      const r = await one<{ id: string; wacht_op_meting: boolean }>(
         client,
-        `INSERT INTO bewaking_signaal AS x (organization_id, asset_id, scan_id, feit, ernst, titel, uitleg, wat_nu, voor, na, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        `INSERT INTO bewaking_signaal AS x (organization_id, asset_id, scan_id, feit, ernst, titel, uitleg, wat_nu, voor, na, created_at, wacht_op_meting)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          ON CONFLICT (asset_id, feit) WHERE status IN ('nieuw', 'niet_herkend') DO UPDATE SET
            scan_id = EXCLUDED.scan_id, titel = EXCLUDED.titel, uitleg = EXCLUDED.uitleg, wat_nu = EXCLUDED.wat_nu,
-           na = EXCLUDED.na, gemaild_at = NULL,
+           na = EXCLUDED.na, gemaild_at = NULL, wacht_op_meting = false,
            ernst = CASE WHEN x.status = 'niet_herkend' THEN 'crit' ELSE EXCLUDED.ernst END
-         RETURNING id`,
-        [job.organizationId, assetId, job.id, s.feit, s.ernst, s.titel, s.uitleg, s.watNu, JSON.stringify(s.voor), JSON.stringify(s.na), now],
+         RETURNING id, wacht_op_meting`,
+        [job.organizationId, assetId, job.id, s.feit, s.ernst, s.titel, s.uitleg, s.watNu, JSON.stringify(s.voor), JSON.stringify(s.na), now, tweede && s.ernst !== 'info'],
       );
       if (s.ernst === 'info') res.info++;
-      else res.melden.push({ id: r!.id, ernst: s.ernst, titel: s.titel });
+      else if (r!.wacht_op_meting) res.wachten++;
+      else if (!bevestigd.has(r!.id)) res.melden.push({ id: r!.id, ernst: s.ernst, titel: s.titel });
     }
   }
   res.melden = sorteerSignalen(res.melden);
@@ -151,6 +182,8 @@ export interface BewakingSignaal {
   afgehandeldAt: Date | null;
   afgehandeldDoor: string | null;
   asset: { id: string; label: string; type: string };
+  /** Wacht nog op de tweede meting (QBICLE_TWEEDE_METING): nog niet gemeld. */
+  wachtOpMeting: boolean;
 }
 
 /** Een agent: een groep controles met een vast ritme. Eerlijk over wat hij wel en niet doet. */
@@ -291,6 +324,7 @@ export interface BewakingOverzicht {
 }
 
 interface SignaalRow {
+  wacht_op_meting: boolean;
   id: string;
   feit: string;
   ernst: Ernst;
@@ -310,6 +344,7 @@ interface SignaalRow {
 
 const label = (type: string, value: string) => (type === 'website' ? value.replace(/^https?:\/\//, '') : value);
 const toSignaal = (r: SignaalRow): BewakingSignaal => ({
+  wachtOpMeting: r.wacht_op_meting,
   id: r.id,
   feit: r.feit,
   ernst: r.ernst,
@@ -326,7 +361,7 @@ const toSignaal = (r: SignaalRow): BewakingSignaal => ({
 });
 
 // Een signaal hoort bij een asset, of (open poorten) bij een internetadres dat de klant volgt.
-const SIGNAAL_SQL = `SELECT s.id, s.feit, s.ernst, s.titel, s.uitleg, s.wat_nu, s.voor, s.na, s.status, s.created_at,
+const SIGNAAL_SQL = `SELECT s.wacht_op_meting, s.id, s.feit, s.ernst, s.titel, s.uitleg, s.wat_nu, s.voor, s.na, s.status, s.created_at,
                             s.afgehandeld_at, u.email AS door, coalesce(a.id, sa.id) AS asset_id,
                             coalesce(a.type, 'adres') AS asset_type, coalesce(a.value, host(sa.adres)) AS asset_value
                        FROM bewaking_signaal s LEFT JOIN asset a ON a.id = s.asset_id

@@ -14,6 +14,10 @@ export interface RdapInfo {
   registrar: string | null;
   /** Adres van de registrar voor misbruikmeldingen. */
   misbruikAdres: string | null;
+  /** Verloopdatum (ISO) als de registry die publiceert. SIDN (.nl) doet dat niet. */
+  verlooptOp?: string;
+  /** RDAP-status, bijvoorbeeld "active", "redemption period", "pending delete", "client hold". */
+  status?: string[];
 }
 
 type VCard = [string, Record<string, unknown>, string, unknown][];
@@ -24,6 +28,7 @@ interface Entity {
 }
 interface RdapDomain {
   events?: { eventAction?: string; eventDate?: string }[];
+  status?: string[];
   entities?: Entity[];
 }
 
@@ -56,6 +61,8 @@ export function leesRdap(d: RdapDomain): RdapInfo {
     houder: houderNaam,
     registrar: vcard(registrar, 'fn')?.slice(0, 120) ?? null,
     misbruikAdres: mail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail) ? mail.replace(/^mailto:/, '') : null,
+    verlooptOp: d.events?.find((e) => e.eventAction === 'expiration')?.eventDate ?? undefined,
+    status: Array.isArray(d.status) && d.status.length ? d.status.map((x) => String(x).toLowerCase()).slice(0, 20) : undefined,
   };
 }
 

@@ -151,6 +151,7 @@ export class VulnDb {
       cveId: cve.id,
       cvss: cve.cvss,
       inKev: this.kev.has(cve.id),
+      ...(this.kev.get(cve.id)?.ransomware ? { ransomware: true } : {}),
       epss: this.epss.get(cve.id),
       ncscHigh: ncsc ? ncsc.kans === 'hoog' : undefined,
     };

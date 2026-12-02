@@ -5,7 +5,7 @@ import { LoggingMailer } from '@qbicle/ops';
 import { createNodeNet, ctVoorDomein, loadOptOut } from '@qbicle/scanner';
 import { nieuwsNodig, runDreigingsnieuws } from './dreigingsnieuws.ts';
 import { DEFAULT_PLANNER, planScans } from './planner.ts';
-import { drainQueue, heartbeat, newWorkerId, type WorkerContext } from './worker.ts';
+import { drainQueue, heartbeat, meldVerlopenTweedeMetingen, newWorkerId, type WorkerContext } from './worker.ts';
 import { drainDealQueue } from './deals.ts';
 import { runBereikbaarheid } from './bereikbaarheid.ts';
 import { runReputatie } from './reputatie.ts';
@@ -114,6 +114,12 @@ async function bereikbaarheid(): Promise<void> {
 }
 
 /** Zwarte lijsten, Google-waarschuwingen en vindbare mailservers (vlag QBICLE_REPUTATIE, standaard uit). */
+/** Twee keer meten (QBICLE_TWEEDE_METING): wat te lang op een tweede meting wacht, alsnog melden. */
+async function tweedeMeting(): Promise<void> {
+  const n = await meldVerlopenTweedeMetingen(ctx);
+  if (n) ctx.log!(`Bewaking: ${n} signaal/signalen zonder tweede meting alsnog gemeld.`);
+}
+
 async function reputatie(): Promise<void> {
   await runReputatie(ctx);
 }
@@ -182,6 +188,7 @@ try {
       await safely('DNS-controle', checkDomains);
       await safely('Bereikbaarheid', bereikbaarheid);
       await safely('Zwarte lijsten', reputatie);
+      await safely('Tweede meting', tweedeMeting);
       await safely('Dreigingsnieuws', nieuws);
       await safely('Datalekcheck', datalekken);
       await safely('Weekmail', weekmail);

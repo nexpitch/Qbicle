@@ -15,6 +15,7 @@ import {
 import { datum, FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { AccountNav } from './abonnement-beheer.tsx';
 import { LANDEN } from '../landen.ts';
+import { BRANCHES, MEDEWERKERS, type Bedrijfsprofiel } from '@qbicle/platform';
 
 type Ctx = { user: PageUser & { id: string }; org: NavOrg };
 
@@ -37,6 +38,8 @@ export interface AccountData {
   pakketNaam: string | null;
   /** Lege organisatie waarvan deze gebruiker de eigenaar is: alleen dan de verwijderknop. */
   magVerwijderen?: boolean;
+  /** Branche en aantal medewerkers (optioneel). */
+  profiel?: Bedrijfsprofiel;
 }
 
 /** Wat ontbreekt er nog voor een correcte factuur? */
@@ -121,6 +124,8 @@ function Bedrijfsgegevens(props: Ctx & { a: AccountData; magNaam: boolean; magFa
           <Rij label="Naam in Qbicle" value={org.name} />
         </dl>
       )}
+
+      {a.profiel ? <ProfielForm orgId={org.id} profiel={a.profiel} mag={props.magNaam} /> : null}
 
       {d && props.magFactuur ? (
         <form class="stack" data-api={`/api/v1/organisaties/${org.id}/factuurgegevens`} data-method="PUT">
@@ -449,6 +454,54 @@ function Gebruikers(props: Ctx & { a: AccountData }) {
         )
       ) : null}
     </section>
+  );
+}
+
+function ProfielForm(props: { orgId: string; profiel: Bedrijfsprofiel; mag: boolean }) {
+  const { profiel } = props;
+  if (!props.mag) {
+    return (
+      <dl class="dl" id="bedrijfsprofiel">
+        <Rij label="Branche" value={BRANCHES.find((b) => b.key === profiel.branche)?.label ?? 'Niet ingevuld'} />
+        <Rij label="Medewerkers" value={MEDEWERKERS.find((m) => m.key === profiel.medewerkers)?.label ?? 'Niet ingevuld'} />
+      </dl>
+    );
+  }
+  return (
+    <form class="stack" id="bedrijfsprofiel" data-api={`/api/v1/organisaties/${props.orgId}/bedrijfsprofiel`} data-method="PUT">
+      <FormError />
+      <h3>Over jullie bedrijf</h3>
+      <p class="small">Twee keuzes, zodat onze adviezen beter bij jullie passen. Niet verplicht.</p>
+      <div class="grid">
+        <label>
+          Branche
+          <select id="profiel-branche" name="branche">
+            <option value="">Kies…</option>
+            {BRANCHES.map((b) => (
+              <option value={b.key} selected={profiel.branche === b.key}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Aantal medewerkers
+          <select id="profiel-medewerkers" name="medewerkers">
+            <option value="">Kies…</option>
+            {MEDEWERKERS.map((m) => (
+              <option value={m.key} selected={profiel.medewerkers === m.key}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div>
+        <button class="btn secondary" type="submit">
+          Opslaan
+        </button>
+      </div>
+    </form>
   );
 }
 

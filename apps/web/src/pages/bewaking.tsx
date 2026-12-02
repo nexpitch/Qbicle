@@ -187,6 +187,7 @@ function SignaalKaart(props: { s: BewakingSignaal; org: string; magBeoordelen: b
         <Status kind={ERNST_KIND[s.ernst]}>{s.status === 'niet_herkend' ? 'Niet herkend' : ERNST_LABEL[s.ernst]}</Status>
       </div>
       <p>{s.uitleg}</p>
+      {s.wachtOpMeting ? <p class="small muted">We meten dit over een paar minuten nog een keer, om zeker te zijn. Pas dan sturen we een melding.</p> : null}
       <dl class="dl">
         <dt>Asset</dt>
         <dd>
