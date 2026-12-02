@@ -110,6 +110,18 @@ Bovenaan de pagina en op het overzicht staat de stand (`bewakingStand()`), in de
    (wordt urgent, toont noodstappen). Komt de oude waarde vanzelf terug, dan is het signaal
    "vanzelf hersteld". Per asset en feit is er hooguit één open signaal. Beoordelen staat in het audit-log.
 
+## Twee keer meten vóór een alarm (vlag `QBICLE_TWEEDE_METING`)
+
+Akkoord Erik 2-12-2026. Standaard uit; dan meldt Qbicle zoals voorheen meteen.
+
+- Een nieuw urgent- of aandachtssignaal uit een scan krijgt `wacht_op_meting = true` en gaat nog niet naar mail of meldkanalen. De pagina toont het wel, met de zin dat we het nog een keer meten.
+- De worker plant dezelfde lichte ronde (`BEWAKING_CHECKS`) `TWEEDE_METING_MINUTEN` (10) later in (`scan.niet_voor`, migratie 0096).
+- Tweede meting ziet de afwijking nog: nu pas melden. Oude waarde terug: "vanzelf hersteld", geen melding.
+- Vangnet: wacht een signaal na `TWEEDE_METING_UITERLIJK_UUR` (3) nog steeds (ronde mislukt, of het feit zit niet in de lichte ronde, zoals certificaatlogboeken), dan melden we alsnog.
+- Andere bronnen (open poorten, bereikbaarheid, zwarte lijsten, dreigingsnieuws) hebben hun eigen drempels en wachten niet.
+
+Aanzetten: `QBICLE_TWEEDE_METING=<org-id>` (bèta) of `aan`.
+
 ## Feiten en regels
 
 | Feit | Asset | Bron (check) | Voorbeeld van een signaal |

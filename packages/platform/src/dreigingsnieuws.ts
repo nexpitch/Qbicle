@@ -129,9 +129,9 @@ export async function haalDreigingenOp(q: Queryable, bronnen: NieuwsBronnen, now
       [i.cveId, i.leverancier, i.product, i.naam || `${i.leverancier} ${i.product}`, i.beschrijving, i.actie, i.toegevoegd, i.ransomware, p!.key, nvd ? JSON.stringify(nvd) : null],
     );
     await q.query(
-      `INSERT INTO vuln AS v (cve_id, cvss, in_kev) VALUES ($1, $2, true)
-       ON CONFLICT (cve_id) DO UPDATE SET in_kev = true, cvss = coalesce(EXCLUDED.cvss, v.cvss), updated_at = now()`,
-      [i.cveId, nvd ? cvssUit(nvd) : null],
+      `INSERT INTO vuln AS v (cve_id, cvss, in_kev, ransomware) VALUES ($1, $2, true, $3)
+       ON CONFLICT (cve_id) DO UPDATE SET in_kev = true, ransomware = EXCLUDED.ransomware, cvss = coalesce(EXCLUDED.cvss, v.cvss), updated_at = now()`,
+      [i.cveId, nvd ? cvssUit(nvd) : null, Boolean(i.ransomware)],
     );
     if (isNieuw) nieuw.push(i.cveId);
   }
