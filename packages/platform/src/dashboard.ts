@@ -1016,6 +1016,54 @@ export interface AssetFindingDetail {
   lastSeen: Date;
   resolvedAt: Date | null;
   acceptedAt: Date | null;
+  /** "Wat we zagen": de ruwe waarden uit de laatste meting, zodat klant en IT-partner het zelf kunnen nagaan. */
+  bewijs: Bewijs | null;
+}
+
+export interface Bewijs {
+  /** Wanneer we dit voor het laatst zo zagen. */
+  gemetenOp: Date;
+  /** Wat de check zelf over de meting zei (gewone taal), als die er is. */
+  meting: string | null;
+  /** Ruwe waarden, bijvoorbeeld de SPF-regel of de uitgever van het certificaat. */
+  waarden: { label: string; waarde: string }[];
+}
+
+/** Welke waargenomen feiten (asset_waarneming) bij welke check horen. */
+export const BEWIJS_FEITEN: Record<string, { feit: string; label: string }[]> = {
+  'mail.spf': [{ feit: 'mail.spf', label: 'SPF-regel' }, { feit: 'mail.mx', label: 'Mailservers (MX)' }],
+  'mail.dmarc': [{ feit: 'mail.dmarc', label: 'DMARC-beleid' }],
+  'mail.dkim': [{ feit: 'mail.dkim', label: 'DKIM-sleutels (selectors)' }],
+  'dns.dnssec': [{ feit: 'dns.dnssec', label: 'DNSSEC' }, { feit: 'dns.ns', label: 'Naamservers' }],
+  'dns.caa': [{ feit: 'dns.caa', label: 'Toegestane certificaatuitgevers (CAA)' }],
+  'tls.certificate': [{ feit: 'tls.uitgever', label: 'Uitgever certificaat' }, { feit: 'tls.certificaat', label: 'Certificaat' }],
+  'web.https_redirect': [{ feit: 'web.https', label: 'Doorsturen naar https' }],
+  'web.headers': [{ feit: 'web.headers', label: 'Beveiligingsheaders' }],
+  'web.software': [{ feit: 'web.software', label: 'Software' }, { feit: 'web.hosting', label: 'Hosting' }],
+};
+
+function bewijsWaarde(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  if (Array.isArray(v)) return v.map(bewijsWaarde).filter(Boolean).join(' · ');
+  if (typeof v === 'object') return Object.entries(v as Record<string, unknown>).map(([k, x]) => `${k}: ${bewijsWaarde(x)}`).join(' · ');
+  return String(v);
+}
+
+/** Pure functie: het bewijsblok voor één bevinding. */
+export function bewijsVoor(
+  checkKey: string,
+  laatste: { observedAt: Date; feiten: Record<string, unknown> } | null,
+  meting: { message: string | null; at: Date } | undefined,
+): Bewijs | null {
+  const waarden = laatste
+    ? (BEWIJS_FEITEN[checkKey] ?? [])
+        .filter((x) => laatste.feiten[x.feit] !== undefined)
+        .map((x) => ({ label: x.label, waarde: bewijsWaarde(laatste.feiten[x.feit]).slice(0, 500) }))
+        .filter((x) => x.waarde)
+    : [];
+  if (!waarden.length && !meting?.message) return null;
+  const gemetenOp = waarden.length && laatste ? laatste.observedAt : meting!.at;
+  return { gemetenOp, meting: meting?.message?.slice(0, 500) ?? null, waarden };
 }
 
 export interface AssetDetail {
@@ -1093,6 +1141,24 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
   });
   const contribution = new Map(scored.contributions.map((c) => [c.fingerprint, c]));
 
+  const laatsteWaarneming = await one<{ observed_at: Date; feiten: Record<string, unknown> }>(
+    p.pool,
+    `SELECT observed_at, feiten FROM asset_waarneming WHERE asset_id = $1 ORDER BY observed_at DESC LIMIT 1`,
+    [a.id],
+  );
+  const metingen = new Map(
+    (
+      await many<{ check_key: string; message: string | null; at: Date }>(
+        p.pool,
+        `SELECT DISTINCT ON (cr.check_key) cr.check_key, cr.message, s.finished_at AS at
+           FROM check_run cr JOIN scan s ON s.id = cr.scan_id
+          WHERE cr.asset_id = $1 AND s.status = 'klaar' AND s.finished_at IS NOT NULL AND cr.outcome IN ('ok', 'finding')
+          ORDER BY cr.check_key, s.finished_at DESC`,
+        [a.id],
+      )
+    ).map((r) => [r.check_key, r]),
+  );
+  const laatste = laatsteWaarneming ? { observedAt: laatsteWaarneming.observed_at, feiten: laatsteWaarneming.feiten } : null;
   const label = assetLabel(a);
   const detail = (f: FindingRow): AssetFindingDetail => {
     const vs = vulns.get(f.id) ?? [];
@@ -1114,6 +1180,8 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
       lastSeen: f.last_seen,
       resolvedAt: f.resolved_at,
       acceptedAt: f.accepted_at,
+      // Alleen bij open bevindingen: bij een opgeloste bevinding is de laatste meting juist het bewijs dat het weg is.
+      bewijs: !f.resolved_at && !f.accepted_at ? bewijsVoor(f.check_key, laatste, metingen.get(f.check_key)) : null,
     };
   };
   const open = openRows.map(detail);

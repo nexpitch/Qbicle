@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { bepaalKritiek, hostVan, scoreContextAan } from '../src/bedrijfscontext.ts';
+import { bewijsVoor } from '../src/dashboard.ts';
 
 describe('bedrijfscontext', () => {
   it('vlag staat standaard uit', () => {
@@ -37,5 +38,24 @@ describe('bedrijfscontext', () => {
       shop: 'systeem',
       test: 'klant',
     });
+  });
+});
+
+describe('bewijsblok "Wat we zagen"', () => {
+  const at = new Date('2026-12-02T09:00:00Z');
+  it('toont de ruwe waarden van de laatste meting bij de check', () => {
+    const b = bewijsVoor('mail.spf', { observedAt: at, feiten: { 'mail.spf': ['v=spf1 +all'], 'mail.mx': ['mx.voorbeeld.nl'], 'web.headers': ['x'] } }, { message: 'SPF gevonden.', at });
+    expect(b).toEqual({
+      gemetenOp: at,
+      meting: 'SPF gevonden.',
+      waarden: [
+        { label: 'SPF-regel', waarde: 'v=spf1 +all' },
+        { label: 'Mailservers (MX)', waarde: 'mx.voorbeeld.nl' },
+      ],
+    });
+  });
+  it('zonder waarneming en zonder meldingstekst: geen blok', () => {
+    expect(bewijsVoor('web.cookies', null, undefined)).toBeNull();
+    expect(bewijsVoor('web.cookies', { observedAt: at, feiten: {} }, { message: null, at })).toBeNull();
   });
 });

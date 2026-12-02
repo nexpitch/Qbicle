@@ -1229,6 +1229,25 @@ function FindingCard(props: {
           <span title={CERTAINTY_UITLEG[f.certainty]}>{CERTAINTY_LABEL[f.certainty]}</span> · gezien sinds {datumTijd(f.firstSeen)}
         </p>
         <p>{f.detail}</p>
+        {f.bewijs ? (
+          <details class="bewijs">
+            <summary class="small">Wat we zagen · gemeten {datumTijd(f.bewijs.gemetenOp)}</summary>
+            {f.bewijs.meting ? <p class="small">{f.bewijs.meting}</p> : null}
+            {f.bewijs.waarden.length ? (
+              <dl class="dl bewijs-waarden">
+                {f.bewijs.waarden.map((w) => (
+                  <>
+                    <dt>{w.label}</dt>
+                    <dd>
+                      <code>{w.waarde}</code>
+                    </dd>
+                  </>
+                ))}
+              </dl>
+            ) : null}
+            <p class="small muted">Zo kun jij of je IT-partner het zelf nagaan. Klopt het niet? Laat het ons weten via support.</p>
+          </details>
+        ) : null}
         <div class="as-leguit" data-leg-uit={f.id} hidden>
           <button class="btn secondary" type="button">
             Leg uit
