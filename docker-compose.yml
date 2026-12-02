@@ -345,6 +345,11 @@ services:
       # Microsoft 365 alleen-lezen (eigen app, docs/microsoft365.md). Alleen gebruikt met de vlag aan.
       QBICLE_M365_CLIENT_ID: ${QBICLE_M365_CLIENT_ID:-}
       QBICLE_M365_CLIENT_SECRET: ${QBICLE_M365_CLIENT_SECRET:-}
+      # Apps met toegang (docs/apps-met-toegang.md): vlag en de aparte app met alleen Directory.Read.All.
+      QBICLE_APPS_TOEGANG: ${QBICLE_APPS_TOEGANG:-}
+      QBICLE_APPS_TOEGANG_JURIST: ${QBICLE_APPS_TOEGANG_JURIST:-}
+      QBICLE_M365_APPS_CLIENT_ID: ${QBICLE_M365_APPS_CLIENT_ID:-}
+      QBICLE_M365_APPS_CLIENT_SECRET: ${QBICLE_M365_APPS_CLIENT_SECRET:-}
     ports:
       # Andere poort op je computer: QBICLE_WEB_PORT=3300 (scripts/klantomgeving.sh kiest zelf een vrije).
       - "127.0.0.1:${QBICLE_WEB_PORT:-3000}:3000"

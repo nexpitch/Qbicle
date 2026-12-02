@@ -5,6 +5,9 @@ Bron: productadvies "Vijf kansen" (1 december 2026), kans 5, akkoord Erik. Doel:
 > **Status:** gebouwd en getest tegen een **nagemaakte** Microsoft Graph. **Nog niet getest in een
 > echte Microsoft 365-tenant.** Veldnamen, foutcodes en vooral de naam van de Secure Score-maatregel
 > voor doorsturen moeten we nog controleren zodra de tenant van Nexpitch er is (vóór 8 december).
+>
+> **Testplan:** [microsoft365-testplan.md](microsoft365-testplan.md) (7 t/m 11 december 2026), planning in
+> [koppelingen-testplanning.md](koppelingen-testplanning.md).
 
 ## Wat de klant krijgt
 
