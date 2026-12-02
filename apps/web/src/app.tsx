@@ -147,6 +147,7 @@ import { shodanPdf } from './shodanpdf.ts';
 import { shodanOverzicht, shodanRapport, shodanSuggesties } from '@qbicle/platform';
 import { webPartnersVanKlant } from '@qbicle/platform';
 import { leesAssetFilter } from '@qbicle/platform';
+import { getBedrijfsprofiel, profielCompleet } from '@qbicle/platform';
 import { aansluitingAan, bereikbaarheidAan, normaalIp, weergave } from '@qbicle/aansluiting';
 import { AansluitingKaart, AansluitingPage, AansluitingUitPage } from './pages/aansluiting.tsx';
 import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages/koppelingen.tsx';
@@ -490,13 +491,14 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const magWijzigen = Boolean(access && can(access, 'org:wijzigen'));
     // Websites waarop de scan zelf gehoste WordPress zag: dan meteen de stap "Verbind WordPress".
     const wpSites = d.assets.filter((a) => a.type === 'website' && a.platform?.status === 'herkend' && a.platform.naam === 'WordPress');
-    const [leden, uitnodigingen, contacten, keuzes, wpGekoppeld, wpGrens] = await Promise.all([
+    const [leden, uitnodigingen, contacten, keuzes, wpGekoppeld, wpGrens, profiel] = await Promise.all([
       listMembers(p, ctx.s.user.id, ctx.org.id).catch(() => []),
       magWijzigen ? listInvitations(p, ctx.s.user.id, ctx.org.id).catch(() => []) : Promise.resolve([]),
       listContacts(p, ctx.s.user.id, ctx.org.id).catch(() => []),
       getStartgidsKeuzes(p, ctx.s.user.id, ctx.org.id),
       wpSites.length ? wpGekoppeldeWebsites(p, ctx.s.user.id, ctx.org.id) : Promise.resolve(new Set<string>()),
       wpSites.length ? pakketgrens(p, ctx.org.id, 'wordpress') : Promise.resolve(null),
+      getBedrijfsprofiel(p, ctx.s.user.id, ctx.org.id),
     ]);
     const gids = bouwStartgids({
       base: `/o/${ctx.org.id}`,
@@ -506,6 +508,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       leden: leden.length,
       uitnodigingen: uitnodigingen.length,
       lekContact: contacten.some((x) => x.kind === 'security'),
+      bedrijfsprofiel: profielCompleet(profiel),
       handmatig: keuzes,
       scanAdressen,
       wordpress: wpGrens ? [] : wpSites.map((a) => ({ assetId: a.id, site: a.label, gekoppeld: wpGekoppeld.has(a.id) })),
@@ -713,12 +716,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const uid = ctx.s.user.id;
     const magFacturen = can(ctx.access, 'abonnement:lezen');
-    const [details, contacts, members, invitations, b] = await Promise.all([
+    const [details, contacts, members, invitations, b, profiel] = await Promise.all([
       magFacturen ? getBillingDetails(p, uid, ctx.org.id) : null,
       listContacts(p, uid, ctx.org.id),
       listMembers(p, uid, ctx.org.id),
       can(ctx.access, 'leden:uitnodigen') ? listInvitations(p, uid, ctx.org.id) : null,
       magFacturen ? getBilling(p, uid, ctx.org.id) : null,
+      getBedrijfsprofiel(p, uid, ctx.org.id),
     ]);
     // Alleen een lege organisatie kan de eigenaar zelf verwijderen; anders tonen we de knop niet.
     const magVerwijderen =
@@ -737,6 +741,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
           maxGebruikers: pakket ? pakket.limieten.gebruikers : null,
           pakketNaam: pakket ? pakket.naam : null,
           magVerwijderen,
+          profiel,
         }}
       />,
     );

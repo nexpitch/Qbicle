@@ -27,6 +27,7 @@ export const STAP_KEYS = [
   'kantoor-koppelen',
   'eerste-actie',
   'team-uitnodigen',
+  'bedrijfsprofiel',
   'lek-contact',
   'scanadressen',
 ] as const;
@@ -115,6 +116,8 @@ export interface GidsInput {
   leden: number;
   uitnodigingen: number;
   lekContact: boolean;
+  /** Branche en aantal medewerkers ingevuld. Weggelaten: geen stap (oude aanroepen). */
+  bedrijfsprofiel?: boolean;
   handmatig: Map<string, 'gedaan' | 'overgeslagen'>;
   scanAdressen: ScanAdressen;
   /**
@@ -225,6 +228,18 @@ export function bouwStartgids(i: GidsInput): Startgids {
     automatisch: true,
     overslaan: 'Ik doe het alleen',
   });
+
+  if (i.bedrijfsprofiel !== undefined) {
+    stappen.push({
+      key: 'bedrijfsprofiel',
+      titel: 'Vertel kort wat voor bedrijf jullie zijn',
+      uitleg: 'Branche en aantal medewerkers. Twee keuzes, zodat onze adviezen beter bij jullie passen.',
+      status: auto(i.bedrijfsprofiel),
+      knop: { label: 'Invullen', href: `${base}/account#bedrijfsprofiel` },
+      automatisch: true,
+      overslaan: 'Niet nu',
+    });
+  }
 
   stappen.push({
     key: 'lek-contact',

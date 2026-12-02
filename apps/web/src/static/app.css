@@ -914,6 +914,10 @@ fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
 }
 /* "Deze site draait op Wix. Klopt dat?" */
 .platform-vraag { margin-top: 8px; }
+.kritiek-vraag { margin-top: 8px; }
+.bewijs > summary { cursor: pointer; width: max-content; max-width: 100%; }
+.bewijs-waarden code { white-space: pre-wrap; word-break: break-word; }
+.kritiek-vraag .row { gap: 8px; flex-wrap: wrap; }
 .platform-vraag form.row { align-items: center; gap: 8px; flex-wrap: wrap; }
 .platform-vraag > details > summary { cursor: pointer; width: max-content; }
 .platform-vraag select { max-width: 100%; }

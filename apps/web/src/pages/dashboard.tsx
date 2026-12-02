@@ -1230,6 +1230,25 @@ function FindingCard(props: {
           <span title={CERTAINTY_UITLEG[f.certainty]}>{CERTAINTY_LABEL[f.certainty]}</span> · gezien sinds {datumTijd(f.firstSeen)}
         </p>
         <p>{f.detail}</p>
+        {f.bewijs ? (
+          <details class="bewijs">
+            <summary class="small">Wat we zagen · gemeten {datumTijd(f.bewijs.gemetenOp)}</summary>
+            {f.bewijs.meting ? <p class="small">{f.bewijs.meting}</p> : null}
+            {f.bewijs.waarden.length ? (
+              <dl class="dl bewijs-waarden">
+                {f.bewijs.waarden.map((w) => (
+                  <>
+                    <dt>{w.label}</dt>
+                    <dd>
+                      <code>{w.waarde}</code>
+                    </dd>
+                  </>
+                ))}
+              </dl>
+            ) : null}
+            <p class="small muted">Zo kun jij of je IT-partner het zelf nagaan. Klopt het niet? Laat het ons weten via support.</p>
+          </details>
+        ) : null}
         <div class="as-leguit" data-leg-uit={f.id} hidden>
           <button class="btn secondary" type="button">
             Leg uit
@@ -1281,6 +1300,46 @@ function FindingCard(props: {
         ) : null}
       </div>
     </details>
+  );
+}
+
+const KRITIEK_REDEN: Record<string, string> = {
+  klant: 'Je hebt aangegeven dat jullie hierop draaien.',
+  mail: 'Zonder mail ligt het werk stil, dus dit telt als bedrijfskritisch.',
+  'inlog-op-afstand': 'Hier loggen medewerkers van buitenaf in. Dat is de ingang die aanvallers het vaakst proberen, dus dit telt als bedrijfskritisch.',
+  systeem: 'Dit is het webadres van een systeem uit je lijst met bedrijfssystemen.',
+};
+
+/**
+ * "Draait jullie bedrijf hierop?" Eén zin en één knop. Bedrijfskritische assets wegen zwaarder
+ * in het getal (scoremodel v0.9, alleen met QBICLE_SCORE_CONTEXT).
+ */
+function KritiekVraag(props: { k: { aan: boolean; reden: string | null; klant: 'ja' | 'nee' | null }; api: string; terug: string }) {
+  const { k } = props;
+  const knop = (waarde: 'ja' | 'nee' | 'automatisch', label: string) => (
+    <button class="btn secondary small-btn" type="submit" name="kritiek" value={waarde}>
+      {label}
+    </button>
+  );
+  return (
+    <form class="kritiek-vraag stack-sm" data-api={props.api} data-next={props.terug}>
+      <FormError />
+      <p class="small">
+        {k.aan ? (
+          <>
+            <strong>Bedrijfskritisch.</strong> {KRITIEK_REDEN[k.reden ?? ''] ?? ''} Problemen hier wegen zwaarder in je getal.
+          </>
+        ) : k.klant === 'nee' ? (
+          <>Je hebt aangegeven dat dit niet bedrijfskritisch is.</>
+        ) : (
+          <>Draait jullie bedrijf hierop? Dan wegen problemen hier zwaarder in je getal.</>
+        )}
+      </p>
+      <div class="row">
+        {k.aan ? knop('nee', 'Niet bedrijfskritisch') : knop('ja', 'Ja, we draaien hierop')}
+        {k.klant ? knop('automatisch', 'Laat Qbicle het bepalen') : null}
+      </div>
+    </form>
   );
 }
 
@@ -1718,6 +1777,9 @@ export function AssetPage(
           </p>
           {a.asset.platform && a.asset.platform.status !== 'niet-bekeken' ? (
             <PlatformVraag w={a.asset.platform} keuze={a.platformKeuze} api={`/api/v1/organisaties/${org.id}/assets/${a.asset.id}/platform`} terug={`/o/${org.id}/assets/${a.asset.id}`} />
+          ) : null}
+          {a.bedrijfskritisch ? (
+            <KritiekVraag k={a.bedrijfskritisch} api={`/api/v1/organisaties/${org.id}/assets/${a.asset.id}/kritiek`} terug={`/o/${org.id}/assets/${a.asset.id}`} />
           ) : null}
         </div>
       </section>

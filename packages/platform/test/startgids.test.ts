@@ -137,4 +137,12 @@ describe('Aan de slag', () => {
     const nietNu = bouwStartgids(input({ d, wordpress: [{ assetId: 'w1', site: 'www.voorbeeld.nl', gekoppeld: false }], handmatig: new Map([['wordpress-verbinden', 'overgeslagen']]) }));
     expect(nietNu.stappen.find((s) => s.key === 'wordpress-verbinden')?.status).toBe('overgeslagen');
   });
+
+  it('bedrijfsprofiel: stap verschijnt alleen als de aanroeper hem meegeeft, en vinkt zichzelf af', () => {
+    expect(bouwStartgids(input()).stappen.some((x) => x.key === 'bedrijfsprofiel')).toBe(false);
+    const open = bouwStartgids(input({ bedrijfsprofiel: false })).stappen.find((x) => x.key === 'bedrijfsprofiel')!;
+    expect(open).toMatchObject({ status: 'open', overslaan: 'Niet nu', automatisch: true });
+    expect(open.knop!.href).toContain('/account#bedrijfsprofiel');
+    expect(bouwStartgids(input({ bedrijfsprofiel: true })).stappen.find((x) => x.key === 'bedrijfsprofiel')!.status).toBe('gedaan');
+  });
 });

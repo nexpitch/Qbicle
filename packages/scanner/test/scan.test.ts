@@ -18,8 +18,8 @@ describe('scanDomain', () => {
     // DKIM is ok, alles is gecontroleerd
     // De softwarecheck is n.v.t.: de website vertelt geen versies. De twee subdomeincontroles
     // zijn n.v.t.: dit domein heeft geen subdomeinen.
-    // De toegankelijkheidscheck telt niet mee in de securitydekking (BUITEN_SCORE_CHECKS).
-    // Dat geldt ook voor de vindbaarheidscheck, als die aan staat.
+    // De toegankelijkheidscheck, de domeinverloopcheck en (als die aan staat) de vindbaarheidscheck
+    // tellen niet mee in de securitydekking (BUITEN_SCORE_CHECKS).
     const n = CHECKS.length - 3 - CHECKS.filter((c) => BUITEN_SCORE_CHECKS.has(c.key)).length;
     expect(r.score.coverage).toEqual({ done: n, applicable: n, pct: 100 });
     expect(r.score.coverageWarning).toBeNull();
@@ -51,7 +51,8 @@ describe('scanDomain', () => {
     cfg.addresses = { [D]: ['10.0.0.5'], [`www.${D}`]: ['127.0.0.1'] };
     const net = fakeNet(cfg);
     const r = await scanDomain(D, { net, now: NOW });
-    expect(net.requests).toEqual([]);
+    // Alleen de openbare registratiegegevens (rdap.org, geen systeem van de klant).
+    expect(net.requests.filter((x) => !x.startsWith('get:https://rdap.org/'))).toEqual([]);
     const web = r.checks.filter((c) => c.group === 'website' || c.group === 'certificaat');
     expect(web.every((c) => c.outcome === 'not_applicable')).toBe(true);
   });
@@ -60,7 +61,7 @@ describe('scanDomain', () => {
     const cfg = healthyConfig(D);
     cfg.addresses = {};
     const r = await scanDomain(D, { net: fakeNet(cfg), now: NOW });
-    expect(r.score.coverage.applicable).toBe(CHECKS.filter((c) => c.appliesTo === 'domein').length);
+    expect(r.score.coverage.applicable).toBe(CHECKS.filter((c) => c.appliesTo === 'domein' && !BUITEN_SCORE_CHECKS.has(c.key)).length);
   });
 
   it('scant apex en www als beide bestaan', async () => {
