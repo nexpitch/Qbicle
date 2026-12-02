@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { maakZoeker, normaal as normaalZoek, type Zoeker } from './zoeken.ts';
+
+export { maakZoeker, DREMPEL, ZEKER, type Zoekbaar, type ZoekTreffer, type ZoekUitslag, type Zoeker } from './zoeken.ts';
 
 /**
  * Helpcentrum van Qbicle.
@@ -108,57 +111,44 @@ export function artikel(slug: string): Artikel | undefined {
 // Zoeken -------------------------------------------------------------------------------
 
 function normaal(s: string): string {
-  return s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9.@ -]+/g, ' ');
-}
-
-const STOP = new Set(['de', 'het', 'een', 'en', 'of', 'ik', 'je', 'jij', 'mijn', 'is', 'in', 'op', 'van', 'te', 'hoe', 'wat', 'waarom', 'wie', 'kan', 'moet', 'met', 'voor', 'aan', 'dat', 'die', 'er', 'niet', 'wel', 'om', 'bij', 'we', 'wij']);
-
-function woorden(s: string): string[] {
-  return normaal(s)
-    .split(/[\s.-]+/)
-    .filter((w) => w.length > 1 && !STOP.has(w));
+  return normaalZoek(s);
 }
 
 export interface Treffer {
   artikel: Artikel;
+  /** 0 tot 1: hoe goed het artikel bij de vraag past. */
   score: number;
 }
 
+export interface HelpZoekUitslag {
+  /** Alleen artikelen boven de drempel, beste eerst. */
+  treffers: Treffer[];
+  /** true als het beste artikel echt over de vraag gaat. false: zeg eerlijk dat er geen artikel over is. */
+  zeker: boolean;
+}
+
+let zoeker: Zoeker<Artikel> | undefined;
+
 /**
- * Eenvoudig, voorspelbaar zoeken: woorden in titel en trefwoorden tellen het zwaarst,
- * dan de samenvatting, dan de tekst. Een woord van 4+ letters vindt ook langere woorden
- * die ermee beginnen ("certificaat" vindt "certificaten").
+ * Zoeken in het helpcentrum (zie zoeken.ts): zeldzame woorden tellen zwaarder, woordgroepen en
+ * kleine tikfouten worden herkend, en alleen artikelen boven een drempel komen terug.
  */
-export function zoek(vraag: string, max = 8): Treffer[] {
-  const q = woorden(vraag).slice(0, 12);
-  if (!q.length) return [];
-  const uit: Treffer[] = [];
-  for (const a of zichtbareArtikelen()) {
-    const velden: [string[], number][] = [
-      [woorden(a.titel), 6],
-      [a.trefwoorden.flatMap(woorden), 5],
-      [woorden(a.samenvatting), 3],
-      [woorden(a.tekst), 1],
-    ];
-    let score = 0;
-    let geraakt = 0;
-    for (const w of q) {
-      let beste = 0;
-      for (const [lijst, gewicht] of velden) {
-        const hits = lijst.filter((x) => x === w || (w.length >= 4 && x.startsWith(w))).length;
-        if (hits) beste = Math.max(beste, gewicht * Math.min(hits, 3));
-      }
-      if (beste) geraakt++;
-      score += beste;
-    }
-    // Alle zoekwoorden geraakt weegt zwaarder dan één woord heel vaak.
-    if (score > 0) uit.push({ artikel: a, score: score * (geraakt / q.length) });
-  }
-  return uit.sort((x, y) => y.score - x.score || x.artikel.volgorde - y.artikel.volgorde).slice(0, max);
+export function zoekHelp(vraag: string, max = 6): HelpZoekUitslag {
+  zoeker ??= maakZoeker(zichtbareArtikelen());
+  const r = zoeker.zoek(vraag, max);
+  return { treffers: r.treffers.map((t) => ({ artikel: t.doc, score: t.relevantie })), zeker: r.zeker };
+}
+
+/** Alleen de treffers (oude vorm). */
+export function zoek(vraag: string, max = 6): Treffer[] {
+  return zoekHelp(vraag, max).treffers;
+}
+
+/** Wat we tonen als er geen artikel over een vraag is: de artikelen waar de meeste mensen mee beginnen. */
+export const POPULAIR = ['score-uitleg', 'bevinding-oplossen', 'domein-bevestigen'] as const;
+
+export function populaireArtikelen(): Artikel[] {
+  return POPULAIR.map((s) => artikel(s)).filter((a): a is Artikel => Boolean(a));
 }
 
 // Kennisbank voor de AI-assistent --------------------------------------------------------
