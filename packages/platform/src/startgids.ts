@@ -25,6 +25,7 @@ export const STAP_KEYS = [
   'wordpress-verbinden',
   'mail-beschermen',
   'kantoor-koppelen',
+  'bedrijfskern',
   'eerste-actie',
   'team-uitnodigen',
   'bedrijfsprofiel',
@@ -125,6 +126,11 @@ export interface GidsInput {
    * geen stap. Alleen meegeven als het pakket de plug-in heeft.
    */
   wordpress?: { assetId: string; site: string; gekoppeld: boolean }[];
+  /**
+   * "Waar draait je bedrijf op?" (QBICLE_SCORE_CONTEXT): de titels van wat Qbicle voorstelt en of de
+   * klant al koos. Weg of zonder voorstel: geen stap.
+   */
+  bedrijfskern?: { voorstel: string[]; bevestigd: boolean };
 }
 
 const uitlegHref = (base: string, a: Dashboard['actions'][number]) =>
@@ -204,6 +210,24 @@ export function bouwStartgids(i: GidsInput): Startgids {
     automatisch: true,
     overslaan: 'Gebruiken we niet',
   });
+
+  // Waar draait je bedrijf op? Eén vraag met een voorstel; bepaalt wat bovenaan de acties staat.
+  const kern = i.bedrijfskern;
+  if (kern && (kern.voorstel.length || kern.bevestigd)) {
+    const t = [...new Set(kern.voorstel.map((x) => x.charAt(0).toLowerCase() + x.slice(1)))].slice(0, 3);
+    const lijst = t.length > 1 ? `${t.slice(0, -1).join(', ')} en ${t.at(-1)}` : (t[0] ?? '');
+    stappen.push({
+      key: 'bedrijfskern',
+      titel: 'Kies waar je bedrijf op draait',
+      uitleg: kern.bevestigd
+        ? 'Problemen op wat je bedrijf het hardst raakt, staan bovenaan je acties.'
+        : `Wij denken: ${lijst}. Problemen daar zetten we bovenaan je acties. Klopt dat?`,
+      status: auto(kern.bevestigd),
+      knop: { label: 'Bekijken en bevestigen', href: `${base}/waar-draait-je-bedrijf-op` },
+      automatisch: true,
+      overslaan: 'Niet nu',
+    });
+  }
 
   // Eerste actie: de makkelijkste die je zelf kunt doen, anders de belangrijkste.
   const eerste = d.actions.find((a) => ZELF_TE_DOEN.has(a.key)) ?? d.actions[0];

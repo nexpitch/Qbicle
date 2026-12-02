@@ -23,6 +23,7 @@ Akkoord Erik 2-12-2026. Standaard uit; dan rekent het model precies als v0.8.
 - **Gijzelsoftware-signaal.** CISA KEV meldt per lek of gijzelsoftwarebendes het gebruiken (`knownRansomwareCampaignUse`). Zo'n lek krijgt misbruikfactor m = 2,25 (gewoon KEV 2,0). Opgeslagen in `vuln.ransomware` (migratie 0095).
 - **Bedrijfskritisch asset**, factor c = 1,3 (`Finding.kritiek`). Automatisch: mail, inlog op afstand (VPN, Citrix, extern bureaublad, bevinding `inlog.op_afstand` op dezelfde hostnaam) en het webadres van een systeem uit het systeemregister. De klant kan het per asset zelf aan- of uitzetten op de assetpagina ("Draait jullie bedrijf hierop?", `asset.kritiek`). Code: `packages/platform/src/bedrijfscontext.ts`.
 - **Ondergrens.** Een vastgesteld gijzelsoftwarelek op een bedrijfskritisch asset zet de band minimaal op Direct oppakken (`bandRaisedByRansomware`).
+- **Waar draait je bedrijf op?** (`/o/:org/waar-draait-je-bedrijf-op`, stap in Aan de slag). Eén vraag met een voorstel van Qbicle (mail, inloggen op afstand, webshop; vpn./remote./citrix.-namen en shop-namen alleen als voorstel), al aangevinkt, één knop. Bovenaan wat het doet: hoeveel acties hoger staan, hoeveel er urgent worden, urgentie met en zonder. Opslaan zet `asset.kritiek` op ja/nee. Het menu-item Systemen is weg (Erik 2-12-2026: keep it simple); het systeemregister blijft bereikbaar via Alles in beeld.
 - Versie in de snapshot: `light-2026.12-v0.9-context`.
 
 Aanzetten: `QBICLE_SCORE_CONTEXT=<org-id>` voor één organisatie (bèta) of `aan` voor iedereen.
