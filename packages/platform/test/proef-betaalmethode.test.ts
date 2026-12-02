@@ -52,7 +52,7 @@ describe('toegang na de proef', () => {
   const now = new Date('2026-12-20T12:00:00Z');
   const sub = (o: Partial<Subscription>): Subscription => ({
     id: 's', organizationId: 'o', plan: 'mkb', interval: 'maand', monthlyPriceCents: 5900, status: 'proef', trialEndsAt: null, currentPeriodStart: null,
-    currentPeriodEnd: null, cancelAtPeriodEnd: false, endsAt: null, createdAt: now, pendingPlan: null, pendingInterval: null, cancelReason: null, trialMandate: false, ...o,
+    currentPeriodEnd: null, cancelAtPeriodEnd: false, endsAt: null, createdAt: now, pendingPlan: null, pendingInterval: null, pendingFrom: null, cancelReason: null, trialMandate: false, ...o,
   });
   it('met machtiging houdt de klant alles zolang de eerste incasso bij de bank loopt', () => {
     const net = new Date(now.getTime() - 86_400_000);

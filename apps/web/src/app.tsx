@@ -915,7 +915,18 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       return c.redirect(`/o/${ctx.org.id}/proef?pakket=${encodeURIComponent(w.naar.plan.id)}&interval=${w.naar.interval}`);
     }
     const proefTot = b.toegang === 'proef' ? (b.abonnement?.trialEndsAt ?? null) : null;
-    return c.html(<WijzigenPage user={ctx.user} org={ctx.org} w={w} magBeheren={b.magWijzigen} proefTot={proefTot} />);
+    // Start is er alleen als jaarabonnement (Erik 2-12-2026): vroeg iemand maandelijks, zeg dat dan.
+    const alleenJaarGevraagd = c.req.query('interval') === 'maand' && w.naar.plan.alleenJaar === true;
+    return c.html(
+      <WijzigenPage
+        user={ctx.user}
+        org={ctx.org}
+        w={w}
+        magBeheren={b.magWijzigen}
+        proefTot={proefTot}
+        alleenJaarGevraagd={alleenJaarGevraagd}
+      />,
+    );
   });
 
   app.get('/o/:org/abonnement/afrekenen', async (c) => {

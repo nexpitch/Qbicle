@@ -8,7 +8,9 @@ volgorde: 50
 ---
 Spelregels van het Qbicle-abonnement:
 - Upgraden kan direct; je betaalt het verschil naar rato bij.
-- Downgraden gaat in na de lopende betaalde periode.
+- Downgraden en een andere betaaltermijn gaan in na de lopende betaalde periode.
+- Van een jaarabonnement naar maandbetaling (of een kleiner pakket) kan pas na afloop van het jaar. Kies je dat later dan 1 maand voor het einde, dan verlengt het jaar eerst nog één keer, net als bij opzeggen. Tot de ingangsdatum kun je de overstap terugdraaien.
+- Qbicle Start is er alleen als jaarabonnement.
 - Een extra domein boven je pakket kost €5 per maand.
 - De opzegtermijn is 1 maand, bij een maandabonnement en bij een jaarcontract.
 - Een jaarcontract verlengt automatisch met een jaar.

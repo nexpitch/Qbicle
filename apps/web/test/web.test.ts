@@ -124,6 +124,15 @@ describe.skipIf(!hasDb)('web-app', () => {
     const wijz = await (await web.request(`/o/${org}/abonnement/wijzigen?pakket=business&interval=maand`, { headers: { cookie } })).text();
     expect(wijz).toContain('Controleer je wijziging');
     expect((await web.request(`/o/${org}/abonnement/wijzigen?pakket=bestaatniet&interval=maand`, { headers: { cookie } })).status).toBe(302);
+    // Van jaar naar maand (Erik 2-12-2026): de datum staat in titel, kaart en knop.
+    const was = (await p.pool.query(`SELECT billing_interval, current_period_end FROM subscription WHERE organization_id = $1 AND status = 'actief'`, [org])).rows[0];
+    await p.pool.query(`UPDATE subscription SET billing_interval = 'jaar', current_period_end = '2027-12-10T23:00:00Z' WHERE organization_id = $1 AND status = 'actief'`, [org]);
+    const naarMaand = await (await web.request(`/o/${org}/abonnement/wijzigen?pakket=mkb&interval=maand`, { headers: { cookie } })).text();
+    expect(naarMaand).toContain('Overstappen naar maandbetaling per 11 december 2027');
+    expect(naarMaand).toContain('Nu, tot en met 10 december 2027');
+    expect(naarMaand).toContain('Plan overstap in op 11 december 2027');
+    expect(await (await web.request(`/o/${org}/abonnement/wijzigen?pakket=start&interval=maand`, { headers: { cookie } })).text()).toContain('alleen als jaarabonnement');
+    await p.pool.query(`UPDATE subscription SET billing_interval = $2, current_period_end = $3 WHERE organization_id = $1 AND status = 'actief'`, [org, was.billing_interval, was.current_period_end]);
     expect(await (await web.request(`/o/${org}/abonnement/opzeggen`, { headers: { cookie } })).text()).toContain('Wat er gebeurt');
     expect(abo).toContain('SEPA-machtiging');
     expect(abo).toContain('Je contract verlengt op');
