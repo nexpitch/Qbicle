@@ -161,7 +161,7 @@ import { setStartgidsStap, setWebsitePlatform } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
-import { datalekAan, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
+import { datalekZichtbaar, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
@@ -1711,11 +1711,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
 
   // Datalekcheck (achter vlag QBICLE_DATALEK, standaard uit; zie docs/datalekcheck.md).
   v1.get('/organisaties/:org/datalekken', requireUser, async (c) => {
-    if (!datalekAan()) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
     return c.json(await getDatalekken(p, user(c).userId, param(c, 'org'), datalekBronFromEnv()));
   });
   v1.post('/organisaties/:org/datalekken/afgehandeld', requireUser, async (c) => {
-    if (!datalekAan()) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
     const { adres } = await body(c, schemas.datalekAdres);
     return c.json(await handelDatalekAf(p, user(c), param(c, 'org'), adres));
   });

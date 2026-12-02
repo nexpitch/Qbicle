@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   controleerDatalekken,
+  datalekRonde,
+  datalekZichtbaar,
   getDatalekken,
   getMeldingen,
   handelDatalekAf,
@@ -143,6 +145,27 @@ describe.skipIf(!hasDb)('weekmail "Maandag één ding" en datalekcheck', () => {
     const lezer = (await one<{ id: string }>(p.pool, `INSERT INTO app_user (email) VALUES ('lezer@bakkerij-jan.nl') RETURNING id`))!.id;
     await p.pool.query(`INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'lezer')`, [org, lezer]);
     await expect(handelDatalekAf(p, { userId: lezer }, org, `boekhouding@${D}`)).rejects.toThrow();
+
+    // Testmodus: alleen voor het testdomein zichtbaar, de worker pakt alleen dat domein, en er is een vaste melding.
+    const test = { QBICLE_DATALEK: 'test', QBICLE_DATALEK_TESTDOMEINEN: D };
+    expect(await datalekZichtbaar(p.pool, org, test)).toBe(true);
+    expect(await datalekZichtbaar(p.pool, org, { QBICLE_DATALEK: 'test', QBICLE_DATALEK_TESTDOMEINEN: 'ander.nl' })).toBe(false);
+    expect(await datalekZichtbaar(p.pool, org, {})).toBe(false);
+    await p.pool.query('DELETE FROM datalek_controle');
+    expect(await datalekRonde(p.pool, test)).toEqual([domain]);
+    expect(await datalekRonde(p.pool, { QBICLE_DATALEK: 'test', QBICLE_DATALEK_TESTDOMEINEN: 'ander.nl' })).toEqual([]);
+    expect(await datalekRonde(p.pool, {})).toEqual([]);
+    const vorige = { d: process.env.QBICLE_DATALEK, t: process.env.QBICLE_DATALEK_TESTDOMEINEN };
+    Object.assign(process.env, test);
+    try {
+      const m = (await getMeldingen(p, user, org)).items.find((x) => x.sleutel === 'koppeling:datalekcheck:let_op');
+      expect(m?.titel).toBe('Datalekcheck staat in testmodus: nog 3 stappen voor klanten');
+      expect(m?.href).toBe(`/o/${org}/datalekken`);
+    } finally {
+      process.env.QBICLE_DATALEK = vorige.d ?? '';
+      process.env.QBICLE_DATALEK_TESTDOMEINEN = vorige.t ?? '';
+    }
+    expect((await getMeldingen(p, user, org)).items.find((x) => x.sleutel.startsWith('koppeling:datalekcheck'))).toBeUndefined();
 
     // Vervalt het domeinbewijs, dan tonen we niets meer.
     await p.pool.query('UPDATE domain SET verified_at = NULL, verification_method = NULL WHERE id = $1', [domain]);
