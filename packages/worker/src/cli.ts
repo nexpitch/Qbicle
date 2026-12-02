@@ -145,12 +145,13 @@ async function proefHerinneringen(): Promise<void> {
   if (n) ctx.log!(`Proef: ${n} herinnering(en) verstuurd.`);
 }
 
-/** Datalekcheck (vlag QBICLE_DATALEK, standaard uit): elk bevestigd domein eens per week. */
+/** Datalekcheck (vlag QBICLE_DATALEK, standaard uit): elk domein met TXT-record eens per week. */
 async function datalekken(): Promise<void> {
   const bron = datalekBronFromEnv();
   if (!bron) return;
   for (const id of await datalekRonde(pool)) {
-    const r = await controleerDatalekken(pool, bron, id);
+    // Met DNS: vlak voor de vraag aan de bron live kijken of het TXT-record er nog staat.
+    const r = await controleerDatalekken(pool, bron, id, new Date(), domainDeps);
     if (r.nieuw) ctx.log!(`Datalekcheck: ${r.nieuw} nieuwe treffer(s).`);
   }
 }

@@ -2,6 +2,7 @@ import type pg from 'pg';
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { many, one, withTransaction, type Queryable } from './db.ts';
+import { txtRecordPresent } from './domains.ts';
 import { PlatformError } from './errors.ts';
 import { authorize } from './organizations.ts';
 import { eisFunctie, pakketgrens, type Pakketgrens } from './pakketfuncties.ts';
@@ -11,7 +12,7 @@ import { eisFunctie, pakketgrens, type Pakketgrens } from './pakketfuncties.ts';
  *
  * Spelregels (Erik/coördinator 1-12-2026, zie docs/datalekcheck.md):
  * - Achter de vlag QBICLE_DATALEK, standaard UIT, tot de licentie van de bron en de jurist rond zijn.
- * - Alleen voor domeinen die de klant bewezen heeft (domain.verified_at). Onbevestigd = we vragen niets op.
+ * - Alleen voor domeinen met een TXT-record met de Qbicle-code (DATALEK_BEWIJS_SQL). Anders vragen we de bron niets.
  * - We tonen en bewaren nooit wachtwoorden of hashes. De bron levert die ook niet: alleen het deel
  *   vóór de @ en de naam van het lek. Wel zeggen we dát er wachtwoorden in het lek zaten.
  * - Gevoelige lekken (bijv. datingsites), verzonnen lekken en spamlijsten slaan we over: een werkgever
@@ -45,6 +46,52 @@ export function datalekTestdomeinen(env: NodeJS.ProcessEnv = process.env): strin
     .filter(Boolean);
 }
 
+/**
+ * Bewijs van beheer voor de datalekcheck (Erik 2-12-2026): ALLEEN een TXT-record met de Qbicle-code in de DNS
+ * van het domein, en dat record moet de afgelopen dagen nog gezien zijn. Een bevestiging via een mailtje naar
+ * een willekeurig eigen adres is genoeg om een domein te bewaken, maar niet om te zien welke collega's in een
+ * datalek staan: dan kan elke medewerker met een mailbox dat opvragen. Haalt de klant het record weg, dan
+ * stopt de check binnen DATALEK_TXT_DAGEN (de worker kijkt dagelijks), niet pas na 30 dagen.
+ */
+export const DATALEK_TXT_DAGEN = 3;
+/** SQL-voorwaarde op een `domain d`: dit domein mag de datalekcheck. Eén plek, zodat elke query hetzelfde eist. */
+export const DATALEK_BEWIJS_SQL = `(d.verified_at IS NOT NULL AND d.verification_method = 'dns-txt' AND d.verification_checked_at >= now() - interval '${DATALEK_TXT_DAGEN} days')`;
+
+/**
+ * Per domein: is het klaar voor de datalekcheck, en zo niet, wat moet de klant doen?
+ * - klaar: TXT-record staat en is onlangs gezien.
+ * - txt_nodig: wel bevestigd (via mail), maar voor de datalekcheck is het TXT-record nodig.
+ * - txt_weg: bevestigd via TXT, maar we zagen het record de laatste dagen niet meer.
+ * - onbevestigd: nog niet bevestigd.
+ */
+export type DatalekBewijs = 'klaar' | 'txt_nodig' | 'txt_weg' | 'onbevestigd';
+export async function datalekBewijs(q: Queryable, organizationId: string): Promise<{ id: string; naam: string; bewijs: DatalekBewijs }[]> {
+  const rows = await many<{ id: string; naam: string; verified: boolean; methode: string | null; klaar: boolean }>(
+    q,
+    `SELECT d.id, d.name::text AS naam, d.verified_at IS NOT NULL AS verified, d.verification_method AS methode, ${DATALEK_BEWIJS_SQL} AS klaar
+       FROM domain d WHERE d.organization_id = $1 ORDER BY d.name COLLATE "C"`,
+    [organizationId],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    naam: r.naam,
+    bewijs: r.klaar ? 'klaar' : !r.verified ? 'onbevestigd' : r.methode === 'dns-txt' ? 'txt_weg' : 'txt_nodig',
+  }));
+}
+
+/**
+ * Aankondiging in de portal zolang de check nog niet aan staat: menu-item en een pagina "binnenkort beschikbaar"
+ * met wat de klant nu al kan klaarzetten (het TXT-record). Belooft niets wat nog niet werkt: er wordt niets
+ * gecontroleerd en er staat geen getal. Uit met QBICLE_DATALEK_AANKONDIGING=uit; de verwachte maand staat in
+ * QBICLE_DATALEK_VERWACHT (standaard "medio februari 2027").
+ */
+export function datalekAankondiging(env: NodeJS.ProcessEnv = process.env): { verwacht: string } | null {
+  if (datalekStand(env) === 'aan') return null;
+  if ((env.QBICLE_DATALEK_AANKONDIGING ?? '').trim().toLowerCase() === 'uit') return null;
+  const verwacht = (env.QBICLE_DATALEK_VERWACHT ?? '').trim().slice(0, 40) || 'medio februari 2027';
+  return { verwacht };
+}
+
 /** Mag deze organisatie de datalekcheck zien? Aan: ja. Test: alleen met een bevestigd testdomein. */
 export async function datalekZichtbaar(q: Queryable, organizationId: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   const stand = datalekStand(env);
@@ -54,7 +101,7 @@ export async function datalekZichtbaar(q: Queryable, organizationId: string, env
   if (!test.length) return false;
   const r = await one<{ ok: boolean }>(
     q,
-    'SELECT EXISTS (SELECT 1 FROM domain WHERE organization_id = $1 AND verified_at IS NOT NULL AND name = ANY($2::text[])) AS ok',
+    `SELECT EXISTS (SELECT 1 FROM domain d WHERE d.organization_id = $1 AND ${DATALEK_BEWIJS_SQL} AND d.name = ANY($2::text[])) AS ok`,
     [organizationId, test],
   );
   return Boolean(r?.ok);
@@ -308,10 +355,22 @@ export interface ControleUitkomst {
  * Controleert één domein. Alleen als het domein op dit moment bevestigd is; anders vragen
  * we de bron niets. Treffers die niet meer terugkomen laten we staan (een lek verdwijnt niet).
  */
-export async function controleerDatalekken(pool: pg.Pool, bron: DatalekBron, domainId: string, now = new Date()): Promise<ControleUitkomst> {
-  const d = await one<{ name: string; organization_id: string; verified_at: Date | null }>(pool, 'SELECT name, organization_id, verified_at FROM domain WHERE id = $1', [domainId]);
+export async function controleerDatalekken(
+  pool: pg.Pool,
+  bron: DatalekBron,
+  domainId: string,
+  now = new Date(),
+  dns?: Pick<Platform, 'dns'>,
+): Promise<ControleUitkomst> {
+  const d = await one<{ name: string; organization_id: string; token: string; bewijs: boolean }>(
+    pool,
+    `SELECT d.name, d.organization_id, d.verification_token AS token, ${DATALEK_BEWIJS_SQL} AS bewijs FROM domain d WHERE d.id = $1`,
+    [domainId],
+  );
   if (!d) throw new PlatformError('niet_gevonden', 'Domein niet gevonden.');
-  if (!d.verified_at) return { status: 'onbevestigd', nieuw: 0, totaal: 0 };
+  if (!d.bewijs) return { status: 'onbevestigd', nieuw: 0, totaal: 0 };
+  // Vlak voor de vraag aan de bron nog één keer live kijken of het TXT-record er staat (de worker geeft DNS mee).
+  if (dns && !(await txtRecordPresent(dns, d.name, d.token).catch(() => false))) return { status: 'onbevestigd', nieuw: 0, totaal: 0 };
   const antwoord = await bron.zoekDomein(d.name);
   return withTransaction(pool, async (q) => {
     await q.query(
@@ -364,7 +423,7 @@ export async function getDatalekken(p: Platform, userId: string, organizationId:
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   const domeinen = await many<{ naam: string; bevestigd: boolean; status: string | null; at: Date | null }>(
     p.pool,
-    `SELECT d.name::text AS naam, d.verified_at IS NOT NULL AS bevestigd, c.status, c.gecontroleerd_at AS at
+    `SELECT d.name::text AS naam, ${DATALEK_BEWIJS_SQL} AS bevestigd, c.status, c.gecontroleerd_at AS at
        FROM domain d LEFT JOIN datalek_controle c ON c.domain_id = d.id
       WHERE d.organization_id = $1 ORDER BY d.name`,
     [organizationId],
@@ -373,8 +432,8 @@ export async function getDatalekken(p: Platform, userId: string, organizationId:
     p.pool,
     `SELECT t.alias, d.name::text AS domein, t.lek_titel, to_char(t.lek_datum, 'YYYY-MM-DD') AS lek_datum, t.gegevens, t.eerst_gezien, t.afgehandeld_at
        FROM datalek_treffer t JOIN domain d ON d.id = t.domain_id
-      -- Alleen domeinen die nu nog bevestigd zijn: vervalt het bewijs, dan tonen we ook niets meer.
-      WHERE t.organization_id = $1 AND d.verified_at IS NOT NULL
+      -- Alleen domeinen met een geldig TXT-record: vervalt het bewijs, dan tonen we ook niets meer.
+      WHERE t.organization_id = $1 AND ${DATALEK_BEWIJS_SQL}
       ORDER BY t.lek_datum DESC NULLS LAST, t.alias`,
     [organizationId],
   );
@@ -429,7 +488,7 @@ export async function nieuweDatalekken(q: Queryable, organizationId: string, sin
     `SELECT count(DISTINCT (t.domain_id, t.alias))::int AS adressen,
             COALESCE(bool_or(t.gegevens && ARRAY['wachtwoorden', 'inlogsessies', 'wachtwoordhints', 'beveiligingsvragen']::text[]), false) AS inlog
        FROM datalek_treffer t JOIN domain d ON d.id = t.domain_id
-      WHERE t.organization_id = $1 AND d.verified_at IS NOT NULL AND t.afgehandeld_at IS NULL AND t.eerst_gezien >= $2`,
+      WHERE t.organization_id = $1 AND ${DATALEK_BEWIJS_SQL} AND t.afgehandeld_at IS NULL AND t.eerst_gezien >= $2`,
     [organizationId, sinds],
   );
   return r ?? { adressen: 0, inlog: false };
@@ -445,7 +504,7 @@ export async function domeinenVoorDatalekcheck(q: Queryable, now = new Date(), d
     q,
     `SELECT d.id FROM domain d JOIN organization o ON o.id = d.organization_id
        LEFT JOIN datalek_controle c ON c.domain_id = d.id
-      WHERE d.verified_at IS NOT NULL AND o.kind = 'klant'
+      WHERE ${DATALEK_BEWIJS_SQL} AND o.kind = 'klant'
         AND ($4::text[] IS NULL OR d.name = ANY($4::text[]))
         AND (c.gecontroleerd_at IS NULL OR c.gecontroleerd_at < $1::timestamptz - make_interval(days => $2))
       ORDER BY c.gecontroleerd_at NULLS FIRST LIMIT $3`,

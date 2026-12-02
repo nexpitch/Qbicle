@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { DatalekLancering, DatalekOverzicht } from '@qbicle/platform';
+import type { DatalekBewijs, DatalekLancering, DatalekOverzicht } from '@qbicle/platform';
 import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -160,13 +160,84 @@ export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekO
   );
 }
 
-export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg }) {
+const BEWIJS: Record<DatalekBewijs, { kind: 'ok' | 'warn' | 'unk'; label: string; zin: string }> = {
+  klaar: { kind: 'ok', label: 'Klaar', zin: 'Het TXT-record staat. Laat het staan: we kijken elke dag of het er nog is.' },
+  txt_nodig: { kind: 'warn', label: 'TXT-record nodig', zin: 'Bevestigd via e-mail. Voor de datalekcheck vragen we het TXT-record met jullie Qbicle-code.' },
+  txt_weg: { kind: 'warn', label: 'TXT-record weg', zin: 'We zagen het TXT-record de laatste dagen niet meer. Zet het terug.' },
+  onbevestigd: { kind: 'unk', label: 'Nog bevestigen', zin: 'Zet het TXT-record met jullie Qbicle-code.' },
+};
+
+/**
+ * Zolang de check niet aan staat: aankondiging "binnenkort beschikbaar" (QBICLE_DATALEK_AANKONDIGING), zonder getal
+ * en zonder iets te beloven wat nog niet werkt. Wel wat de klant nu al kan klaarzetten: het TXT-record per domein.
+ */
+export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondiging?: { verwacht: string } | null; domeinen?: { id: string; naam: string; bewijs: DatalekBewijs }[] }) {
+  const { org } = props;
+  const domeinen = props.domeinen ?? [];
+  const klaar = domeinen.filter((d) => d.bewijs === 'klaar').length;
   return (
-    <Layout title="Datalekken" user={props.user} org={props.org} active="datalekken">
-      <section class="card narrow stack">
-        <h1>Datalekken: binnenkort</h1>
-        <p>We gaan controleren of zakelijke mailadressen voorkomen in bekende datalekken. Deze controle staat nog niet aan.</p>
-      </section>
+    <Layout title="Datalekken" user={props.user} org={org} active="datalekken">
+      <div class="intro" data-datalek-binnenkort>
+        <span class="eyebrow">Datalekken · {props.aankondiging ? `binnenkort beschikbaar, ${props.aankondiging.verwacht}` : 'binnenkort'}</span>
+        <h1>Staan jullie mailadressen in een bekend datalek?</h1>
+        <p class="lead">
+          We gaan controleren of zakelijke mailadressen van jullie domein voorkomen in bekende datalekken. Dan weet je wie een nieuw wachtwoord en
+          tweestapsverificatie nodig heeft. Deze controle staat nog niet aan: er is nog niets gecontroleerd.
+        </p>
+      </div>
+
+      {props.aankondiging ? (
+        <section class="card stack" aria-labelledby="klaarzetten-kop">
+          <div class="row between">
+            <h2 id="klaarzetten-kop">Alvast klaarzetten</h2>
+            {domeinen.length ? (
+              <Status kind={klaar === domeinen.length ? 'ok' : 'unk'}>
+                {klaar} van {domeinen.length} klaar
+              </Status>
+            ) : null}
+          </div>
+          <p class="small">
+            Welke collega's in een lek staan, laten we alleen zien als bewezen is dat het domein van jullie is. Daarvoor zet je een TXT-record met jullie
+            Qbicle-code in de DNS van het domein. Een bevestiging per e-mail is hiervoor niet genoeg.
+          </p>
+          {domeinen.length ? (
+            <ul class="list">
+              {domeinen.map((d) => (
+                <li class="list-item" data-datalek-bewijs={d.bewijs}>
+                  <span class={`dot lvl-${BEWIJS[d.bewijs].kind}`} aria-hidden="true"></span>
+                  <div class="stack-xs">
+                    <div class="row">
+                      <b>{d.naam}</b>
+                      <Status kind={BEWIJS[d.bewijs].kind}>{BEWIJS[d.bewijs].label}</Status>
+                    </div>
+                    <p class="small">
+                      {BEWIJS[d.bewijs].zin}{' '}
+                      {d.bewijs === 'klaar' ? null : <a href={`/o/${org.id}/domeinen#${d.bewijs === 'onbevestigd' ? 'domein' : 'txt'}-${d.naam}`}>Zo zet je het record</a>}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <a class="btn secondary" href={`/o/${org.id}/domeinen`}>
+              Domein toevoegen
+            </a>
+          )}
+        </section>
+      ) : null}
+
+      {props.aankondiging ? (
+        <section class="card stack">
+          <h2>Wat je straks ziet</h2>
+          <ul class="small">
+            <li>Eén getal: hoeveel adressen in een lek staan en nog actie vragen.</li>
+            <li>Per adres welk lek, wanneer, en welk soort gegevens. Nooit wachtwoorden: die krijgen we niet.</li>
+            <li>Lekken van gevoelige sites en spamlijsten laten we weg.</li>
+            <li>Konden we iets niet controleren, dan staat er “niet gecontroleerd”, nooit “in orde”.</li>
+          </ul>
+          <p class="small muted">We verwachten de controle {props.aankondiging.verwacht} aan te zetten. We laten het je weten.</p>
+        </section>
+      ) : null}
     </Layout>
   );
 }

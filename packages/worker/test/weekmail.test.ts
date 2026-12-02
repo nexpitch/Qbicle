@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   controleerDatalekken,
+  datalekAankondiging,
+  datalekBewijs,
   datalekRonde,
   datalekZichtbaar,
   getDatalekken,
   getMeldingen,
   handelDatalekAf,
+  nieuweDatalekken,
   one,
   TestDatalekBron,
   verstuurWeekmails,
@@ -119,7 +122,24 @@ describe.skipIf(!hasDb)('weekmail "Maandag één ding" en datalekcheck', () => {
     expect(await controleerDatalekken(p.pool, bron, domain)).toEqual({ status: 'onbevestigd', nieuw: 0, totaal: 0 });
     expect(gevraagd).toBe(0);
 
-    await p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'dns-txt' WHERE id = $1", [domain]);
+    // Alleen via mail bevestigd: voor de datalekcheck niet genoeg (Erik 2-12-2026: TXT-record vereist).
+    await p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'email', verification_checked_at = now() WHERE id = $1", [domain]);
+    expect(await controleerDatalekken(p.pool, bron, domain)).toEqual({ status: 'onbevestigd', nieuw: 0, totaal: 0 });
+    expect(await datalekBewijs(p.pool, org)).toEqual([{ id: domain, naam: D, bewijs: 'txt_nodig' }]);
+    // Via TXT bevestigd, maar het record is al dagen niet meer gezien: ook niet.
+    await p.pool.query("UPDATE domain SET verification_method = 'dns-txt', verification_checked_at = now() - interval '4 days' WHERE id = $1", [domain]);
+    expect(await controleerDatalekken(p.pool, bron, domain)).toEqual({ status: 'onbevestigd', nieuw: 0, totaal: 0 });
+    expect(await datalekRonde(p.pool, { QBICLE_DATALEK: 'aan' })).toEqual([]);
+    expect((await datalekBewijs(p.pool, org))[0]!.bewijs).toBe('txt_weg');
+    await p.pool.query('UPDATE domain SET verification_checked_at = now() WHERE id = $1', [domain]);
+    expect((await datalekBewijs(p.pool, org))[0]!.bewijs).toBe('klaar');
+    // Live DNS meegegeven en het record is weg: de bron krijgt de vraag niet.
+    p.dns.set(`_qbicle-verificatie.${D}`, []);
+    expect(await controleerDatalekken(p.pool, bron, domain, new Date(), p)).toEqual({ status: 'onbevestigd', nieuw: 0, totaal: 0 });
+    expect(gevraagd).toBe(0);
+    p.dns.set(`_qbicle-verificatie.${D}`, ['qbicle-verificatie=qbicle-test']);
+    expect(await controleerDatalekken(p.pool, bron, domain, new Date(), p)).toEqual({ status: 'ok', nieuw: 3, totaal: 3 });
+    await p.pool.query('DELETE FROM datalek_treffer');
     expect(await controleerDatalekken(p.pool, bron, domain)).toEqual({ status: 'ok', nieuw: 3, totaal: 3 });
     expect(await controleerDatalekken(p.pool, bron, domain)).toEqual({ status: 'ok', nieuw: 0, totaal: 3 });
 
@@ -167,8 +187,19 @@ describe.skipIf(!hasDb)('weekmail "Maandag één ding" en datalekcheck', () => {
     }
     expect((await getMeldingen(p, user, org)).items.find((x) => x.sleutel.startsWith('koppeling:datalekcheck'))).toBeUndefined();
 
-    // Vervalt het domeinbewijs, dan tonen we niets meer.
+    // Vervalt het domeinbewijs, of is het alleen nog via mail, dan tonen we niets meer.
+    await p.pool.query("UPDATE domain SET verification_method = 'email' WHERE id = $1", [domain]);
+    expect((await getDatalekken(p, user, org, bron, {})).adressen).toEqual([]);
+    expect((await nieuweDatalekken(p.pool, org, new Date(0))).adressen).toBe(0);
     await p.pool.query('UPDATE domain SET verified_at = NULL, verification_method = NULL WHERE id = $1', [domain]);
     expect((await getDatalekken(p, user, org, bron, {})).adressen).toEqual([]);
+  });
+
+  it('aankondiging "binnenkort" alleen zolang de check niet aan staat, met instelbare maand', () => {
+    expect(datalekAankondiging({})).toEqual({ verwacht: 'medio februari 2027' });
+    expect(datalekAankondiging({ QBICLE_DATALEK: 'test' })).toEqual({ verwacht: 'medio februari 2027' });
+    expect(datalekAankondiging({ QBICLE_DATALEK_VERWACHT: 'maart 2027' })).toEqual({ verwacht: 'maart 2027' });
+    expect(datalekAankondiging({ QBICLE_DATALEK_AANKONDIGING: 'uit' })).toBeNull();
+    expect(datalekAankondiging({ QBICLE_DATALEK: 'aan' })).toBeNull();
   });
 });
