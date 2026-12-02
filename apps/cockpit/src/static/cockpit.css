@@ -259,3 +259,4 @@ details.meer .alt h3 { font-size: .95rem; margin: 0 0 8px; }
 form.inline.end { justify-content: flex-end; }
 input[type=date] { border: 1px solid var(--line-strong); border-radius: 8px; padding: 9px 11px; font: 400 .95rem var(--f-ui); }
 .table tr:has(details[open]) td { vertical-align: top; }
+.pre-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -78,3 +78,4 @@ export * from './assetlijst.ts';
 export * from './dkimselector.ts';
 export * from './bedrijfscontext.ts';
 export * from './bedrijfsprofiel.ts';
+export * from './offerte.ts';

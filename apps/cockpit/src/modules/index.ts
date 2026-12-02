@@ -12,6 +12,7 @@ import { home } from './home.tsx';
 import { incasso } from './incasso.tsx';
 import { klanten } from './klanten.tsx';
 import { medewerkers } from './medewerkers.tsx';
+import { offertes } from './offertes.tsx';
 import { placeholder } from './placeholder.tsx';
 import { status } from './status.tsx';
 import { qbicleAudit } from './qbicle-audit.tsx';
@@ -27,6 +28,7 @@ export const MODULES: CockpitModule[] = [
 
   // Klanten
   klanten,
+  offertes,
   gebruikers,
   qbicleAudit,
 

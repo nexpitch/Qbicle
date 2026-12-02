@@ -86,6 +86,8 @@ export interface Platform {
   kluis?: Kluis;
   /** Algemene webhook (Zapier, Make, eigen systeem) aan? Feature-vlag QBICLE_WEBHOOK_AAN, uit tot na de pentest. */
   webhookAan?: boolean;
+  /** Wie een mail krijgt bij een nieuwe offerte-aanvraag (QBICLE_OFFERTE_MELDING_AAN). Leeg: alle actieve cockpit-beheerders. */
+  offerteMeldingAan?: string[];
   /** RIPE/RDAP, reverse DNS en webbestand voor de poortscan. Zonder: de echte bronnen. */
   ipbron?: IpBron;
   /** Reverse DNS (PTR) voor de afzenders in DMARC-rapporten. Zonder: de DNS van het systeem. */

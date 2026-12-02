@@ -124,6 +124,8 @@ import { AccountPage, UitnodigingPage } from './pages/account.tsx';
 import { BewakingKaart, BewakingPage } from './pages/bewaking.tsx';
 import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DekkingPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import type { NagemaaktBeoordeling } from '@qbicle/platform';
+import { loadContact } from '@qbicle/platform';
+import { OffertePage, OfferteVerstuurdPage } from './pages/offerte.tsx';
 import type { NagemaaktDomein } from '@qbicle/scanner';
 import { AanmeldenPage, CheckMailPage, InloggenPage, TestAccountPage, TokenPage } from './pages/aanmelden.tsx';
 import { PrivacyPage, VoorwaardenPage } from './pages/juridisch.tsx';
@@ -377,6 +379,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       <AanmeldenPage
         orgs={c.get('session') ? await listOrganizationChoices(p, c.get('session')!.user.id) : undefined}
         catalog={p.catalog}
+        contact={loadContact()}
         product={product}
         plan={q.pakket}
         interval={q.interval === 'maand' ? 'maand' : 'jaar'}
@@ -386,6 +389,13 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       />,
     );
   });
+  // Offerte op maat voor groepen en holdings (formulier + belknop; platform/offerte.ts).
+  app.get('/offerte', (c) => {
+    const pakket = c.req.query('pakket');
+    const bron = pakket && /^[a-z0-9-]{1,30}$/.test(pakket) ? `pakketten-${pakket}` : 'pakketten';
+    return c.html(<OffertePage contact={loadContact()} user={c.get('session')?.user} bron={bron.slice(0, 40)} geopend={Date.now()} />);
+  });
+  app.get('/offerte/verstuurd', (c) => c.html(<OfferteVerstuurdPage contact={loadContact()} user={c.get('session')?.user} />));
   // Lokale testpagina die doet alsof je bij Microsoft/Google inlogt. Bestaat alleen in testmodus.
   app.get('/aanmelden/test/:provider', (c) => {
     const provider = c.req.param('provider');

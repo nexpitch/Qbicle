@@ -159,6 +159,7 @@ import {
 import { createNodeNet, type Net } from '@qbicle/scanner';
 import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetBedrijfskern, zetKritiek } from '@qbicle/platform';
 import { blokkeerLid, deblokkeerLid, listGeblokkeerd, verwijderGeblokkeerdLid } from '@qbicle/platform';
+import { vraagOfferteAan } from '@qbicle/platform';
 import { accepteerPartnervoorwaarden, bevestigItPartner, getJeItPartners, getPartnerAccount, getTeDoen, slaPartnerProfielOp } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
 import { voegDkimSelectorToe } from '@qbicle/platform';
@@ -325,6 +326,22 @@ const schemas = {
   subscription: z.object({ pakket: z.string().max(40), interval: z.enum(BILLING_INTERVALS) }),
   cancel: z.object({ reden: z.string().max(40).nullish(), toelichting: z.string().max(1000).nullish() }),
   invoiceRequest: z.object({ toelichting: z.string().max(600) }),
+  // Offerte op maat (groep of holding). Velden los gecontroleerd in platform/offerte.ts; hier alleen de grenzen.
+  offerte: z.object({
+    naam: z.string().max(300).optional(),
+    bedrijf: z.string().max(300).optional(),
+    email: z.string().max(300).optional(),
+    telefoon: z.string().max(60).optional(),
+    domeinen: z.union([z.string().max(10), z.number()]).optional(),
+    werkmaatschappijen: z.union([z.string().max(10), z.number()]).optional(),
+    voorkeur: z.string().max(20).optional(),
+    toelichting: z.string().max(4000).optional(),
+    akkoord: z.union([z.boolean(), z.string().max(10)]).optional(),
+    website: z.string().max(300).optional(),
+    geopend: z.union([z.string().max(20), z.number()]).optional(),
+    bron: z.string().max(40).optional(),
+    taal: z.string().max(5).optional(),
+  }),
   auditSignup: z.object({ email, organisatie: z.string().max(200), pakket: z.string().max(40), land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
   auditAccount: z.object({ organisatie: z.string().max(200), land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
   deal: z.object({
@@ -1096,6 +1113,13 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     gratisNet ??= createNodeNet({ timeoutMs: 8000, infoUrl: process.env.QBICLE_SCANNER_INFO_URL || undefined });
     const r = await runGratisCheck(p, { domein }, c.get('actor'), { net: gratisNet });
     return c.json({ resultaat: `/check/${r.token}`, domein: r.samenvatting.domein, hergebruikt: r.hergebruikt });
+  });
+
+  // Offerte op maat voor groepen en holdings (openbaar; zie platform/offerte.ts) ----------------
+  v1.post('/offerte-aanvraag', async (c) => {
+    const input = await body(c, schemas.offerte);
+    await vraagOfferteAan(p, input, c.get('actor'));
+    return c.json({ bericht: 'Bedankt, we hebben je aanvraag ontvangen.' }, 202);
   });
 
   // Qbicle Audit (apart M&A-product) ---------------------------------------------------
