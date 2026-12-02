@@ -72,6 +72,24 @@ describe.skipIf(!hasDb)('meldingen, systeemstatus en helpcentrum', () => {
     expect(JSON.stringify(j)).not.toContain('hulp');
   });
 
+  it('vinkje in de kop houdt het menu: statuspagina opent met dezelfde organisatie (2-12-2026)', async () => {
+    const overzicht = await (await web.request(`/o/${org}/overzicht`, { headers: { cookie } })).text();
+    const vinkje = overzicht.match(/<a class="top-icoon" href="([^"]+)" data-status-bron/)?.[1];
+    expect(vinkje).toBe(`/status?org=${org}`);
+    // Ook de links onderaan houden de organisatie vast.
+    expect(overzicht).toContain(`href="/status?org=${org}">Systeemstatus</a>`);
+    expect(overzicht).toContain(`href="/help?org=${org}">Help</a>`);
+    // Volg de link: het hoofdmenu van de organisatie staat er nog, en het vinkje is de huidige pagina.
+    const status = await (await web.request(vinkje!, { headers: { cookie } })).text();
+    expect(status).toContain(`href="/o/${org}/acties"`);
+    expect(status).toContain(`href="/o/${org}/assets"`);
+    expect(status).toMatch(/<a class="top-icoon" href="[^"]+" data-status-bron="\/status.json" aria-label="Systeemstatus van Qbicle" title="Systeemstatus" aria-current="page"/);
+    // Zonder inlog blijft de pagina openbaar, met het publieke menu.
+    const publiek = await (await web.request(`/status?org=${org}`)).text();
+    expect(publiek).toContain('href="/inloggen"');
+    expect(publiek).not.toContain('Hulp BV');
+  });
+
   it('helpcentrum: openbaar, zoeken, artikel; vraag stellen wordt een ticket', async () => {
     expect(await (await web.request('/help')).text()).toContain('Hoe kunnen we helpen?');
     expect(await (await web.request('/help?q=dmarc')).text()).toContain('Wat is DMARC en waarom heb je het nodig?');

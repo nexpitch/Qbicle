@@ -116,13 +116,21 @@ export function Layout(props: {
         </header>
         <main class="wrap">{props.children}</main>
         <footer class="foot">
-          Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw · <a href="/help">Help</a> · <a href="/status">Systeemstatus</a> · <a href="/privacy">Privacybeleid</a> · <a href="/voorwaarden">Algemene voorwaarden</a> · <a href="/bronnen">Bronnen</a>
+          Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw · <a href={metOrg('/help', org)}>Help</a> · <a href={metOrg('/status', org)}>Systeemstatus</a> · <a href="/privacy">Privacybeleid</a> · <a href="/voorwaarden">Algemene voorwaarden</a> · <a href="/bronnen">Bronnen</a>
           {props.bron ? <div class="foot-bron">{props.bron}</div> : null}
         </footer>
         {user && org && !props.minimal ? <AssistentPaneel orgId={org.id} plek={plekVoor(props.active)} /> : null}
       </body>
     </html>
   );
+}
+
+/**
+ * Openbare pagina's (status, help) tonen het menu van de organisatie alleen als ?org= meegaat.
+ * Zonder die parameter viel het hoofdmenu weg zodra je op het vinkje klikte (2-12-2026).
+ */
+function metOrg(pad: string, org: NavOrg | undefined): string {
+  return org ? `${pad}?org=${encodeURIComponent(org.id)}` : pad;
 }
 
 /**
@@ -134,14 +142,21 @@ function TopHulp(props: { user?: PageUser | undefined; org?: NavOrg | undefined;
   const { user, org } = props;
   return (
     <div class="top-hulp">
-      <a class="top-icoon" href="/status" data-status-bron="/status.json" aria-label="Systeemstatus van Qbicle" title="Systeemstatus">
+      <a
+        class="top-icoon"
+        href={metOrg('/status', org)}
+        data-status-bron="/status.json"
+        aria-label="Systeemstatus van Qbicle"
+        title="Systeemstatus"
+        aria-current={props.active === 'status' ? 'page' : undefined}
+      >
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
           <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
           <path d="M8 12.4l2.6 2.6L16 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <span class="status-stip" data-status-stip hidden></span>
       </a>
-      <a class="top-icoon" href={org ? `/help?org=${org.id}` : '/help'} aria-label="Helpcentrum" title="Helpcentrum" aria-current={props.active === 'help' ? 'page' : undefined}>
+      <a class="top-icoon" href={metOrg('/help', org)} aria-label="Helpcentrum" title="Helpcentrum" aria-current={props.active === 'help' ? 'page' : undefined}>
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
           <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
           <path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
