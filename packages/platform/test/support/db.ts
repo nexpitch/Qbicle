@@ -88,7 +88,10 @@ export async function createTestPlatform(): Promise<TestPlatform> {
     mailer: new MemoryMailer(),
     dns: new FakeDns(),
     config: { ...DEFAULT_CONFIG, appOrigin: 'https://app.qbicle.test' },
-    catalog: loadCatalog(),
+    // Testfixtures starten met een lopende proef, zoals vóór 1-12-2026. De proef met betaalmethode
+    // vooraf (standaard aan in config/abonnementen.json) testen proef-betaalmethode.test.ts en
+    // apps/web/test/proef.test.ts door deze vlag aan te zetten.
+    catalog: { ...loadCatalog(), proef: { ...loadCatalog().proef, betaalmethodeVooraf: false } },
     payments: new NepBetaalprovider('https://app.qbicle.test', pool),
     vies: new TestVies(),
     async close() {

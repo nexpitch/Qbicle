@@ -96,6 +96,8 @@ export function shodanClient(opties: ShodanClientOpties = {}): ShodanBron {
   const f = opties.fetch ?? fetch;
   const tempo = opties.tempo ?? gedeeldTempo;
 
+  /** Het historie-antwoord kan groot zijn (meting: 6 MB voor 1000 waarnemingen). Groter dan dit lezen we niet. */
+  const MAX_BYTES = 32 * 1024 * 1024;
   async function haal(soort: ShodanVerzoekSoort, url: string): Promise<{ status: number; json: unknown }> {
     await tempo.wacht();
     let res: Response;
@@ -106,7 +108,23 @@ export function shodanClient(opties: ShodanClientOpties = {}): ShodanBron {
       // Nooit de url in een melding: daar staat de sleutel in.
       throw new ShodanFout('storing', 'Shodan was niet bereikbaar.');
     }
-    const json = await res.json().catch(() => null);
+    const lengte = Number(res.headers.get('content-length') ?? 0);
+    if (lengte > MAX_BYTES) {
+      await res.body?.cancel().catch(() => undefined);
+      await opties.geteld?.(soort, false);
+      throw new ShodanFout('storing', 'Het antwoord van Shodan was te groot.');
+    }
+    const tekst = await res.text().catch(() => '');
+    if (tekst.length > MAX_BYTES) {
+      await opties.geteld?.(soort, false);
+      throw new ShodanFout('storing', 'Het antwoord van Shodan was te groot.');
+    }
+    let json: unknown = null;
+    try {
+      json = tekst ? JSON.parse(tekst) : null;
+    } catch {
+      json = null;
+    }
     await opties.geteld?.(soort, res.ok || res.status === 404);
     return { status: res.status, json };
   }

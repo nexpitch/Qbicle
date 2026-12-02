@@ -190,7 +190,8 @@ export async function prepareRun(
   const eu = await many<{ organization_id: string }>(
     p.pool,
     `SELECT DISTINCT s.organization_id FROM subscription s JOIN organization o ON o.id = s.organization_id
-      WHERE s.status IN ('actief', 'achterstallig', 'opgezegd') AND s.current_period_end IS NOT NULL AND s.current_period_end <= $1
+      WHERE ((s.status IN ('actief', 'achterstallig', 'opgezegd') AND s.current_period_end IS NOT NULL AND s.current_period_end <= $1)
+             OR (s.status = 'proef' AND s.trial_mandate AND s.current_period_end IS NULL AND s.trial_ends_at <= $1))
         AND o.payment_method = 'incasso' AND o.vat_number IS NOT NULL AND o.billing_country <> 'NL'`,
     [date],
   );
@@ -209,22 +210,25 @@ export async function prepareRun(
       pending_interval: 'maand' | 'jaar' | null;
     }>(
       q,
-      `SELECT s.id, s.organization_id, s.plan, s.billing_interval, s.monthly_price_cents, s.current_period_end, s.pending_plan, s.pending_interval
+      `SELECT s.id, s.organization_id, s.plan, s.billing_interval, s.monthly_price_cents,
+              coalesce(s.current_period_end, s.trial_ends_at) AS current_period_end, s.pending_plan, s.pending_interval
          FROM subscription s JOIN organization o ON o.id = s.organization_id
         -- Zelfde regel als needsRenewal() in billing.ts: ook een opgezegd abonnement binnen
         -- de opzegtermijn krijgt nog één verlenging.
+        -- Proef met machtiging (Erik 1-12-2026): de eerste incasso begint op de einddatum van de proef.
         WHERE ((s.status IN ('actief', 'achterstallig') AND NOT s.cancel_at_period_end)
-               OR (s.status = 'opgezegd' AND NOT s.cancel_at_period_end AND s.ends_at > s.current_period_end))
+               OR (s.status = 'opgezegd' AND NOT s.cancel_at_period_end AND s.ends_at > s.current_period_end)
+               OR (s.status = 'proef' AND s.trial_mandate AND s.current_period_end IS NULL))
           AND o.payment_method = 'incasso'
-          AND s.current_period_end IS NOT NULL
-          AND s.current_period_end <= $1
+          AND coalesce(s.current_period_end, s.trial_ends_at) IS NOT NULL
+          AND coalesce(s.current_period_end, s.trial_ends_at) <= $1
           AND NOT EXISTS (SELECT 1 FROM collection_item i
-                           WHERE i.subscription_id = s.id AND i.period_start = s.current_period_end
+                           WHERE i.subscription_id = s.id AND i.period_start = coalesce(s.current_period_end, s.trial_ends_at)
                              AND (i.status <> 'uitgesloten' OR i.failure_reason IS NOT NULL))
-          -- Bijbetalingen voor een upgrade (plan_change) zijn geen verlenging.
+          -- Bijbetalingen voor een upgrade (plan_change) zijn geen verlenging; een bevestiging ook niet.
           AND NOT EXISTS (SELECT 1 FROM payment pm
-                           WHERE pm.subscription_id = s.id AND pm.period_start = s.current_period_end
-                             AND pm.status IN ('open', 'betaald') AND pm.plan_change IS NULL)
+                           WHERE pm.subscription_id = s.id AND pm.period_start = coalesce(s.current_period_end, s.trial_ends_at)
+                             AND pm.status IN ('open', 'betaald') AND pm.plan_change IS NULL AND pm.purpose = 'periode')
         ORDER BY o.name`,
       [date],
     );
@@ -275,9 +279,9 @@ export async function prepareRun(
         `INSERT INTO collection_item (run_id, organization_id, subscription_id, description, period_start, period_end,
                                       amount_excl_cents, vat_cents, amount_incl_cents, lines, status, exclude_reason, failure_reason,
                                       plan, billing_interval, vat_code, vat_rate, vat_check_id)
-         SELECT $1, s.organization_id, s.id, $3, s.current_period_end,
+         SELECT $1, s.organization_id, s.id, $3, coalesce(s.current_period_end, s.trial_ends_at),
                 -- Periode met dezelfde termijn als het bedrag (ook bij een geplande termijnwissel).
-                s.current_period_end + CASE WHEN $12 = 'jaar' THEN interval '1 year' ELSE interval '1 month' END,
+                coalesce(s.current_period_end, s.trial_ends_at) + CASE WHEN $12 = 'jaar' THEN interval '1 year' ELSE interval '1 month' END,
                 $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
            FROM subscription s WHERE s.id = $2
          RETURNING id`,
@@ -584,9 +588,11 @@ async function recheckItems(p: Platform, q: Queryable, runId: string, actor: Act
   }>(
     q,
     `SELECT i.id, i.organization_id,
-            s.current_period_end = i.period_start AS same_period,
+            coalesce(s.current_period_end, s.trial_ends_at) = i.period_start AS same_period,
             ((s.status IN ('actief', 'achterstallig') AND NOT s.cancel_at_period_end)
-                OR (s.status = 'opgezegd' AND NOT s.cancel_at_period_end AND s.ends_at > s.current_period_end)) AS renews,
+                OR (s.status = 'opgezegd' AND NOT s.cancel_at_period_end AND s.ends_at > s.current_period_end)
+                -- Proef met machtiging: de eerste incasso (in de proef opgezegd = status beeindigd, dus niet).
+                OR (s.status = 'proef' AND s.trial_mandate AND s.current_period_end IS NULL)) AS renews,
             o.payment_method,
             coalesce((SELECT bool_or(m.status = 'ingetrokken') AND NOT bool_or(m.status = 'geldig')
                         FROM payment_mandate m WHERE m.organization_id = i.organization_id), false) AS mandate_revoked,

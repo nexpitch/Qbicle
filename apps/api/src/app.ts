@@ -157,11 +157,11 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { createNodeNet, type Net } from '@qbicle/scanner';
-import { setStartgidsStap, setWebsitePlatform } from '@qbicle/platform';
+import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
-import { datalekAan, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
+import { datalekZichtbaar, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { assistentStatus, geefFeedback, legUit, naarSupport, recenteGesprekken, stelVraag, wisGesprekken, zetAssistent, type Assistent } from '@qbicle/assistent';
@@ -301,6 +301,7 @@ const schemas = {
     // Land en btw-nummer vragen we niet meer bij registreren, maar pas bij het afrekenen.
   }),
   checkout: z.object({ land: z.string().max(2).nullish(), btwNummer: z.string().max(30).nullish() }),
+  proef: z.object({ pakket: z.string().max(40).nullish(), interval: z.enum(['maand', 'jaar']).nullish() }),
   subscription: z.object({ pakket: z.string().max(40), interval: z.enum(BILLING_INTERVALS) }),
   cancel: z.object({ reden: z.string().max(40).nullish(), toelichting: z.string().max(1000).nullish() }),
   invoiceRequest: z.object({ toelichting: z.string().max(600) }),
@@ -1121,6 +1122,13 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const r = await checkoutSubscription(p, user(c), org);
     return c.json({ herberekend: false, betaling: r.payment, betaalpagina: r.checkoutUrl }, 201);
   });
+  // Proef met betaalmethode vooraf (Erik, 1-12-2026): bevestigingsbetaling, of meteen starten met een bestaande machtiging.
+  v1.post('/organisaties/:org/proef', requireUser, async (c) => {
+    const input = await body(c, schemas.proef);
+    const org = param(c, 'org');
+    const r = await startProefMetBetaalmethode(p, user(c), org, { plan: input.pakket ?? null, interval: input.interval ?? null });
+    return c.json({ abonnement: r.abonnement, betaling: r.betaling ?? null, betaalpagina: r.betaalpagina ?? `/o/${org}/welkom` }, 201);
+  });
   v1.post('/organisaties/:org/abonnement/opzeggen', requireUser, async (c) => {
     const input = await body(c, schemas.cancel);
     const r = await cancelSubscription(p, user(c), param(c, 'org'), input);
@@ -1762,11 +1770,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
 
   // Datalekcheck (achter vlag QBICLE_DATALEK, standaard uit; zie docs/datalekcheck.md).
   v1.get('/organisaties/:org/datalekken', requireUser, async (c) => {
-    if (!datalekAan()) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
     return c.json(await getDatalekken(p, user(c).userId, param(c, 'org'), datalekBronFromEnv()));
   });
   v1.post('/organisaties/:org/datalekken/afgehandeld', requireUser, async (c) => {
-    if (!datalekAan()) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
     const { adres } = await body(c, schemas.datalekAdres);
     return c.json(await handelDatalekAf(p, user(c), param(c, 'org'), adres));
   });

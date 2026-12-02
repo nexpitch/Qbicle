@@ -4,6 +4,8 @@ Komen zakelijke mailadressen van de klant voor in een bekend datalek? Zo ja: wel
 
 **Status: gebouwd, staat UIT** (`QBICLE_DATALEK`). Aan pas als (1) Erik een bron afneemt en (2) de jurist akkoord geeft. Er is nog niets afgenomen of betaald.
 
+Zolang hij niet voor klanten aan staat, toont de interne cockpit op het overzicht een vaste kaart met de drie stappen. In testmodus staat er ook een melding bij het belletje van de testorganisatie.
+
 Code: `packages/platform/src/datalek.ts`, pagina `/o/:org/datalekken`, worker (elk bevestigd domein eens per week), weekmail (nieuw lek kan het ene ding zijn).
 
 ## Spelregels in de code
@@ -26,6 +28,8 @@ Code: `packages/platform/src/datalek.ts`, pagina `/o/:org/datalekken`, worker (e
 
 **Advies: HIBP Pro** (kleinste MSP-niveau dat zoeken voor klanten toestaat). Klein beginnen met de bètaklanten; opschalen als het aantal domeinen groeit.
 
+**Besluit Erik (1-12-2026): HIBP Pro is de voorkeursbron.** Er is nog niets afgenomen. De vlag `QBICLE_DATALEK` blijft uit tot Erik het abonnement neemt én de jurist akkoord is.
+
 ### Hoe HIBP verifieert, en hoe dat bij Qbicle past
 
 HIBP wil per klantdomein een eigen bewijs, los van het Qbicle-bewijs. Met Pro kan dat via de API:
@@ -38,18 +42,43 @@ Alternatief: HIBP mailt een link naar admin@, hostmaster@, info@, security@ of w
 
 Dit stuk (stap 1 tot 3 in de domeinbevestiging) is nog **niet** gebouwd: eerst moet het abonnement er zijn. Zonder HIBP-verificatie geeft de bron 403 en tonen we "niet gecontroleerd".
 
+## Zelf testen (zonder klantdata)
+
+De vlag heeft drie standen: `uit` (standaard), `test` (alleen jouw testdomeinen) en `aan` (iedereen, pas na de drie stappen).
+
+**1. Snel, zonder database:** de bron los proberen. Er wordt niets opgeslagen.
+
+```bash
+bash scripts/datalek-test.sh jouwdomein.nl               # nagemaakte HIBP: verzonnen lekken, geen abonnement nodig
+bash scripts/datalek-test.sh geen-lekken.nl              # zo ziet "geen lekken" eruit
+bash scripts/datalek-test.sh niet-geverifieerd.nl        # zo ziet "niet gecontroleerd" eruit (HIBP 403)
+bash scripts/datalek-test.sh jouwdomein.nl --bron hibp   # echte HIBP, pas na het abonnement (sleutel in .env)
+```
+
+De nagemaakte HIBP geeft dezelfde antwoorden als de echte API, ook een gevoelig lek en een spamlijst, zodat je ziet dat die wegvallen.
+
+**2. In de klantomgeving, alleen voor je eigen domein:** zet in `.env`
+
+```
+QBICLE_DATALEK=test
+QBICLE_DATALEK_TESTDOMEINEN=jouwdomein.nl
+QBICLE_DATALEK_BRON=nep-hibp     # of: hibp, met QBICLE_HIBP_API_KEY (na het abonnement)
+```
+
+Herstart met `bash scripts/klantomgeving.sh`, log in met de organisatie waarin `jouwdomein.nl` bevestigd is, en open `/o/<organisatie>/datalekken`. Er staat ook een melding bij het belletje. Binnen een minuut controleert de worker het domein. Klanten zien niets: er is geen menu-item, geen weekmailregel, en de worker kijkt alleen naar de testdomeinen. De nagemaakte bron weigert in productie.
+
 ## Aanzetten (later)
 
 ```
-QBICLE_DATALEK=aan
-QBICLE_HIBP_API_KEY=...      # nooit in code of chat
+QBICLE_HIBP_API_KEY=...          # stap 1, nooit in code of chat
+QBICLE_DATALEK_JURIST=akkoord    # stap 2, na akkoord van de jurist
+QBICLE_DATALEK=aan               # stap 3
 ```
 
-Lokaal proberen met verzonnen lekken: `QBICLE_DATALEK=aan QBICLE_DATALEK_BRON=test` (weigert in productie).
 
 ## Vragen voor Erik
 
-1. HIBP Pro afnemen? Eerst prijs voor ons aantal domeinen bekijken op haveibeenpwned.com/Subscription. Wij betalen of nemen niets af zonder jouw akkoord.
+1. ~~Welke bron?~~ Besloten: HIBP Pro (1-12-2026). Nog open: wanneer afnemen? Eerst prijs voor ons aantal domeinen bekijken op haveibeenpwned.com/Subscription. Wij betalen of nemen niets af zonder jouw akkoord.
 2. HIBP vragen of een SaaS die per klant het domein laat verifiëren (via hun API) onder "zoeken voor klanten" valt, en of de tekst "Bron: Have I Been Pwned" onderaan de pagina genoeg is als bronvermelding.
 
 ## Vragen voor de jurist
