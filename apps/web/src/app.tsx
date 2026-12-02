@@ -1177,7 +1177,20 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/koppelingen/meldingen', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    return c.html(<MeldkanalenPage user={ctx.user} org={ctx.org} info={await listMeldkanalen(p, ctx.s.user.id, ctx.org.id)} grens={await pakketgrens(p, ctx.org.id, 'meldkanalen')} />);
+    // Al eerder op "Dit wil ik" geklikt (staat in het logboek): dan tonen we "Genoteerd" in plaats van de knop.
+    const interesse = await p.pool.query<{ subject: string }>(
+      `SELECT DISTINCT subject FROM audit_log WHERE organization_id = $1 AND action = 'integratie.interesse'`,
+      [ctx.org.id],
+    );
+    return c.html(
+      <MeldkanalenPage
+        user={ctx.user}
+        org={ctx.org}
+        info={await listMeldkanalen(p, ctx.s.user.id, ctx.org.id)}
+        grens={await pakketgrens(p, ctx.org.id, 'meldkanalen')}
+        interesse={interesse.rows.map((r) => r.subject)}
+      />,
+    );
   });
 
   // Ontvanger van een e-mailkanaal: eerst een pagina met een knop, zodat linkscanners in mailprogramma's

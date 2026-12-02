@@ -82,8 +82,13 @@ label .hint { font-weight: 400; color: var(--muted); font-size: .84rem; }
 input[type=text], input[type=email], input[type=url], textarea, select { width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: 11px 12px; font: 400 1rem var(--f-ui); background: #fff; color: var(--fg); }
 textarea { min-height: 96px; resize: vertical; }
 .form-fout { background: var(--st-crit-bg); color: var(--st-crit); border-radius: 8px; padding: 10px 12px; font-size: .92rem; }
+.form-fout:not([hidden]) { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.form-fout-tekst { flex: 1 1 12em; }
+.form-fout-sluit { flex: none; margin: -4px -6px -4px auto; padding: 2px 8px; background: none; border: 0; color: inherit; font-size: 1.2rem; line-height: 1; cursor: pointer; border-radius: 6px; }
+.form-fout-sluit:hover, .form-fout-sluit:focus-visible { background: rgba(0,0,0,.06); }
 .melding { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font-size: .94rem; }
 .melding.ok { background: var(--st-ok-bg); border-color: #C7E6D6; color: var(--st-ok); }
+output.melding { display: block; }
 .melding.warn { background: var(--st-warn-bg); border-color: #F0DDBB; color: var(--st-warn); }
 
 /* Productkeuze (tabs zonder JavaScript, via :has) */

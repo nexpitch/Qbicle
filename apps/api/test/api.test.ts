@@ -199,6 +199,32 @@ describe.skipIf(!hasDb)('API v1', () => {
     expect(await res.json()).toEqual({ domain: 'tweede.nl' });
   });
 
+  it('"Dit wil ik" bij een integratie die na 1.0 komt registreert belangstelling', async () => {
+    const { INTEGRATIES } = await import('@qbicle/koppelingen');
+    const cookie = await signIn('interesse@bakkerij.nl');
+    const org = await (await call('POST', '/organisaties', { cookie, body: { name: 'Interesse BV', kind: 'klant' } })).json();
+    const later = INTEGRATIES.filter((i) => i.fase !== 'nu');
+    expect(later.map((i) => i.id)).toContain('azure-devops');
+    // Elke kaart onder "Komt later" moet werken, niet alleen Azure DevOps.
+    for (const i of later) {
+      const res = await call('POST', `/organisaties/${org.id}/integraties/${i.id}/interesse`, { cookie, body: {} });
+      expect(res.status, i.id).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, bericht: 'Genoteerd, we laten het je weten zodra het er is.' });
+    }
+    const onbekend = await call('POST', `/organisaties/${org.id}/integraties/bestaat-niet/interesse`, { cookie, body: {} });
+    expect(onbekend.status).toBe(404);
+    expect((await onbekend.json()).bericht).toBe('Deze koppeling kennen we niet. Herlaad de pagina en probeer het opnieuw.');
+    // Zelfde soort knop op Koppelingen ("Laat me weten wanneer het kan") werkt ook.
+    const { KOPPELINGEN } = await import('@qbicle/koppelingen');
+    for (const k of KOPPELINGEN.filter((x) => x.beschikbaarheid === 'binnenkort')) {
+      const res = await call('POST', `/organisaties/${org.id}/koppelingen/${k.id}/interesse`, { cookie, body: {} });
+      expect(res.status, k.id).toBe(200);
+    }
+    // Een id met vreemde tekens komt niet eens bij de catalogus.
+    const raar = await call('POST', `/organisaties/${org.id}/integraties/${encodeURIComponent("x' OR 1=1")}/interesse`, { cookie, body: {} });
+    expect(raar.status).toBe(404);
+  });
+
   it('uitloggen maakt de cookie ongeldig', async () => {
     const cookie = await signIn('uit@bakkerij.nl');
     expect((await call('POST', '/auth/uitloggen', { cookie, body: {} })).status).toBe(204);
