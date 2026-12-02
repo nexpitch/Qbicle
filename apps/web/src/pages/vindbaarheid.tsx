@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { AssetDetail } from '@qbicle/platform';
+import type { AssetDetail, WebPartner } from '@qbicle/platform';
 import { Controle, controleTijd, Status } from '../layout.tsx';
 import type { AssetOnderdeel } from './assettabs.tsx';
 
@@ -88,7 +88,7 @@ function PuntRij(props: { p: Punt }) {
 
 const NIET_GECONTROLEERD = 'Wat we niet controleren: je plek in Google, wat AI-diensten over je zeggen, hoeveel bezoekers je hebt, en of een firewall bots tegenhoudt.';
 
-export function VindbaarheidSectie(props: { r: Rapport | null; site: string }) {
+export function VindbaarheidSectie(props: { r: Rapport | null; site: string; partners?: WebPartner[] | undefined }) {
   const { r } = props;
   const voet = (
     <p class="small muted">
@@ -113,6 +113,10 @@ export function VindbaarheidSectie(props: { r: Rapport | null; site: string }) {
   const mail = `mailto:?subject=${encodeURIComponent(bericht.onderwerp)}&body=${encodeURIComponent(bericht.tekst)}`;
   const aandacht = r.punten.filter((p) => p.stand === 'aandacht');
   const rest = r.punten.filter((p) => p.stand !== 'aandacht');
+  // Een eigen partner die helpt met websites of vindbaarheid: dan gaat de knop direct naar hen.
+  const partner = props.partners?.find((p) => p.email) ?? null;
+  const partnerMail = partner ? `mailto:${encodeURIComponent(partner.email!)}?subject=${encodeURIComponent(bericht.onderwerp)}&body=${encodeURIComponent(bericht.tekst)}` : null;
+  const partnerZin = partner ? `${partner.naam} helpt je ook met ${partner.soorten.includes('marketing') ? 'vindbaarheid' : 'je website'}.` : null;
 
   return (
     <section class="card stack" aria-labelledby="vb-kop" data-vindbaarheid>
@@ -129,7 +133,7 @@ export function VindbaarheidSectie(props: { r: Rapport | null; site: string }) {
           stand="nog_niet"
           op={r.gezienOp}
           titel={`${t.aandacht} ${t.aandacht === 1 ? 'punt houdt' : 'punten houden'} zoekmachines mogelijk tegen.`}
-          tekst="Je webbouwer of marketingpartij kan nakijken of dit bewust is."
+          tekst={partnerZin ? `${partnerZin} Zij kunnen nakijken of dit bewust is.` : 'Je webbouwer of marketingpartij kan nakijken of dit bewust is.'}
         />
       ) : t.ok ? (
         <Controle stand="ok" op={r.gezienOp} titel={`We vonden niets op ${props.site.replace(/^https?:\/\//, '')} dat zoekmachines tegenhoudt.`} tekst={t.niet ? `${t.niet} ${t.niet === 1 ? 'punt' : 'punten'} konden we niet controleren.` : undefined} />
@@ -137,7 +141,16 @@ export function VindbaarheidSectie(props: { r: Rapport | null; site: string }) {
         <Controle stand="niet" titel="Niet gecontroleerd." tekst={`Robots.txt en de voorpagina waren niet te lezen. Bekeken ${controleTijd(r.gezienOp)}.`} />
       )}
 
-      {t.aandacht ? (
+      {t.aandacht && partner ? (
+        <div class="row">
+          <a class="btn" href={partnerMail!}>
+            Stuur naar {partner.naam}
+          </a>
+          <button type="button" class="btn secondary klein" data-kopieer={bericht.tekst}>
+            Kopieer het bericht
+          </button>
+        </div>
+      ) : t.aandacht ? (
         <div class="row">
           <a class="btn" href={mail}>
             Stuur naar je webbouwer of marketingpartij

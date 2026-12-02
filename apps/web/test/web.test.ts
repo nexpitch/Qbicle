@@ -497,6 +497,17 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(www).toContain('dat zoekmachines tegenhoudt');
       expect(www).not.toContain('Stuur naar je webbouwer of marketingpartij');
       expect(vb.join('')).not.toMatch(/style="/);
+      // Partnersoort: heeft de klant een partner voor webbouw of marketing, dan gaat de knop naar die partner.
+      const partner = (await p.pool.query<{ id: string }>(`INSERT INTO organization (name, kind, partner_soorten) VALUES ('Webbureau Zon', 'it-partner', '{webbouw,marketing}') RETURNING id`)).rows[0]!.id;
+      const pu = (await p.pool.query<{ id: string }>(`INSERT INTO app_user (email) VALUES ('info@webbureau-zon.example') RETURNING id`)).rows[0]!.id;
+      await p.pool.query(`INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')`, [partner, pu]);
+      await p.pool.query(`INSERT INTO partner_access (partner_org_id, client_org_id, access) VALUES ($1, $2, 'lezer')`, [partner, org]);
+      const shopLink = [...new Set(siteLinks)][vb.indexOf(shop)]!;
+      const metPartner = (await (await get(`${shopLink}?tab=vindbaarheid`)).text()).match(/<section class="card stack" aria-labelledby="vb-kop".*?<\/section>/s)![0];
+      expect(metPartner).toContain('Stuur naar Webbureau Zon');
+      expect(metPartner).toContain('href="mailto:info%40webbureau-zon.example?subject=Vindbaarheid');
+      expect(metPartner).toContain('Webbureau Zon helpt je ook met vindbaarheid.');
+      await p.pool.query(`DELETE FROM partner_access WHERE partner_org_id = $1`, [partner]);
 
       // Kop van het overzicht: één zin met één link, geen lijst met domeinnamen of "en 1 meer".
       const kop = html.match(/<p class="kop-domeinen">.*?<\/p>/s)![0];

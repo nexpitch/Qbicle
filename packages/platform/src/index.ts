@@ -14,6 +14,7 @@ export * from './orgbeheer.ts';
 export * from './members.ts';
 export * from './contacts.ts';
 export * from './partners.ts';
+export * from './partnersoort.ts';
 export * from './partnerportaal.ts';
 export * from './partnercommissie.ts';
 export * from './partnerportaal-vlag.ts';

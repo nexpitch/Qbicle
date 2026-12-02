@@ -1,5 +1,5 @@
 import { existsSync, writeFileSync } from 'node:fs';
-import { commissiefactuurVoorQbicle, listCommissiefacturen, SYSTEM_ACTOR, zetCommissiefactuurStatus, type UitbetalingStatus } from '@qbicle/platform';
+import { leesSoorten, PARTNER_SOORT_NAAM, zetPartnerSoorten, commissiefactuurVoorQbicle, listCommissiefacturen, SYSTEM_ACTOR, zetCommissiefactuurStatus, type UitbetalingStatus } from '@qbicle/platform';
 import { cockpitFromEnv } from './from-env.ts';
 import { isStaffRole, STAFF_ROLE_LABEL } from './core/roles.ts';
 import { addStaff, hasStaff, listStaff, resetStaffMfa } from './core/staff.ts';
@@ -22,6 +22,9 @@ import { amsterdamDate, prepareRun } from './core/collections.ts';
  *   npm run cockpit:beheer -- commissie-goedkeuren <id>
  *   npm run cockpit:beheer -- commissie-afwijzen <id> "<reden voor de partner>"
  *   npm run cockpit:beheer -- commissie-betaald <id>
+ *
+ * Partnersoort (docs/vindbaarheid.md): wat een partner doet. Klanten met een vindbaarheidspunt zien dan hun partner.
+ *   npm run cockpit:beheer -- partner-soort <partner-organisatie-id> it-beheer,webbouw,marketing
  */
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -49,6 +52,14 @@ try {
       if (!r) throw new Error(`Geen actieve medewerker ${arg1 ?? ''}`);
       await resetStaffMfa(cockpit, r.user_id, actor);
       console.log(`MFA van ${r.email} is gereset. Bij de volgende keer inloggen stelt die opnieuw een authenticator in.`);
+      break;
+    }
+    case 'partner-soort': {
+      // Wat een partner doet (it-beheer, webbouw, marketing). Klanten met een vindbaarheidspunt zien dan de partner.
+      if (!arg1 || !arg2) throw new Error('Gebruik: partner-soort <partner-organisatie-id> <it-beheer,webbouw,marketing>');
+      const soorten = leesSoorten(arg2);
+      const r = await zetPartnerSoorten(cockpit.p.pool, arg1, soorten);
+      console.log(`${r.naam}: ${soorten.map((s) => PARTNER_SOORT_NAAM[s]).join(', ') || 'geen soort'}.`);
       break;
     }
     case 'heeft-medewerkers': {

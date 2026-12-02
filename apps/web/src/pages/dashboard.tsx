@@ -18,7 +18,7 @@ import type {
   SysteemRegister,
   TrendPoint,
 } from '@qbicle/platform';
-import { actiesFilterUrl, PLATFORM_KEUZES, platformLabel, type PlatformKeuze, type WebsitePlatform } from '@qbicle/platform';
+import { actiesFilterUrl, PLATFORM_KEUZES, platformLabel, type PlatformKeuze, type WebPartner, type WebsitePlatform } from '@qbicle/platform';
 import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, DEMO_DOMAIN, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
@@ -1372,6 +1372,8 @@ export function AssetPage(
     tab?: string;
     nagemaakt?: Map<string, { x: NagemaaktDomein; oordeel?: NagemaaktBeoordeling }>;
     wp?: { k: WpKoppeling; magBeheren: boolean; grens?: Pakketgrens | null };
+    /** Partners van de klant die helpen met websites of vindbaarheid (partnersoort webbouw/marketing). */
+    webPartners?: WebPartner[];
   },
 ) {
   const { a, org } = props;
@@ -1589,7 +1591,7 @@ export function AssetPage(
       key: 'vindbaarheid',
       titel: 'Vindbaarheid',
       ...vindbaarheidTab(a.vindbaarheid),
-      inhoud: <VindbaarheidSectie r={a.vindbaarheid} site={a.asset.label} />,
+      inhoud: <VindbaarheidSectie r={a.vindbaarheid} site={a.asset.label} partners={props.webPartners} />,
     });
   }
 

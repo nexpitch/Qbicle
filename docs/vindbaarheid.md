@@ -36,7 +36,7 @@ firewalls herkennen echte bots aan hun IP-adres, dus zo'n proef zegt niets zeker
 3. Na de volgende scan staat het tabblad "Vindbaarheid" bij elke website. Voorbeelddata vult het
    tabblad ook zonder vlag (webshop met vier punten, www met AI-training geweerd, nieuws in orde).
 
-Geen nieuwe tabellen of migraties: het rapport staat in `asset_attribute` `web.vindbaarheid`.
+Het rapport staat in `asset_attribute` `web.vindbaarheid` (geen nieuwe tabel). Migratie 0095 is alleen voor de partnersoort; daarna `db/rollen/app-rol.sql` opnieuw draaien.
 
 ## Code
 
@@ -44,3 +44,17 @@ Geen nieuwe tabellen of migraties: het rapport staat in `asset_attribute` `web.v
 - Check: `packages/scanner/src/checks/vindbaarheid.ts` (`web.vindbaarheid`, in `BUITEN_SCORE_CHECKS`)
 - Opslag: `packages/worker/src/store.ts`; lezen: `vindbaarheidUit` in `packages/platform/src/dashboard.ts`
 - Tabblad: `apps/web/src/pages/vindbaarheid.tsx`; demo voor screenshots: `scripts/vindbaarheid-demo.ts`
+
+## Partnersoort: doorverwijzen naar webbouwer of marketingpartij
+
+Besluit Erik 2-12-2026: in 1.0. Een partner heeft één of meer soorten: `it-beheer`, `webbouw`,
+`marketing` (kolom `organization.partner_soorten`, migratie 0095). Heeft een klant een partner
+met webbouw of marketing, dan zegt het tabblad Vindbaarheid "Webbureau Zon helpt je ook met
+vindbaarheid." en gaat de knop "Stuur naar Webbureau Zon" direct naar een eigenaar van die partner.
+Zonder zo'n partner blijft het "Stuur naar je webbouwer of marketingpartij".
+
+Zetten (Qbicle, bij het aanmelden van een partner):
+`npm run cockpit:beheer -- partner-soort <partner-organisatie-id> webbouw,marketing`
+
+Na de partneromgeving (PR 120): partner kiest het zelf onder Account. Later (1.1): klant zonder
+zo'n partner krijgt een lijst met Qbicle-partners voor webbouw en marketing.
