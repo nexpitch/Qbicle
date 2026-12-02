@@ -13,6 +13,7 @@
 #   docker compose --profile web up web                      klantomgeving op http://localhost:3000
 #   docker compose --profile cockpit up cockpit              interne cockpit op http://localhost:3100
 #                                                            (makkelijker: bash scripts/cockpit.sh)
+#   bash scripts/wordpress-test.sh                           test-WordPress op http://localhost:8088 met de Qbicle-plug-in
 #   bash scripts/mijn-netwerk.sh                             eerste test eigen netwerk (Mac), zie docs/eerste-netwerktest.md
 services:
   # Qbicle Connector (bèta), lokaal testen tegen de klantomgeving: bash scripts/connector-test.sh
@@ -408,6 +409,70 @@ services:
       - "127.0.0.1:${QBICLE_COCKPIT_PORT:-3100}:3100"
     entrypoint: ["node_modules/.bin/tsx", "apps/cockpit/src/server.ts"]
 
+  # Test-WordPress voor de Qbicle-plug-in (bash scripts/wordpress-test.sh). Alleen op je eigen computer bereikbaar.
+  # De plug-in praat met de klantomgeving via http://web:3000 en meldt zich als de website uit Qbicle (QBICLE_SITE),
+  # zodat een koppelcode voor die website hier werkt. Er staat niets in: alles wat hier gebeurt is test.
+  wordpress-db:
+    image: mariadb:11
+    profiles: ["wordpress"]
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: wordpress
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - qbicle-wordpress-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 20
+
+  wordpress:
+    image: wordpress:${QBICLE_WP_VERSIE:-latest}
+    profiles: ["wordpress"]
+    depends_on:
+      wordpress-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${QBICLE_WP_PORT:-8088}:80"
+    extra_hosts:
+      # Zodat je ook een Qbicle buiten Docker kunt gebruiken: QBICLE_WP_API=http://host.docker.internal:3000/api/v1
+      - "host.docker.internal:host-gateway"
+    environment:
+      WORDPRESS_DB_HOST: wordpress-db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: wordpress
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_CONFIG_EXTRA: |
+        define('QBICLE_API', getenv('QBICLE_API') ?: 'http://web:3000/api/v1');
+        define('QBICLE_SITE', getenv('QBICLE_SITE') ?: 'https://www.voorbeeldbedrijf.example');
+        define('WP_ENVIRONMENT_TYPE', 'local');
+      QBICLE_API: ${QBICLE_WP_API:-http://web:3000/api/v1}
+      QBICLE_SITE: ${QBICLE_WP_SITE:-https://www.voorbeeldbedrijf.example}
+    volumes:
+      - qbicle-wordpress:/var/www/html
+
+  # wp-cli voor het eenmalig installeren van de test-WordPress (zelfde bestanden en database).
+  wordpress-cli:
+    image: wordpress:cli
+    profiles: ["wordpress"]
+    user: "33:33"
+    depends_on:
+      wordpress-db:
+        condition: service_healthy
+    environment:
+      WORDPRESS_DB_HOST: wordpress-db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: wordpress
+      WORDPRESS_DB_NAME: wordpress
+      HOME: /tmp
+      QBICLE_API: ${QBICLE_WP_API:-http://web:3000/api/v1}
+      QBICLE_SITE: ${QBICLE_WP_SITE:-https://www.voorbeeldbedrijf.example}
+    volumes:
+      - qbicle-wordpress:/var/www/html
+
 volumes:
+  qbicle-wordpress:
+  qbicle-wordpress-db:
   qbicle-connector-test:
   qbicle-db:

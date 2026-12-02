@@ -37,7 +37,8 @@
     "pentest": "tsx packages/pentest/src/cli.ts",
     "helpagent:concepten": "tsx scripts/helpagent-concepten.ts",
     "helpagent:risico": "tsx scripts/helpagent-risico.ts",
-    "helpagent:eval": "tsx packages/assistent/testset/testset.ts"
+    "helpagent:eval": "tsx packages/assistent/testset/testset.ts",
+    "wp:zip": "tsx scripts/wordpress-plugin-zip.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

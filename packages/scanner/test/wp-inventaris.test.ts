@@ -73,3 +73,31 @@ describe('overzicht van de WordPress-plug-in', () => {
     expect(wpInventarisUit({ versie: 2 })).toBeNull();
   });
 });
+
+describe('server via de plug-in: alleen wat gemeten is, en bij wie het ligt', () => {
+  const regel = (server: WpInventaris['server'], soort: string) => beoordeelInventaris({ ...INV, server }, NOW).regels.find((x) => x.soort === soort);
+
+  it('gedeelde hosting: geen /etc/os-release, wel soort en kernel -> "beheert je hoster", geen gok naar de distributie', () => {
+    const os = regel({ osFamilie: 'linux', kernel: '4.18.0-553.el8_10.x86_64' }, 'besturingssysteem')!;
+    expect(os).toMatchObject({ naam: 'Linux', versie: '', update: 'onbekend', beheer: 'hoster', wie: 'hosting' });
+    expect(os.uitleg).toContain('kernel 4.18.0-553.el8_10.x86_64');
+    expect(os.uitleg).toContain('Vraag je hoster');
+    expect(os.uitleg).not.toMatch(/Red Hat|AlmaLinux|in orde/);
+  });
+
+  it('webserver zonder versie: niet te beoordelen, beheert je hoster, telt niet als noodzakelijke update', () => {
+    const w = beoordeelInventaris({ ...INV, server: { webserver: 'nginx' } }, NOW);
+    expect(w.regels.find((x) => x.soort === 'webserver')).toMatchObject({ naam: 'nginx', versie: '', update: 'onbekend', beheer: 'hoster' });
+    expect(w.nodig.some((n) => /nginx/i.test(n.tekst))).toBe(false);
+  });
+
+  it('webserver mét versie (nginx geeft hem via PHP-FPM vaak toch door): gewoon beoordelen', () => {
+    expect(regel({ webserver: 'nginx', webserverVersie: '1.18.0' }, 'webserver')).toMatchObject({ versie: '1.18.0', update: 'einde' });
+    expect(regel({ webserver: 'nginx', webserverVersie: '1.18.0' }, 'webserver')!.beheer).toBeUndefined();
+  });
+
+  it('beheerde WordPress-hosting wordt genoemd; zonder osFamilie (oude plug-in) geen regel voor het besturingssysteem', () => {
+    expect(regel({ osFamilie: 'linux', hosting: 'kinsta' }, 'besturingssysteem')!.uitleg).toMatch(/^Je website draait bij Kinsta/);
+    expect(regel({ webserver: 'nginx' }, 'besturingssysteem')).toBeUndefined();
+  });
+});
