@@ -1,4 +1,5 @@
 import { herinneringVoor, HERINNERING_SOORTEN, HERINNERINGEN, WEIGHTS } from '@qbicle/score';
+import { datalekLancering, datalekStand, datalekZichtbaar } from './datalek.ts';
 import type { Platform } from './context.ts';
 import { assetLabel, CRIT_WEIGHT } from './dashboard.ts';
 import { many, one } from './db.ts';
@@ -50,6 +51,9 @@ export interface KoppelingMeldingInput {
   status: 'fout' | 'let_op';
   melding: string | null;
   sinds: Date | null;
+  /** Optioneel: eigen titel en link (voor meldingen die geen koppeling zijn, zoals de datalekcheck in testmodus). */
+  titel?: string;
+  href?: string;
 }
 
 /** Hoe ver we terugkijken. Ouder is geen nieuws meer; het staat dan in Acties of het logboek. */
@@ -133,10 +137,10 @@ export function bouwMeldingen(base: string, b: Bron, koppelingen: KoppelingMeldi
       sleutel: `koppeling:${k.id}:${k.status}`,
       soort: 'koppeling',
       groep: 'aandacht',
-      titel: k.status === 'fout' ? `De koppeling met ${k.naam} werkt niet meer` : `De koppeling met ${k.naam} vraagt aandacht`,
+      titel: k.titel ?? (k.status === 'fout' ? `De koppeling met ${k.naam} werkt niet meer` : `De koppeling met ${k.naam} vraagt aandacht`),
       over: k.melding,
       at: k.sinds ?? now,
-      href: `${base}/koppelingen/${k.id}`,
+      href: k.href ?? `${base}/koppelingen/${k.id}`,
     });
   }
   for (const s of b.scans) {
@@ -196,7 +200,22 @@ export async function getMeldingen(p: Platform, userId: string, organizationId: 
     one<{ meldingen_mail: boolean; weekmail: boolean }>(p.pool, 'SELECT meldingen_mail, weekmail FROM app_user WHERE id = $1', [userId]),
   ]);
   const las = new Set(gelezen.map((g) => g.sleutel));
-  const items = bouwMeldingen(`/o/${organizationId}`, bron, koppelingen).map((m) => ({
+  // Datalekcheck in testmodus: één vaste melding voor wie hem test (alleen organisaties met een testdomein).
+  const extra = [...koppelingen];
+  if (datalekStand() === 'test' && (await datalekZichtbaar(p.pool, organizationId))) {
+    const l = datalekLancering();
+    const open = l.stappen.filter((x) => !x.klaar).length;
+    extra.push({
+      id: 'datalekcheck',
+      naam: 'Datalekcheck',
+      status: 'let_op',
+      titel: `Datalekcheck staat in testmodus: nog ${open} ${open === 1 ? 'stap' : 'stappen'} voor klanten`,
+      melding: l.stappen.map((x, i) => `${i + 1}. ${x.titel}${x.klaar ? ' (klaar)' : ''}`).join(' · '),
+      sinds: null,
+      href: `/o/${organizationId}/datalekken`,
+    });
+  }
+  const items = bouwMeldingen(`/o/${organizationId}`, bron, extra).map((m) => ({
     ...m,
     gelezen: las.has(m.sleutel) || Boolean(tot && m.at <= tot.tot),
   }));

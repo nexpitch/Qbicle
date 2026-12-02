@@ -116,6 +116,12 @@ export function basisPakket(c: Pick<Catalog, 'basis'>): BasisPakket {
 export interface Catalog {
   btwPercentage: number;
   proefDagen: number;
+  /**
+   * Proef met betaalmethode vooraf (Erik, 1-12-2026): bij de start van de proef geeft de klant een
+   * betaalmethode (iDEAL-machtiging of kaart), de eerste incasso volgt pas na de proef. false = de
+   * oude proef zonder betaalgegevens.
+   */
+  proef: ProefRegels;
   /** Opzegtermijn in maanden (maand- en jaarabonnement). */
   opzegtermijnMaanden: number;
   /** Prijs per extra domein boven de pakketlimiet, in centen per maand excl. btw (Erik, 27-11: add-on). */
@@ -134,6 +140,16 @@ export interface PartnerCommissieRegels {
   /** Uitbetalen pas vanaf dit openstaande saldo (centen, excl. btw). Erik 1-12: €150 (eerst €450, verlaagd voor Qbicle Start). */
   uitbetaalDrempelCenten: number;
 }
+
+export interface ProefRegels {
+  betaalmethodeVooraf: boolean;
+  /** Bevestigingsbetaling waarmee de klant de machtiging geeft (centen, incl.). iDEAL vraagt minstens €0,01. */
+  bevestigingCenten: number;
+  /** Zoveel dagen voor het einde van de proef krijgt de eigenaar een herinneringsmail. */
+  herinneringDagenVoorEinde: number;
+}
+
+export const STANDAARD_PROEF: ProefRegels = { betaalmethodeVooraf: true, bevestigingCenten: 1, herinneringDagenVoorEinde: 3 };
 
 export const STANDAARD_COMMISSIE: PartnerCommissieRegels = { procent: 20, uitbetaalDrempelCenten: 15_000 };
 
@@ -237,7 +253,16 @@ export function parseCatalog(raw: unknown): Catalog {
     procent,
     uitbetaalDrempelCenten: pc.uitbetalenVanaf === undefined ? STANDAARD_COMMISSIE.uitbetaalDrempelCenten : euros(pc.uitbetalenVanaf, 'partnerCommissie.uitbetalenVanaf'),
   };
-  return { partnerCommissie, btwPercentage: btw, proefDagen: int(r.proefDagen ?? 14, 'proefDagen'), opzegtermijnMaanden: int(r.opzegtermijnMaanden ?? 1, 'opzegtermijnMaanden'), extraDomeinCenten: Math.round(extra * 100), plans, auditPackages, ...(basis ? { basis } : {}) };
+  const pr = (r.proef ?? {}) as Record<string, unknown>;
+  const proefDagen = int(r.proefDagen ?? 14, 'proefDagen');
+  const proef: ProefRegels = {
+    betaalmethodeVooraf: pr.betaalmethodeVooraf === undefined ? STANDAARD_PROEF.betaalmethodeVooraf : pr.betaalmethodeVooraf === true,
+    bevestigingCenten: pr.bevestigingsbedrag === undefined ? STANDAARD_PROEF.bevestigingCenten : euros(pr.bevestigingsbedrag, 'proef.bevestigingsbedrag'),
+    herinneringDagenVoorEinde: int(pr.herinneringDagenVoorEinde ?? STANDAARD_PROEF.herinneringDagenVoorEinde, 'proef.herinneringDagenVoorEinde'),
+  };
+  if (proef.bevestigingCenten < 1 || proef.bevestigingCenten > 100) fail('proef.bevestigingsbedrag moet tussen 0,01 en 1 euro liggen');
+  if (proef.herinneringDagenVoorEinde >= proefDagen) fail('proef.herinneringDagenVoorEinde moet kleiner zijn dan proefDagen');
+  return { proef, partnerCommissie, btwPercentage: btw, proefDagen, opzegtermijnMaanden: int(r.opzegtermijnMaanden ?? 1, 'opzegtermijnMaanden'), extraDomeinCenten: Math.round(extra * 100), plans, auditPackages, ...(basis ? { basis } : {}) };
 }
 
 export function loadCatalog(file = process.env.QBICLE_ABONNEMENTEN_BESTAND || DEFAULT_FILE): Catalog {
@@ -281,6 +306,7 @@ export function publicCatalog(c: Catalog) {
   return {
     btwPercentage: c.btwPercentage,
     proefDagen: c.proefDagen,
+    proefMetBetaalmethode: c.proef.betaalmethodeVooraf,
     opzegtermijnMaanden: c.opzegtermijnMaanden,
     extraDomeinPerMaand: c.extraDomeinCenten / 100,
     abonnementen: c.plans,

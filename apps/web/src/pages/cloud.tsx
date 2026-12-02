@@ -144,6 +144,10 @@ export interface CloudKoppelInfo {
   toestemmingsLink?: string;
   /** Azure: is er al toestemming gegeven (tenant bekend)? */
   tenant?: string | null;
+  /** Microsoft 365, Apps met toegang (vlag aan): link naar de toestemming voor de aparte app. */
+  appsToestemmingsLink?: string;
+  /** Microsoft 365, Apps met toegang: terug van Microsoft zonder (geldige) toestemming. */
+  appsMislukt?: boolean;
   /** Azure/Microsoft 365: Microsoft stuurde terug zonder toestemming. */
   toestemmingMislukt?: boolean;
 }

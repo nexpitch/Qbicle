@@ -1,5 +1,6 @@
 import type { Fetch } from '../google/client.ts';
 import { GraphClient, M365_RECHTEN } from './graph.ts';
+import { APPS_TEST_CLIENT, testAppsM365 } from '../appstoegang/testmodus.ts';
 import { GLOBALE_BEHEERDER, OUDE_METHODEN, type M365Beleid, type M365Gebruiker, type M365RolToewijzing, type M365Ruw } from './controles.ts';
 
 /**
@@ -136,13 +137,17 @@ export function m365TestFetch(variant: M365TestVariant = 'normaal', verzoeken: s
   const ps = personen(variant);
   const p1 = variant !== 'zonder_p1';
   const al429 = new Set<string>();
-  return (async (input: string | URL | Request) => {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     verzoeken.push(url.href);
     if (url.hostname === 'login.microsoftonline.com') {
       if (!url.pathname.startsWith(`/${M365_TEST_TENANT}/`)) return json(400, { error: 'invalid_request', error_codes: [90002] });
-      const roles = variant === 'te_veel_rechten' ? [...M365_RECHTEN, 'Mail.Read', 'Directory.ReadWrite.All'] : [...M365_RECHTEN];
-      return json(200, { token_type: 'Bearer', expires_in: 3599, access_token: fakeJwt({ tid: M365_TEST_TENANT, roles, appid: '00000000-0000-4000-8000-000000000abc' }) });
+      // De aparte app voor Apps met toegang heeft alleen Directory.Read.All.
+      const client = new URLSearchParams(String(init?.body ?? '')).get('client_id');
+      const apps = client === APPS_TEST_CLIENT;
+      const basis = apps ? ['Directory.Read.All'] : [...M365_RECHTEN];
+      const roles = variant === 'te_veel_rechten' ? [...basis, 'Mail.Read', 'Directory.ReadWrite.All'] : basis;
+      return json(200, { token_type: 'Bearer', expires_in: 3599, access_token: fakeJwt({ tid: M365_TEST_TENANT, roles, appid: apps ? APPS_TEST_CLIENT : '00000000-0000-4000-8000-000000000abc' }) });
     }
     if (url.hostname !== 'graph.microsoft.com') return json(404, {});
     const pad = url.pathname.replace(/^\/v1\.0/, '');
@@ -169,6 +174,16 @@ export function m365TestFetch(variant: M365TestVariant = 'normaal', verzoeken: s
     if (pad === '/roleManagement/directory/roleAssignments') return json(200, { value: rollen(variant, ps) });
     if (pad === '/security/secureScores') return json(200, { value: [secureScore(variant).score] });
     if (pad === '/security/secureScoreControlProfiles') return json(200, { value: secureScore(variant).profielen });
+    // Apps met toegang (marktdienst 3): bedrijfstoepassingen, toestemmingen en applicatierechten.
+    const apps = testAppsM365(variant === 'alles_goed');
+    if (pad === '/servicePrincipals') {
+      const filter = url.searchParams.get('$filter') ?? '';
+      const appId = /appId eq '([^']+)'/.exec(filter)?.[1];
+      return json(200, { value: appId ? apps.sps.filter((x) => x.appId === appId) : apps.sps.map(({ appRoles: _r, ...x }) => x) });
+    }
+    const toegewezen = /^\/servicePrincipals\/([^/]+)\/appRoleAssignedTo$/.exec(pad);
+    if (toegewezen) return json(200, { value: apps.rollen.find((x) => x.resource.id === decodeURIComponent(toegewezen[1]!))?.toewijzingen ?? [] });
+    if (pad === '/oauth2PermissionGrants') return json(200, { value: apps.grants });
     if (pad === '/auditLogs/signIns') return p1 ? json(200, { value: oudeInlogs(variant) }) : geenP1();
     return json(404, { error: { code: 'Request_ResourceNotFound', message: `Niet in de testdata: ${pad}` } });
   }) as Fetch;
@@ -176,6 +191,11 @@ export function m365TestFetch(variant: M365TestVariant = 'normaal', verzoeken: s
 
 export function m365TestClient(variant: M365TestVariant = 'normaal', verzoeken?: string[]): GraphClient {
   return new GraphClient({ tenantId: M365_TEST_TENANT, clientId: '00000000-0000-4000-8000-000000000abc', clientSecret: 'test-geheim', fetch: m365TestFetch(variant, verzoeken), wacht: async () => {}, nu: () => M365_TEST_NU });
+}
+
+/** De aparte app "Qbicle Apps met toegang" tegen dezelfde nagemaakte Graph. */
+export function m365AppsTestClient(variant: M365TestVariant = 'normaal', verzoeken?: string[]): GraphClient {
+  return new GraphClient({ tenantId: M365_TEST_TENANT, clientId: APPS_TEST_CLIENT, clientSecret: 'test-geheim-apps', fetch: m365TestFetch(variant, verzoeken), wacht: async () => {}, nu: () => M365_TEST_NU });
 }
 
 /** Geverifieerde domeinen van de voorbeeldorganisatie in Qbicle. */

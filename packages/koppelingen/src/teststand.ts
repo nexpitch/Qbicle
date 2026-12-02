@@ -13,6 +13,9 @@ import type { CloudAsset, CloudUitkomst } from './cloud/types.ts';
 import type { Dekking } from './google/client.ts';
 import { beoordeelM365, type M365Controle } from './microsoft365/controles.ts';
 import { M365_TEST_NU, testRuwM365 } from './microsoft365/testmodus.ts';
+import type { AppsToegangUitkomst } from './appstoegang/beoordeel.ts';
+import { appsToegangAan } from './appstoegang/vlag.ts';
+import { testAppsToegang } from './appstoegang/voorbeeld.ts';
 
 /**
  * Testmodus voor koppelingen. Er wordt niets met een echte dienst verbonden:
@@ -60,6 +63,13 @@ export interface KoppelingStand {
   controles?: M365Controle[];
   /** Microsoft 365: Secure Score in procenten, ter informatie. */
   secureScore?: number | null;
+  /** Microsoft 365 en Google Workspace: apps met toegang en vergeten accounts (vlag QBICLE_APPS_TOEGANG). */
+  appsToegang?: AppsToegangUitkomst;
+  /**
+   * Microsoft 365: aparte toestemming voor de app "Qbicle Apps met toegang" (alleen Directory.Read.All).
+   * Los van de koppeling zelf, zodat de klant dit recht apart geeft en apart kan stoppen.
+   */
+  appsToestemming?: { tenant: string; door: string; op: Date } | null;
 }
 
 export interface CloudGegevens {
@@ -209,6 +219,8 @@ export class KoppelingenTeststand {
     delete s.cloud;
     delete s.controles;
     delete s.secureScore;
+    delete s.appsToegang;
+    delete s.appsToestemming;
     s.status = 'wacht_op_it';
     s.gestartOp = this.now();
     this.log(s, `Koppeling gestart door ${door}. Wacht op toestemming van IT.`);
@@ -272,6 +284,8 @@ export class KoppelingenTeststand {
       delete s.assets;
     }
     if (k.id === 'google-workspace') s.mailbescherming = beoordeelWorkspace(testRuwWorkspace(), TEST_NU).mailbescherming;
+    // Google: geen extra recht nodig. Microsoft: pas na een eigen toestemming (appsToestemming).
+    if (k.id === 'google-workspace' && appsToegangAan(org)) s.appsToegang = testAppsToegang(k.id);
     this.log(s, 'Toestemming gevonden. Rechten gecontroleerd.');
     this.log(s, `Eerste ronde: instellingen gelezen, ${s.bevindingen.length} bevindingen.`);
     return structuredClone(s);
@@ -289,6 +303,8 @@ export class KoppelingenTeststand {
     delete s.mailbescherming;
     delete s.controles;
     delete s.secureScore;
+    delete s.appsToegang;
+    delete s.appsToestemming;
     delete s.assets;
     delete s.dekking;
     delete s.cloud;
@@ -316,7 +332,7 @@ export class KoppelingenTeststand {
    * Echte controle gelukt (vlag aan). Zolang de dagelijkse uitlezing nog niet gebouwd is, staan
    * alle onderdelen eerlijk op "niet gecontroleerd" tenzij er een uitkomst is meegegeven.
    */
-  echtGecontroleerd(org: string, id: string, r: { teVeel: string[]; uitkomst?: CloudUitkomst & { controles?: M365Controle[]; secureScore?: number | null }; notitie: string; ontbrekend?: string[] }): KoppelingStand {
+  echtGecontroleerd(org: string, id: string, r: { teVeel: string[]; uitkomst?: CloudUitkomst & { controles?: M365Controle[]; secureScore?: number | null }; notitie: string; ontbrekend?: string[]; appsToegang?: AppsToegangUitkomst }): KoppelingStand {
     const k = this.koppeling(id);
     const s = this.stand(org, k.id);
     if (s.status !== 'wacht_op_it' && s.status !== 'fout') throw new KoppelingFout('verkeerde_stap', 'Start eerst de koppeling.');
@@ -334,7 +350,38 @@ export class KoppelingenTeststand {
       s.secureScore = r.uitkomst.secureScore ?? null;
       delete s.assets; // Microsoft 365 levert geen internetgerichte onderdelen op
     }
+    if (r.appsToegang) s.appsToegang = r.appsToegang;
+    else if (!s.appsToestemming) delete s.appsToegang;
     this.log(s, r.notitie);
+    return structuredClone(s);
+  }
+
+  /** Microsoft 365: de klant gaf de app "Qbicle Apps met toegang" toestemming. Alleen voor dezelfde tenant als de koppeling. */
+  appsToestemmingGegeven(org: string, tenant: string, door: string): KoppelingStand {
+    const s = this.stand(org, 'microsoft365');
+    if (s.status !== 'actief' && s.status !== 'let_op') throw new KoppelingFout('verkeerde_stap', 'Koppel eerst Microsoft 365.');
+    if (!s.cloud?.tenant || s.cloud.tenant.toLowerCase() !== tenant.toLowerCase()) throw new KoppelingFout('verkeerde_stap', 'Deze toestemming hoort bij een andere Microsoft 365-omgeving dan jullie koppeling.');
+    s.appsToestemming = { tenant: s.cloud.tenant, door, op: this.now() };
+    this.log(s, `Toestemming voor Apps met toegang (leesrecht Directory.Read.All) gegeven door ${door}.`);
+    return structuredClone(s);
+  }
+
+  /** Microsoft 365: uitkomst van Apps met toegang vastleggen (na de aparte toestemming). */
+  appsGelezen(org: string, uitkomst: AppsToegangUitkomst, notitie: string): KoppelingStand {
+    const s = this.stand(org, 'microsoft365');
+    if (!s.appsToestemming) throw new KoppelingFout('verkeerde_stap', 'Geef eerst toestemming voor Apps met toegang.');
+    s.appsToegang = uitkomst;
+    this.log(s, notitie);
+    return structuredClone(s);
+  }
+
+  /** Stoppen met Apps met toegang: uitkomst direct gewist. Het recht zelf haalt de klant weg bij Microsoft. */
+  appsStoppen(org: string, door: string): KoppelingStand {
+    const s = this.stand(org, 'microsoft365');
+    if (!s.appsToestemming && !s.appsToegang) throw new KoppelingFout('verkeerde_stap', 'Apps met toegang staat niet aan.');
+    delete s.appsToestemming;
+    delete s.appsToegang;
+    this.log(s, `Apps met toegang gestopt door ${door}. Uitkomst gewist. Verwijder bij Microsoft de app "Qbicle Apps met toegang" om het leesrecht in te trekken.`);
     return structuredClone(s);
   }
 
