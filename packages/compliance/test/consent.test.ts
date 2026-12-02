@@ -137,6 +137,25 @@ describe.skipIf(!browser)('cookiecheck in een echte browser', () => {
     expect(hits).not.toContain('elders.test/');
   }, 60_000);
 
+  it('herkent ook andere trackers: verzoeken, cookies, opslag en zelf gehoste Matomo', async () => {
+    const { ev } = await check('veel.test');
+    const voor = ev.seen['geen-keuze'].map((t) => t.name);
+    expect(voor).toEqual(
+      expect.arrayContaining(['HubSpot', 'Hotjar', 'LinkedIn Insight Tag', 'Matomo', 'Microsoft Clarity', 'Pinterest Tag', 'TikTok Pixel']),
+    );
+    const tiktok = ev.seen['geen-keuze'].find((t) => t.name === 'TikTok Pixel')!;
+    expect(tiktok.storage).toContain('tt_sessionId');
+    expect(ev.seen['geen-keuze'].find((t) => t.name === 'Hotjar')!.storage).toContain('_hjSessionStorageTest');
+    const matomo = ev.seen['geen-keuze'].find((t) => t.name === 'Matomo')!;
+    expect(matomo.viaEigenDomein).toBe(true);
+    // Plausible meet zonder cookies: wel getoond, geen bevinding.
+    expect(ev.otherSeen['geen-keuze'].map((t) => t.name)).toContain('Plausible');
+    expect(outcome(ev, 'consent.voor_keuze').findings.map((f) => f.discriminator)).not.toContain('Plausible');
+    // Onbekende partij wordt getoond; een lettertype niet.
+    expect(ev.unknownThirdParties).toEqual(['onbekend-netwerk.example']);
+    expect(ev.coverage.trackers).toBeGreaterThan(50);
+  }, 60_000);
+
   it('levert bevindingen in het bestaande model, met gewichten voor elke sleutel', async () => {
     const { ev } = await check('fout.test');
     const asset = { type: 'website' as const, value: 'http://fout.test/', source: 'opgegeven', visibility: 'primair' as const };

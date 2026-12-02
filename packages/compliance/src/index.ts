@@ -1,5 +1,6 @@
 export * from './types.ts';
 export * from './trackers.ts';
+export * from './cookiedatabase.ts';
 export * from './banner.ts';
 export * from './visit.ts';
 export * from './evaluate.ts';

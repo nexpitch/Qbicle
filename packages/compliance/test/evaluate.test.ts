@@ -38,7 +38,9 @@ describe('herkennen van trackers', () => {
   it('op cookienaam', () => {
     expect(trackerForCookie({ name: '_ga_ABC123' })?.id).toBe('google-analytics');
     expect(trackerForCookie({ name: '_hjSessionUser_1' })?.id).toBe('hotjar');
-    expect(trackerForCookie({ name: 'PHPSESSID' })).toBeUndefined();
+    // Functionele cookie: wel bekend (Open Cookie Database), maar geen toestemming nodig.
+    expect(trackerForCookie({ name: 'PHPSESSID' })?.category ?? 'functioneel').toBe('functioneel');
+    expect(trackerForCookie({ name: 'onze_eigen_voorkeur' })).toBeUndefined();
   });
   it('op host en pad: facebook.com telt alleen voor het meetpixel /tr', () => {
     expect(trackerForRequest({ host: 'www.facebook.com', url: 'https://www.facebook.com/tr?id=1' })?.category).toBe('marketing');
