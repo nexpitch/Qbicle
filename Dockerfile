@@ -3,7 +3,13 @@
 # Scannen: docker run --rm qbicle-scanner voorbeeld.nl
 # API:     zie de service 'api' in docker-compose.yml
 FROM node:25-alpine
-# Beveiligingsupdates van Alpine (bijv. OpenSSL) meenemen, ook als de node-image nog niet is bijgewerkt.
+# Beveiligingsupdates van Alpine meenemen die nog niet in de node-image zitten (bijv. OpenSSL).
+RUN apk upgrade --no-cache
+
+# Beveiligingsupdates van Alpine (bijv. openssl) meenemen, ook als het node-image nog niet is bijgewerkt.
+RUN apk upgrade --no-cache
+
+# Beveiligingsupdates van Alpine (bijv. openssl) direct meenemen, ook als de node-image nog niet is bijgewerkt.
 RUN apk upgrade --no-cache
 
 WORKDIR /app
