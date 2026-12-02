@@ -266,7 +266,7 @@ export function bewakingStand(f: {
       zin: 'Er is iets veranderd. Klopt dit? Eén klik is genoeg.', knop: { label: 'Beoordelen', href: `${f.base}/bewaking#afwijkend` } };
   }
   if (!f.domeinen) {
-    return { soort: 'geen_domein', getal: 0, eenheid: 'domeinen bewaakt', zin: 'Bevestig een domein; daarna begint de bewaking vanzelf.', knop: { label: 'Naar domeinen', href: `${f.base}/domeinen` } };
+    return { soort: 'geen_domein', getal: 0, eenheid: 'domeinen bewaakt', zin: 'Bevestig een domein; daarna begint de bewaking vanzelf.', knop: { label: 'Naar domeinen', href: `${f.base}/assets?onderdeel=domeinen` } };
   }
   if (!f.abonnement) {
     return { soort: 'uit', getal: 0, eenheid: 'controles gepland', zin: 'De bewaking loopt alleen met een abonnement. Wat je nu ziet, is de stand van de laatste scan.', knop: { label: 'Kies een pakket', href: `${f.base}/abonnement` } };

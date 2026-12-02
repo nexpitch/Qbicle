@@ -17,7 +17,14 @@ De hoofdpagina van een organisatie (`/o/<org>/overzicht`). Opbouw, van boven naa
 5. **Urgentie over tijd**, **Sinds vorige maand** (opgelost en nieuw) en **Activiteit**.
 
 Daarnaast: `/o/<org>/assets` (alle assets, filter per soort), `/o/<org>/assets/<id>` (bevindingen met zekerheid,
-wat te doen, CVE's en bronnen) en `/o/<org>/domeinen` (toevoegen en bevestigen via DNS of admin@/postmaster@).
+wat te doen, CVE's en bronnen) en `/o/<org>/assets?onderdeel=domeinen` (Assets › Domeinen).
+
+**Domeinen staan onder Assets** (Erik, 2-12-2026: één plek per ding). Er is geen los menu-item Domeinen meer.
+Assets › Domeinen toont de domein-assets, daarboven de domeinen die nog wachten (nog bevestigen of nog niet
+gescand) en daaronder het beheer: bevestigen via DNS of admin@/postmaster@, TXT-record, scans, suggesties en
+toevoegen (`#domein-toevoegen`). De knop "Domein toevoegen" staat op Assets en Assets › Domeinen. Het oude adres
+`/o/<org>/domeinen` stuurt door (301) met de meldingen (`?toegevoegd=`, `?mail=`, ...) erbij; `…/domeinen/<id>/beheren`
+en `…/domeinen/<id>/waar` blijven bestaan, met het kruimelpad Assets › Domeinen.
 
 ## Hoe de cijfers ontstaan
 

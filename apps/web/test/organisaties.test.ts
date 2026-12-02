@@ -101,7 +101,7 @@ describe.skipIf(!hasDb)('organisatiekeuze in de web-app', () => {
 
     const lijst = (await (await req(`/api/v1/organisaties/${hier}/domeinen/lijst`, 'POST', { domeinen: 'privacyminds.nl' }, cookie)).json()) as any;
     expect(lijst).toMatchObject({ aantal: 0, bestaatAl: 0, eldersTekst: 'privacyminds.nl' });
-    const pagina = await (await web.request(`/o/${hier}/domeinen?toegevoegd=0&bestaat=0&elders=privacyminds.nl&bevestigd=`, { headers: { cookie } })).text();
+    const pagina = await (await web.request(`/o/${hier}/assets?onderdeel=domeinen&toegevoegd=0&bestaat=0&elders=privacyminds.nl&bevestigd=`, { headers: { cookie } })).text();
     expect(pagina).toContain('staat in je organisatie');
     expect(pagina).toContain('Oude test');
     expect(pagina).toContain('Verplaats naar Verplaats BV');

@@ -236,7 +236,7 @@ export function MailNamensJouPage(props: { user: PageUser; org: NavOrg; o: MailN
   if (!o.adres) {
     stand = { kind: 'unk', getal: '–', eenheid: 'niet gecontroleerd', label: 'Nog niet beschikbaar', zin: 'Het ontvangen van rapporten staat nog niet aan. Niet gecontroleerd is niet hetzelfde als in orde.' };
   } else if (!eerste) {
-    stand = { kind: 'unk', getal: '–', eenheid: 'niet gecontroleerd', label: 'Niet gecontroleerd', zin: 'We kijken alleen naar domeinen die bewezen van jullie zijn.', knop: { tekst: 'Domein bevestigen', href: `/o/${org.id}/domeinen` } };
+    stand = { kind: 'unk', getal: '–', eenheid: 'niet gecontroleerd', label: 'Niet gecontroleerd', zin: 'We kijken alleen naar domeinen die bewezen van jullie zijn.', knop: { tekst: 'Domein bevestigen', href: `/o/${org.id}/assets?onderdeel=domeinen` } };
   } else if (eerste.plan.stap === null || eerste.plan.stap === 0 || (eerste.plan.stap === 1 && !eerste.rapporten)) {
     stand = { kind: eerste.plan.stand === 'crit' ? 'crit' : 'unk', getal: '–', eenheid: 'nog geen rapporten', label: eerste.plan.label, zin: eerste.plan.zin, ...(eerste.plan.volgende ? { knop: { tekst: 'Rapporten aanzetten', href: `#stap-${eerste.domein}` } } : {}) };
   } else {
@@ -288,7 +288,7 @@ export function MailNamensJouPage(props: { user: PageUser; org: NavOrg; o: MailN
             {onbevestigd.map((d) => d.domein).join(', ')}: bevestig eerst dat {onbevestigd.length === 1 ? 'dit domein' : 'deze domeinen'} van jullie {onbevestigd.length === 1 ? 'is' : 'zijn'}, dan
             helpen we ook daar.
           </p>
-          <a class="btn secondary" href={`/o/${org.id}/domeinen`}>
+          <a class="btn secondary" href={`/o/${org.id}/assets?onderdeel=domeinen`}>
             Domein bevestigen
           </a>
         </section>
