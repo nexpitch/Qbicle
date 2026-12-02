@@ -15,6 +15,8 @@
  *
  * Bij --product en --demo wordt niets opgeslagen; de uitvoer gaat alleen naar je terminal.
  * Bij --lokaal komen een overzicht (rapport.html) en de inventaris (JSON) in de map van --uit.
+ * Met --ping --beheerpoorten (alleen eigen netwerk, uitdrukkelijke opdracht) ook per apparaat een vaste lijst beheerpoorten:
+ * één TCP-verbinding opzetten en direct sluiten, niets versturen of lezen.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,6 +32,7 @@ import { Secret, orgPseudonymKey } from './secrets.ts';
 import type { RouterConnector, RouterProduct } from './types.ts';
 import { VulnDb } from './vulns/db.ts';
 import { runLocal } from './lokaal.ts';
+import { BEHEERPOORTEN, controleerBeheerpoorten, type Beheerpoort } from './beheerpoorten.ts';
 import { deviceRows, parseNames, renderReport } from './rapport.ts';
 
 const PRODUCTS: RouterProduct[] = ['unifi', 'fritzbox', 'mikrotik', 'meraki'];
@@ -50,6 +53,7 @@ async function main(): Promise<number> {
       arp: { type: 'string' },
       uit: { type: 'string' },
       ping: { type: 'boolean' },
+      beheerpoorten: { type: 'boolean' },
       bonjour: { type: 'string' },
       namen: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
@@ -116,7 +120,8 @@ async function main(): Promise<number> {
   return result.sources.some((s) => s.outcome === 'error') ? 2 : 0;
 }
 
-async function local(values: { gateway?: string; arp?: string; uit?: string; ping?: boolean; json?: boolean; bonjour?: string; namen?: string }): Promise<number> {
+async function local(values: { gateway?: string; arp?: string; uit?: string; ping?: boolean; beheerpoorten?: boolean; json?: boolean; bonjour?: string; namen?: string }): Promise<number> {
+  if (values.beheerpoorten && !values.ping) throw new Error('--beheerpoorten mag alleen samen met --ping (scanopdracht van de eigenaar)');
   if (!values.gateway || !values.arp) throw new Error('Geef --gateway (adres van je modem) en --arp (bestand met de uitvoer van arp -a)');
   // Meegeleverd register (npm-pakket oui-data), aangevuld met een eigen download als die er is.
   const oui = OuiDb.bundled();
@@ -128,6 +133,14 @@ async function local(values: { gateway?: string; arp?: string; uit?: string; pin
   if (bonjour) tables.push({ format: 'dns-sd-macos', content: readFileSync(values.bonjour!, 'utf8') });
   const names = values.namen && existsSync(values.namen) ? parseNames(readFileSync(values.namen, 'utf8')) : new Map();
   const result = await runLocal({ gateway: values.gateway, tables, oui, now, askDevices: Boolean(values.ping) });
+  // Alleen met uitdrukkelijke opdracht: per apparaat een vaste lijst beheerpoorten aantikken (verbinden en meteen sluiten).
+  let beheerpoorten: Map<string, Beheerpoort[]> | undefined;
+  if (values.beheerpoorten) {
+    const ips = result.clients.map((c) => c.identifiers.find((i) => i.type === 'ip')?.value).filter((ip): ip is string => Boolean(ip));
+    ips.push(result.gateway);
+    console.log(`Beheerpoorten controleren op ${ips.length} apparaten (${BEHEERPOORTEN.length} poorten, alleen verbinden)...`);
+    beheerpoorten = await controleerBeheerpoorten(ips);
+  }
   const out = values.uit ?? '.';
   mkdirSync(out, { recursive: true });
   const stamp = now.toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
@@ -138,13 +151,14 @@ async function local(values: { gateway?: string; arp?: string; uit?: string; pin
     upnp: result.upnpLocation ?? null,
     bronnen: result.sources,
     meldingen: [...result.notes, ...result.readouts.flatMap((r) => r.warnings)],
-    apparaten: deviceRows(result, names),
+    beheerpoorten: beheerpoorten ? 'gecontroleerd' : 'niet gecontroleerd',
+    apparaten: deviceRows(result, names, beheerpoorten),
     assets: result.assets,
     bevindingen: result.findings,
     urgentie: { score: result.score.urgency, band: result.score.band.label },
   };
   writeFileSync(join(out, `inventaris-${stamp}.json`), JSON.stringify(inventory, null, 2));
-  writeFileSync(join(out, 'rapport.html'), renderReport(result, { generatedAt: now, pingSweep: Boolean(values.ping), names, bonjour }));
+  writeFileSync(join(out, 'rapport.html'), renderReport(result, { generatedAt: now, pingSweep: Boolean(values.ping), names, bonjour, beheerpoorten }));
   if (values.json) console.log(JSON.stringify(inventory, null, 2));
   else {
     print(result);

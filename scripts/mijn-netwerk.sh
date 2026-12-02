@@ -7,13 +7,14 @@
 #  1. Zoekt het adres van je modem of router (de gateway) en je eigen netwerk.
 #  2. Vraagt of je Qbicle opdracht geeft alle adressen in je eigen netwerk één keer te
 #     pingen (scanopdracht). Dan staan meer apparaten in de lijst. Zeg je nee, dan gebruiken
-#     we alleen wat je Mac al kent. Er wordt nooit op poorten gescand en er worden geen
+#     we alleen wat je Mac al kent. Poorten alleen als je dat apart toestaat (stap 2b) en er worden geen
 #     kwetsbaarheden uitgeprobeerd.
 #  3. Bewaart de ARP-tabel van je Mac (welke apparaten hij in het netwerk ziet) en luistert
 #     ~15 seconden naar Bonjour: namen, diensten en modellen die apparaten zelf aankondigen.
 #  4. Leest in Docker het modem uit via UPnP (zonder wachtwoord) en maakt het overzicht. Met
 #     scanopdracht vraagt het ook elk apparaat één keer om zijn UPnP-beschrijving (model).
 #     Namen die je in het overzicht zelf gaf (Downloads/qbicle-namen.csv) gaan mee.
+#     Optioneel (tweede vraag): per apparaat 12 vaste beheerpoorten aantikken (verbinden en sluiten).
 #  5. Opent netwerk/rapport.html in je browser.
 # Alles blijft op je eigen computer, in de map netwerk/ (staat niet in git).
 set -euo pipefail
@@ -50,7 +51,7 @@ if [[ "$mask" == "255.255.255.0" ]]; then
   echo "SCANOPDRACHT"
   echo "Mag Qbicle alle 254 adressen in $prefix.0/24 één keer pingen, zodat ook stille apparaten"
   echo "in de lijst komen? Doe dit alleen op je eigen netwerk (thuis of je eigen kantoor)."
-  echo "Er wordt niet op poorten gescand en er worden geen kwetsbaarheden uitgeprobeerd."
+  echo "Poorten vragen we hierna apart; er worden geen kwetsbaarheden uitgeprobeerd."
   read -r -p "Is dit jouw eigen netwerk en geef je die opdracht? (ja/nee) " answer
   if [[ "$answer" =~ ^[Jj] ]]; then
     {
@@ -68,6 +69,16 @@ if [[ "$mask" == "255.255.255.0" ]]; then
     done
     wait
     ping_flag=(--ping)
+    echo ""
+    echo "BEHEERPOORTEN (prototype lokale scan-connector)"
+    echo "Mag Qbicle bij elk gevonden apparaat 12 bekende beheerpoorten aantikken (bijv. Telnet 23,"
+    echo "webbeheer 80/443, camera 554, extern bureaublad 3389)? Per poort één verbinding die meteen"
+    echo "weer dicht gaat: er wordt niets verstuurd, niet ingelogd en niets uitgeprobeerd."
+    read -r -p "Ook beheerpoorten controleren op je eigen netwerk? (ja/nee) " answer2
+    if [[ "$answer2" =~ ^[Jj] ]]; then
+      echo "Aanvulling: per gevonden apparaat 12 vaste beheerpoorten aantikken (verbinden en sluiten, niets versturen of lezen). Akkoord gegeven." >> netwerk/scanopdracht.txt
+      ping_flag+=(--beheerpoorten)
+    fi
   else
     echo "Prima, dan gebruiken we alleen wat je Mac al kent."
   fi
