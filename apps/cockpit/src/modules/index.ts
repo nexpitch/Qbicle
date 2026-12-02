@@ -3,6 +3,7 @@ import { abonnementen } from './abonnementen.tsx';
 import { agents } from './agents.tsx';
 import { audit } from './audit.tsx';
 import { beveiliging } from './beveiliging.tsx';
+import { bronnen } from './bronnen.tsx';
 import { facturen } from './facturen.tsx';
 import { gebruik } from './gebruik.tsx';
 import { gebruikers } from './gebruikers.tsx';
@@ -38,6 +39,7 @@ export const MODULES: CockpitModule[] = [
   gebruik,
   shodan,
   gezondheid,
+  bronnen,
   status,
   support,
   agents,

@@ -33,7 +33,8 @@
     "m365": "tsx packages/koppelingen/src/microsoft365/cli.ts",
     "kennis:bijwerken": "tsx packages/scanner/src/kennis/bijwerken.ts",
     "kennis:wordpress": "tsx packages/scanner/src/kennis/wordpress-bijwerken.ts",
-    "pentest": "tsx packages/pentest/src/cli.ts"
+    "pentest": "tsx packages/pentest/src/cli.ts",
+    "bronnen:bijwerken": "tsx packages/ops/src/bronnen-bijwerken.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
