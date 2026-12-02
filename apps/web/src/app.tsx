@@ -146,6 +146,7 @@ import { shodanAan } from '@qbicle/shodan';
 import { ShodanPage, ShodanUitPage } from './pages/shodan.tsx';
 import { shodanPdf } from './shodanpdf.ts';
 import { shodanOverzicht, shodanRapport, shodanSuggesties } from '@qbicle/platform';
+import { webPartnersVanKlant } from '@qbicle/platform';
 import { leesAssetFilter } from '@qbicle/platform';
 import { getBedrijfsprofiel, profielCompleet } from '@qbicle/platform';
 import { aansluitingAan, bereikbaarheidAan, normaalIp, weergave } from '@qbicle/aansluiting';
@@ -746,7 +747,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       const opWordPress = Boolean(a.wordpress) || Boolean(a.webProfiel?.onderdelen.some((o) => o.key === 'wordpress'));
       if (opWordPress || k.status !== 'geen') wp = { k, magBeheren: can(ctx.access, 'domeinen:beheren'), grens: await pakketgrens(p, ctx.org.id, 'wordpress') };
     }
-    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} tab={c.req.query('tab') ?? (c.req.query('pg') ? 'persoonsgegevens' : undefined)} nagemaakt={nagemaakt} wp={wp} />);
+    // Partners die helpen met websites of vindbaarheid: alleen nodig als er iets na te kijken is.
+    const webPartners = a.vindbaarheid?.punten.some((x) => x.stand === 'aandacht') ? await webPartnersVanKlant(p.pool, ctx.org.id) : undefined;
+    return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} tab={c.req.query('tab') ?? (c.req.query('pg') ? 'persoonsgegevens' : undefined)} nagemaakt={nagemaakt} wp={wp} webPartners={webPartners} />);
   });
 
   app.get('/o/:org/domeinen', async (c) => {

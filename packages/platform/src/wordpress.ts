@@ -339,6 +339,16 @@ export function schoonSignalen(v: unknown): WpSignalenIn | undefined {
     const bw = iso(p.bijgewerkt);
     uit.privacy = { ingesteld: p.ingesteld, ...(g !== undefined ? { gepubliceerd: g } : {}), ...(bw ? { bijgewerkt: bw } : {}) };
   }
+  const vb = obj(s.vindbaarheid);
+  if (vb && typeof vb.zoekmachinesToegestaan === 'boolean') {
+    const bezoeken: NonNullable<WpSignalenIn['vindbaarheid']>['botBezoeken'] = {};
+    const ruw = obj(vb.botBezoeken) ?? {};
+    for (const bot of ['Googlebot', 'Bingbot', 'Applebot'] as const) {
+      const d = iso(ruw[bot]);
+      if (d) bezoeken[bot] = d;
+    }
+    uit.vindbaarheid = { zoekmachinesToegestaan: vb.zoekmachinesToegestaan, botBezoeken: bezoeken, paginacache: vb.paginacache === true };
+  }
   const bk = obj(s.backup);
   if (bk && Array.isArray(bk.bronnen) && Array.isArray(bk.bestanden)) {
     const nb = (x: unknown) => (typeof x === 'boolean' ? x : null);

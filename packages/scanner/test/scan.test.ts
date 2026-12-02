@@ -1,5 +1,4 @@
-import { BUITEN_SCORE_CHECKS } from '@qbicle/score';
-import { WEIGHTS } from '@qbicle/score';
+import { BUITEN_SCORE_CHECKS, WEIGHTS } from '@qbicle/score';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -19,8 +18,10 @@ describe('scanDomain', () => {
     // DKIM is ok, alles is gecontroleerd
     // De softwarecheck is n.v.t.: de website vertelt geen versies. De twee subdomeincontroles
     // zijn n.v.t.: dit domein heeft geen subdomeinen.
-    // De toegankelijkheidscheck en de domeinverloopcheck tellen niet mee in de securitydekking (BUITEN_SCORE_CHECKS).
-    expect(r.score.coverage).toEqual({ done: CHECKS.length - 5, applicable: CHECKS.length - 5, pct: 100 });
+    // De toegankelijkheidscheck, de domeinverloopcheck en (als die aan staat) de vindbaarheidscheck
+    // tellen niet mee in de securitydekking (BUITEN_SCORE_CHECKS).
+    const n = CHECKS.length - 3 - CHECKS.filter((c) => BUITEN_SCORE_CHECKS.has(c.key)).length;
+    expect(r.score.coverage).toEqual({ done: n, applicable: n, pct: 100 });
     expect(r.score.coverageWarning).toBeNull();
   });
 
@@ -197,7 +198,8 @@ describe('een fout is nooit "in orde"', () => {
 describe('scoremodel dekt alle bevindingen', () => {
   it('elke bevindingssleutel in de checks heeft een gewicht', () => {
     const dir = join(import.meta.dirname, '../src/checks');
-    const checkKeys = new Set(CHECKS.map((c) => c.key));
+    // Checks achter een vlag (zoals web.vindbaarheid) staan niet altijd in CHECKS.
+    const checkKeys = new Set([...CHECKS.map((c) => c.key), ...BUITEN_SCORE_CHECKS]);
     const keys = new Set<string>();
     for (const file of readdirSync(dir)) {
       const src = readFileSync(join(dir, file), 'utf8');

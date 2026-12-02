@@ -22,6 +22,8 @@ export interface WpSignalenIn {
   tweestap?: { plugins: string[]; beheerders: number; beheerdersMet?: number };
   avg?: { open: number; ouderDan30Dagen: number; oudste?: string };
   privacy?: { ingesteld: boolean; gepubliceerd?: boolean; bijgewerkt?: string };
+  /** Plug-in 0.4+: WordPress-instelling voor zoekmachines en geverifieerde botbezoeken (zie vindbaarheid.php). */
+  vindbaarheid?: { zoekmachinesToegestaan: boolean; botBezoeken: Partial<Record<'Googlebot' | 'Bingbot' | 'Applebot', string>>; paginacache: boolean };
   backup?: {
     bronnen: { plugin: string; laatste?: string | null; gelukt?: boolean | null; extern?: boolean | null }[];
     bestanden: { plek: string; aantal: number; openbaar: boolean | null }[];

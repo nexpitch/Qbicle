@@ -24,6 +24,9 @@ export { lookalikeCheck, varianten, nagemaaktUitleg, makkelijkNamaakbaar, spfSta
 export * from './rdap.ts';
 export * from './toegankelijkheid.ts';
 export { toegankelijkheidCheck } from './checks/toegankelijkheid.ts';
+export * from './vindbaarheid.ts';
+export { BEKENDE_BOTS, type BekendeBot, type BotSoort } from './kennis/ai-bots.ts';
+export { vindbaarheidCheck, vindbaarheidAan } from './checks/vindbaarheid.ts';
 export * from './nieuws.ts';
 export { PRODUCTS, productByKey, type ProductDef } from './kennis/software.ts';
 export * from './contrast.ts';

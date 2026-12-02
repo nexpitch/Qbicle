@@ -154,3 +154,22 @@ describe('gedeeld', () => {
     expect(JSON.stringify(s)).toContain('…WXYZ');
   });
 });
+
+describe('Cloudflare: AI-bots blokkeren (vindbaarheid)', () => {
+  it('leest ai_bots_protection; zonder recht is het niet gecontroleerd', async () => {
+    const { leesCloudflare, cloudflareAiBotsZin } = await import('../src/cloud/cloudflare.ts');
+    const antwoord = (result: unknown, ok = true) => new Response(JSON.stringify({ success: ok, result, errors: ok ? [] : [{ message: 'Authentication error' }] }), { status: ok ? 200 : 403, headers: { 'content-type': 'application/json' } });
+    const f = (async (input: string | URL | Request) => {
+      const u = String(input);
+      if (u.includes('/zones?')) return antwoord([{ id: 'z1', name: 'voorbeeld.nl', status: 'active' }, { id: 'z2', name: 'tweede.nl', status: 'active' }]);
+      if (u.endsWith('/z1/bot_management')) return antwoord({ ai_bots_protection: 'block' });
+      if (u.endsWith('/z2/bot_management')) return antwoord(null, false);
+      return antwoord([]);
+    }) as typeof fetch;
+    const r = await leesCloudflare('x'.repeat(40), f);
+    expect(r.zones!.map((z) => z.aiBots)).toEqual(['block', null]);
+    expect(cloudflareAiBotsZin(r.zones![0]!)).toMatchObject({ stand: 'info' });
+    expect(cloudflareAiBotsZin(r.zones![0]!).zin).toContain('"AI-bots blokkeren" aan voor voorbeeld.nl');
+    expect(cloudflareAiBotsZin(r.zones![1]!).stand).toBe('niet');
+  });
+});

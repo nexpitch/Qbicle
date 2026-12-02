@@ -17,6 +17,7 @@ export type KoppelingId =
   | 'aws'
   | 'azure'
   | 'google-cloud'
+  | 'google-search-console'
   | 'cloudflare'
   | 'hetzner'
   | 'digitalocean'
@@ -26,10 +27,11 @@ export type KoppelingId =
   | 'connector'
   | 'rmm';
 
-export type Categorie = 'accounts' | 'cloud' | 'netwerk' | 'beheer';
+export type Categorie = 'accounts' | 'website' | 'cloud' | 'netwerk' | 'beheer';
 
 export const CATEGORIEEN: { id: Categorie; naam: string; uitleg: string }[] = [
   { id: 'accounts', naam: 'Kantoor en accounts', uitleg: 'Mail, bestanden delen, inloggen en de apps die daar toegang toe hebben.' },
+  { id: 'website', naam: 'Website en vindbaarheid', uitleg: 'Wat Google zelf over je website weet: staat hij in de index, en zijn er fouten.' },
   { id: 'cloud', naam: 'Cloud, servers en opslag', uitleg: 'Opslag, servers en databases bij een cloudleverancier.' },
   { id: 'netwerk', naam: 'Netwerk en apparaten', uitleg: 'Routers, NAS, camera’s, printers en andere apparaten op kantoor.' },
   { id: 'beheer', naam: 'Laptops en servers in beheer', uitleg: 'Updates en beveiliging van apparaten die al centraal beheerd worden.' },
@@ -84,7 +86,7 @@ export interface Verdieping {
   fouten: { probleem: string; oplossing: string }[];
   /** Intrekken, stap voor stap. */
   intrekken: string[];
-  /** Kant-en-klare mail aan de IT-beheerder ({link} = deellink met het stappenplan). */
+  /** Kant-en-klare mail aan de IT-beheerder ([link] = deellink met het stappenplan). */
   mail: { onderwerp: string; tekst: string };
   /** Wat we wel en niet tegen Google zelf hebben gecontroleerd (eerlijk, ook voor ons). */
   gecontroleerd: string;
@@ -441,6 +443,70 @@ export const KOPPELINGEN: Koppeling[] = [
     voorbeeldBevindingen: [
       { urgentie: 'crit', titel: 'Bucket is leesbaar voor iedereen (allUsers)', actie: 'Verwijder allUsers uit de rechten van de bucket.' },
       { urgentie: 'crit', titel: 'Extern bureaublad (poort 3389) open voor heel internet', actie: 'Sta alleen het IP-adres van kantoor of een VPN toe.' },
+    ],
+  },
+  {
+    id: 'google-search-console',
+    naam: 'Google Search Console',
+    categorie: 'website',
+    kort: 'Staat je website in Google, welke fouten ziet Google, en hoe vaak verschijn je in zoekresultaten.',
+    beschikbaarheid: 'testmodus',
+    pakket: 'mkb',
+    wie: 'Eigenaar van de website in Google Search Console (vaak je webbouwer of marketingpartij)',
+    duur: 'ongeveer 2 minuten',
+    methode: 'Gebruiker toevoegen',
+    zien: [
+      'Of Google de voorpagina in zijn index heeft, en wanneer Google hem voor het laatst las',
+      'Waarom niet, als Google dat zegt (bijvoorbeeld door noindex of robots.txt)',
+      'Welk adres Google als echte versie van de voorpagina kiest',
+      'Fouten die Google in je sitemaps meldt',
+      'Hoe vaak je website de afgelopen 28 dagen in zoekresultaten verscheen en werd aangeklikt, volgens Google',
+    ],
+    nietZien: ['Op welke zoekwoorden je gevonden wordt', 'Gegevens van bezoekers', 'Websites die niet bij je bevestigde domeinen horen', 'Wijzigen kunnen we niets: we vragen alleen leesrechten'],
+    rechten: [{ naam: 'webmasters.readonly (gebruiker met recht "Beperkt")', uitleg: 'Gegevens van Search Console lezen. Instellingen wijzigen of sitemaps indienen kan niet.' }],
+    stappen: [
+      'Kopieer hierboven het e-mailadres van het Qbicle-account.',
+      'Ga naar search.google.com/search-console en kies je website (of het domein).',
+      'Ga naar Instellingen → Gebruikers en rechten en klik op "Gebruiker toevoegen".',
+      'Plak het e-mailadres, kies het recht "Beperkt" en klik op "Toevoegen".',
+      'Ga terug naar deze pagina en klik op "Controleren".',
+    ],
+    intrekkenBijDienst: 'Google Search Console → Instellingen → Gebruikers en rechten → het Qbicle-account → Toegang verwijderen.',
+    verdieping: {
+      kopieer: [
+        {
+          label: 'E-mailadres van het Qbicle-account',
+          waarde: null,
+          uitleg: 'Dit adres is van Qbicle, niet van jullie. In testmodus nog niet beschikbaar; straks staat hier een adres dat eindigt op .iam.gserviceaccount.com.',
+        },
+      ],
+      begrippen: [
+        { term: 'Search Console', uitleg: 'Gratis dienst van Google waarin de eigenaar van een website ziet hoe Google die website leest en toont.' },
+        { term: 'Eigendom', uitleg: 'Een website of domein in Search Console. Wij lezen alleen eigendommen van domeinen die je in Qbicle bevestigd hebt.' },
+        { term: 'Beperkt', uitleg: 'Het laagste recht in Search Console: alleen gegevens bekijken.' },
+      ],
+      perStap: [
+        { jeZiet: 'Het e-mailadres met een kopieerknop.' },
+        { jeZiet: 'Links bovenin een keuzelijst met je websites.', letOp: 'Zie je je website niet? Vraag je webbouwer of marketingpartij: die heeft Search Console vaak ingesteld.' },
+        { jeZiet: 'Een lijst met gebruikers en rechts bovenin de knop "Gebruiker toevoegen".', letOp: 'Alleen een eigenaar van het eigendom kan gebruikers toevoegen.' },
+        { jeZiet: 'Een venster met een veld voor het e-mailadres en een keuze voor het recht.' },
+        { jeZiet: 'Binnen een minuut verschijnt hier wat Google over je website weet.' },
+      ],
+      fouten: [
+        { probleem: '"We zien nog geen Search Console-eigendom van je bevestigde domeinen."', oplossing: 'Controleer of het adres goed geplakt is en of het eigendom bij een domein hoort dat je in Qbicle bevestigd hebt.' },
+        { probleem: 'De knop "Gebruiker toevoegen" ontbreekt.', oplossing: 'Je bent geen eigenaar van het eigendom. Vraag de eigenaar (vaak je webbouwer) om het te doen.' },
+        { probleem: 'Je hebt geen Search Console voor je website.', oplossing: 'Vraag je webbouwer of marketingpartij om Search Console in te stellen. Het is gratis; daarna kun je Qbicle toevoegen.' },
+      ],
+      intrekken: ['Ga in Search Console naar Instellingen → Gebruikers en rechten.', 'Klik bij het Qbicle-account op de drie puntjes en kies "Toegang verwijderen".', 'Klik in Qbicle op "Ontkoppelen".'],
+      mail: {
+        onderwerp: 'Qbicle toegang geven tot Google Search Console',
+        tekst: 'Hoi,\n\nWe willen in Qbicle zien wat Google over onze website weet. Kun je in Google Search Console het Qbicle-account toevoegen als gebruiker met recht "Beperkt"? Dat kost ongeveer 2 minuten. Het stappenplan staat hier: [link]\n\nQbicle kan alleen lezen, niets wijzigen.\n\nBedankt!',
+      },
+      gecontroleerd: 'De route (gebruiker toevoegen met recht Beperkt, scope webmasters.readonly, URL-inspectie, sitemaps en zoekresultaten) volgt de documentatie van Google. Nog niet getest in een echte Search Console.',
+    },
+    voorbeeldBevindingen: [
+      { urgentie: 'warn', titel: 'Volgens Google staat de voorpagina niet in de index, door een noindex in de pagina.', actie: 'Vraag je webbouwer of marketingpartij of dit bewust is.' },
+      { urgentie: 'warn', titel: 'Google meldt 3 fouten in de sitemap.', actie: 'Laat je webbouwer de sitemap herstellen.' },
     ],
   },
   CLOUDFLARE_KOPPELING,
