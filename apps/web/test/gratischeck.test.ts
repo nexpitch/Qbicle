@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { extractToken, parseCatalog, samenvattingUit, GRATIS_CHECK_KEYS } from '@qbicle/platform';
-import { scanDomain, CHECKS } from '@qbicle/scanner';
+import { scanDomain, CHECKS, platformHerkenningCheck } from '@qbicle/scanner';
 import { readFileSync } from 'node:fs';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../../packages/platform/test/support/db.ts';
 import { fakeNet, healthyConfig, type FakeNetConfig } from '../../../packages/scanner/test/fake-net.ts';
@@ -43,6 +43,28 @@ describe('samenvatting van de gratis check', () => {
     expect(s.zin).toMatch(/Niet gecontroleerd is niet in orde/);
   });
 
+  it('WordPress herkend: alleen de naam, zonder versie, en het getal blijft gelijk', async () => {
+    const cfg = healthyConfig();
+    const pagina = cfg.http!['https://voorbeeld.nl/'] as object;
+    cfg.http!['https://voorbeeld.nl/'] = {
+      ...pagina,
+      body: '<meta name="generator" content="WordPress 6.5.2"><link rel="stylesheet" href="/wp-content/themes/astra/style.css"><script src="/wp-includes/js/x.js"></script>',
+    };
+    const zonder = samenvattingUit(await scanDomain('voorbeeld.nl', { net: fakeNet(cfg), now: NOW, checks, verwant: false }));
+    const met = samenvattingUit(await scanDomain('voorbeeld.nl', { net: fakeNet(cfg), now: NOW, checks: [...checks, platformHerkenningCheck], verwant: false }));
+    expect(met.platform).toEqual({ naam: 'WordPress', zelfBijwerken: true });
+    expect(JSON.stringify(met)).not.toContain('6.5.2');
+    expect(JSON.stringify(met)).not.toContain('astra');
+    expect(met.urgentie).toBe(zonder.urgentie);
+    expect(met.dekkingPct).toBe(zonder.dekkingPct);
+    expect(met.koppen).toEqual(zonder.koppen);
+  });
+
+  it('geen platform te zien: platform is null', async () => {
+    const s = samenvattingUit(await scanDomain('voorbeeld.nl', { net: fakeNet(healthyConfig()), now: NOW, checks: [...checks, platformHerkenningCheck], verwant: false }));
+    expect(s.platform).toBeNull();
+  });
+
   it('punten: aantal zonder details in de zin', async () => {
     const cfg = healthyConfig();
     cfg.txt!['_dmarc.voorbeeld.nl'] = [];
@@ -76,6 +98,8 @@ describe.skipIf(!hasDb)('gratis check en basisaccount in de web-app', () => {
     p = await createTestPlatform();
     const cfg = healthyConfig(D);
     cfg.txt![`_dmarc.${D}`] = [];
+    // De homepage draait op WordPress: de uitkomst noemt dat, zonder versie of plug-ins.
+    cfg.http![`https://${D}/`] = { ...(cfg.http![`https://${D}/`] as object), body: '<meta name="generator" content="WordPress 6.5.2">' };
     net = fakeNet(cfg);
     web = createWeb(p, { secureCookies: true, trustProxy: true, gratisCheckNet: net });
   });
@@ -114,6 +138,11 @@ describe.skipIf(!hasDb)('gratis check en basisaccount in de web-app', () => {
     expect(html).toContain(`/aanmelden?pakket=basis&amp;check=${resultaat.slice('/check/'.length)}`);
     expect(html).not.toMatch(/DMARC/);
     expect(html).toMatch(/nooit als in orde/);
+    // WordPress herkend: één zin over de scherpere check, geen tweede knop, geen versie.
+    expect(html).toContain('Je website draait op WordPress');
+    expect(html).toContain('verbind je WordPress in één stap voor een scherpere check');
+    expect(html).not.toContain('6.5.2');
+    expect(html.match(/class="btn/g)?.length).toBe(1);
   });
 
   it('zelfde domein binnen een uur: dezelfde uitkomst, het domein wordt niet opnieuw benaderd', async () => {

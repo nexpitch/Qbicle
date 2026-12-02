@@ -117,4 +117,24 @@ describe('Aan de slag', () => {
     // Nodig maar nog geen adressen: geen stap (niets verzinnen).
     expect(bouwStartgids(input({ scanAdressen: { adressen: [], nodig: true } })).stappen.some((s) => s.key === 'scanadressen')).toBe(false);
   });
+
+  it('WordPress herkend: meteen "Verbind WordPress" als volgende stap na het domein, afgevinkt na koppelen', () => {
+    const d = { domains: { total: 1, verified: 1, namen: ['voorbeeld.nl'], onbevestigd: [] }, lastScanAt: new Date(), mailMx: 'geen' as const };
+    const zonder = bouwStartgids(input({ d }));
+    expect(zonder.stappen.some((s) => s.key === 'wordpress-verbinden')).toBe(false);
+
+    const g = bouwStartgids(input({ d, wordpress: [{ assetId: 'w1', site: 'https://www.voorbeeld.nl/', gekoppeld: false }] }));
+    const keys = g.stappen.map((s) => s.key);
+    expect(keys.indexOf('wordpress-verbinden')).toBe(keys.indexOf('domein-bevestigen') + 1);
+    expect(g.volgende?.key).toBe('wordpress-verbinden');
+    expect(g.volgende?.titel).toBe('Verbind WordPress voor een scherpere check');
+    expect(g.volgende?.uitleg).toContain('www.voorbeeld.nl draait op WordPress');
+    expect(g.volgende?.knop).toEqual({ label: 'Verbind WordPress', href: '/o/x/assets/w1#wpk-kop' });
+
+    const klaar = bouwStartgids(input({ d, wordpress: [{ assetId: 'w1', site: 'https://www.voorbeeld.nl/', gekoppeld: true }] }));
+    expect(klaar.stappen.find((s) => s.key === 'wordpress-verbinden')?.status).toBe('gedaan');
+
+    const nietNu = bouwStartgids(input({ d, wordpress: [{ assetId: 'w1', site: 'www.voorbeeld.nl', gekoppeld: false }], handmatig: new Map([['wordpress-verbinden', 'overgeslagen']]) }));
+    expect(nietNu.stappen.find((s) => s.key === 'wordpress-verbinden')?.status).toBe('overgeslagen');
+  });
 });

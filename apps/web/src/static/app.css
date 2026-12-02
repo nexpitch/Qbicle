@@ -739,6 +739,10 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .asset-status-getal.lvl-unk { color: var(--st-unk); }
 .asset-status h2 { font-size: 1.2rem; line-height: 1.35; margin: 0; }
 .asset-status .btn { margin-top: 2px; }
+/* "Verbind WordPress" direct onder de status: rustig, maar herkenbaar als de volgende stap. */
+.card.wp-verbind { border-left: 4px solid var(--accent); }
+.wp-verbind h2 { font-size: 1.15rem; margin: 0; }
+.wp-verbind .row { gap: 8px; align-items: center; }
 @media (max-width: 600px) { .asset-status { grid-template-columns: minmax(0, 1fr); gap: 12px; } .asset-status-getal { text-align: left; } }
 
 .asset-onderdelen { display: grid; gap: 16px; scroll-margin-top: 16px; }

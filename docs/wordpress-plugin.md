@@ -18,6 +18,24 @@ Ontvangstpunten (zonder cookie/Origin, eigen rate limits): `POST /api/v1/wp/kopp
 (`schoonInventaris`); lekken en voorbeeld-vlaggen van de plug-in worden genegeerd. Audit: `wordpress.koppelcode_gemaakt`,
 `wordpress.gekoppeld`, `wordpress.ingetrokken`. Test lokaal met `define('QBICLE_API', 'http://…/api/v1');` in wp-config.php.
 
+## Waar de klant de plug-in tegenkomt (Erik, 1-12-2026)
+
+Zodra de scan WordPress herkent, leidt Qbicle de klant er meteen naartoe, met steeds dezelfde stap
+**Verbind WordPress voor een scherpere check**:
+
+1. **Gratis check**: één zin onder de uitkomst ("Je website draait op WordPress ... in de pakketten MKB en Business").
+   Geen tweede knop; de herkenning gebruikt hetzelfde paginabezoek, toont alleen de naam (geen versie of plug-ins)
+   en telt niet mee in het getal (`platformHerkenningCheck`, uitkomst altijd *niet van toepassing*).
+2. **Aan de slag** (startgids op het overzicht): stap `wordpress-verbinden` direct na het bevestigen van het domein.
+   Verschijnt pas als de scan WordPress zag, vinkt zichzelf af zodra elke WordPress-site gekoppeld is, met "Niet nu".
+   Niet bij pakketten zonder plug-in (Start, basis).
+3. **Websitepagina**: nog niet gekoppeld = kaart direct onder de status, vóór de tabbladen, met één knop
+   "Verbind WordPress" (secundair als de status erboven al de hoofdknop heeft). De knop maakt de koppelcode; daarna
+   staan downloaden, invullen en "Stuur naar je webbouwer" er direct bij. Gekoppeld = status en ontkoppelen in het
+   tabblad WordPress. Pakket zonder plug-in: de pakketgrenskaart blijft in het tabblad (geen verkoopblok bovenaan).
+
+Screenshots voor/na: project-files `wordpress-verbinden/`. Lokaal nabootsen: `QBICLE_DEMODATA=aan DATABASE_URL=... npx tsx scripts/wordpress-flow-demo.ts`.
+
 ## Wat de klant ziet
 
 Op de detailpagina van een WordPress-website, sectie **WordPress · via de Qbicle-plug-in**:

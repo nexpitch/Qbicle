@@ -226,8 +226,12 @@ export function WordPressKaart(props: { p: Profiel }) {
       </div>
       <p class="small">
         Met de Qbicle-plug-in voor WordPress zien we dat wel. Hij kijkt alleen mee en verandert niets. Kun je zelf inloggen in WordPress,
-        dan installeer je hem in een paar minuten. Anders stuur je je webbouwer een kant-en-klaar verzoek. Hoe: zie{' '}
-        <a href="?tab=wordpress#wpk-kop">Qbicle-plug-in voor WordPress</a>.
+        dan installeer je hem in een paar minuten. Anders stuur je je webbouwer een kant-en-klaar verzoek.
+      </p>
+      <p>
+        <a class="btn secondary klein" href="#wpk-kop">
+          Verbind WordPress
+        </a>
       </p>
     </div>
   );
