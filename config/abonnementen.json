@@ -1,9 +1,9 @@
 {
   "_uitleg": "Prijzen en pakketten van Qbicle. Bedragen in euro's per maand, exclusief btw. Wijzig hier een prijs en herstart de app; bestaande abonnementen houden hun prijs tot ze verlengd of gewijzigd worden. De ankerprijs van MKB staat nog open (49 of 39): pas alleen 'perMaandBijJaar' en 'perMaandBijMaand' van 'mkb' aan. Start (29) moet goedkoper blijven dan MKB.",
   "btwPercentage": 21,
-  "proefDagen": 14,
-  "_proef": "Proef met betaalmethode vooraf (Erik 1-12-2026: drie pakketten zonder de €0-kaart; 'direct in het begin' een betaalmethode, binnen 14 dagen opzeggen zonder kosten). Na de gratis analyse kiest de klant een pakket en geeft een iDEAL-machtiging of kaart met een bevestiging van €0,01. De eerste incasso volgt op de einddatum van de proef; 'herinneringDagenVoorEinde' dagen ervoor krijgt de eigenaar een mail met de datum en een opzegknop. Geen betaalmethode gegeven of in de proef opgezegd = gratis basisaccount. betaalmethodeVooraf false = de oude proef zonder betaalgegevens.",
-  "proef": { "betaalmethodeVooraf": true, "bevestigingsbedrag": 0.01, "herinneringDagenVoorEinde": 3 },
+  "proefDagen": 7,
+  "_proef": "Proef met betaalmethode vooraf (Erik 1-12-2026: drie pakketten zonder de €0-kaart; 'direct in het begin' een betaalmethode, binnen 14 dagen opzeggen zonder kosten). Erik 2-12-2026: proef terug van 14 naar 7 dagen; de herinneringsmail gaat 2 dagen voor het einde (op dag 5), de eerste incasso op dag 7. Na de gratis analyse kiest de klant een pakket en geeft een iDEAL-machtiging of kaart met een bevestiging van €0,01. De eerste incasso volgt op de einddatum van de proef; 'herinneringDagenVoorEinde' dagen ervoor krijgt de eigenaar een mail met de datum en een opzegknop. Geen betaalmethode gegeven of in de proef opgezegd = gratis basisaccount. betaalmethodeVooraf false = de oude proef zonder betaalgegevens.",
+  "proef": { "betaalmethodeVooraf": true, "bevestigingsbedrag": 0.01, "herinneringDagenVoorEinde": 2 },
   "_opzegtermijn": "Opzegtermijn in maanden voor maand- en jaarabonnementen. Niet tijdig opgezegd = stilzwijgend verlengd met dezelfde periode (keuze Erik 27-11).",
   "opzegtermijnMaanden": 1,
   "_extraDomein": "Add-on: prijs per domein boven de limiet van het pakket, per maand excl. btw (keuze Erik 27-11).",

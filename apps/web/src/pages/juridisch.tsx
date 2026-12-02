@@ -130,7 +130,7 @@ export function VoorwaardenPage(props: { supplier: SupplierDetails; user?: PageU
 
         <h2>5. Proef, prijzen en betalen</h2>
         <p>
-          Een abonnement begint met een gratis proefperiode van 14 dagen; je geeft daarbij vooraf een betaalmethode op en opzeggen binnen de proef kost niets. Daarna betaal je per maand of per jaar vooraf, meestal via automatische incasso. Prijzen zijn
+          Een abonnement begint met een gratis proefperiode van 7 dagen; je geeft daarbij vooraf een betaalmethode op en opzeggen binnen de proef kost niets. Daarna betaal je per maand of per jaar vooraf, meestal via automatische incasso. Prijzen zijn
           exclusief btw. Een duurder pakket gaat meteen in tegen bijbetaling naar rato; een goedkoper pakket of een andere betaaltermijn gaat in na de betaalde periode.
           Van een jaarabonnement naar een goedkoper pakket of naar maandbetaling kan dus pas na afloop van het jaar. Kies je dat later dan de opzegtermijn voor het einde, dan
           verlengt het jaar eerst nog één keer, net als bij opzeggen.
