@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { beoordeelCloud } from './google/cloud.ts';
 import { testRuwCloud, testRuwWorkspace, TEST_NU } from './google/testmodus.ts';
 import { beoordeelWorkspace } from './google/workspace.ts';
+import { searchConsoleTestBevindingen } from './google/searchconsole.ts';
 import type { MailbeschermingRegel } from './google/mailbescherming.ts';
 import { inPakket, vindKoppeling, type Koppeling, type KoppelingId, type VoorbeeldBevinding } from './catalogus.ts';
 import { beoordeelAws, testRuwAws } from './cloud/aws.ts';
@@ -107,6 +108,7 @@ const TE_VEEL_TEST: Partial<Record<KoppelingId, string>> = {
   'google-workspace': 'drive.readonly',
   microsoft365: 'Mail.Read',
   'google-cloud': 'roles/storage.objectViewer',
+  'google-search-console': 'Volledig (in plaats van Beperkt)',
   aws: 'ReadOnlyAccess',
   azure: 'Contributor (Bijdrager)',
   cloudflare: 'Zone → DNS → Bewerken',
@@ -155,6 +157,7 @@ function testCloud(k: Koppeling, s: KoppelingStand): CloudUitkomst | null {
 
 /** Google Workspace: de echte beoordeling op voorbeelddata. Cloud: zie testCloud. Andere: de voorbeelden uit de catalogus. */
 function testBevindingen(k: Koppeling, cloud: CloudUitkomst | null): VoorbeeldBevinding[] {
+  if (k.id === 'google-search-console') return searchConsoleTestBevindingen();
   const u = k.id === 'google-workspace' ? beoordeelWorkspace(testRuwWorkspace(), TEST_NU) : cloud;
   if (!u) return structuredClone(k.voorbeeldBevindingen);
   return u.bevindingen.map(({ urgentie, titel, actie }) => ({ urgentie, titel, actie }));
