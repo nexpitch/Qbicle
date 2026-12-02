@@ -1,5 +1,6 @@
 import { FOR_WHO_LABELS, getDashboard, type Dashboard } from './dashboard.ts';
-import type { Platform } from './context.ts';
+import { DEFAULT_CONFIG, type Platform } from './context.ts';
+import { maakMail, type MailOmgeving, type MailOpmaak } from './mailsjabloon.ts';
 import { many, one } from './db.ts';
 import { datalekZichtbaar, nieuweDatalekken } from './datalek.ts';
 import { hashToken, looksLikeToken, newToken } from './tokens.ts';
@@ -198,9 +199,9 @@ export interface WeekmailTekst {
   subject: string;
   text: string;
   html: string;
+  /** Inhoud voor het gedeelde mailsjabloon; de mailer zet er aanhef en naam in. */
+  opmaak: MailOpmaak;
 }
-
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 function trend(nu: number | null, vorige: number | null): string {
   if (nu === null || vorige === null || nu === vorige) return '';
@@ -208,60 +209,32 @@ function trend(nu: number | null, vorige: number | null): string {
 }
 
 /**
- * Bouwt de mail. Platte tekst en eenvoudige HTML met dezelfde inhoud: geen afbeeldingen,
- * geen tracking, één knop. Het onderwerp is de zin zelf, zodat je het ene ding al in je inbox ziet.
+ * Bouwt de mail in het gedeelde sjabloon (mailsjabloon.ts): één getal, één zin, één knop.
+ * Het onderwerp is de zin zelf, zodat je het ene ding al in je inbox ziet.
  */
-export function bouwWeekmail(ding: EenDing, o: { appOrigin: string; afmeldUrl: string; elders?: number }): WeekmailTekst {
+export function bouwWeekmail(ding: EenDing, o: { appOrigin: string; afmeldUrl: string; elders?: number; leverancier?: MailOmgeving['leverancier'] }): WeekmailTekst {
   const knopUrl = `${o.appOrigin}${ding.knop.pad}`;
-  const getal = ding.urgentie === null ? 'Nog niet gecontroleerd' : `Urgentie ${ding.urgentie} van 100${trend(ding.urgentie, ding.urgentieVorige)}`;
   const subject = ding.soort === 'in-orde' ? `Maandag één ding: niets te doen voor ${ding.organisatie}` : `Maandag één ding: ${(ding.onderwerp ?? ding.zin).replace(/[.:]\s*$/, '')}`;
   const elders = o.elders ? `Bij ${o.elders === 1 ? 'één andere organisatie' : `${o.elders} andere organisaties`} staat ook iets klaar. Je ziet het als je inlogt.` : '';
-  const voet =
-    `Je krijgt deze mail elke maandag omdat je eigenaar of beheerder bent bij ${ding.organisatie} in Qbicle.`;
-  const text = [
-    `${ding.organisatie} · ${getal}`,
-    '',
-    ding.zin,
-    ding.waarom,
-    ding.voorWie ? `${ding.voorWie}.` : '',
-    '',
-    `${ding.knop.tekst}:`,
-    knopUrl,
-    elders ? `\n${elders}` : '',
-    '',
-    '--',
-    voet,
-    `Geen weekmail meer? Afmelden: ${o.afmeldUrl}`,
-    'Qbicle is een handelsnaam van Nexpitch BV.',
-  ]
-    .filter((r, idx, all) => !(r === '' && all[idx - 1] === ''))
-    .join('\n');
-
   const kleur = ding.urgentie === null ? '#4A6472' : ding.urgentie >= 75 ? '#B42318' : ding.urgentie >= 50 ? '#B54708' : ding.urgentie >= 25 ? '#8A6100' : '#19736E';
-  const html = `<!doctype html>
-<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
-<body style="margin:0;padding:0;background:#EEF4F3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0B2A3B;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEF4F3;padding:24px 12px;"><tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#FFFFFF;border-radius:12px;border:1px solid #D9E5E3;">
-<tr><td style="padding:24px 28px 0 28px;font-size:13px;color:#4A6472;">Qbicle · Maandag één ding · ${esc(ding.organisatie)}</td></tr>
-<tr><td style="padding:20px 28px 0 28px;">
-  ${ding.urgentie === null
-    ? `<div style="font-size:15px;font-weight:600;color:${kleur};">Nog niet gecontroleerd</div>`
-    : `<div style="font-size:44px;line-height:1;font-weight:700;color:${kleur};">${ding.urgentie}<span style="font-size:16px;font-weight:500;color:#4A6472;"> / 100 urgentie${esc(trend(ding.urgentie, ding.urgentieVorige))}</span></div>`}
-</td></tr>
-<tr><td style="padding:20px 28px 0 28px;font-size:19px;line-height:1.4;font-weight:600;">${esc(ding.zin)}</td></tr>
-<tr><td style="padding:8px 28px 0 28px;font-size:15px;line-height:1.5;color:#4A6472;">${esc(ding.waarom)}${ding.voorWie ? ` <span style="white-space:nowrap;">${esc(ding.voorWie)}.</span>` : ''}</td></tr>
-<tr><td style="padding:24px 28px 28px 28px;">
-  <a href="${esc(knopUrl)}" style="display:inline-block;background:#034D6C;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:8px;">${esc(ding.knop.tekst)}</a>
-  ${elders ? `<p style="margin:18px 0 0 0;font-size:14px;color:#4A6472;">${esc(elders)}</p>` : ''}
-</td></tr>
-</table>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;"><tr><td style="padding:16px 28px;font-size:12px;line-height:1.5;color:#4A6472;">
-${esc(voet)}<br><a href="${esc(o.afmeldUrl)}" style="color:#19736E;">Geen weekmail meer</a> · Qbicle is een handelsnaam van Nexpitch BV.
-</td></tr></table>
-</td></tr></table>
-</body></html>`;
-  return { subject, text, html };
+  const opmaak: MailOpmaak = {
+    label: `Maandag één ding · ${ding.organisatie}`,
+    ...(ding.urgentie === null
+      ? { ernst: 'grijs' as const, ernstLabel: 'Nog niet gecontroleerd' }
+      : { getal: { waarde: String(ding.urgentie), eenheid: `/ 100 urgentie${trend(ding.urgentie, ding.urgentieVorige)}`, kleur } }),
+    kop: ding.zin,
+    blokken: [
+      { soort: 'alinea', tekst: [ding.waarom, ding.voorWie ? `${ding.voorWie}.` : ''].filter(Boolean).join(' ') },
+      { soort: 'knoppen', knoppen: [{ label: ding.knop.tekst, href: knopUrl }] },
+      ...(elders ? [{ soort: 'alinea' as const, tekst: elders }] : []),
+    ],
+    reden: `Je krijgt deze mail elke maandag omdat je eigenaar of beheerder bent bij ${ding.organisatie} in Qbicle.`,
+    afmelden: o.afmeldUrl,
+    voorvertoning: ding.zin,
+  };
+  const omg: MailOmgeving = { appOrigin: o.appOrigin, leverancier: o.leverancier ?? DEFAULT_CONFIG.supplier };
+  const { html, text } = maakMail(subject, opmaak, null, omg);
+  return { subject, text, html, opmaak };
 }
 
 interface Ontvanger {
@@ -351,7 +324,10 @@ async function weekmailVoor(
   try {
     await p.mailer.send({
       to: o.email,
-      ...mail,
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
+      opmaak: mail.opmaak,
       tag: 'qbicle-weekmail',
       // RFC 8058: afmelden met één klik vanuit Gmail, Outlook en Apple Mail.
       headers: { 'List-Unsubscribe': `<${afmeldUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },

@@ -73,9 +73,11 @@ export async function requestLoginLink(
     to: email,
     subject: opts.audit ? 'Inloggen bij Qbicle Audit' : 'Inloggen bij Qbicle',
     text:
-      `Klik op de link hieronder om in te loggen bij Qbicle. De link werkt ${p.config.loginTokenMinutes} minuten en één keer.\n\n` +
-      `${link}\n\n` +
+      `Je inloglink voor Qbicle staat klaar.\n\nHij werkt ${p.config.loginTokenMinutes} minuten en één keer.\n\n` +
+      `Inloggen bij Qbicle:\n${link}\n\n` +
       `Heb je dit niet zelf aangevraagd? Dan kun je deze mail negeren; er gebeurt niets.`,
+    label: 'Inloggen',
+    reden: 'Je ontvangt deze e-mail omdat iemand met dit adres wilde inloggen bij Qbicle.',
   });
 }
 

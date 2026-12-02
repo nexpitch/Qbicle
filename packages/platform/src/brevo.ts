@@ -1,4 +1,6 @@
-import { ConsoleMailer, type Mail, type Mailer } from './mailer.ts';
+import { ConsoleMailer, opgemaakt, type Mail, type Mailer } from './mailer.ts';
+import { DEFAULT_CONFIG } from './context.ts';
+import type { MailOmgeving } from './mailsjabloon.ts';
 
 /**
  * Verzenden via Brevo (EU), Transactional Email API v3:
@@ -20,13 +22,15 @@ export interface BrevoOptions {
   retries?: number;
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
+  /** Gedeeld mailsjabloon (logo, aanhef, voettekst). Zonder: de mail gaat ongewijzigd (tests, mail:test). */
+  sjabloon?: MailOmgeving;
 }
 
 export class MailError extends Error {}
 
 export class BrevoMailer implements Mailer {
   readonly #apiKey: string;
-  readonly #opts: Required<Omit<BrevoOptions, 'apiKey' | 'replyTo'>> & { replyTo?: string };
+  readonly #opts: Required<Omit<BrevoOptions, 'apiKey' | 'replyTo' | 'sjabloon'>> & { replyTo?: string; sjabloon?: MailOmgeving };
 
   constructor(opts: BrevoOptions) {
     if (!opts.apiKey?.trim()) throw new MailError('BREVO_API_KEY ontbreekt.');
@@ -42,6 +46,7 @@ export class BrevoMailer implements Mailer {
       fetch: opts.fetch ?? fetch,
       sleep: opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
       ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
+      ...(opts.sjabloon ? { sjabloon: opts.sjabloon } : {}),
     };
   }
 
@@ -50,7 +55,8 @@ export class BrevoMailer implements Mailer {
     return { soort: 'brevo', afzender: this.#opts.from.email, sandbox: this.#opts.sandbox };
   }
 
-  async send(mail: Mail): Promise<void> {
+  async send(input: Mail): Promise<void> {
+    const mail = this.#opts.sjabloon ? opgemaakt(input, this.#opts.sjabloon) : input;
     const headers: Record<string, string> = {
       'api-key': this.#apiKey,
       'content-type': 'application/json',
@@ -133,6 +139,7 @@ export function mailerFromEnv(env: Record<string, string | undefined> = process.
     apiKey,
     from: { email: env.QBICLE_MAIL_FROM?.trim() ?? '', name: env.QBICLE_MAIL_FROM_NAME?.trim() || 'Qbicle' },
     sandbox: env.QBICLE_MAIL_SANDBOX === 'aan',
+    sjabloon: mailOmgevingFromEnv(env),
   };
   // Lokaal: sleutel wel, afzender nog niet ingesteld? Dan niet crashen maar naar de console.
   if (env.NODE_ENV !== 'production' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(opts.from.email)) {
@@ -141,5 +148,30 @@ export function mailerFromEnv(env: Record<string, string | undefined> = process.
   }
   const replyTo = env.QBICLE_MAIL_REPLY_TO?.trim();
   if (replyTo) opts.replyTo = replyTo;
-  return new BrevoMailer(opts);
+  const mailer = new BrevoMailer(opts);
+  if (env.NODE_ENV === 'production' && !/^https:\/\/(?!localhost|127\.|0\.0\.0\.0)/i.test(env.QBICLE_APP_ORIGIN?.trim() ?? '')) {
+    // Anders gaan er mails uit met links naar http://localhost (zoals in de testmail van 2-12-2026).
+    throw new MailError('Zet QBICLE_APP_ORIGIN op het echte https-adres van de app (bijv. https://app.qbicle.nl); anders wijzen links in mails naar localhost.');
+  }
+  return mailer;
+}
+
+/**
+ * Omgeving van het mailsjabloon: basisadres voor links en het logo, en de gegevens van Nexpitch BV.
+ * QBICLE_MAIL_LOGO_URL: ander vast adres voor het woordmerk (bijv. als de app lokaal op http draait
+ * en mailprogramma's localhost niet kunnen bereiken).
+ */
+export function mailOmgevingFromEnv(env: Record<string, string | undefined> = process.env): MailOmgeving {
+  const s = DEFAULT_CONFIG.supplier;
+  return {
+    appOrigin: env.QBICLE_APP_ORIGIN?.trim() || DEFAULT_CONFIG.appOrigin,
+    ...(env.QBICLE_MAIL_LOGO_URL?.trim() ? { logoUrl: env.QBICLE_MAIL_LOGO_URL.trim() } : {}),
+    leverancier: {
+      naam: env.QBICLE_LEVERANCIER_NAAM?.trim() || s.naam,
+      handelsnaam: s.handelsnaam,
+      kvk: env.QBICLE_KVK_NUMMER?.trim() || s.kvk,
+      adres: env.QBICLE_LEVERANCIER_ADRES?.trim() || s.adres,
+      postcodePlaats: env.QBICLE_LEVERANCIER_POSTCODE_PLAATS?.trim() || s.postcodePlaats,
+    },
+  };
 }
