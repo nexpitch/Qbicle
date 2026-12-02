@@ -119,11 +119,13 @@ export function AfrekenenPage(props: Ctx & { b: BillingOverview; details: Billin
       <div class="intro">
         <span class="eyebrow">Afrekenen</span>
         <h1>Controleer en betaal</h1>
-        <p class="lead">
-          Waar je bedrijf gevestigd is bepaalt de btw. Je ziet hieronder precies wat je betaalt voordat je akkoord geeft.
-          {vanaf ? ` Je proefdagen blijven staan: de betaalde periode begint op ${datum(vanaf)}.` : ''}
-          {lopendTot && b.zelfBetalen.kan ? ` Je huidige periode loopt nog tot en met ${datum(lopendTot)}. Dit is de betaling voor de periode daarna.` : ''}
-        </p>
+        {b.zelfBetalen.kan ? (
+          <p class="lead">
+            Waar je bedrijf gevestigd is bepaalt de btw. Je ziet hieronder precies wat je betaalt voordat je akkoord geeft.
+            {vanaf ? ` Je proefdagen blijven staan: de betaalde periode begint op ${datum(vanaf)}.` : ''}
+            {lopendTot ? ` Je huidige periode loopt nog tot en met ${datum(lopendTot)}. Dit is de betaling voor de periode daarna.` : ''}
+          </p>
+        ) : null}
       </div>
 
       {!b.magBeheren ? (
