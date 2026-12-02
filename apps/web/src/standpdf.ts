@@ -154,11 +154,11 @@ export function standPdf(s: Stand): Uint8Array {
     for (const t of b.taken.slice(0, 6)) {
       ruimte(14);
       blokje(t.niveau, M + 13, y - 1);
-      tekst(`${t.taak}: ${t.laatsteGeslaagd ? `laatst gelukt ${kort(t.laatsteGeslaagd)}` : 'nog niet gelukt'}`, { x: M + 26, size: 8.5 });
+      tekst(`${t.taak}: ${t.laatsteGeslaagd ? `laatst gelukt ${kort(t.laatsteGeslaagd)}` : 'nog geen geslaagde gemeld'}`, { x: M + 26, size: 8.5 });
     }
     if (b.taken.length > 6) tekst(`en nog ${b.taken.length - 6} back-uptaken in Qbicle.`, { x: M + 26, size: 8.5, kleur: GRIJS });
     tekst(
-      'Hoe: uit de meldingen die het back-uppakket naar Qbicle stuurt. Dat bewijst dat het pakket meldde dat de back-up lukte, niet dat terugzetten getest is.',
+      'Hoe: uit de meldingen die het back-uppakket naar Qbicle stuurt. Dat bewijst dat het pakket meldde dat de back-up lukte; niet waar de back-up staat en niet dat terugzetten werkt.',
       { x: M + 13, size: 8, kleur: GRIJS },
     );
   }
@@ -201,7 +201,7 @@ export function standPdf(s: Stand): Uint8Array {
     } else {
       tekst('Niet opgegeven.', { size: 9.5, bold: true, kleur: KLEUR.unk, na: 6 });
     }
-    if (z.vraag === 'backup' && s.backup) tekst('Of de back-up lukt, controleert Qbicle ook zelf: zie "Back-up" onder "Gecontroleerd door Qbicle".', { size: 8, kleur: GRIJS, na: 6 });
+    if (z.vraag === 'backup' && s.backup) tekst('Of het back-uppakket een geslaagde back-up meldt, ziet Qbicle ook zelf: zie "Back-up" onder "Gecontroleerd door Qbicle".', { size: 8, kleur: GRIJS, na: 6 });
   }
 
   kop('Wat Qbicle niet controleert');

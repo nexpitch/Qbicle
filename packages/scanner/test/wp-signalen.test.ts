@@ -54,7 +54,7 @@ describe('zes controles via de plug-in', () => {
   it('back-up openbaar te downloaden is een risico', () => {
     const r = c({ ...GOED, backup: { ...GOED.backup!, bestanden: [{ plek: 'ai1wm', aantal: 2, openbaar: true }] } }).backup!;
     expect(r.status).toBe('risico');
-    expect(r.zin).toMatch(/Iedereen kan 2 back-ups/);
+    expect(r.zin).toMatch(/Iedereen kan back-upbestanden/);
     expect(r.acties[0]!.tekst).toContain('All-in-One WP Migration');
   });
 
@@ -66,9 +66,60 @@ describe('zes controles via de plug-in', () => {
 
   it('oude back-up, alleen op de server, mislukt: aandacht', () => {
     expect(c({ ...GOED, backup: { bronnen: [{ plugin: 'updraftplus', laatste: dagen(45), gelukt: true, extern: true }], bestanden: [] } }).backup!.zin).toMatch(/45 dagen geleden/);
-    expect(c({ ...GOED, backup: { bronnen: [{ plugin: 'all-in-one-wp-migration', laatste: dagen(2), extern: false }], bestanden: [] } }).backup!).toMatchObject({ status: 'aandacht', zin: expect.stringMatching(/alleen op dezelfde server/) });
+    expect(c({ ...GOED, backup: { bronnen: [{ plugin: 'all-in-one-wp-migration', laatste: dagen(2), extern: false }], bestanden: [] } }).backup!).toMatchObject({ status: 'aandacht', zin: expect.stringMatching(/bewaart back-ups alleen op deze server\. Of er ook een kopie elders is.*kunnen we niet zien/) });
     expect(c({ ...GOED, backup: { bronnen: [{ plugin: 'updraftplus', laatste: dagen(2), gelukt: false, extern: true }], bestanden: [] } }).backup!.zin).toMatch(/mislukt/);
     expect(c({ ...GOED, backup: { bronnen: [{ plugin: 'blogvault-real-time-backup', laatste: null, extern: null }], bestanden: [] } }).backup!.status).toBe('niet-gecontroleerd');
+  });
+
+  describe('back-up: alleen beweren wat de plug-in kan aantonen', () => {
+    const bk = (bronnen: NonNullable<WpSignalenIn['backup']>['bronnen']) => c({ ...GOED, backup: { bronnen, bestanden: [] } }).backup!;
+    const verboden = /geen back-up elders|geen kopie elders|staan alleen op dezelfde server|in orde/i;
+
+    it('alleen lokaal zegt nooit dat er geen kopie elders is', () => {
+      const r = bk([{ plugin: 'duplicator', laatste: dagen(12), extern: false }]);
+      expect(r.status).toBe('aandacht');
+      expect(r.zin).toBe('Laatste back-up 12 dagen geleden. Duplicator bewaart back-ups alleen op deze server. Of er ook een kopie elders is, bijvoorbeeld bij je hostingpartij, kunnen we niet zien.');
+      expect(r.zin).not.toMatch(verboden);
+      expect(r.acties[0]!.tekst).toMatch(/Ga na of er ook een kopie buiten deze server is/);
+    });
+
+    it('lokale plug-in naast een dienst die we niet kunnen lezen (Jetpack): geen uitspraak over de plek', () => {
+      const r = bk([
+        { plugin: 'duplicator', laatste: dagen(3), extern: false },
+        { plugin: 'jetpack', laatste: null, extern: null },
+      ]);
+      expect(r.status).toBe('niet-gecontroleerd');
+      expect(r.zin).toMatch(/Of er ook een kopie buiten de server staat, kunnen we niet zien/);
+      expect(r.zin).not.toMatch(/alleen op deze server/);
+    });
+
+    it('extern ingesteld + gelukt: in orde, maar we zeggen "ingesteld", niet dat de kopie er staat', () => {
+      const r = bk([{ plugin: 'updraftplus', laatste: dagen(1), gelukt: true, extern: true }]);
+      expect(r.status).toBe('goed');
+      expect(r.zin).toBe('Laatste back-up 1 dag geleden. UpdraftPlus is ingesteld om ook een kopie buiten de server te bewaren.');
+    });
+
+    it('extern ingesteld maar onbekend of het lukte (BackWPup): niet gecontroleerd', () => {
+      const r = bk([{ plugin: 'backwpup', laatste: dagen(2), gelukt: null, extern: true }]);
+      expect(r.status).toBe('niet-gecontroleerd');
+      expect(r.zin).toMatch(/Of die back-up gelukt is, zien we niet/);
+    });
+
+    it('plek onbekend (Duplicator Pro): niet gecontroleerd, nooit in orde', () => {
+      const r = bk([{ plugin: 'duplicator-pro', laatste: dagen(2), extern: null }]);
+      expect(r.status).toBe('niet-gecontroleerd');
+      expect(r.zin).toBe('Laatste back-up 2 dagen geleden. Of er ook een kopie buiten de server staat, kunnen we niet zien.');
+    });
+
+    it('alleen Jetpack zonder datum: we zeggen niet dat er back-ups via Jetpack zijn', () => {
+      const r = bk([{ plugin: 'jetpack', laatste: null, extern: null }]);
+      expect(r.status).toBe('niet-gecontroleerd');
+      expect(r.zin).toMatch(/is geïnstalleerd\. Of daarmee back-ups worden gemaakt en wanneer de laatste was, kunnen we niet zien/);
+    });
+
+    it('mislukt noemt de bron van die uitspraak', () => {
+      expect(bk([{ plugin: 'updraftplus', laatste: dagen(2), gelukt: false, extern: true }]).zin).toMatch(/volgens UpdraftPlus mislukt/);
+    });
   });
 
   it('instellingen: open registratie als beheerder en openbaar debug.log zijn risico; overige aandacht', () => {

@@ -74,6 +74,15 @@ const PLEK_NAAM: Record<string, string> = {
   webroot: 'de hoofdmap van de website',
 };
 
+/**
+ * Back-ups via de plug-in. We beweren alleen wat de back-up-plug-in zelf vastlegt:
+ * - "laatste back-up": de datum die de plug-in bewaart (bij BackWPup de laatste start van een taak);
+ * - "gelukt": alleen als de plug-in dat vastlegt (UpdraftPlus), anders onbekend;
+ * - "ook buiten de server": alleen dat de plug-in zo is INGESTELD, niet dat de kopie daar aankwam;
+ * - "alleen op deze server": alleen dat DEZE plug-in niets naar buiten stuurt. Back-ups van de hostingpartij,
+ *   een andere back-updienst of een handmatige download zien we niet. Daarom zeggen we nooit "geen back-up elders".
+ * Bij twijfel: "niet gecontroleerd", nooit "in orde".
+ */
 function backup(s: WpSignalenIn['backup'], plugins: PluginIn[], now: Date): WpControle {
   const titel = 'Back-ups';
   if (!s) return { id: 'backup', titel, status: 'niet-gecontroleerd', zin: 'De plug-in kon de back-ups niet controleren.', acties: [] };
@@ -81,12 +90,12 @@ function backup(s: WpSignalenIn['backup'], plugins: PluginIn[], now: Date): WpCo
   let status: WpControleStatus = 'goed';
   let zin = '';
 
+  // Openbaar = de plug-in vroeg het bestand op bij de eigen website en kreeg het. Dat is getest, geen aanname.
   const bestanden = s.bestanden.filter((b) => b.plek !== 'debug-log');
   const openbaar = bestanden.filter((b) => b.openbaar === true);
   if (openbaar.length) {
     status = 'risico';
-    const aantal = openbaar.reduce((n, b) => n + b.aantal, 0);
-    zin = `Iedereen kan ${aantal === 1 ? 'een back-up' : `${aantal} back-ups`} van je website downloaden, met alles erin: klantgegevens, wachtwoorden van de database.`;
+    zin = 'Iedereen kan back-upbestanden van je website downloaden. Daar kunnen klantgegevens en wachtwoorden van de database in staan.';
     acties.push({ wie: 'webbouwer', tekst: `Haal de back-upbestanden uit ${openbaar.map((b) => PLEK_NAAM[b.plek] ?? b.plek).join(' en ')} weg of scherm de map af, en bewaar back-ups buiten de website.` });
   }
 
@@ -98,16 +107,23 @@ function backup(s: WpSignalenIn['backup'], plugins: PluginIn[], now: Date): WpCo
     acties.push({ wie: 'jij', tekst: 'Vraag je hostingpartij of webbouwer of er dagelijks een back-up wordt gemaakt die buiten de server staat, en wanneer die voor het laatst is teruggezet als test.' });
   } else if (!nieuwste) {
     status = slechtste(status, 'niet-gecontroleerd');
-    const namen = s.bronnen.map((b) => naamVan(b.plugin, plugins)).join(', ');
-    zin ||= `Back-ups via ${namen}. De datum van de laatste back-up kunnen we niet zien.`;
-    acties.push({ wie: 'webbouwer', tekst: `Controleer in ${namen} of de laatste back-up gelukt is.` });
+    const namen = s.bronnen.map((b) => naamVan(b.plugin, plugins));
+    zin ||= `${namen.join(', ')} ${namen.length === 1 ? 'is' : 'zijn'} geïnstalleerd. Of daarmee back-ups worden gemaakt en wanneer de laatste was, kunnen we niet zien.`;
+    acties.push({ wie: 'webbouwer', tekst: `Controleer in ${namen.join(', ')} of er automatisch back-ups worden gemaakt, of de laatste gelukt is en waar die staat.` });
   } else {
     const dagen = dagenGeleden(nieuwste, now);
-    const mislukt = s.bronnen.some((b) => b.laatste === nieuwste && b.gelukt === false);
-    const alleenLokaal = metDatum.every((b) => b.extern === false) && !s.bronnen.some((b) => b.extern === true);
+    const wanneer = dagen < 1 ? 'in het afgelopen etmaal' : dagen === 1 ? '1 dag geleden' : `${dagen} dagen geleden`;
+    const laatsteBronnen = metDatum.filter((b) => b.laatste === nieuwste);
+    const naam = naamVan(laatsteBronnen[0]!.plugin, plugins);
+    const mislukt = laatsteBronnen.some((b) => b.gelukt === false);
+    const geluktBekend = laatsteBronnen.some((b) => b.gelukt === true);
+    // "Alleen op deze server" alleen als ÉLKE herkende plug-in dat zegt. Eén plug-in die we niet kunnen lezen
+    // (bijv. Jetpack) kan elders bewaren, en dan beweren we niets over de plek.
+    const alleenLokaal = s.bronnen.every((b) => b.extern === false);
+    const externIngesteld = metDatum.some((b) => b.extern === true);
     if (mislukt) {
       status = slechtste(status, 'aandacht');
-      zin ||= `De laatste back-up (${datum(nieuwste)}) is mislukt.`;
+      zin ||= `De laatste back-up (${datum(nieuwste)}) is volgens ${naam} mislukt.`;
       acties.push({ wie: 'webbouwer', tekst: 'Zoek uit waarom de laatste back-up mislukte en maak een nieuwe.' });
     }
     if (dagen > 30) {
@@ -117,10 +133,20 @@ function backup(s: WpSignalenIn['backup'], plugins: PluginIn[], now: Date): WpCo
     }
     if (alleenLokaal) {
       status = slechtste(status, 'aandacht');
-      zin ||= 'De back-ups staan alleen op dezelfde server. Bij een hack of storing ben je ze ook kwijt.';
-      acties.push({ wie: 'webbouwer', tekst: 'Laat back-ups ook buiten de server opslaan (bijvoorbeeld in cloudopslag).' });
+      zin ||= `Laatste back-up ${wanneer}. ${naam} bewaart back-ups alleen op deze server. Of er ook een kopie elders is, bijvoorbeeld bij je hostingpartij, kunnen we niet zien.`;
+      acties.push({ wie: 'webbouwer', tekst: `Ga na of er ook een kopie buiten deze server is, bijvoorbeeld bij de hostingpartij. Zo niet: laat ${naam} of een andere back-up-plug-in ook naar cloudopslag kopiëren.` });
+    } else if (externIngesteld && geluktBekend) {
+      const naamExtern = naamVan(metDatum.find((b) => b.extern === true)!.plugin, plugins);
+      zin ||= `Laatste back-up ${wanneer}. ${naamExtern} is ingesteld om ook een kopie buiten de server te bewaren.`;
+    } else if (externIngesteld) {
+      status = slechtste(status, 'niet-gecontroleerd');
+      zin ||= `Laatste back-up gestart ${wanneer}, ingesteld om ook buiten de server te bewaren. Of die back-up gelukt is, zien we niet.`;
+      acties.push({ wie: 'webbouwer', tekst: `Controleer in ${naam} of de laatste back-up gelukt is.` });
+    } else {
+      status = slechtste(status, 'niet-gecontroleerd');
+      zin ||= `Laatste back-up ${wanneer}. Of er ook een kopie buiten de server staat, kunnen we niet zien.`;
+      acties.push({ wie: 'webbouwer', tekst: 'Ga na of er een kopie buiten deze server is, bijvoorbeeld bij de hostingpartij of in cloudopslag.' });
     }
-    zin ||= `Laatste back-up ${dagen <= 1 ? 'in het afgelopen etmaal' : `${dagen} dagen geleden`}, ook buiten de server.`;
   }
   if (bestanden.some((b) => b.openbaar === null) && !openbaar.length) {
     zin += ' Of de back-upbestanden op de server afgeschermd zijn, konden we niet nagaan.';

@@ -84,14 +84,14 @@ describe.skipIf(!hasDb)('back-up-bewijs: pagina, API en pdf', () => {
     const deel1 = t.slice(t.indexOf('Gecontroleerd door Qbicle'), t.indexOf('Dit kan Qbicle van buitenaf niet zien'));
     expect(deel1).toContain('Laatste geslaagde back-up');
     expect(deel1).toContain('Server dagelijks');
-    expect(deel1).toContain('niet dat terugzetten getest is');
+    expect(deel1).toContain('niet waar de back-up staat en niet dat terugzetten werkt');
   });
 
   it('mislukt: rood, met de knop naar de IT-partner', async () => {
     await p.pool.query(`UPDATE backup_melding SET gemeld_op = now() - interval '5 days' WHERE organization_id = $1`, [org]);
     const html = await (await web.request(`/o/${org}/backup`, { headers: { cookie } })).text();
     expect(html).toContain('bw-crit');
-    expect(html).toContain('Al 5 dagen geen geslaagde back-up van Server dagelijks.');
+    expect(html).toContain('Al 5 dagen geen melding van een geslaagde back-up van Server dagelijks.');
     expect(html).toContain('Stuur naar mijn IT-partner');
   });
 
