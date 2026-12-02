@@ -483,6 +483,21 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(a11y.some((x) => x.includes('pas in de browser opgebouwd'))).toBe(true);
       expect(a11y.join('')).not.toMatch(/style="/);
 
+      // Vindbaarheid: eigen tabblad (voorbeelddata), één zin per punt, eerlijk wat we niet controleren.
+      const vbPaginas = await Promise.all([...new Set(siteLinks)].map(async (l) => (await get(`${l}?tab=vindbaarheid`)).text()));
+      const vb = vbPaginas.map((t) => t.match(/<section class="card stack" aria-labelledby="vb-kop".*?<\/section>/s)?.[0] ?? '');
+      expect(vb.filter(Boolean).length).toBe(3);
+      const shop = vb.find((x) => x.includes('Stuur naar je webbouwer of marketingpartij'))!;
+      expect(shop).toContain('vraagt Google en Bing om de website niet te lezen');
+      expect(shop).toContain('om haar niet in zoekresultaten te tonen');
+      expect(shop).toContain('test.webbouwer-voorbeeld.example');
+      expect(shop).toMatch(/href="mailto:\?subject=Vindbaarheid/);
+      expect(shop).toContain('Wat we niet controleren: je plek in Google');
+      const www = vb.find((x) => x.includes('AI-training') && x.includes('OpenAI'))!;
+      expect(www).toContain('dat zoekmachines tegenhoudt');
+      expect(www).not.toContain('Stuur naar je webbouwer of marketingpartij');
+      expect(vb.join('')).not.toMatch(/style="/);
+
       // Kop van het overzicht: één zin met één link, geen lijst met domeinnamen of "en 1 meer".
       const kop = html.match(/<p class="kop-domeinen">.*?<\/p>/s)![0];
       expect(kop).toMatch(/domein(en)? (vraagt|vragen) aandacht|in orde|nog niet gecontroleerd/);

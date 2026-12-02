@@ -34,6 +34,7 @@ import { ShodanBron, VIA_SHODAN_DNS } from './bron.tsx';
 import { softwareSamenvatting, WebProfielSectie } from './webprofiel.tsx';
 import { AssetTabs, kiesTab, type AssetOnderdeel } from './assettabs.tsx';
 import { ToegankelijkheidSectie, toegankelijkheidTab } from './toegankelijkheid.tsx';
+import { VindbaarheidSectie, vindbaarheidTab } from './vindbaarheid.tsx';
 import { WpSignalenSectie } from './wpsignalen.tsx';
 import { PersoonsgegevensSectie, WordPressPluginSectie, WpKoppelSectie } from './wpplugin.tsx';
 import { MailbeschermingSectie, NagemaaktKeuze } from './mailbescherming.tsx';
@@ -1578,6 +1579,17 @@ export function AssetPage(
       titel: 'Toegankelijkheid',
       ...toegankelijkheidTab(a.toegankelijkheid),
       inhoud: <ToegankelijkheidSectie r={a.toegankelijkheid} site={a.asset.label} />,
+    });
+  }
+
+  // 4c. Vindbaar voor zoekmachines en AI (alleen websites, achter vlag QBICLE_VINDBAARHEID).
+  // Telt niet mee in de urgentiescore. Ook zichtbaar als er al een rapport is van een eerdere scan.
+  if (a.asset.type === 'website' && (a.vindbaarheid || ['aan', '1', 'true'].includes((process.env.QBICLE_VINDBAARHEID ?? '').toLowerCase()))) {
+    items.push({
+      key: 'vindbaarheid',
+      titel: 'Vindbaarheid',
+      ...vindbaarheidTab(a.vindbaarheid),
+      inhoud: <VindbaarheidSectie r={a.vindbaarheid} site={a.asset.label} />,
     });
   }
 

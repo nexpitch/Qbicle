@@ -1,4 +1,4 @@
-import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, beoordeelContrast, beoordeelToegankelijkheid, detectHosting, metContrast, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
+import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, beoordeelContrast, beoordeelToegankelijkheid, bouwVindbaarheid, detectHosting, parseRobots, metContrast, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
 import type { Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { withTransaction } from './db.ts';
@@ -349,6 +349,36 @@ const DEMO_A11Y_HTML: Record<string, string> = {
   nieuws: '<!doctype html><html lang="nl"><head><title>Nieuws</title></head><body><div id="SITE_CONTAINER"></div><script src="https://static.parastorage.com/x.js"></script></body></html>',
 };
 
+/**
+ * Vindbaarheid voor zoekmachines en AI in de voorbeelddata: www is in orde maar weert AI-training,
+ * de webshop heeft nog de blokkade van tijdens het bouwen (robots.txt en noindex) en een kapotte
+ * sitemap, nieuws is helemaal in orde.
+ */
+export function demoVindbaarheid(asset: string, value: string) {
+  const host = new URL(value).hostname;
+  const basis = { website: value, host, orgDomain: D, pagina: `${value}/` };
+  if (asset === 'www') {
+    return bouwVindbaarheid({
+      ...basis,
+      robots: { soort: 'gelezen', robots: parseRobots(`User-agent: *\nDisallow: /wp-admin/\n\nUser-agent: GPTBot\nUser-agent: CCBot\nUser-agent: Google-Extended\nDisallow: /\n\nSitemap: ${value}/sitemap_index.xml\n`) },
+      signalen: { noindex: [], canonical: `${value}/` },
+      sitemaps: [{ url: `${value}/sitemap_index.xml`, opgegeven: true, stand: 'ok', status: 200 }],
+    });
+  }
+  if (asset === 'shop') {
+    return bouwVindbaarheid({
+      ...basis,
+      robots: { soort: 'gelezen', robots: parseRobots(`User-agent: *\nDisallow: /\n\nSitemap: ${value}/sitemap.xml\n`) },
+      signalen: { noindex: [{ voor: 'iedereen', waar: 'pagina', tekst: '<meta name="robots" content="noindex, nofollow">' }], canonical: 'https://test.webbouwer-voorbeeld.example/' },
+      sitemaps: [{ url: `${value}/sitemap.xml`, opgegeven: true, stand: 'fout', status: 404 }],
+    });
+  }
+  if (asset === 'nieuws') {
+    return bouwVindbaarheid({ ...basis, robots: { soort: 'geen', status: 404 }, signalen: { noindex: [] }, sitemaps: [] });
+  }
+  return null;
+}
+
 export function demoToegankelijkheid(asset: string, value: string) {
   const html = DEMO_A11Y_HTML[asset];
   if (!html) return null;
@@ -483,6 +513,13 @@ export async function seedDemoData(p: Platform, actor: Actor & { userId: string 
         await q.query(
           `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'web.toegankelijkheid', $2, $3, 'vastgesteld')`,
           [ids.get(site.asset)!, JSON.stringify(a11y), ago(1)],
+        );
+      }
+      const vb = demoVindbaarheid(site.asset, a.value);
+      if (vb) {
+        await q.query(
+          `INSERT INTO asset_attribute (asset_id, key, value, observed_at, certainty) VALUES ($1, 'web.vindbaarheid', $2, $3, 'vastgesteld')`,
+          [ids.get(site.asset)!, JSON.stringify(vb), ago(1)],
         );
       }
       if (site.asset === 'www') {

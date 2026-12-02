@@ -94,8 +94,9 @@ export const PLATFORM_TELT_MEE = new Set([
  * (30-11-2026). De score gaat over de kans op een hack of incident; toegankelijkheid is naleving
  * en krijgt een eigen status bij de website. Zo verandert een pagina die we niet kunnen lezen
  * (bijvoorbeeld een app die pas in de browser wordt opgebouwd) de securitydekking niet.
+ * Vindbaarheid voor zoekmachines en AI (2-12-2026) ook: dat is geen beveiligingsrisico.
  */
-export const BUITEN_SCORE_CHECKS = new Set(['web.toegankelijkheid']);
+export const BUITEN_SCORE_CHECKS = new Set(['web.toegankelijkheid', 'web.vindbaarheid']);
 
 /** Bevindingen die samen één probleem zijn: een certificaat dat browsers weigeren. */
 export const CERT_BROKEN_KEYS = new Set([

@@ -10,6 +10,7 @@ import { spfCheck } from './checks/spf.ts';
 import { softwareCheck } from './checks/software.ts';
 import { certificateCheck, tlsVersionsCheck } from './checks/tls.ts';
 import { toegankelijkheidCheck } from './checks/toegankelijkheid.ts';
+import { vindbaarheidAan, vindbaarheidCheck } from './checks/vindbaarheid.ts';
 import {
   cookiesCheck,
   fetchChain,
@@ -45,6 +46,8 @@ export const CHECKS: Check[] = [
   securityTxtCheck,
   webInlogCheck,
   toegankelijkheidCheck,
+  // Vindbaar voor zoekmachines en AI: achter vlag QBICLE_VINDBAARHEID (standaard uit).
+  ...(vindbaarheidAan() ? [vindbaarheidCheck] : []),
   lookalikeCheck,
   subdomeinOvernameCheck,
   subdomeinWebsiteCheck,

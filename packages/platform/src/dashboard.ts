@@ -19,7 +19,7 @@ import {
   BUITEN_SCORE_CHECKS,
   urgentieZonder,
 } from '@qbicle/score';
-import type { InlogSoort, ToegankelijkheidRapport, WebProfiel, WpOverzicht } from '@qbicle/scanner';
+import type { InlogSoort, ToegankelijkheidRapport, VindbaarheidRapport, WebProfiel, WpOverzicht } from '@qbicle/scanner';
 import { beoordeelInventaris, inlogOmschrijving, mailAssetDeel, schoonTermijnen, wpInventarisUit } from '@qbicle/scanner';
 import type { Platform } from './context.ts';
 import { many, one } from './db.ts';
@@ -972,6 +972,14 @@ export function toegankelijkheidUit(attrs: { key: string; value: unknown; observ
   return { ...(v as ToegankelijkheidRapport), gezienOp: a.observed_at };
 }
 
+/** Het opgeslagen vindbaarheidsrapport van een website (zoekmachines en AI), als het er is en de vorm klopt. */
+export function vindbaarheidUit(attrs: { key: string; value: unknown; observed_at: Date }[]): (VindbaarheidRapport & { gezienOp: Date }) | null {
+  const a = attrs.find((x) => x.key === 'web.vindbaarheid');
+  const v = a?.value as Partial<VindbaarheidRapport> | undefined;
+  if (!a || !v || v.versie !== 1 || !Array.isArray(v.punten) || !Array.isArray(v.bots)) return null;
+  return { ...(v as VindbaarheidRapport), gezienOp: a.observed_at };
+}
+
 /** Het overzicht van de WordPress-plug-in, beoordeeld met de kennis van nu. */
 export function wordpressUit(attrs: { key: string; value: unknown; observed_at: Date }[], now: Date): (WpOverzicht & { ontvangenOp: Date }) | null {
   const a = attrs.find((x) => x.key === 'wp.inventaris');
@@ -1012,6 +1020,8 @@ export interface AssetDetail {
   platformKeuze: PlatformKeuze | null;
   /** Toegankelijkheid van de voorpagina (alleen websites; telt niet mee in de score). */
   toegankelijkheid: (ToegankelijkheidRapport & { gezienOp: Date }) | null;
+  /** Vindbaar voor zoekmachines en AI (alleen websites; telt niet mee in de score). */
+  vindbaarheid: (VindbaarheidRapport & { gezienOp: Date }) | null;
   open: AssetFindingDetail[];
   closed: AssetFindingDetail[];
 }
@@ -1108,11 +1118,12 @@ export async function getAssetDetail(p: Platform, userId: string, organizationId
         : {}),
     },
     platformKeuze: a.type === 'website' ? platformKeuzeUit(attributes.find((r) => r.key === 'web.platform_klant')?.value) : null,
-    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris' && r.key !== 'wp.bewaartermijnen' && r.key !== 'web.platform_klant' && r.key !== 'web.toegankelijkheid').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
+    attributes: attributes.filter((r) => r.key !== 'web.profiel' && r.key !== 'mail.mx' && r.key !== 'wp.inventaris' && r.key !== 'wp.bewaartermijnen' && r.key !== 'web.platform_klant' && r.key !== 'web.toegankelijkheid' && r.key !== 'web.vindbaarheid').map((r) => ({ key: r.key, value: r.value, certainty: r.certainty, observedAt: r.observed_at })),
     components: components.map((c) => ({ kind: c.kind, vendor: c.vendor, product: c.product, version: c.version, eolDate: c.eol_date })),
     webProfiel: webProfielUit(attributes),
     wordpress: wordpressUit(attributes, new Date()),
     toegankelijkheid: a.type === 'website' ? toegankelijkheidUit(attributes) : null,
+    vindbaarheid: a.type === 'website' ? vindbaarheidUit(attributes) : null,
     open,
     closed: findings.filter((f) => f.resolved_at || f.accepted_at).map(detail),
   };
