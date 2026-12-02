@@ -47,7 +47,7 @@ jobs:
             Schrijf alleen naar het bestand ai-securityreview.md: per bevinding ernst (kritiek/hoog/middel/laag),
             bestand en regel, een concreet aanvalsscenario en een voorgestelde oplossing. Geen speculatie zonder
             codeverwijzing; schrijf "geen bevindingen" als je niets aantoonbaars vindt.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: env.HAS_KEY == 'true' && always()
         with:
           name: ai-securityreview

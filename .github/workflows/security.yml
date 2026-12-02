@@ -43,7 +43,7 @@ jobs:
             --metrics=off --exclude node_modules --exclude '**/test/**' --sarif --output semgrep.sarif || true
           semgrep scan --config p/typescript --config p/javascript --config p/nodejsscan --config p/secrets \
             --metrics=off --exclude node_modules --exclude '**/test/**' --severity ERROR || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: semgrep
@@ -138,7 +138,7 @@ jobs:
       - name: Logs bij een fout
         if: failure()
         run: docker compose --profile web --profile cockpit logs --tail 200
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: dast-rapport
