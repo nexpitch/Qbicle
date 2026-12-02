@@ -14,21 +14,90 @@ import { authorize } from './organizations.ts';
  * - standaard 20 regels, "Toon meer" laadt de volgende 20;
  * - gelijke regels direct na elkaar (bijv. 25 keer dezelfde bewakingsscan)
  *   worden één regel "25 keer";
- * - filter op soort en zoeken op tekst of naam;
+ * - zoeken op tekst of naam, filteren op wie (medewerker, IT-partner, Qbicle),
+ *   soort gebeurtenis en periode, en sorteren nieuwste of oudste eerst;
  * - de pagina toont de laatste 12 maanden. Oudere regels blijven bewaard
  *   (audit_log is alleen-toevoegen), maar staan niet in de lijst.
  */
 
-export const LOG_SOORTEN = ['scans', 'acties', 'instellingen', 'koppelingen', 'abonnement'] as const;
+export const LOG_SOORTEN = ['acties', 'gebruikers', 'domeinen', 'gevonden', 'koppelingen', 'abonnement', 'instellingen'] as const;
 export type LogSoort = (typeof LOG_SOORTEN)[number];
 
 export const LOG_SOORT_LABELS: Record<LogSoort, string> = {
-  scans: 'Scans',
   acties: 'Acties',
-  instellingen: 'Instellingen',
+  gebruikers: 'Gebruikers',
+  domeinen: 'Domeinen',
+  gevonden: 'Scans en vondsten',
   koppelingen: 'Koppelingen',
   abonnement: 'Abonnement',
+  instellingen: 'Instellingen',
 };
+
+/** Oude links (?soort=scans) blijven werken. */
+const OUDE_SOORTEN: Record<string, LogSoort> = { scans: 'gevonden' };
+
+/** Wie deed het: iemand van de organisatie zelf, iemand van de IT-partner, of Qbicle (scan, bewaking). */
+export const LOG_WIE = ['medewerker', 'partner', 'qbicle'] as const;
+export type LogWie = (typeof LOG_WIE)[number];
+export const LOG_WIE_LABELS: Record<LogWie, string> = {
+  medewerker: 'Medewerkers',
+  partner: 'IT-partner',
+  qbicle: 'Qbicle zelf',
+};
+
+/** Periode in dagen; 365 = alles wat we tonen (12 maanden). Gelijk aan het partnerlogboek. */
+export const LOG_PERIODES = [7, 30, 90, 365] as const;
+export type LogPeriode = (typeof LOG_PERIODES)[number];
+export const LOG_PERIODE_LABELS: Record<LogPeriode, string> = {
+  7: '7 dagen',
+  30: '30 dagen',
+  90: '90 dagen',
+  365: '12 maanden',
+};
+
+export type LogVolgorde = 'nieuw' | 'oud';
+
+export interface LogFilter {
+  soort: LogSoort | null;
+  wie: LogWie | null;
+  periode: LogPeriode;
+  volgorde: LogVolgorde;
+  zoek: string;
+}
+
+/** Lees de filters uit de URL. Onbekende waarden vallen terug op "alles". */
+export function leesLogFilter(q: { soort?: string | null; wie?: string | null; periode?: string | number | null; volgorde?: string | null; zoek?: string | null }): LogFilter {
+  const soortIn = q.soort ? (OUDE_SOORTEN[q.soort] ?? q.soort) : null;
+  const periode = Number(q.periode);
+  return {
+    soort: LOG_SOORTEN.includes(soortIn as LogSoort) ? (soortIn as LogSoort) : null,
+    wie: LOG_WIE.includes(q.wie as LogWie) ? (q.wie as LogWie) : null,
+    periode: LOG_PERIODES.includes(periode as LogPeriode) ? (periode as LogPeriode) : 365,
+    volgorde: q.volgorde === 'oud' ? 'oud' : 'nieuw',
+    zoek: (q.zoek ?? '').trim().slice(0, 100),
+  };
+}
+
+/** Staat er een filter aan (anders dan de standaard)? */
+export function logFilterActief(f: LogFilter): boolean {
+  return Boolean(f.soort || f.wie || f.zoek || f.periode !== 365);
+}
+
+/** Querystring voor links en de export; alleen wat afwijkt van de standaard. */
+export function logFilterQuery(f: LogFilter, extra: Record<string, string | number | null> = {}): string {
+  const u = new URLSearchParams();
+  if (f.zoek) u.set('zoek', f.zoek);
+  if (f.wie) u.set('wie', f.wie);
+  if (f.soort) u.set('soort', f.soort);
+  if (f.periode !== 365) u.set('periode', String(f.periode));
+  if (f.volgorde !== 'nieuw') u.set('volgorde', f.volgorde);
+  for (const [k, v] of Object.entries(extra)) {
+    if (v === null) u.delete(k);
+    else u.set(k, String(v));
+  }
+  const s = u.toString();
+  return s ? `?${s}` : '';
+}
 
 /** Hoe lang terug de lijst en de export gaan. */
 export const LOG_MAANDEN = 12;
@@ -39,21 +108,22 @@ const MAX_PER_BRON = 5000;
 export interface LogboekRegel {
   at: Date;
   soort: LogSoort;
-  /** E-mailadres van wie het deed; null = Qbicle zelf (scan, bewaking). */
+  /** Naam (of e-mailadres) van wie het deed, bij een IT-partner met de naam van het bedrijf erachter; null = Qbicle zelf (scan, bewaking). */
   wie: string | null;
+  wieSoort: LogWie;
   tekst: string;
   /** Bij samengevoegde regels: hoe vaak en vanaf wanneer. */
   aantal: number;
   eersteAt: Date | null;
 }
 
-export interface Logboek {
+export interface Logboek extends LogFilter {
   regels: LogboekRegel[];
-  /** Totaal na filter en samenvoegen (voor "20 van 134"). */
+  /** Aantal gebeurtenissen na filter en samenvoegen. */
   totaal: number;
+  /** Aantal gebeurtenissen zonder filter, laatste 12 maanden (voor "12 van 134"). */
+  alles: number;
   meer: boolean;
-  soort: LogSoort | null;
-  zoek: string;
   vanaf: Date;
 }
 
@@ -101,10 +171,12 @@ export function dagSleutel(d: Date): string {
   }).format(d);
 }
 
-function soortVan(action: string): LogSoort {
-  if (action.startsWith('scan.')) return 'scans';
+export function soortVan(action: string): LogSoort {
+  if (/^(scan|bewaking|datalek)\./.test(action) || action.startsWith('domein.nagemaakt_')) return 'gevonden';
   if (action.startsWith('actie.') || action.startsWith('bevinding.')) return 'acties';
-  if (action.startsWith('cloudpartij.') || action.startsWith('systeem.') || action.startsWith('koppeling.')) return 'koppelingen';
+  if (/^(lid|uitnodiging|partner|mfa|gebruiker)\./.test(action)) return 'gebruikers';
+  if (action.startsWith('domein.') || action.startsWith('website.')) return 'domeinen';
+  if (/^(cloudpartij|systeem|koppeling|wordpress|connector|meldkanaal|integratie|scanopdracht|dmarc|ontvangst)\./.test(action)) return 'koppelingen';
   if (/^(abonnement|betaling|factuur|factuurgegevens|mandaat|btw|betaalwijze)\./.test(action)) return 'abonnement';
   return 'instellingen';
 }
@@ -177,13 +249,17 @@ interface Bron {
   bron: number;
   seq: number;
   soort: LogSoort;
-  wie: string | null;
+  /** app_user.id van wie het deed; null = Qbicle. */
+  door: string | null;
   tekst: string;
 }
 
 export interface LogboekOpties {
   soort?: string | null;
   zoek?: string | null;
+  wie?: string | null;
+  periode?: string | number | null;
+  volgorde?: string | null;
   /** Aantal regels (na samenvoegen); "Toon meer" verhoogt dit met 20. */
   aantal?: number;
   /** true = alles binnen 12 maanden, voor de CSV-export. */
@@ -196,74 +272,68 @@ export async function getLogboek(p: Platform, userId: string, organizationId: st
   const now = opts.now ?? new Date();
   const vanaf = new Date(now);
   vanaf.setMonth(vanaf.getMonth() - LOG_MAANDEN);
-  const soort = LOG_SOORTEN.includes(opts.soort as LogSoort) ? (opts.soort as LogSoort) : null;
-  const zoek = (opts.zoek ?? '').trim().slice(0, 100);
+  const filter = leesLogFilter(opts);
 
+  // Alle bronnen worden altijd gelezen: de teller "12 van 134" heeft het totaal nodig.
   const [audits, taken, scans] = await Promise.all([
-    soort && soort === 'scans'
-      ? []
-      : many<{
-          seq: string;
-          at: Date;
-          action: string;
-          who: string | null;
-          detail: Record<string, unknown> | null;
-        }>(
-          p.pool,
-          // Inloggen en interne cockpit-acties horen niet in het klantlogboek; scans
-          // en checklistwijzigingen komen uit hun eigen, rijkere bron hieronder.
-          `SELECT a.id::text AS seq, a.at, a.action, u.email::text AS who, a.detail
-             FROM audit_log a LEFT JOIN app_user u ON u.id = a.actor_user_id
-            WHERE a.organization_id = $1 AND a.at >= $2
-              AND a.action NOT IN ('scan.aangevraagd', 'scan.hercontrole', 'actie.bijgewerkt')
-              AND a.action NOT LIKE 'auth.%' AND a.action NOT LIKE 'cockpit.%' AND a.action NOT LIKE 'ops.%'
-              AND a.action NOT LIKE 'registratie.aangevraagd%' AND a.action <> 'registratie.bestaande_organisatie'
-            ORDER BY a.at DESC, a.id DESC LIMIT ${MAX_PER_BRON}`,
-          [organizationId, vanaf],
-        ),
-    soort && soort !== 'acties'
-      ? []
-      : many<{
-          seq: string;
-          at: Date;
-          action_key: string;
-          who: string | null;
-          kind: TaskLogEntry['kind'];
-          from_status: TaskStatus | null;
-          to_status: TaskStatus | null;
-          text: string | null;
-        }>(
-          p.pool,
-          `SELECT l.seq::text, l.at, l.action_key, u.email::text AS who, l.kind, l.from_status, l.to_status, l.text
-             FROM action_task_log l LEFT JOIN app_user u ON u.id = l.actor_user_id
-            WHERE l.organization_id = $1 AND l.at >= $2
-            ORDER BY l.at DESC, l.seq DESC LIMIT ${MAX_PER_BRON}`,
-          [organizationId, vanaf],
-        ),
-    soort && soort !== 'scans'
-      ? []
-      : many<{
-          domein: string;
-          status: string;
-          trigger: string;
-          hercontrole: boolean;
-          created_at: Date;
-          started_at: Date | null;
-          finished_at: Date | null;
-          who: string | null;
-          controles: number;
-          bevindingen: number;
-        }>(
-          p.pool,
-          `SELECT d.name::text AS domein, s.status, s.trigger, s.check_keys IS NOT NULL AS hercontrole,
-                  s.created_at, s.started_at, s.finished_at, u.email::text AS who,
-                  (SELECT count(*)::int FROM check_run c WHERE c.scan_id = s.id) AS controles,
-                  (SELECT count(*)::int FROM check_run c WHERE c.scan_id = s.id AND c.outcome = 'finding') AS bevindingen
-             FROM scan s JOIN domain d ON d.id = s.domain_id LEFT JOIN app_user u ON u.id = s.requested_by
-            WHERE d.organization_id = $1 AND COALESCE(s.finished_at, s.started_at, s.created_at) >= $2
-            ORDER BY COALESCE(s.finished_at, s.started_at, s.created_at) DESC LIMIT ${MAX_PER_BRON}`,
-          [organizationId, vanaf],
-        ),
+    many<{
+      seq: string;
+      at: Date;
+      action: string;
+      door: string | null;
+      detail: Record<string, unknown> | null;
+    }>(
+      p.pool,
+      // Inloggen en interne cockpit-acties horen niet in het klantlogboek; scans
+      // en checklistwijzigingen komen uit hun eigen, rijkere bron hieronder.
+      `SELECT a.id::text AS seq, a.at, a.action, a.actor_user_id::text AS door, a.detail
+         FROM audit_log a
+        WHERE a.organization_id = $1 AND a.at >= $2
+          AND a.action NOT IN ('scan.aangevraagd', 'scan.hercontrole', 'actie.bijgewerkt')
+          AND a.action NOT LIKE 'auth.%' AND a.action NOT LIKE 'cockpit.%' AND a.action NOT LIKE 'ops.%'
+          AND a.action NOT LIKE 'registratie.aangevraagd%' AND a.action <> 'registratie.bestaande_organisatie'
+        ORDER BY a.at DESC, a.id DESC LIMIT ${MAX_PER_BRON}`,
+      [organizationId, vanaf],
+    ),
+    many<{
+      seq: string;
+      at: Date;
+      action_key: string;
+      door: string | null;
+      kind: TaskLogEntry['kind'];
+      from_status: TaskStatus | null;
+      to_status: TaskStatus | null;
+      text: string | null;
+    }>(
+      p.pool,
+      `SELECT l.seq::text, l.at, l.action_key, l.actor_user_id::text AS door, l.kind, l.from_status, l.to_status, l.text
+         FROM action_task_log l
+        WHERE l.organization_id = $1 AND l.at >= $2
+        ORDER BY l.at DESC, l.seq DESC LIMIT ${MAX_PER_BRON}`,
+      [organizationId, vanaf],
+    ),
+    many<{
+      domein: string;
+      status: string;
+      trigger: string;
+      hercontrole: boolean;
+      created_at: Date;
+      started_at: Date | null;
+      finished_at: Date | null;
+      door: string | null;
+      controles: number;
+      bevindingen: number;
+    }>(
+      p.pool,
+      `SELECT d.name::text AS domein, s.status, s.trigger, s.check_keys IS NOT NULL AS hercontrole,
+              s.created_at, s.started_at, s.finished_at, s.requested_by::text AS door,
+              (SELECT count(*)::int FROM check_run c WHERE c.scan_id = s.id) AS controles,
+              (SELECT count(*)::int FROM check_run c WHERE c.scan_id = s.id AND c.outcome = 'finding') AS bevindingen
+         FROM scan s JOIN domain d ON d.id = s.domain_id
+        WHERE d.organization_id = $1 AND COALESCE(s.finished_at, s.started_at, s.created_at) >= $2
+        ORDER BY COALESCE(s.finished_at, s.started_at, s.created_at) DESC LIMIT ${MAX_PER_BRON}`,
+      [organizationId, vanaf],
+    ),
   ]);
 
   const bronnen: Bron[] = [
@@ -272,7 +342,7 @@ export async function getLogboek(p: Platform, userId: string, organizationId: st
       bron: 1,
       seq: Number(a.seq),
       soort: soortVan(a.action),
-      wie: a.who,
+      door: a.door,
       tekst: (AUDIT_TEKST[a.action] ?? (() => a.action))(a.detail ?? {})
         .replace(/\s+/g, ' ')
         .trim(),
@@ -282,7 +352,7 @@ export async function getLogboek(p: Platform, userId: string, organizationId: st
       bron: 2,
       seq: Number(t.seq),
       soort: 'acties' as const,
-      wie: t.who,
+      door: t.door,
       tekst: `${ACTIONS[t.action_key]?.title ?? 'Actie'}: ${taskLogTekst({ kind: t.kind, fromStatus: t.from_status, toStatus: t.to_status, text: t.text })}`,
     })),
     ...scans.map((sc) => {
@@ -300,8 +370,8 @@ export async function getLogboek(p: Platform, userId: string, organizationId: st
         at: sc.finished_at ?? sc.started_at ?? sc.created_at,
         bron: 0,
         seq: 0,
-        soort: 'scans' as const,
-        wie: sc.who,
+        soort: 'gevonden' as const,
+        door: sc.door,
         tekst,
       };
     }),
@@ -309,29 +379,79 @@ export async function getLogboek(p: Platform, userId: string, organizationId: st
 
   bronnen.sort((a, b) => b.at.getTime() - a.at.getTime() || b.bron - a.bron || b.seq - a.seq);
 
-  const naald = zoek.toLocaleLowerCase('nl-NL');
-  const gefilterd = bronnen.filter(
-    (r) =>
-      (!soort || r.soort === soort) &&
-      (!naald || r.tekst.toLocaleLowerCase('nl-NL').includes(naald) || (r.wie ?? 'qbicle').toLocaleLowerCase('nl-NL').includes(naald)),
-  );
-  const samen = voegSamen(gefilterd).map(({ at, soort: so, wie, tekst, aantal, eersteAt }) => ({
-    at,
-    soort: so,
-    wie,
-    tekst,
-    aantal,
-    eersteAt,
-  }));
-  const aantal = opts.alles ? samen.length : Math.min(Math.max(opts.aantal ?? LOG_PAGINA, LOG_PAGINA), 1000);
+  const personen = await wieIsWie(p, organizationId, [...new Set(bronnen.map((b) => b.door).filter((d): d is string => Boolean(d)))]);
+  const rijen = bronnen.map(({ at, soort, door, tekst }) => {
+    const persoon = door ? personen.get(door) : undefined;
+    return {
+      at,
+      soort,
+      tekst,
+      wie: persoon ? persoon.naam : door ? 'Onbekende gebruiker' : null,
+      wieSoort: (persoon?.soort ?? (door ? 'medewerker' : 'qbicle')) as LogWie,
+    };
+  });
+
+  const resultaat = filterLogboek(rijen, filter, now);
+  const aantal = opts.alles ? resultaat.regels.length : Math.min(Math.max(opts.aantal ?? LOG_PAGINA, LOG_PAGINA), 1000);
   return {
-    regels: samen.slice(0, aantal),
-    totaal: samen.length,
-    meer: samen.length > aantal,
-    soort,
-    zoek,
+    ...filter,
+    regels: resultaat.regels.slice(0, aantal),
+    totaal: resultaat.regels.length,
+    alles: resultaat.alles,
+    meer: resultaat.regels.length > aantal,
     vanaf,
   };
+}
+
+/**
+ * Filter, zoek, voeg samen en sorteer. Los van de database, zodat het
+ * partnerlogboek dezelfde regels kan gebruiken. Invoer: nieuwste eerst.
+ */
+export function filterLogboek<T extends { at: Date; soort: LogSoort; wie: string | null; wieSoort: LogWie; tekst: string }>(
+  rijen: T[],
+  f: LogFilter,
+  now = new Date(),
+): { regels: (T & { aantal: number; eersteAt: Date | null })[]; alles: number } {
+  const grens = now.getTime() - f.periode * 86_400_000;
+  const plat = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('nl-NL');
+  const naald = plat(f.zoek);
+  const gefilterd = rijen.filter(
+    (r) =>
+      (!f.soort || r.soort === f.soort) &&
+      (!f.wie || r.wieSoort === f.wie) &&
+      (f.periode === 365 || r.at.getTime() >= grens) &&
+      (!naald || plat(r.tekst).includes(naald) || plat(r.wie ?? 'qbicle').includes(naald)),
+  );
+  // Samenvoegen gebeurt altijd op nieuwste-eerst, zodat "x keer, sinds ..." klopt; daarna pas omdraaien.
+  const samen = voegSamen(gefilterd);
+  return { regels: f.volgorde === 'oud' ? samen.reverse() : samen, alles: voegSamen(rijen).length };
+}
+
+/**
+ * Namen bij gebruikers: de weergavenaam (anders het e-mailadres). Wie geen lid is
+ * van deze organisatie maar via een IT-partner toegang heeft of had, telt als
+ * IT-partner en krijgt de naam van dat bedrijf erachter.
+ */
+async function wieIsWie(p: Platform, organizationId: string, ids: string[]): Promise<Map<string, { naam: string; soort: LogWie }>> {
+  const uit = new Map<string, { naam: string; soort: LogWie }>();
+  if (!ids.length) return uit;
+  const rijen = await many<{ id: string; naam: string; lid: boolean; partner: string | null }>(
+    p.pool,
+    `SELECT u.id::text, COALESCE(NULLIF(u.display_name, ''), u.email::text) AS naam,
+            EXISTS (SELECT 1 FROM membership m WHERE m.user_id = u.id AND m.organization_id = $1) AS lid,
+            (SELECT o.name FROM membership m
+               JOIN partner_access pa ON pa.partner_org_id = m.organization_id AND pa.client_org_id = $1
+               JOIN organization o ON o.id = pa.partner_org_id
+              WHERE m.user_id = u.id
+              ORDER BY pa.revoked_at IS NULL DESC, pa.created_at DESC LIMIT 1) AS partner
+       FROM app_user u WHERE u.id = ANY($2::uuid[])`,
+    [organizationId, ids],
+  );
+  for (const r of rijen) {
+    if (!r.lid && r.partner) uit.set(r.id, { naam: `${r.naam} (${r.partner})`, soort: 'partner' });
+    else uit.set(r.id, { naam: r.naam, soort: 'medewerker' });
+  }
+  return uit;
 }
 
 /** CSV (puntkomma, zoals Excel in Nederland verwacht) met tijden in Nederlandse tijd. */
@@ -347,9 +467,10 @@ export function logboekCsv(l: Logboek): string {
       minute: '2-digit',
       second: '2-digit',
     }).format(d);
-  const rijen = [['Tijdstip', 'Eerste keer', 'Aantal', 'Soort', 'Wie', 'Wat']];
+  const rol: Record<LogWie, string> = { medewerker: 'Medewerker', partner: 'IT-partner', qbicle: 'Qbicle' };
+  const rijen = [['Tijdstip', 'Eerste keer', 'Aantal', 'Soort', 'Wie', 'Rol', 'Wat']];
   for (const r of l.regels) {
-    rijen.push([fmt(r.at), r.eersteAt ? fmt(r.eersteAt) : '', String(r.aantal), LOG_SOORT_LABELS[r.soort], r.wie ?? 'Qbicle', r.tekst]);
+    rijen.push([fmt(r.at), r.eersteAt ? fmt(r.eersteAt) : '', String(r.aantal), LOG_SOORT_LABELS[r.soort], r.wie ?? 'Qbicle', rol[r.wieSoort], r.tekst]);
   }
   return '﻿' + rijen.map((r) => r.map(cel).join(';')).join('\r\n') + '\r\n';
 }

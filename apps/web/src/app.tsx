@@ -650,18 +650,27 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     );
   });
 
+  const logboekQuery = (c: { req: { query: (k: string) => string | undefined } }) => ({
+    soort: c.req.query('soort'),
+    zoek: c.req.query('zoek'),
+    wie: c.req.query('wie'),
+    periode: c.req.query('periode'),
+    volgorde: c.req.query('volgorde'),
+  });
+
   app.get('/o/:org/logboek', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     const aantal = Number(c.req.query('aantal') ?? '') || undefined;
-    const l = await getLogboek(p, ctx.s.user.id, ctx.org.id, { soort: c.req.query('soort'), zoek: c.req.query('zoek'), aantal });
+    const l = await getLogboek(p, ctx.s.user.id, ctx.org.id, { ...logboekQuery(c), aantal });
     return c.html(<LogboekPage user={ctx.user} org={ctx.org} l={l} />);
   });
 
   app.get('/o/:org/logboek/export.csv', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    const l = await getLogboek(p, ctx.s.user.id, ctx.org.id, { soort: c.req.query('soort'), zoek: c.req.query('zoek'), alles: true });
+    // Dezelfde filters als op de pagina: wat je ziet, is wat je exporteert.
+    const l = await getLogboek(p, ctx.s.user.id, ctx.org.id, { ...logboekQuery(c), alles: true });
     return c.body(logboekCsv(l), 200, {
       'content-type': 'text/csv; charset=utf-8',
       'content-disposition': `attachment; filename="qbicle-logboek${l.soort ? '-' + l.soort : ''}.csv"`,

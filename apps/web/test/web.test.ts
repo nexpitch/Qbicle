@@ -427,11 +427,22 @@ describe.skipIf(!hasDb)('web-app', () => {
       const logboek = await (await get(`/o/${org}/logboek`)).text();
       expect(logboek).toContain('Nieuwste eerst');
       expect(logboek).toMatch(/<time class="log-tijd"[^>]*>\d{2}:\d{2}:\d{2}<\/time>/);
-      expect(logboek).toContain(`href="/o/${org}/logboek?soort=scans"`);
       expect(logboek).toContain('name="zoek"');
+      for (const veld of ['wie', 'soort', 'periode', 'volgorde']) expect(logboek).toContain(`<select name="${veld}"`);
+      expect(logboek).toContain('<option value="partner">IT-partner</option>');
+      expect(logboek).toMatch(/<b>\d+<\/b> gebeurtenis/);
+      expect(logboek).toContain(`href="/o/${org}/logboek/export.csv"`);
+      // Met filter: teller "x van y", Filter wissen, en de export neemt het filter mee.
+      const gefilterd = await (await get(`/o/${org}/logboek?soort=gevonden&wie=qbicle&periode=30`)).text();
+      expect(gefilterd).toMatch(/<b>\d+<\/b> van \d+ gebeurtenis/);
+      expect(gefilterd).toContain('Filter wissen');
+      expect(gefilterd).toContain(`href="/o/${org}/logboek/export.csv?wie=qbicle&amp;soort=gevonden&amp;periode=30"`);
+      expect(gefilterd).toContain('<option value="gevonden" selected="">');
       const csv = await get(`/o/${org}/logboek/export.csv`);
       expect(csv.headers.get('content-type')).toContain('text/csv');
-      expect(await csv.text()).toContain('Tijdstip;Eerste keer;Aantal;Soort;Wie;Wat');
+      expect(await csv.text()).toContain('Tijdstip;Eerste keer;Aantal;Soort;Wie;Rol;Wat');
+      const csvFilter = await (await get(`/o/${org}/logboek/export.csv?wie=partner`)).text();
+      expect(csvFilter).not.toContain(';Medewerker;');
       expect(html).toContain('id="tegel-koppelingen"');
       // Ring: één meter met één betekenis (urgentie); de dekking per onderdeel staat op de tegels.
       const ring = html.match(/<div class="ring">.*?<\/svg>/s)![0];
