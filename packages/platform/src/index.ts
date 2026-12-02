@@ -79,3 +79,4 @@ export * from './dkimselector.ts';
 export * from './bedrijfscontext.ts';
 export * from './bedrijfsprofiel.ts';
 export * from './offerte.ts';
+export * from './nis2.ts';

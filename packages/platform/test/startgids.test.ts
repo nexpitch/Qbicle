@@ -148,6 +148,14 @@ describe('Aan de slag', () => {
     expect(bouwStartgids(input({ bedrijfskern: { voorstel: ['Je e-mail'], bevestigd: true } })).stappen.find((x) => x.key === 'bedrijfskern')!.status).toBe('gedaan');
   });
 
+  it('NIS2-check: alleen als het kan gelden, en klaar zodra de klant koos', () => {
+    expect(bouwStartgids(input({ nis2: { vragen: false, gekozen: false, zin: 'x' } })).stappen.some((x) => x.key === 'nis2-check')).toBe(false);
+    const open = bouwStartgids(input({ nis2: { vragen: true, gekozen: false, zin: 'Check het.' } })).stappen.find((x) => x.key === 'nis2-check')!;
+    expect(open).toMatchObject({ status: 'open', uitleg: 'Check het.', overslaan: 'Niet nu' });
+    expect(open.knop!.href).toContain('/account#nis2');
+    expect(bouwStartgids(input({ nis2: { vragen: false, gekozen: true, zin: 'x' } })).stappen.find((x) => x.key === 'nis2-check')!.status).toBe('gedaan');
+  });
+
   it('bedrijfsprofiel: stap verschijnt alleen als de aanroeper hem meegeeft, en vinkt zichzelf af', () => {
     expect(bouwStartgids(input()).stappen.some((x) => x.key === 'bedrijfsprofiel')).toBe(false);
     const open = bouwStartgids(input({ bedrijfsprofiel: false })).stappen.find((x) => x.key === 'bedrijfsprofiel')!;

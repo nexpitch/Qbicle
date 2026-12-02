@@ -30,12 +30,21 @@ describe.skipIf(!hasDb)('register systemen (web)', () => {
   });
   afterAll(async () => p?.close());
 
-  it('menu-item Systemen alleen voor Business of vanaf 51 medewerkers', async () => {
+  it('menu-item Systemen pas als de klant zegt dat NIS2 geldt; check op Account', async () => {
     const nav = async () => (await (await page(`/o/${org}/acties`)).text()).includes(`href="/o/${org}/systemen">Systemen</a>`);
     expect(await nav()).toBe(false);
-    await p.pool.query(`UPDATE organization SET medewerkers = '51-250' WHERE id = $1`, [org]);
+    await p.pool.query(`UPDATE organization SET branche = 'zorg', medewerkers = '51-250' WHERE id = $1`, [org]);
+    expect(await nav()).toBe(false);
+    const account = await (await page(`/o/${org}/account`)).text();
+    expect(account).toContain('id="nis2"');
+    expect(account).toContain('vallen vaak onder NIS2');
+    expect((await send('PUT', `/api/v1/organisaties/${org}/nis2`, { keuze: 'geldt' })).status).toBe(200);
     expect(await nav()).toBe(true);
-    await p.pool.query(`UPDATE organization SET medewerkers = NULL WHERE id = $1`, [org]);
+    expect((await send('PUT', `/api/v1/organisaties/${org}/nis2`, { keuze: 'elders' })).status).toBe(200);
+    expect(await nav()).toBe(false);
+    expect((await send('PUT', `/api/v1/organisaties/${org}/nis2`, { keuze: 'misschien' })).status).toBe(400);
+    await send('PUT', `/api/v1/organisaties/${org}/nis2`, { keuze: '' });
+    await p.pool.query(`UPDATE organization SET branche = NULL, medewerkers = NULL WHERE id = $1`, [org]);
   });
 
   it('lege pagina nodigt uit om te beginnen', async () => {
