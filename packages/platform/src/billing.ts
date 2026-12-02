@@ -232,8 +232,10 @@ export function accessState(sub: Subscription | undefined, now = new Date()): Ac
   // Opgezegd en de einddatum is voorbij: klaar.
   if (sub.status === 'opgezegd' && (sub.endsAt ?? sub.currentPeriodEnd) && (sub.endsAt ?? sub.currentPeriodEnd)! <= now) return 'geen_abonnement';
   if ((sub.status === 'actief' || sub.status === 'opgezegd') && sub.currentPeriodEnd && sub.currentPeriodEnd > now) return 'actief';
-  // Mislukte verlenging: de betaalde periode loopt gewoon door, plus een paar dagen respijt.
-  if (sub.status === 'achterstallig' && sub.currentPeriodEnd && sub.currentPeriodEnd.getTime() + GRACE_DAYS * 86_400_000 > now.getTime()) return 'actief';
+  // Mislukte verlenging, of de incasso voor de verlenging ligt nog bij de bank (status nog actief):
+  // de betaalde periode loopt gewoon door, plus een paar dagen respijt. Zo ziet een klant met een
+  // lopende incasso niet ineens "Betaling nodig" (controle betaalproces, 2-12-2026).
+  if ((sub.status === 'achterstallig' || sub.status === 'actief') && sub.currentPeriodEnd && sub.currentPeriodEnd.getTime() + GRACE_DAYS * 86_400_000 > now.getTime()) return 'actief';
   if (sub.status === 'proef' && sub.trialEndsAt && sub.trialEndsAt > now) return 'proef';
   if (sub.status === 'proef' && sub.trialMandate && sub.trialEndsAt && sub.trialEndsAt.getTime() + INCASSO_RESPIJT_DAGEN * 86_400_000 > now.getTime()) return 'proef';
   return 'betaling_nodig';
@@ -303,6 +305,39 @@ export function needsRenewal(sub: Subscription, now = new Date()): boolean {
   if (sub.status === 'actief' || sub.status === 'achterstallig') return !sub.cancelAtPeriodEnd;
   if (sub.status === 'opgezegd') return !sub.cancelAtPeriodEnd && !!sub.endsAt && sub.endsAt > sub.currentPeriodEnd && sub.endsAt > now;
   return false;
+}
+
+/**
+ * Zelf vooruitbetalen van een lopend abonnement kan pas zoveel dagen vóór de verlenging. Daarvoor
+ * zou de klant (bij een jaarcontract) een heel jaar te vroeg betalen, terwijl de incasso het op de
+ * verlengdatum vanzelf doet (controle betaalproces, 2-12-2026; Erik beslist over het aantal dagen).
+ */
+export const VOORUITBETALEN_DAGEN = 30;
+
+/** Kan de klant nu zelf (iDEAL, kaart) betalen, en zo niet: waarom niet en vanaf wanneer wel. */
+export interface ZelfBetalen {
+  kan: boolean;
+  /** automatisch: de incasso doet het; te_vroeg: de betaalde periode loopt nog lang; opgezegd; geen_pakket. */
+  reden: 'automatisch' | 'te_vroeg' | 'opgezegd' | 'geen_pakket' | null;
+  /** Vanaf dit moment kan vooruitbetalen (alleen bij een lopende periode). */
+  vanaf: Date | null;
+}
+
+/** Eén regel voor de afrekenpagina, de knoppen en de server (checkoutSubscription). */
+export function zelfBetalenInfo(sub: Subscription | undefined, metIncasso: boolean, now = new Date()): ZelfBetalen {
+  const state = accessState(sub, now);
+  if (!sub || state === 'geen_abonnement') return { kan: false, reden: 'geen_pakket', vanaf: null };
+  if (sub.status === 'opgezegd' && !needsRenewal(sub, now)) return { kan: false, reden: 'opgezegd', vanaf: null };
+  // Proef met machtiging: de eerste incasso gaat op de einddatum vanzelf (Erik, 1-12-2026).
+  if (state === 'proef') return sub.trialMandate ? { kan: false, reden: 'automatisch', vanaf: null } : { kan: true, reden: null, vanaf: null };
+  // Lopende betaalde periode: alleen in de laatste dagen voor de verlenging.
+  if (state === 'actief' && sub.currentPeriodEnd && sub.currentPeriodEnd > now) {
+    const vanaf = new Date(sub.currentPeriodEnd.getTime() - VOORUITBETALEN_DAGEN * 86_400_000);
+    if (now >= vanaf) return { kan: true, reden: null, vanaf };
+    return { kan: false, reden: metIncasso ? 'automatisch' : 'te_vroeg', vanaf };
+  }
+  // Periode voorbij (respijt of betaling nodig): nu betalen.
+  return { kan: true, reden: null, vanaf: null };
 }
 
 async function currentSubscription(q: Queryable, organizationId: string, lock = false): Promise<Subscription | undefined> {
@@ -611,7 +646,9 @@ export async function cancelSubscription(
     const cur = await currentSubscription(q, organizationId, true);
     if (!cur) throw new PlatformError('conflict', 'Er is geen lopend abonnement om op te zeggen.');
     if (cur.status === 'opgezegd') throw new PlatformError('conflict', 'Je abonnement is al opgezegd.');
-    const paidAndRunning = accessState(cur) === 'actief';
+    // Alleen een periode die echt nog loopt. In het respijt na de einddatum (incasso bij de bank, of
+    // mislukt) stopt opzeggen direct; komt de incasso daarna binnen, dan is dat de laatste periode.
+    const paidAndRunning = accessState(cur) === 'actief' && !!cur.currentPeriodEnd && cur.currentPeriodEnd > new Date();
     const endsAt = paidAndRunning ? contractEnd(cur, p.catalog.opzegtermijnMaanden) : null;
     const lastPeriod = endsAt !== null && cur.currentPeriodEnd !== null && endsAt.getTime() <= cur.currentPeriodEnd.getTime();
     const r = await one<SubRow>(
@@ -675,6 +712,8 @@ export interface BillingOverview {
   opzegtermijnMaanden: number;
   /** Btw voor deze klant: gewoon tarief, of verlegd (0%) na een geldige VIES-controle. */
   btw: { verlegd: boolean; percentage: number; uitleg: string };
+  /** Kan de klant nu zelf betalen (afrekenpagina, knoppen)? Zelfde regel als checkoutSubscription. */
+  zelfBetalen: ZelfBetalen;
 }
 
 export async function getBilling(p: Platform, userId: string, organizationId: string): Promise<BillingOverview> {
@@ -692,8 +731,11 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
   const vt = await vatTreatment(p, p.pool, organizationId);
   const vs = await vatStatus(p, p.pool, organizationId);
   let volgende: BillingOverview['volgendeBetaling'] = null;
-  if (sub && (state === 'proef' || (state === 'actief' && needsRenewal(sub)))) {
-    const datum = state === 'proef' ? sub.trialEndsAt! : sub.currentPeriodEnd!;
+  // Ook bij "betaling nodig": dan toont de afrekenpagina precies wat checkoutSubscription afschrijft
+  // (met extra domeinen en een geplande wijziging), niet een eigen schatting.
+  const teBetalen = state === 'betaling_nodig' && (sub?.status !== 'opgezegd' || needsRenewal(sub));
+  if (sub && (state === 'proef' || (state === 'actief' && needsRenewal(sub)) || teBetalen)) {
+    const datum = state === 'proef' ? sub.trialEndsAt! : teBetalen ? new Date() : sub.currentPeriodEnd!;
     const gepland = pendingAppliesAt(sub, datum);
     const pk = gepland ? pendingPlan : findPlan(p.catalog, sub.plan) ?? null;
     const iv = gepland ? sub.pendingInterval! : sub.interval;
@@ -704,7 +746,7 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
     volgende = { datum, exclCents: excl, inclCents: excl + vatAmount(vt, excl), pakket: pk, interval: iv, extraDomeinen: extra, extraDomeinenExclCents: extraExcl };
   }
   const notice = p.catalog.opzegtermijnMaanden;
-  const running = sub && state === 'actief' && sub.status !== 'opgezegd' && sub.currentPeriodEnd && !sub.cancelAtPeriodEnd;
+  const running = sub && state === 'actief' && sub.status !== 'opgezegd' && sub.currentPeriodEnd && sub.currentPeriodEnd > new Date() && !sub.cancelAtPeriodEnd;
   const verlenging = running
     ? { datum: sub!.currentPeriodEnd!, interval: pendingAppliesAt(sub!, sub!.currentPeriodEnd!) ? sub!.pendingInterval! : sub!.interval, opzeggenUiterlijk: noticeDeadline(sub!.currentPeriodEnd!, notice) }
     : null;
@@ -714,7 +756,9 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
     opzeggen = { eindigtOp: eind, nogEenBetaling: eind > sub!.currentPeriodEnd! };
   }
   const eindigtOp = sub && sub.status === 'opgezegd' ? sub.endsAt ?? sub.currentPeriodEnd : null;
+  const betaalwijze = await paymentMethodInfo(p, p.pool, organizationId);
   return {
+    zelfBetalen: zelfBetalenInfo(sub, betaalwijze.methode === 'incasso' && betaalwijze.mandaat !== null),
     verlenging,
     eindigtOp,
     opzeggen,
@@ -722,7 +766,7 @@ export async function getBilling(p: Platform, userId: string, organizationId: st
     btw: { verlegd: vt.reverseCharge, percentage: vt.rate, uitleg: vs.uitleg },
     gepland: sub?.pendingPlan && sub.pendingInterval ? { pakket: pendingPlan, interval: sub.pendingInterval, per: sub.pendingFrom ?? sub.currentPeriodEnd } : null,
     volgendeBetaling: volgende,
-    betaalwijze: await paymentMethodInfo(p, p.pool, organizationId),
+    betaalwijze,
     gebruik: await usageCounts(p.pool, organizationId),
     abonnement: sub ? { ...sub, pakket: findPlan(p.catalog, sub.plan) ?? null } : null,
     toegang: state,
@@ -965,7 +1009,7 @@ export async function checkoutSubscription(
   // Btw verleggen alleen op een recente VIES-controle; zo nodig eerst opnieuw vragen (buiten de transactie).
   await refreshVatCheck(p, organizationId, 'betaling', actor);
   return withTransaction(p.pool, async (q) => {
-    let sub = await currentSubscription(q, organizationId, true);
+    const sub = await currentSubscription(q, organizationId, true);
     if (!sub) throw new PlatformError('conflict', 'Kies eerst een pakket.');
     if (sub.status === 'opgezegd' && !needsRenewal(sub)) {
       const eind = sub.endsAt ?? sub.currentPeriodEnd;
@@ -979,26 +1023,38 @@ export async function checkoutSubscription(
       [sub.id],
     );
     if (running) throw new PlatformError('conflict', 'De automatische incasso voor je abonnement loopt nog. Wacht de uitkomst van de bank af; je krijgt bericht als het niet lukt.');
-    {
-      // Een geplande downgrade of termijnwissel gaat in bij de periode die nu betaald wordt.
-      const now0 = new Date();
-      const nextStart = [now0, sub.trialEndsAt, sub.status !== 'proef' ? sub.currentPeriodEnd : null].filter((d): d is Date => !!d && d >= now0);
-      const at = new Date(Math.max(...nextStart.map((d) => d.getTime())));
-      sub = (await applyScheduledChange(p, q, sub.id, at)) ?? sub;
+    // Niet een jaar (of maand) te vroeg laten betalen, en niet als de incasso het vanzelf doet.
+    const zb = zelfBetalenInfo(sub, !!(await one(q, `SELECT 1 FROM organization o WHERE o.id = $1 AND o.payment_method = 'incasso' AND EXISTS (SELECT 1 FROM payment_mandate m WHERE m.organization_id = o.id AND m.status = 'geldig')`, [organizationId])));
+    if (!zb.kan) {
+      if (sub.status === 'proef') throw new PlatformError('conflict', `Je hoeft nu niets te betalen. Na je proef schrijven we het bedrag automatisch af op ${nlDate(sub.trialEndsAt!)}.`);
+      const tot = nlDate(new Date(sub.currentPeriodEnd!.getTime() - 86_400_000));
+      throw new PlatformError(
+        'conflict',
+        zb.reden === 'automatisch'
+          ? `Je hoeft nu niets te betalen. Je betaalde periode loopt tot en met ${tot}; de verlenging schrijven we op ${nlDate(sub.currentPeriodEnd!)} automatisch af.`
+          : `Je betaalde periode loopt tot en met ${tot}. Vooruitbetalen kan vanaf ${nlDate(zb.vanaf!)}.`,
+      );
     }
-    const plan = findPlan(p.catalog, sub.plan);
-    if (!plan) throw new PlatformError('conflict', 'Dit pakket wordt niet meer aangeboden. Kies een ander pakket.');
-    // Nieuwe prijs uit de catalogus bij elke nieuwe betaling (prijswijzigingen gaan zo in bij verlenging).
-    const monthly = plan.maandprijsCenten[sub.interval];
-    await q.query('UPDATE subscription SET monthly_price_cents = $2 WHERE id = $1', [sub.id, monthly]);
 
     const now = new Date();
     const starts = [now, sub.trialEndsAt, sub.status !== 'proef' ? sub.currentPeriodEnd : null].filter((d): d is Date => !!d && d >= now);
     const start = new Date(Math.max(...starts.map((d) => d.getTime())));
-    const end = addInterval(start, sub.interval);
+    // Een geplande downgrade of termijnwissel hoort bij de periode die nu betaald wordt: reken met het
+    // nieuwe pakket, maar wijzig het abonnement nog niet. Dat gebeurt pas als de betaling binnen is
+    // (syncPayment), net als bij de incassobatch. Wie de betaalpagina sluit, houdt zo zijn lopende
+    // periode en kan de wissel nog terugdraaien (controle betaalproces, 2-12-2026).
+    const gepland = pendingAppliesAt(sub, start);
+    const planId = gepland ? sub.pendingPlan! : sub.plan;
+    const interval: BillingInterval = gepland ? sub.pendingInterval! : sub.interval;
+    const plan = findPlan(p.catalog, planId);
+    if (!plan) throw new PlatformError('conflict', 'Dit pakket wordt niet meer aangeboden. Kies een ander pakket.');
+    // Nieuwe prijs uit de catalogus bij elke nieuwe betaling (prijswijzigingen gaan zo in bij verlenging).
+    const monthly = plan.maandprijsCenten[interval];
+    if (!gepland) await q.query('UPDATE subscription SET monthly_price_cents = $2 WHERE id = $1', [sub.id, monthly]);
+    const end = addInterval(start, interval);
 
-    const description = `${plan.naam}, ${sub.interval === 'jaar' ? 'jaar' : 'maand'} ${nlDate(start)} t/m ${nlDate(new Date(end.getTime() - 86_400_000))}`;
-    const lines = await periodLines(p, q, organizationId, plan, sub.interval, monthly, description);
+    const description = `${plan.naam}, ${interval === 'jaar' ? 'jaar' : 'maand'} ${nlDate(start)} t/m ${nlDate(new Date(end.getTime() - 86_400_000))}`;
+    const lines = await periodLines(p, q, organizationId, plan, interval, monthly, description);
     const excl = lines.reduce((t, l) => t + l.totaalExclCenten, 0);
     const vt = await vatTreatment(p, q, organizationId);
     const vat = vatAmount(vt, excl);
@@ -1607,7 +1663,8 @@ function computeChange(
     return { ...base, soort: 'nieuw', van: null, ingang: 'direct', ingangsdatum: now, volgendeBetaling: { datum: now, interval, ...amount(naar.maandprijsCenten, interval) } };
   }
   const van = { plan: findPlan(p.catalog, sub.plan) ?? null, interval: sub.interval, maandprijsCenten: sub.monthlyPriceCents };
-  const paidRunning = state === 'actief' && sub.currentPeriodEnd !== null;
+  // In het respijt na de einddatum loopt er geen betaalde periode meer om naar rato over te rekenen.
+  const paidRunning = state === 'actief' && sub.currentPeriodEnd !== null && sub.currentPeriodEnd > now;
   const nextDate = paidRunning ? sub.currentPeriodEnd : state === 'proef' ? sub.trialEndsAt : now;
 
   if (sub.plan === plan.id && sub.interval === interval) {
@@ -1628,12 +1685,15 @@ function computeChange(
   };
   const isUpgrade = sub.plan !== plan.id && (!oldPlan || planRank(plan) > planRank(oldPlan));
   if (isUpgrade) {
-    // Naar rato over de resterende betaalde tijd, in de huidige betaaltermijn.
+    // Naar rato over de resterende betaalde tijd, in de huidige betaaltermijn. Het prijsverschil geldt
+    // per periode (een maand of een jaar): reken met de lengte van één periode, niet met
+    // current_period_start, want die blijft na een verlenging op de eerste startdatum staan
+    // (dan werd de bijbetaling in jaar 2 de helft, in jaar 3 een derde; controle 2-12-2026).
     const start = sub.currentPeriodStart ?? now;
-    const total = Math.max(DAY, end.getTime() - start.getTime());
+    const periodeLengte = Math.max(DAY, end.getTime() - addInterval(end, sub.interval, -1).getTime());
     const rest = Math.max(0, end.getTime() - Math.max(now.getTime(), start.getTime()));
     const diff = periodAmountCents(plan.maandprijsCenten[sub.interval], sub.interval) - periodAmountCents(sub.monthlyPriceCents, sub.interval);
-    const excl = Math.max(0, Math.round((diff * Math.min(rest, total)) / total));
+    const excl = Math.max(0, Math.round((diff * rest) / periodeLengte));
     return {
       ...base,
       soort: 'upgrade',

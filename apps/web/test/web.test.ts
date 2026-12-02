@@ -185,6 +185,24 @@ describe.skipIf(!hasDb)('web-app', () => {
     expect(afr).toContain('name="btwNummer"');
     expect(afr).toContain('21%: €');
     expect(afr).toContain('Akkoord, naar betalen');
+    expect(afr).toContain('<dt>Periode</dt>');
+
+    // Betaald jaar met incasso (zoals de screenshot van Erik, 2-12-2026): niet een jaar vooruit laten betalen.
+    await p.pool.query(
+      `INSERT INTO payment_mandate (organization_id, provider, provider_mandate_id, method) VALUES ($1, $2, 'mdt_test_afr', 'sepa')`,
+      [org, p.payments.name],
+    );
+    await p.pool.query(
+      `UPDATE subscription SET status = 'actief', billing_interval = 'jaar', current_period_start = now() - interval '2 days', current_period_end = now() + interval '363 days' WHERE organization_id = $1`,
+      [org],
+    );
+    const jaar = await (await web.request(`/o/${org}/abonnement/afrekenen`, { headers: { cookie } })).text();
+    expect(jaar).toContain('Je hoeft nu niets te betalen');
+    expect(jaar).toContain('automatisch af');
+    expect(jaar).not.toContain('Akkoord, naar betalen');
+    const aboJaar = await (await web.request(`/o/${org}/abonnement`, { headers: { cookie } })).text();
+    expect(aboJaar).not.toContain('vooruitbetalen');
+    expect(aboJaar).not.toContain('Volgende periode nu betalen');
   });
 
   it('btw verlegd: Belgisch bedrijf vult land en btw-nummer in bij afrekenen, ziet 0% en krijgt een factuur met "btw verlegd"', async () => {
