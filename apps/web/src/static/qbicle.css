@@ -606,3 +606,6 @@ a.as-bron { color: var(--accent); }
 .dmarc-afzender .form-fout[hidden] { display: none; }
 @media (max-width: 560px) { .dmarc-afzender { grid-template-columns: 16px minmax(0, 1fr); } .dmarc-afzender > .status { grid-column: 2; justify-self: start; } }
 @media (max-width: 560px) { .dmarc-stappen { grid-template-columns: 1fr; } }
+
+/* Bewaking: de melding waar een mail naar linkt (#signaal-<id>) valt op. */
+.finding:target { outline: 2px solid var(--petrol, #034D6C); outline-offset: 4px; scroll-margin-top: 96px; }

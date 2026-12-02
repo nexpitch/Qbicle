@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import type { BewakingAgent, BewakingOverzicht, BewakingRonde, BewakingSignaal, FeitWaarde, MeldkanalenInfo, NieuwsItem } from '@qbicle/platform';
+import { referentieVoor } from '@qbicle/platform';
 import { FormError, Layout, Status, tijd, type NavOrg, type PageUser } from '../layout.tsx';
 import { MeldingenKaart } from './meldkanalen.tsx';
 
@@ -181,7 +182,7 @@ function SignaalKaart(props: { s: BewakingSignaal; org: string; magBeoordelen: b
   const { s } = props;
   const api = `/api/v1/organisaties/${props.org}/bewaking/${s.id}`;
   return (
-    <article class={`finding lvl-${s.ernst}`}>
+    <article class={`finding lvl-${s.ernst}`} id={`signaal-${s.id}`}>
       <div class="row between">
         <h3>{s.titel}</h3>
         <Status kind={ERNST_KIND[s.ernst]}>{s.status === 'niet_herkend' ? 'Niet herkend' : ERNST_LABEL[s.ernst]}</Status>
@@ -203,6 +204,8 @@ function SignaalKaart(props: { s: BewakingSignaal; org: string; magBeoordelen: b
         <dd class="mono-wrap">{waarde(s.na)}</dd>
         <dt>Gezien</dt>
         <dd>{wanneer(s.createdAt)}</dd>
+        <dt>Referentie</dt>
+        <dd class="mono-wrap">{referentieVoor(s.id)}</dd>
       </dl>
       {s.status === 'niet_herkend' ? <Noodstappen /> : <p class="small">{s.watNu}</p>}
       {props.magBeoordelen ? (

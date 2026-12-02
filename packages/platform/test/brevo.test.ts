@@ -107,6 +107,10 @@ describe('mailer kiezen uit de omgeving', () => {
 
   it('met sleutel: Brevo, en een afzender is verplicht (lokaal zonder afzender: console)', () => {
     expect(() => mailerFromEnv({ BREVO_API_KEY: KEY, NODE_ENV: 'production' })).toThrow(/QBICLE_MAIL_FROM/);
+    // Productie zonder echt https-adres: links in mails zouden naar localhost wijzen.
+    expect(() => mailerFromEnv({ BREVO_API_KEY: KEY, QBICLE_MAIL_FROM: 'noreply@qbicle.nl', NODE_ENV: 'production' })).toThrow(/QBICLE_APP_ORIGIN/);
+    expect(() => mailerFromEnv({ BREVO_API_KEY: KEY, QBICLE_MAIL_FROM: 'noreply@qbicle.nl', NODE_ENV: 'production', QBICLE_APP_ORIGIN: 'http://localhost:3300' })).toThrow(/QBICLE_APP_ORIGIN/);
+    expect(mailerFromEnv({ BREVO_API_KEY: KEY, QBICLE_MAIL_FROM: 'noreply@qbicle.nl', NODE_ENV: 'production', QBICLE_APP_ORIGIN: 'https://app.qbicle.nl' })).toBeInstanceOf(BrevoMailer);
     expect(mailerFromEnv({ BREVO_API_KEY: KEY })).toBeInstanceOf(ConsoleMailer);
     expect(mailerFromEnv({ BREVO_API_KEY: KEY, QBICLE_MAIL_FROM: 'noreply@qbicle.nl', QBICLE_MAIL_CONSOLE: 'aan' })).toBeInstanceOf(ConsoleMailer);
     const m = mailerFromEnv({ BREVO_API_KEY: KEY, QBICLE_MAIL_FROM: 'noreply@qbicle.nl', QBICLE_MAIL_SANDBOX: 'aan' });

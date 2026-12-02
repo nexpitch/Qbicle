@@ -5,6 +5,8 @@ export * from './roles.ts';
 export * from './audit.ts';
 export * from './ratelimit.ts';
 export * from './mailer.ts';
+export * from './mailsjabloon.ts';
+export * from './bewakingmail.ts';
 export * from './brevo.ts';
 export * from './dns.ts';
 export * from './context.ts';

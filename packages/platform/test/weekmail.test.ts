@@ -112,16 +112,17 @@ describe('weekmail: de mail zelf', () => {
   it('één getal, één zin, één knop, en afmelden', () => {
     const m = bouwWeekmail(kiesEenDing(input({ actions: [actie('dmarc', 'warn', 12)] })), o);
     expect(m.subject).toBe('Maandag één ding: Titel dmarc');
-    expect(m.text).toContain('Bakkerij Jan · Urgentie 40 van 100, was 55: beter');
+    expect(m.text).toContain('Qbicle · Maandag één ding · Bakkerij Jan\n\nHallo,\n\n40 / 100 urgentie, was 55: beter\n\nTitel dmarc');
     expect(m.text).toContain('https://app.qbicle.nl/o/o1/assets/a1?uitleg=dmarc#uitleg');
     expect(m.text).toContain('Afmelden: https://app.qbicle.nl/weekmail/afmelden/qbw_x');
     expect(m.html.match(/<a /g)).toHaveLength(2); // de knop en afmelden
-    expect(m.html).not.toMatch(/<img/);
+    // Alleen het woordmerk, op een vast adres zonder parameters: geen tracking.
+    expect(m.html.match(/<img [^>]*>/g)).toEqual([expect.stringContaining('src="https://app.qbicle.nl/static/woordmerk-mail.png"')]);
   });
 
   it('zonder controle geen getal (0 zou "in orde" lijken)', () => {
     const m = bouwWeekmail(kiesEenDing(input({ lastScanAt: null, domains: { total: 1, verified: 0, namen: ['a.nl'], onbevestigd: ['a.nl'] } })), o);
-    expect(m.text).toContain('Bakkerij Jan · Nog niet gecontroleerd');
+    expect(m.text).toContain('[Nog niet gecontroleerd]');
     expect(m.html).not.toContain('/ 100');
   });
 

@@ -63,7 +63,7 @@ describe.skipIf(!hasDb)('weekmail "Maandag één ding" en datalekcheck', () => {
     const m = p.mailer.last('jan@bakkerij-jan.nl')!;
     expect(m.subject).toMatch(/^Maandag één ding: /);
     expect(m.subject.toLowerCase()).toContain('dmarc');
-    expect(m.text).toMatch(/Bakkerij Jan · Urgentie \d+ van 100/);
+    expect(m.text).toMatch(/^Qbicle · Maandag één ding · Bakkerij Jan\n\nHallo,\n\n\d+ \/ 100 urgentie\n/);
     expect(m.html).toContain('Bekijk wat je moet doen');
     expect(m.tag).toBe('qbicle-weekmail');
     expect(m.headers?.['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');

@@ -218,6 +218,8 @@ function loadStatic(): Map<string, StaticFile> {
   add('app.js', join(here, 'static/app.js'), 'text/javascript; charset=utf-8');
   add('woordmerk.png', join(here, 'static/woordmerk.png'), 'image/png');
   add('icoon.png', join(here, 'static/icoon.png'), 'image/png');
+  // Woordmerk voor mail: wit op Nacht, vast adres zonder parameters (geen tracking), zie mailsjabloon.ts.
+  add('woordmerk-mail.png', join(here, 'static/woordmerk-mail.png'), 'image/png');
   add('inter.woff2', require.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'), 'font/woff2');
   add('manrope.woff2', require.resolve('@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2'), 'font/woff2');
   return files;
