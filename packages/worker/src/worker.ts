@@ -380,38 +380,46 @@ async function mailNagemaaktVeranderd(ctx: WorkerContext, job: ScanJob, lijst: {
  * als er meer signalen zijn. Normale veranderingen (info) mailen we nooit.
  */
 async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): Promise<void> {
-  const melden = r.bewaking.melden;
-  await meldKanalen(ctx, job.organizationId, {
-    ernst: melden.some((m) => m.ernst === 'crit') ? 'crit' : 'warn',
+  await meldSignalen(ctx, job.organizationId, r.bewaking.melden, {
     titel: `Er is iets veranderd aan ${job.domainName}`,
-    regels: melden.map((m) => m.titel),
-    link: `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/bewaking`,
+    onderwerpUrgent: `Belangrijk: er is iets veranderd aan ${job.domainName} dat je moet nakijken`,
+    inleiding: `Bij de controle van ${job.domainName} zagen we iets anders dan normaal:`,
+    slot:
+      'Was dit een bewuste wijziging van jou, je IT-partner of webbouwer? Klik dan op "Dit klopt". ' +
+      'Herken je het niet, klik dan op "Dit herken ik niet" en volg de stappen.',
   });
+}
+
+/**
+ * Meldt nieuwe signalen (crit/warn) via de meldkanalen en per mail aan eigenaren en beheerders
+ * die meldingen per mail aan hebben. Gebruikt door de scans, de bereikbaarheid en de open poorten.
+ */
+export type MeldContext = Pick<WorkerContext, 'pool' | 'mailer' | 'kluis' | 'kanaalFetch' | 'appOrigin' | 'log'>;
+
+export async function meldSignalen(
+  ctx: MeldContext,
+  organizationId: string,
+  melden: { id: string; ernst: 'crit' | 'warn' | 'info'; titel: string }[],
+  tekst: { titel: string; onderwerpUrgent?: string; inleiding: string; slot: string },
+): Promise<void> {
+  if (!melden.length) return;
+  const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${organizationId}/bewaking`;
+  const urgent = melden.some((m) => m.ernst === 'crit');
+  await meldKanalen(ctx, organizationId, { ernst: urgent ? 'crit' : 'warn', titel: tekst.titel, regels: melden.map((m) => m.titel), link });
   if (!ctx.mailer) return;
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
       WHERE m.organization_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND u.meldingen_mail ORDER BY u.email LIMIT 10`,
-    [job.organizationId],
+    [organizationId],
   );
-  const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${job.organizationId}/bewaking`;
-  const urgent = melden.some((m) => m.ernst === 'crit');
-  const subject = urgent
-    ? `Belangrijk: er is iets veranderd aan ${job.domainName} dat je moet nakijken`
-    : `Er is iets veranderd aan ${job.domainName}`;
+  const subject = urgent ? (tekst.onderwerpUrgent ?? `Belangrijk: ${tekst.titel}`) : tekst.titel;
   const regels = melden.slice(0, 5).map((m) => `- ${m.ernst === 'crit' ? '[Direct nakijken] ' : ''}${m.titel}`).join('\n');
   const meer = melden.length > 5 ? `\n- en nog ${melden.length - 5} meer` : '';
   let verstuurd = false;
   for (const { email } of to) {
     try {
-      await ctx.mailer.send({
-        to: email,
-        subject,
-        text:
-          `Bij de controle van ${job.domainName} zagen we iets anders dan normaal:\n\n${regels}${meer}\n\n` +
-          `Was dit een bewuste wijziging van jou, je IT-partner of webbouwer? Klik dan op "Dit klopt". ` +
-          `Herken je het niet, klik dan op "Dit herken ik niet" en volg de stappen.\n\n${link}`,
-      });
+      await ctx.mailer.send({ to: email, subject, text: `${tekst.inleiding}\n\n${regels}${meer}\n\n${tekst.slot}\n\n${link}` });
       verstuurd = true;
     } catch {
       // LoggingMailer legt de fout al vast in de cockpit.
@@ -423,7 +431,7 @@ async function mailSignalen(ctx: WorkerContext, job: ScanJob, r: StoreResult): P
 }
 
 /** Meldkanalen (Teams, Slack, e-mail IT-partner, webhook), naast de mail. Fouten komen bij het kanaal te staan en stoppen de worker niet. */
-export async function meldKanalen(ctx: WorkerContext, organizationId: string, m: Parameters<typeof meldViaKanalen>[3]): Promise<void> {
+export async function meldKanalen(ctx: MeldContext, organizationId: string, m: Parameters<typeof meldViaKanalen>[3]): Promise<void> {
   if (!ctx.kluis) return;
   try {
     await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, m, { fetch: ctx.kanaalFetch, mailer: ctx.mailer });

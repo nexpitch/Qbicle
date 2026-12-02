@@ -34,6 +34,8 @@ export interface ShodanRondeOpties {
   max?: number;
   log?: (m: string) => void;
   env?: NodeJS.ProcessEnv;
+  /** Nieuwe open poorten melden (mail en meldkanalen). Zonder: alleen het signaal op de bewakingspagina. */
+  meld?: (organizationId: string, melden: { id: string; ernst: 'crit' | 'warn'; titel: string }[]) => Promise<void>;
 }
 
 export interface ShodanRondeUitslag {
@@ -43,6 +45,8 @@ export interface ShodanRondeUitslag {
   overgeslagen: number;
   fouten: number;
   historie: number;
+  /** Nieuwe open poorten die een signaal werden. */
+  gemeld: number;
   melding?: string;
 }
 
@@ -54,7 +58,7 @@ export async function shodanRonde(o: ShodanRondeOpties): Promise<ShodanRondeUits
   const env = o.env ?? process.env;
   const nu = o.nu ?? (() => new Date());
   const log = o.log ?? (() => undefined);
-  const uit: ShodanRondeUitslag = { status: 'klaar', opgehaald: 0, veranderd: 0, overgeslagen: 0, fouten: 0, historie: 0 };
+  const uit: ShodanRondeUitslag = { status: 'klaar', opgehaald: 0, veranderd: 0, overgeslagen: 0, fouten: 0, historie: 0, gemeld: 0 };
   if (!shodanAan(env)) return { ...uit, status: 'uit' };
 
   const client = await o.pool.connect();
@@ -108,6 +112,10 @@ export async function shodanRonde(o: ShodanRondeOpties): Promise<ShodanRondeUits
         uit.opgehaald++;
         if (r.veranderd) uit.veranderd++;
         if (r.zin) log(`${a.adres}: ${r.zin}`);
+        if (r.melden.length) {
+          uit.gemeld += r.melden.length;
+          await o.meld?.(a.organizationId, r.melden).catch((err) => log(`melden mislukt: ${err instanceof Error ? err.message : String(err)}`));
+        }
 
         // Historie: één keer per adres. Daarna houden we de historie zelf bij.
         if (historieMag && !a.historieOpgehaaldAt && !w.geenGegevens) {

@@ -19,6 +19,7 @@ HERNUMMERD="
 0050_beveiligingstest.sql 0051_beveiligingstest.sql
 0080_shodan.sql 0083_shodan.sql
 0085_gratis_check.sql 0084_gratis_check.sql
+0090_reputatie.sql 0092_reputatie.sql
 "
 while read -r oud nieuw; do
   [[ -z "${oud:-}" ]] && continue

@@ -74,6 +74,17 @@ export function BewakingStandBlok(props: { b: BewakingOverzicht; kop?: 'h2' | 'n
   );
 }
 
+/** "Qbicle kijkt mee · laatst gekeken 14:05": het bewijs dat de bewaking echt draait. Nooit zonder tijd. */
+export function QbicleKijktMee(props: { b: BewakingOverzicht }) {
+  const t = props.b.laatstGekeken;
+  if (!t) return <span class="kijkt-mee uit">Qbicle kijkt mee zodra de eerste controle klaar is</span>;
+  return (
+    <span class="kijkt-mee">
+      <span class="kijkt-mee-punt" aria-hidden="true"></span>Qbicle kijkt mee · laatst gekeken {wanneer(t)}
+    </span>
+  );
+}
+
 export function BewakingKaart(props: { b: BewakingOverzicht; base: string }) {
   const { b } = props;
   const actief = b.agents.filter((a) => a.status !== 'niet_actief');
@@ -82,7 +93,7 @@ export function BewakingKaart(props: { b: BewakingOverzicht; base: string }) {
       <h2 id="bewaking-kop">Bewaking</h2>
       <BewakingStandBlok b={b} />
       <p class="small muted">
-        {actief.length} van {b.agents.length} agents actief · {b.dagelijks ? 'elke dag een korte controle' : 'elke week'} · van buitenaf, we proberen niets uit
+        <QbicleKijktMee b={b} /> · {actief.length} van {b.agents.length} onderdelen bewaakt · van buitenaf, we proberen niets uit
       </p>
     </section>
   );
@@ -112,7 +123,7 @@ function NieuwsSectie(props: { b: BewakingOverzicht }) {
     <section class="stack" id="nieuws" aria-labelledby="nieuws-kop">
       <h2 id="nieuws-kop">Raakt dit nieuws jou?</h2>
       {!nieuws.stand ? (
-        <p class="melding">De dagelijkse controle op nieuwe lekken is nog niet gelukt. Zodra die draait, zie je hier het antwoord.</p>
+        <p class="melding">De controle op nieuwe lekken is nog niet gelukt. Zodra die draait, zie je hier het antwoord.</p>
       ) : (
         <p class={`melding ${relevant.some((i) => i.uitkomst === 'geraakt') ? 'crit' : relevant.length ? '' : 'ok'}`}>{nieuwsZin(nieuws.items)}</p>
       )}
@@ -247,8 +258,8 @@ function AgentTegel(props: { a: BewakingAgent }) {
           <>
             <dt>Laatst</dt>
             <dd>{a.laatst ? wanneer(a.laatst) : 'nog niet'}</dd>
-            <dt>Controles</dt>
-            <dd>{a.controles} in de laatste ronde</dd>
+            <dt>{a.key === 'bereikbaar' ? 'Websites' : a.key === 'poorten' ? 'Adressen' : 'Controles'}</dt>
+            <dd>{a.key === 'bereikbaar' || a.key === 'poorten' ? a.controles : `${a.controles} per ronde`}</dd>
           </>
         ) : null}
       </dl>
@@ -288,8 +299,8 @@ export function BewakingPage(props: Ctx & { b: BewakingOverzicht; kanalen?: Meld
           wat normaal is voor jouw assets. Ze melden alleen wat afwijkt, en zeggen erbij wat je kunt doen.
         </p>
         <p class="small">
-          {laatst ? `Laatste controle ${wanneer(laatst.at)}.` : 'Nog geen controle afgerond.'} We proberen niets uit en loggen nergens op in. Wat
-          een agent niet kan zien, staat er eerlijk bij.
+          <QbicleKijktMee b={b} /> {b.ritmeZin} We proberen niets uit en loggen nergens op in. Wat we niet kunnen zien, zoals verkeer binnen je
+          netwerk, staat er eerlijk bij: niet bewaakt is niet hetzelfde als in orde.
         </p>
       </div>
 
@@ -309,7 +320,7 @@ export function BewakingPage(props: Ctx & { b: BewakingOverzicht; kanalen?: Meld
           </ul>
           <p class="small">
             Zolang we niet kunnen kijken, weten we niet of er iets veranderde. Dat is iets anders dan "in orde". Meestal ligt het aan onze kant of aan een
-            tijdelijke storing; we proberen het elke dag opnieuw.
+            tijdelijke storing; we proberen het automatisch opnieuw.
           </p>
         </section>
       ) : null}
