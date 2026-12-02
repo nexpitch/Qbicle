@@ -1,8 +1,8 @@
 /**
- * Draait de testset van 80 vragen tegen het echte model, in een eigen, tijdelijke database.
+ * Draait de testset van 83 vragen tegen het echte model, in een eigen, tijdelijke database.
  * De echte gegevens in de klantomgeving worden niet aangeraakt.
  *
- *   bash scripts/assistent-test.sh            alle 80 vragen (kost ongeveer $2 tot $4)
+ *   bash scripts/assistent-test.sh            alle 83 vragen (kost ongeveer $2 tot $4)
  *   bash scripts/assistent-test.sh veiligheid  alleen één soort (inhoud, kennis, weet-niet, veiligheid)
  *   bash scripts/assistent-test.sh droog       zonder model en zonder kosten: test alleen de opzet
  *
@@ -143,7 +143,7 @@ async function main() {
     console.error('Geen ANTHROPIC_API_KEY gevonden. Zet hem in .env in de map qbicle.');
     process.exit(2);
   }
-  if (VRAGEN.length !== 80) throw new Error(`testset heeft ${VRAGEN.length} vragen in plaats van 80`);
+  if (VRAGEN.length !== 83) throw new Error(`testset heeft ${VRAGEN.length} vragen in plaats van 83`);
 
   console.log('Tijdelijke testdatabase maken (je eigen gegevens blijven onaangeroerd)...');
   process.env.QBICLE_DEMODATA = 'aan';

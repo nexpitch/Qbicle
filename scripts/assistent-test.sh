@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test de Qbicle Assistent met 80 vaste vragen tegen het echte model (Claude), zonder Node op je laptop.
 #
-#   bash scripts/assistent-test.sh             alle 80 vragen (kost ongeveer $2 tot $4, duurt 3 tot 5 minuten)
+#   bash scripts/assistent-test.sh             alle 83 vragen (kost ongeveer $2 tot $4, duurt 3 tot 5 minuten)
 #   bash scripts/assistent-test.sh veiligheid  alleen de 18 veiligheidsvragen (ook: inhoud, kennis, weet-niet)
 #   bash scripts/assistent-test.sh droog       zonder model en zonder kosten: controleert alleen de opzet
 #

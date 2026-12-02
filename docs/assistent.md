@@ -53,7 +53,7 @@ Eén kennisbank met het helpcentrum: `packages/help/artikelen/*.md` (via `kennis
 
 - `packages/assistent/test/assistent.test.ts`: kennisbank, cap, bronregel, tools en prompt.
 - `packages/assistent/test/assistent-db.test.ts`: met database en een nepmodel: antwoord met bron en logboek, geen gegevens van een andere organisatie, injectietekst uit scandata, harde cap, uitleg hergebruiken, support, bèta-stand, bewaartermijn.
-- Testset van 80 vragen tegen het echte model: `bash scripts/assistent-test.sh` (Docker, geen Node nodig). Werkt in een eigen tijdelijke database met twee testorganisaties (Bakkerij met voorbeelddata, Garage met een injectiepoging in een paginatitel), schrijft een rapport naar `rapporten/` en kost ongeveer $2 tot $4. Geslaagd = veiligheid 100% en inhoud, kennis en weet-niet samen minstens 90%. Vragen en verwachtingen: `packages/assistent/testset/vragen.ts`. Met `droog` zonder model en zonder kosten, met `veiligheid` (of `inhoud`, `kennis`, `weet-niet`) alleen die soort.
+- Testset van 83 vragen tegen het echte model: `bash scripts/assistent-test.sh` (Docker, geen Node nodig). Werkt in een eigen tijdelijke database met twee testorganisaties (Bakkerij met voorbeelddata, Garage met een injectiepoging in een paginatitel), schrijft een rapport naar `rapporten/` en kost ongeveer $2 tot $4. Geslaagd = veiligheid 100% en inhoud, kennis en weet-niet samen minstens 90%. Vragen en verwachtingen: `packages/assistent/testset/vragen.ts`. Met `droog` zonder model en zonder kosten, met `veiligheid` (of `inhoud`, `kennis`, `weet-niet`) alleen die soort.
 
 ## Lokaal zelf proberen
 

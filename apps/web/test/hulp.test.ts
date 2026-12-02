@@ -75,6 +75,17 @@ describe.skipIf(!hasDb)('meldingen, systeemstatus en helpcentrum', () => {
   it('helpcentrum: openbaar, zoeken, artikel; vraag stellen wordt een ticket', async () => {
     expect(await (await web.request('/help')).text()).toContain('Hoe kunnen we helpen?');
     expect(await (await web.request('/help?q=dmarc')).text()).toContain('Wat is DMARC en waarom heb je het nodig?');
+    // Eerlijk zoeken (2-12-2026): de hackvraag vindt het eigen artikel, niet acht losse artikelen.
+    const hack = await (await web.request(`/help?q=${encodeURIComponent('kan ik Qbicle ook hacken en hoe moet ik dit doen?')}`)).text();
+    expect(hack).toContain('Kan ik Qbicle zelf testen of hacken?');
+    expect(hack).not.toContain('Wat is DMARC en waarom heb je het nodig?');
+    expect(hack).not.toContain('Hier hebben we geen artikel over');
+    // Geen artikel: dat zeggen we, met support en de populaire artikelen.
+    const geen = await (await web.request(`/help?q=${encodeURIComponent('Wat wordt het weer morgen in Utrecht?')}`)).text();
+    expect(geen).toContain('Hier hebben we geen artikel over');
+    expect(geen).toContain('Log in om je vraag aan support te stellen');
+    expect(geen).toContain('Wat het getal op je overzicht betekent');
+    expect(geen).not.toContain('Kom je er niet uit?');
     const art = await (await web.request('/help/domein-bevestigen')).text();
     expect(art).toContain('Bevestigen met een DNS-regel');
     expect((await web.request('/help/bestaat-niet')).status).toBe(404);

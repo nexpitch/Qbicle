@@ -165,7 +165,7 @@ import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien } from '
 import { standPdf } from './standpdf.ts';
 import { StatusPage } from './pages/status.tsx';
 import { HelpArtikelPage, HelpContactPage, HelpPage } from './pages/help.tsx';
-import { artikel as helpArtikel, zoek as helpZoek } from '@qbicle/help';
+import { artikel as helpArtikel, zoekHelp } from '@qbicle/help';
 import { loadUsageConfig, statusJson, systeemStatus, type SysteemStatus, type UsageConfig } from '@qbicle/ops';
 import { getMeldingen, type KoppelingMeldingInput } from '@qbicle/platform';
 import { KOPPELINGEN } from '@qbicle/koppelingen';
@@ -1444,7 +1444,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   // Helpcentrum (openbaar; vragen stellen alleen ingelogd) ------------------------------------
   app.get('/help', async (c) => {
     const q = c.req.query('q')?.trim().slice(0, 120);
-    return c.html(<HelpPage user={c.get('session')?.user} org={await optioneleOrg(c)} q={q || undefined} treffers={q ? helpZoek(q) : undefined} />);
+    return c.html(<HelpPage user={c.get('session')?.user} org={await optioneleOrg(c)} q={q || undefined} uitslag={q ? zoekHelp(q) : undefined} />);
   });
   app.get('/help/contact', async (c) => {
     const s = needUser(c);
