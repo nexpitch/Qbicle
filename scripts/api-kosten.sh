@@ -53,6 +53,16 @@ for wf in ai-pr-review.yml ai-securityreview.yml helpagent.yml; do
     jq -c '.workflow_runs[] | select(.conclusion != "skipped") | select(.head_repository.full_name == .repository.full_name) | {id, attempt: .run_attempt, url: .html_url, event, pr: (.pull_requests[0].number // null)}' "$TMP/runs.json" > "$TMP/lijst.jsonl"
     while IFS= read -r run; do
       id="$(jq -r .id <<<"$run")"
+      # Wijzigt de PR zijn eigen workflow (of .github/), dan kan hij zijn kostenregel zelf bepalen:
+      # zo'n rij heet "opgave" in plaats van "gemeten".
+      eigen=nee
+      prnr="$(jq -r '.pr // empty' <<<"$run")"
+      if [[ -n "$prnr" ]]; then
+        if [[ ! -f "$TMP/pr-$prnr" ]]; then
+          gh api "repos/$REPO/pulls/$prnr/files?per_page=100" --jq '.[].filename' > "$TMP/pr-$prnr" 2>/dev/null || echo ".github/onbekend" > "$TMP/pr-$prnr"
+        fi
+        grep -q '^\.github/' "$TMP/pr-$prnr" && eigen=ja
+      fi
       gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" > "$TMP/jobs.json"
       while IFS=$'\t' read -r job naam; do
         gh api "repos/$REPO/actions/jobs/$job/logs" > "$TMP/log.txt" 2>/dev/null || continue
@@ -88,17 +98,18 @@ for wf in ai-pr-review.yml ai-securityreview.yml helpagent.yml; do
         start="$(jq -r --argjson j "$job" '.jobs[] | select(.id == $j) | .started_at' "$TMP/jobs.json")"
         # Streng controleren: alleen bekende velden met het juiste type, anders de regel overslaan
         # (nooit de hele verzameling laten stoppen door één kapotte of valse regel).
-        if ! jq -ec --argjson run "$run" --arg taak "$taak" --arg job "$naam" --arg start "$start" --argjson jobid "$job" '
+        if ! jq -ec --argjson run "$run" --arg taak "$taak" --arg job "$naam" --arg start "$start" --argjson jobid "$job" --arg eigen "$eigen" '
           def getal: if type == "number" and . >= 0 and . < 1000 then . else error("geen geldig bedrag") end;
-          def tekst: if type == "string" then .[0:40] else null end;
-          {id: "\($run.id)-\($run.attempt)-\($jobid)", datum: ($start[0:10]), tijd: ($start[11:16]), taak: $taak, job: ($job | .[0:40]),
-           model: ((.model | tekst) // "onbekend"),
+          def tekst: if type == "string" and test("^[A-Za-z0-9 .+_()-]{1,40}$") then . else null end;
+          {id: "\($run.id)-\($run.attempt)-\($jobid)", datum: ($start[0:10]), tijd: ($start[11:16]), taak: $taak, job: (($job | tekst) // "onbekend"),
+           model: (if $taak == "helpagent" then "sonnet + haiku" else ((.model | tekst) // "onbekend") end),
            inspanning: (if (.inspanning | IN("low", "medium", "high", "xhigh", "max")) then .inspanning else null end),
            kosten_usd: (.kosten_usd | getal | (. * 10000 | round) / 10000),
            plafond_usd: (if .plafond_usd == null then null else (.plafond_usd | getal) end),
            beurten: (if (.beurten | type) == "number" and .beurten >= 0 then (.beurten | floor) else 0 end),
            fout: (.fout == true),
-           bron: (if .bron != "berekend" then "gemeten" elif ($taak == "helpagent" and $run.event == "pull_request") then "berekend-pr" else "berekend" end),
+           bron: (if $taak == "helpagent" then (if $run.event == "pull_request" then "berekend-pr" else "berekend" end)
+                  elif $eigen == "ja" then "opgave" else "gemeten" end),
            pr: (if ($run.pr | type) == "number" then $run.pr else null end), run_url: $run.url}' <<<"$regel" >> "$TMP/rijen.jsonl" 2>/dev/null; then
           echo "Overgeslagen: ongeldige kostenregel in run $id ($naam)." >&2
         fi

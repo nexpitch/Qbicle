@@ -35,7 +35,10 @@ Bronnen: [Usage and Cost API](https://platform.claude.com/docs/en/manage-claude/
    kostenstap (PR-code die zelf zo'n regel print, telt niet; de helpagent heeft geen terugval op
    het eindblok). De regel telt alleen als de jobs-API zegt dat de stap "Kosten van …" geslaagd is.
    Bij een helpagent-run op een pull request komt het bedrag uit een rapport dat de PR-code zelf
-   schrijft; die rijen heten `berekend-pr` (opgave, niet gemeten). Hij controleert elk veld (bedrag 0 tot 1000,
+   schrijft; die rijen heten `berekend-pr` (opgave, niet gemeten). Een review-run op een PR die zelf iets in
+   `.github/` wijzigt, heet `opgave`: die PR bepaalt zijn eigen workflow en dus zijn kostenregel.
+   De bron volgt alleen uit taak, event en PR, nooit uit de regel zelf; modelnaam en jobnaam
+   mogen alleen letters, cijfers, spatie en `.+_()-` bevatten. Hij controleert elk veld (bedrag 0 tot 1000,
    inspanning uit een vaste lijst, tekst hooguit 40 tekens) en slaat een ongeldige regel over.
    De cockpit toont alles als tekst, nooit als HTML.
 3. De cockpit krijgt de rijen in de database `data/team/apikosten` (één document per run, id =
