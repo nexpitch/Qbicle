@@ -118,7 +118,8 @@ export async function shodanRonde(o: ShodanRondeOpties): Promise<ShodanRondeUits
         }
 
         // Historie: één keer per adres. Daarna houden we de historie zelf bij.
-        if (historieMag && !a.historieOpgehaaldAt && !w.geenGegevens) {
+        // Niet bij bewijs 'aansluiting' (kantoorklik): één klik op een vreemd netwerk mag niet de hele historie opleveren.
+        if (historieMag && !a.historieOpgehaaldAt && !w.geenGegevens && a.bewijsMethode !== 'aansluiting') {
           try {
             const h = historieCache.has(a.adres) ? historieCache.get(a.adres)! : await o.shodan.hostHistorie!(a.adres);
             historieCache.set(a.adres, h);

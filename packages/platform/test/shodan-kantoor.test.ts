@@ -6,6 +6,7 @@ import {
   bevestigKantooradres,
   createClientForPartner,
   createOrganization,
+  getLogboek,
   herControleerShodanBewijs,
   shodanOverzicht,
   shodanVoorstel,
@@ -15,6 +16,8 @@ import {
   type AansluitingBron,
   type IpBron,
 } from '../src/index.ts';
+import { shodanRonde } from '../../worker/src/shodan.ts';
+import { geenGegevens, vanShodanHistorie, vanShodanHost, type ApiInfo, type ShodanBron } from '@qbicle/shodan';
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 
@@ -175,6 +178,23 @@ describe.skipIf(!hasDb)('Van buiten gezien: kantoorbewijs volgt de kantoorbevest
     await p.pool.query(`UPDATE shodan_adres SET bewijs_at = now() WHERE organization_id = $1`, [org]);
   });
 
+  it('kantoorklik haalt de huidige stand op, maar nooit de historie', async () => {
+    const historie: string[] = [];
+    const shodan: ShodanBron = {
+      host: async (ip) => (ip === KANTOOR ? vanShodanHost({ ports: [3389], data: [{ port: 3389, transport: 'tcp', timestamp: '2026-11-30T08:00:00' }] }) : geenGegevens('shodan')),
+      internetDb: async () => geenGegevens('internetdb'),
+      apiInfo: async (): Promise<ApiInfo> => ({ plan: 'freelancer', queryCredits: 10000, scanCredits: 5120, monitoredIps: 0, limietQueryCredits: 10000, limietScanCredits: 5120, limietMonitoredIps: 5120 }),
+      dnsDomein: async () => ({ namen: [], meer: false }),
+      hostHistorie: async (ip) => {
+        historie.push(ip);
+        return vanShodanHistorie({ data: [] });
+      },
+    };
+    const r = await shodanRonde({ pool: p.pool, mailer: p.mailer, shodan, ipbron, env: { ...process.env, QBICLE_SHODAN_HISTORIE: 'aan' } });
+    expect(r).toMatchObject({ opgehaald: 1, historie: 0 });
+    expect(historie).toEqual([]);
+  });
+
   it('een ander kantooradres binnen 30 dagen: geweigerd, het bestaande blijft staan', async () => {
     const r = await voegKantoorToeAanShodan(p, { ...anna, ip: KANTOOR2 }, org, { vastAlleenWij: true });
     expect(r).toMatchObject({ ok: false, melding: expect.stringMatching(/30 dagen/) });
@@ -190,6 +210,8 @@ describe.skipIf(!hasDb)('Van buiten gezien: kantoorbewijs volgt de kantoorbevest
     const r = await voegKantoorToeAanShodan(p, { ...bert, ip: KANTOOR }, org2, { vastAlleenWij: true });
     expect(r).toMatchObject({ ok: false, melding: expect.stringMatching(/niet automatisch/) });
     expect((await shodanOverzicht(p, bert.userId, org2)).adressen).toHaveLength(0);
+    // Niets herkenbaars in het logboek van Bert: de reden staat alleen intern.
+    expect(JSON.stringify(await getLogboek(p, bert.userId, org2))).not.toMatch(/kantoor_geweigerd|andere_organisatie/);
     expect((await p.pool.query(`SELECT count(*)::int AS n FROM kantooraansluiting WHERE organization_id = $1`, [org2])).rows[0].n).toBe(0);
     expect((await kantoor()).actief).toBe(true);
   });

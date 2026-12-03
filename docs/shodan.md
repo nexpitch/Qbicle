@@ -186,8 +186,12 @@ https://claude.ai/artifact/BaMt4hfsXXrEQkHydGoRrC. Standaard uit; `aan` of een l
   niet meer vast, dan vervalt het bewijs.
 - Noodstop: staat `QBICLE_VANBUITEN_EENVOUDIG` (voor die organisatie) of `QBICLE_AANSLUITING` uit, dan telt bewijs `aansluiting`
   meteen niet meer en vervalt het bij de volgende verversing.
-- Een adres dat al bij een ander bedrijf staat, krijgt dezelfde algemene weigering als andere gevallen; de reden staat alleen in
-  het audit-log (`shodan.kantoor_geweigerd`).
+- Een adres dat al bij een ander bedrijf staat, krijgt dezelfde algemene weigering als andere gevallen; de reden staat alleen als
+  interne regel `ops.shodan_kantoor_geweigerd` (niet in het klantlogboek). De grens van 30 dagen wordt eerst gecontroleerd.
+- Bij bewijs `aansluiting` halen we geen historie op (`QBICLE_SHODAN_HISTORIE`), alleen de huidige stand.
+- Rem: hooguit 10 kantoorklikken per organisatie per uur; RDAP komt uit de cache.
+- **Voorwaarde:** `QBICLE_VANBUITEN_EENVOUDIG` gaat niet aan (ook niet voor bèta) vóór het besluit van jurist en Erik over
+  het restrisico hieronder (gastnetwerk, gedeeld bedrijfspand).
 - Jurist (vóór de vlag aangaat): het bewijs "klik op kantoor + 7 dagen" staat al op de agenda (docs/aansluiting.md). Restrisico
   uit de architect-review: een beheerder op een gastnetwerk of via een proxy op een vaste KPN-lijn van een ander kan één keer per
   30 dagen een vreemd adres bevestigen. Vraag aan jurist en Erik: is één klik plus het vinkje genoeg, of vragen we een tweede
