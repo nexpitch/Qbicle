@@ -27,6 +27,17 @@ CREATE TABLE bewaking_mail (
 CREATE INDEX bewaking_mail_org_idx ON bewaking_mail (organization_id, verstuurd_at DESC);
 CREATE INDEX bewaking_mail_signaal_idx ON bewaking_mail (signaal_id);
 
+-- De trigger hieronder draait met de rechten van de app-gebruiker. Zonder rechten op deze
+-- tabel zou elke statuswijziging van een signaal ("Dit klopt", herstel) falen tot iemand
+-- scripts/app-rol.sh draait. Daarom hier al, als de rol bestaat.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qbicle_app') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON bewaking_mail TO qbicle_app;
+  END IF;
+END
+$$;
+
 -- Wat al gemaild is en nog openstaat, telt als gemeld: geen tweede mail na deze migratie.
 -- Alleen als het nieuwste signaal voor dat asset en feit nog open is; een al herstelde of
 -- beoordeelde wijziging leggen we niet vast (zoals de trigger hieronder ook zou doen).

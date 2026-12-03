@@ -481,8 +481,9 @@ async function verstuurSignalen(
 ): Promise<'verstuurd' | 'niemand' | 'mislukt'> {
   const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${organizationId}/bewaking`;
   const urgent = melden.some((m) => m.ernst === 'crit');
-  await meldKanalen(ctx, organizationId, { ernst: urgent ? 'crit' : 'warn', titel: tekst.titel, regels: melden.map((m) => m.titel), link });
-  if (!ctx.mailer) return 'niemand';
+  const viaKanaal = await meldKanalen(ctx, organizationId, { ernst: urgent ? 'crit' : 'warn', titel: tekst.titel, regels: melden.map((m) => m.titel), link });
+  // Geen mailer (bijv. sleutel kapot): alleen gemeld als een kanaal het echt afleverde.
+  if (!ctx.mailer) return viaKanaal > 0 ? 'verstuurd' : 'mislukt';
   const to = await many<{ email: string; naam: string | null }>(
     ctx.pool,
     `SELECT u.email, NULLIF(trim(u.display_name), '') AS naam FROM membership m JOIN app_user u ON u.id = m.user_id
@@ -512,12 +513,13 @@ async function verstuurSignalen(
 }
 
 /** Meldkanalen (Teams, Slack, e-mail IT-partner, webhook), naast de mail. Fouten komen bij het kanaal te staan en stoppen de worker niet. */
-export async function meldKanalen(ctx: MeldContext, organizationId: string, m: Parameters<typeof meldViaKanalen>[3]): Promise<void> {
-  if (!ctx.kluis) return;
+export async function meldKanalen(ctx: MeldContext, organizationId: string, m: Parameters<typeof meldViaKanalen>[3]): Promise<number> {
+  if (!ctx.kluis) return 0;
   try {
-    await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, m, { fetch: ctx.kanaalFetch, mailer: ctx.mailer });
+    return (await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, m, { fetch: ctx.kanaalFetch, mailer: ctx.mailer })).verstuurd;
   } catch (err) {
     ctx.log?.(`Teams/Slack-melding mislukt: ${err instanceof Error ? err.message : err}`);
+    return 0;
   }
 }
 export async function heartbeat(pool: pg.Pool, workerId: string, delta: { klaar?: number; mislukt?: number } = {}): Promise<void> {

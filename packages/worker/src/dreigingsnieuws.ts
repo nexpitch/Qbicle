@@ -61,13 +61,14 @@ async function mailNieuws(ctx: WorkerContext, toets: ToetsResultaat): Promise<vo
 }
 
 async function verstuurNieuws(ctx: WorkerContext, t: ToetsResultaat): Promise<'verstuurd' | 'niemand' | 'mislukt'> {
-  await meldKanalen(ctx, t.organizationId, {
+  const viaKanaal = await meldKanalen(ctx, t.organizationId, {
     ernst: t.melden.some((m) => m.ernst === 'crit') ? 'crit' : 'warn',
     titel: 'Een lek in het nieuws kan jullie website raken',
     regels: t.melden.map((m) => m.titel),
     link: `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${t.organizationId}/bewaking#nieuws`,
   });
-  if (!ctx.mailer) return 'niemand';
+  // Geen mailer (bijv. sleutel kapot): alleen gemeld als een kanaal het echt afleverde.
+  if (!ctx.mailer) return viaKanaal > 0 ? 'verstuurd' : 'mislukt';
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id

@@ -146,6 +146,16 @@ describe.skipIf(!hasDb)('bewaking: elke wijziging maar één keer mailen', () =>
     expect(verstuurd).toBe(1);
   });
 
+  it('geen mailer en geen kanaal: niet als gemeld vastleggen; met mailer daarna één mail', async () => {
+    await ronde();
+    const tekst = { titel: 'Er is iets veranderd', inleiding: 'Kijk even:', slot: 'Klopt het?' };
+    const id = await nieuwSignaal(['mx.vreemd.example']);
+    await meldSignalen({ pool: p.pool }, org, [{ id, ernst: 'warn', titel: 'MX' }], tekst);
+    expect(await one(p.pool, 'SELECT 1 FROM bewaking_mail')).toBeUndefined();
+    await meldSignalen({ pool: p.pool, mailer }, org, [{ id, ernst: 'warn', titel: 'MX' }], tekst);
+    expect(mailer.sent.filter((m) => m.subject === tekst.titel)).toHaveLength(1);
+  });
+
   it('twee workers tegelijk: maar één mag melden', async () => {
     await ronde();
     const id = await nieuwSignaal(['mx.vreemd.example']);

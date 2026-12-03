@@ -220,14 +220,16 @@ async function meldPoorten(ctx: PoortscanContext, organizationId: string, bewaak
 async function verstuurPoorten(ctx: PoortscanContext, organizationId: string, r: PoortBewaakResultaat): Promise<'verstuurd' | 'niemand' | 'mislukt'> {
   const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${organizationId}/bewaking`;
   const urgent = r.melden.some((m) => m.ernst === 'crit');
+  let viaKanaal = 0;
   if (ctx.kluis) {
     try {
-      await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, { ernst: urgent ? 'crit' : 'warn', titel: 'Er staat een poort open die we niet kenden', regels: r.melden.map((m) => m.titel), link }, { fetch: ctx.kanaalFetch, mailer: ctx.mailer });
+      viaKanaal = (await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, { ernst: urgent ? 'crit' : 'warn', titel: 'Er staat een poort open die we niet kenden', regels: r.melden.map((m) => m.titel), link }, { fetch: ctx.kanaalFetch, mailer: ctx.mailer })).verstuurd;
     } catch (err) {
       ctx.log?.(`Teams/Slack-melding mislukt: ${err instanceof Error ? err.message : err}`);
     }
   }
-  if (!ctx.mailer) return 'niemand';
+  // Geen mailer (bijv. sleutel kapot): alleen gemeld als een kanaal het echt afleverde.
+  if (!ctx.mailer) return viaKanaal > 0 ? 'verstuurd' : 'mislukt';
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
