@@ -34,6 +34,9 @@ jobs:
         if: env.HAS_KEY == 'true'
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Eigen token meegeven: anders haalt de action via OIDC een GitHub App-token op
+          # (vraagt id-token: write). De rechten blijven die van deze job.
+          github_token: ${{ github.token }}
           claude_args: '--allowedTools "Read,Glob,Grep,Write" --max-turns 80'
           prompt: |
             Je bent een ervaren pentester en code-auditor. Onderzoek deze repository (Qbicle: SaaS voor MKB-security

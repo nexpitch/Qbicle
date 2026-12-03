@@ -66,6 +66,9 @@ jobs:
       - uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Eigen token meegeven: anders haalt de action via OIDC een GitHub App-token op
+          # (vraagt id-token: write). De rechten blijven die van deze job.
+          github_token: ${{ github.token }}
           # Zwaar model alleen als de PR gevoelige onderdelen raakt.
           claude_args: >-
             --model ${{ steps.diff.outputs.gevoelig == 'ja' && 'opus' || 'sonnet' }}
