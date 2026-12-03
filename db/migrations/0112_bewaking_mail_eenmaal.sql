@@ -22,16 +22,19 @@ CREATE TABLE bewaking_mail (
 CREATE INDEX bewaking_mail_org_idx ON bewaking_mail (organization_id, verstuurd_at DESC);
 CREATE INDEX bewaking_mail_signaal_idx ON bewaking_mail (signaal_id);
 
--- Wat al gemaild is, telt als gemeld: geen tweede mail na deze migratie.
+-- Wat al gemaild is en nog openstaat, telt als gemeld: geen tweede mail na deze migratie.
+-- Alleen als het nieuwste signaal voor dat asset en feit nog open is; een al herstelde of
+-- beoordeelde wijziging leggen we niet vast (zoals de trigger hieronder ook zou doen).
 INSERT INTO bewaking_mail (asset_id, feit, vingerafdruk, organization_id, signaal_id, verstuurd_at)
-SELECT DISTINCT ON (asset_id, feit, v) asset_id, feit, v, organization_id, id, gemaild_at
-  FROM (SELECT s.*, encode(sha256(convert_to(s.ernst || '|' || coalesce(s.na::text, 'null'), 'UTF8')), 'hex') AS v
-          FROM bewaking_signaal s WHERE s.gemaild_at IS NOT NULL) x
- ORDER BY asset_id, feit, v, gemaild_at DESC;
+SELECT s.asset_id, s.feit, encode(sha256(convert_to(s.ernst || '|' || coalesce(s.na::text, 'null'), 'UTF8')), 'hex'), s.organization_id, s.id, s.gemaild_at
+  FROM (SELECT DISTINCT ON (asset_id, feit) * FROM bewaking_signaal ORDER BY asset_id, feit, created_at DESC) s
+ WHERE s.status IN ('nieuw', 'niet_herkend') AND s.gemaild_at IS NOT NULL;
 
--- Is een wijziging gemeten als hersteld (de oude waarde is terug), dan is een latere
--- terugval een nieuw voorval en moet die wel weer gemeld worden (architect-review 3-12:
--- RDP weer open, DMARC weer terug naar p=none). Eén plek, voor alle bronnen.
+-- Is een wijziging gemeten als hersteld (de oude waarde is terug) of door de klant
+-- beoordeeld ("Dit klopt"), dan is een latere terugval een nieuw voorval en moet die wel
+-- weer gemeld worden (architect-review 3-12: RDP weer open, DMARC weer terug naar p=none).
+-- bewaking_mail blokkeert dus alleen dubbele mails zolang een wijziging openstaat.
+-- Eén plek, voor alle bronnen.
 CREATE FUNCTION bewaking_mail_na_herstel() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   DELETE FROM bewaking_mail WHERE asset_id = NEW.asset_id AND feit = NEW.feit;
@@ -40,5 +43,5 @@ END;
 $$;
 CREATE TRIGGER bewaking_mail_na_herstel
   AFTER UPDATE OF status ON bewaking_signaal
-  FOR EACH ROW WHEN (NEW.status = 'vanzelf_hersteld' AND OLD.status IS DISTINCT FROM 'vanzelf_hersteld')
+  FOR EACH ROW WHEN (NEW.status IN ('vanzelf_hersteld', 'verwacht') AND OLD.status IS DISTINCT FROM NEW.status)
   EXECUTE FUNCTION bewaking_mail_na_herstel();

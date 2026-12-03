@@ -120,7 +120,11 @@ export async function claimSignaalMeldingen(db: Queryable, ids: string[], dagen 
   return new Set(rows.map((r) => r.signaal_id));
 }
 
-/** Mail ging naar niemand (alle verzendingen mislukt): de vastlegging terugdraaien, zodat een volgende ronde het opnieuw probeert. */
+/**
+ * Mail ging naar niemand (alle verzendingen mislukt, of een fout vóór het versturen): de vastlegging
+ * terugdraaien. Er is geen aparte herhaalronde: een volgend signaal voor dezelfde wijziging wordt dan
+ * wel weer gemeld (net als vóór bewaking_mail).
+ */
 export async function geefSignaalMeldingenVrij(db: Queryable, ids: string[]): Promise<void> {
   if (!ids.length) return;
   await db.query('DELETE FROM bewaking_mail WHERE signaal_id = ANY($1::uuid[])', [ids]);

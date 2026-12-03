@@ -1,7 +1,8 @@
 import type pg from 'pg';
-import { claimSignaalMeldingen, geefSignaalMeldingenVrij, haalDreigingenOp, many, nieuwsIntervalUur, one, toetsDreigingen, webBronnen, type NieuwsBronnen, type ToetsResultaat } from '@qbicle/platform';
+import { haalDreigingenOp, many, nieuwsIntervalUur, one, toetsDreigingen, webBronnen, type NieuwsBronnen, type ToetsResultaat } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
 import { meldKanalen, type WorkerContext } from './worker.ts';
+import { meldEenmaal } from './meld-eenmaal.ts';
 
 /**
  * Ronde "Raakt dit nieuws jou?" (elk uur of elke dag, zie nieuwsIntervalUur): KEV en EPSS ophalen, alle klanten
@@ -55,18 +56,18 @@ export async function runDreigingsnieuws(ctx: WorkerContext, bronnen: NieuwsBron
 
 /** Eén mail per klant, alleen bij crit of warn. Een mislukte mail stopt de ronde niet. */
 async function mailNieuws(ctx: WorkerContext, toets: ToetsResultaat): Promise<void> {
-  if (!toets.melden.length) return;
   // Eén wijziging, één melding: wat al gemeld is, valt eraf.
-  const nieuw = await claimSignaalMeldingen(ctx.pool, toets.melden.map((m) => m.id));
-  const t = { ...toets, melden: toets.melden.filter((m) => nieuw.has(m.id)) };
-  if (!t.melden.length) return;
+  await meldEenmaal(ctx.pool, toets.melden, (melden) => verstuurNieuws(ctx, { ...toets, melden }));
+}
+
+async function verstuurNieuws(ctx: WorkerContext, t: ToetsResultaat): Promise<'verstuurd' | 'niemand' | 'mislukt'> {
   await meldKanalen(ctx, t.organizationId, {
     ernst: t.melden.some((m) => m.ernst === 'crit') ? 'crit' : 'warn',
     titel: 'Een lek in het nieuws kan jullie website raken',
     regels: t.melden.map((m) => m.titel),
     link: `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${t.organizationId}/bewaking#nieuws`,
   });
-  if (!ctx.mailer) return;
+  if (!ctx.mailer) return 'niemand';
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
@@ -93,6 +94,7 @@ async function mailNieuws(ctx: WorkerContext, toets: ToetsResultaat): Promise<vo
       // LoggingMailer legt de fout al vast in de cockpit.
     }
   }
-  if (verstuurd) await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [t.melden.map((m) => m.id)]);
-  else if (to.length) await geefSignaalMeldingenVrij(ctx.pool, t.melden.map((m) => m.id));
+  if (!verstuurd) return to.length ? 'mislukt' : 'niemand';
+  await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [t.melden.map((m) => m.id)]);
+  return 'verstuurd';
 }

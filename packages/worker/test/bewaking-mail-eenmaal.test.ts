@@ -4,6 +4,7 @@ import type { CtWaarneming } from '@qbicle/scanner';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../platform/test/support/db.ts';
 import { fakeNet, healthyConfig, type FakeNetConfig } from '../../scanner/test/fake-net.ts';
 import { drainQueue, meldSignalen, type WorkerContext } from '../src/index.ts';
+import { meldEenmaal } from '../src/meld-eenmaal.ts';
 
 const D = 'bakkerij-jan.nl';
 
@@ -77,20 +78,35 @@ describe.skipIf(!hasDb)('bewaking: elke wijziging maar één keer mailen', () =>
     expect(Number(leeg!.n)).toBe(0);
   });
 
-  it('zelfde wijziging in een nieuw signaal: geen tweede mail', async () => {
+  it('zelfde open signaal opnieuw in een scan (zoals de upsert doet): geen tweede mail; andere waarde of hogere ernst wel', async () => {
     await ronde();
     const tekst = { titel: 'Er is iets veranderd', inleiding: 'Kijk even:', slot: 'Klopt het?' };
-    const een = await nieuwSignaal(['mx.vreemd.example']);
-    await meldSignalen({ pool: p.pool, mailer }, org, [{ id: een, ernst: 'warn', titel: 'MX naar een andere partij' }], tekst);
-    const twee = await nieuwSignaal(['mx.vreemd.example']);
-    await meldSignalen({ pool: p.pool, mailer }, org, [{ id: twee, ernst: 'warn', titel: 'MX naar een andere partij' }], tekst);
-    expect(mailer.sent.filter((m) => m.subject === tekst.titel)).toHaveLength(1);
-    // Wel opnieuw: een andere nieuwe waarde, of dezelfde maar nu urgent.
-    const drie = await nieuwSignaal(['mx.nog-iemand.example']);
-    await meldSignalen({ pool: p.pool, mailer }, org, [{ id: drie, ernst: 'warn', titel: 'MX naar een andere partij' }], tekst);
-    const vier = await nieuwSignaal(['mx.nog-iemand.example'], 'crit');
-    await meldSignalen({ pool: p.pool, mailer }, org, [{ id: vier, ernst: 'crit', titel: 'MX naar een andere partij' }], tekst);
+    const id = await nieuwSignaal(['mx.vreemd.example']);
+    const meld = (ernst: 'warn' | 'crit') => meldSignalen({ pool: p.pool, mailer }, org, [{ id, ernst, titel: 'MX naar een andere partij' }], tekst);
+    await meld('warn');
+    await p.pool.query(`UPDATE bewaking_signaal SET gemaild_at = NULL WHERE id = $1`, [id]); // oude upsert zette dit terug
+    await meld('warn');
+    expect(mailer.sent.filter((m) => m.subject.includes(tekst.titel))).toHaveLength(1);
+    await p.pool.query(`UPDATE bewaking_signaal SET na = '["mx.nog-iemand.example"]' WHERE id = $1`, [id]);
+    await meld('warn');
+    await p.pool.query(`UPDATE bewaking_signaal SET ernst = 'crit' WHERE id = $1`, [id]);
+    await meld('crit');
     expect(mailer.sent.filter((m) => m.subject.includes(tekst.titel))).toHaveLength(3);
+  });
+
+  it('na "Dit klopt" en daarna weer dezelfde terugval: wel opnieuw melden', async () => {
+    await ronde();
+    const id = await nieuwSignaal(['mx.vreemd.example']);
+    expect((await claimSignaalMeldingen(p.pool, [id])).has(id)).toBe(true);
+    const weer = await nieuwSignaal(['mx.vreemd.example']); // sluit het vorige als 'verwacht'
+    expect((await claimSignaalMeldingen(p.pool, [weer])).has(weer)).toBe(true);
+  });
+
+  it('fout tussen vastleggen en versturen: vastlegging teruggedraaid', async () => {
+    await ronde();
+    const id = await nieuwSignaal(['mx.vreemd.example']);
+    await expect(meldEenmaal(p.pool, [{ id }], async () => { throw new Error('database hapert'); })).rejects.toThrow('database hapert');
+    expect(await one(p.pool, 'SELECT 1 FROM bewaking_mail')).toBeUndefined();
   });
 
   it('gemeten herstel en daarna weer dezelfde terugval: wel opnieuw melden', async () => {

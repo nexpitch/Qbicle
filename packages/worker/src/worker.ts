@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type pg from 'pg';
-import { BEWAKING_CHECKS, claimSignaalMeldingen, geefSignaalMeldingenVrij, TWEEDE_METING_MINUTEN, TWEEDE_METING_UITERLIJK_UUR, ctFeiten, datumKort, dkimSelectorsVoorScan, many, meldViaKanalen, one, planAutoHercontrole, referentieVoor, signaalOpmaak, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
+import { BEWAKING_CHECKS, TWEEDE_METING_MINUTEN, TWEEDE_METING_UITERLIJK_UUR, ctFeiten, datumKort, dkimSelectorsVoorScan, many, meldViaKanalen, one, planAutoHercontrole, referentieVoor, signaalOpmaak, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
+import { meldEenmaal } from './meld-eenmaal.ts';
 import { recordError } from '@qbicle/ops';
 import { CHECKS, DomainNotFoundError, metContrast, type ContrastResultaat, type ToegankelijkheidRapport, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport, verseTxtNet } from '@qbicle/scanner';
 import { ACTIONS, WEIGHTS } from '@qbicle/score';
@@ -469,15 +470,19 @@ export async function meldSignalen(
   melden: { id: string; ernst: 'crit' | 'warn' | 'info'; titel: string }[],
   tekst: { titel: string; onderwerpUrgent?: string; inleiding: string; slot: string },
 ): Promise<void> {
-  if (!melden.length) return;
-  // Eén wijziging, één melding: wat al gemeld is (ook via een eerder signaal), valt eraf.
-  const nieuw = await claimSignaalMeldingen(ctx.pool, melden.map((m) => m.id));
-  melden = melden.filter((m) => nieuw.has(m.id));
-  if (!melden.length) return;
+  await meldEenmaal(ctx.pool, melden, (nieuw) => verstuurSignalen(ctx, organizationId, nieuw, tekst));
+}
+
+async function verstuurSignalen(
+  ctx: MeldContext,
+  organizationId: string,
+  melden: { id: string; ernst: 'crit' | 'warn' | 'info'; titel: string }[],
+  tekst: { titel: string; onderwerpUrgent?: string; inleiding: string; slot: string },
+): Promise<'verstuurd' | 'niemand' | 'mislukt'> {
   const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${organizationId}/bewaking`;
   const urgent = melden.some((m) => m.ernst === 'crit');
   await meldKanalen(ctx, organizationId, { ernst: urgent ? 'crit' : 'warn', titel: tekst.titel, regels: melden.map((m) => m.titel), link });
-  if (!ctx.mailer) return;
+  if (!ctx.mailer) return 'niemand';
   const to = await many<{ email: string; naam: string | null }>(
     ctx.pool,
     `SELECT u.email, NULLIF(trim(u.display_name), '') AS naam FROM membership m JOIN app_user u ON u.id = m.user_id
@@ -501,10 +506,9 @@ export async function meldSignalen(
   }
   if (verstuurd) {
     await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [melden.map((m) => m.id)]);
-  } else if (to.length) {
-    // Niemand bereikt: niet als gemeld laten staan, dan probeert een volgende ronde het opnieuw.
-    await geefSignaalMeldingenVrij(ctx.pool, melden.map((m) => m.id));
+    return 'verstuurd';
   }
+  return to.length ? 'mislukt' : 'niemand';
 }
 
 /** Meldkanalen (Teams, Slack, e-mail IT-partner, webhook), naast de mail. Fouten komen bij het kanaal te staan en stoppen de worker niet. */
