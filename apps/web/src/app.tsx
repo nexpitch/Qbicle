@@ -100,6 +100,7 @@ import {
   getDeal,
   getDealBetaling,
   getDealRapport,
+  getDealVragenlijst,
   getDealVoortgang,
   dealVoorBetaling,
   listAuditAccounts,
@@ -117,6 +118,7 @@ import {
   AuditNieuwPage,
   AuditStartPage,
   AuditTokenPage,
+  AuditVragenlijstPage,
 } from './pages/audit.tsx';
 import { dealPdf } from './dealpdf.ts';
 import { invoicePdf } from './pdf.ts';
@@ -1607,6 +1609,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!s) return c.redirect('/audit/inloggen');
     const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
     if (!toegang.ndaGeaccepteerd) return c.html(<AuditNdaPage user={s.user} deal={deal} />);
+    // De verkoper ziet alleen de vragenlijst, niet het rapport van de koperskant.
+    if (toegang.rol === 'verkoper') return c.redirect(`/audit/d/${deal.id}/vragenlijst`);
     const [voortgang, betaling] = await Promise.all([getDealVoortgang(p, s.user.id, deal.id), getDealBetaling(p, s.user.id, deal.id)]);
     const rapport = deal.status === 'opgeleverd' ? await getDealRapport(p, s.user.id, deal.id) : null;
     return c.html(
@@ -1617,7 +1621,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const s = needUser(c);
     if (!s) return c.redirect('/audit/inloggen');
     const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
-    if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
+    if (!toegang.ndaGeaccepteerd || toegang.rol === 'verkoper') return c.redirect(`/audit/d/${deal.id}`);
     const pdf = dealPdf(deal, await getDealRapport(p, s.user.id, deal.id));
     const naam = deal.codenaam.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'deal';
     return c.body(pdf as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="Qbicle-Audit-${naam}.pdf"` });
@@ -1625,7 +1629,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/audit/d/:deal/factuur.pdf', async (c) => {
     const s = needUser(c);
     if (!s) return c.redirect('/audit/inloggen');
-    const { deal } = await getDeal(p, s.user.id, c.req.param('deal'));
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (toegang.rol === 'verkoper') return c.redirect(`/audit/d/${deal.id}`);
     const b = await getDealBetaling(p, s.user.id, deal.id);
     if (!b?.invoiceId) return c.html(<NietGevonden user={s.user} />, 404);
     const inv = await getInvoice(p, s.user.id, deal.organizationId, b.invoiceId);
@@ -1633,11 +1638,18 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const pdf = invoicePdf(inv, { status: pay.status === 'betaald' ? 'Betaald' : 'Open', test: isTestProvider(pay.provider) });
     return c.body(pdf as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${inv.number}.pdf"` });
   });
-  app.get('/audit/d/:deal/deelnemers', async (c) => {
+  app.get('/audit/d/:deal/vragenlijst', async (c) => {
     const s = needUser(c);
     if (!s) return c.redirect('/audit/inloggen');
     const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
     if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
+    return c.html(<AuditVragenlijstPage user={s.user} deal={deal} toegang={toegang} v={await getDealVragenlijst(p, s.user.id, deal.id)} />);
+  });
+  app.get('/audit/d/:deal/deelnemers', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!toegang.ndaGeaccepteerd || toegang.rol === 'verkoper') return c.redirect(`/audit/d/${deal.id}`);
     return c.html(<AuditDeelnemersPage user={s.user} deal={deal} toegang={toegang} deelnemers={await listDealMembers(p, s.user.id, deal.id)} />);
   });
 

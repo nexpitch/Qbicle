@@ -150,6 +150,8 @@ import {
   createDeal,
   acceptDealNda,
   inviteToDeal,
+  saveDealKoperPlan,
+  saveDealVragenlijst,
   acceptDealInvite,
   removeFromDeal,
   deleteDeal,
@@ -354,6 +356,8 @@ const schemas = {
     bewaardagen: z.coerce.number().int().optional(),
   }),
   dealInvite: z.object({ email, rol: z.enum(DEAL_ROLLEN) }),
+  // Platte velden uit het formulier; dealvragenlijst.ts houdt alleen bekende velden met geldige waarden over.
+  dealVragenlijst: z.record(z.string().max(40), z.union([z.string().max(300), z.number()])).refine((o) => Object.keys(o).length <= 200),
   dealDelete: z.object({ bevestiging: z.string().max(80) }),
   billingDetails: z.object({
     naam: z.string().max(200).nullish(),
@@ -1167,6 +1171,16 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.delete('/audit/deals/:deal/uitnodigingen/:inv', requireUser, async (c) => {
     await removeFromDeal(p, user(c), param(c, 'deal'), { inviteId: param(c, 'inv') });
     return c.body(null, 204);
+  });
+  v1.post('/audit/deals/:deal/vragenlijst', requireUser, async (c) => {
+    const input = await body(c, schemas.dealVragenlijst);
+    const indienen = input.actie === 'indienen';
+    await saveDealVragenlijst(p, user(c), param(c, 'deal'), input, { indienen });
+    return c.json({ bericht: indienen ? 'Ingediend. De koperskant ziet je antwoorden nu in het rapport.' : 'Opgeslagen.' });
+  });
+  v1.post('/audit/deals/:deal/koperplan', requireUser, async (c) => {
+    await saveDealKoperPlan(p, user(c), param(c, 'deal'), await body(c, schemas.dealVragenlijst));
+    return c.json({ bericht: 'Opgeslagen.' });
   });
   v1.post('/audit/deals/:deal/verwijderen', requireUser, async (c) => {
     const { bevestiging } = await body(c, schemas.dealDelete);

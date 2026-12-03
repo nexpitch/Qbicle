@@ -61,3 +61,15 @@ De andere regels (financiën, belasting, HR, aandelen, vastgoed) horen niet bij 
 | Cyberverzekering | Insurance reports | Audit Rapport | Is er een cyberverzekering? Wat is het verzekerde bedrag, en zijn er claims ingediend? |
 | Bewustwording bij medewerkers | Staff training | Audit Rapport | Krijgen medewerkers training over phishing en veilig werken? |
 | Regels voor laptops, wachtwoorden en eigen apparaten | Operation manual (staff handbook) | Audit Rapport | Zijn er regels voor wachtwoorden, MFA en werken op eigen apparaten? |
+
+## Vragenlijst voor de verkoper (3 december 2026)
+
+De verkoper (nieuwe rol `verkoper`) vult in de kluis een vragenlijst in: `packages/platform/src/dealvragenlijst.ts`, migratie `0107_audit_vragenlijst.sql`. De verkoper ziet alleen de vragenlijst, niet het rapport en niet het plan van de koper. Antwoorden worden pas zichtbaar voor de koperskant na **Indienen**.
+
+Wat de koper eruit krijgt:
+
+- **Volwassenheid** per onderwerp, niveau 1 tot 5 (updates, toegang, back-up, beleid, leveranciers, incidenten, eigen softwareontwikkeling). Te weinig antwoorden betekent geen score. "Weet ik niet" telt als onbekend. Ziet de scan iets anders dan de verkoper zegt, dan staat dat er als tegenstrijdigheid bij en is dat onderwerp hooguit niveau 2. Het totaal is de zwakste schakel.
+- **Software als bezit**: per applicatie *bezit* (van het bedrijf, gedocumenteerd, meer dan één kenner, bijgehouden), *standaard*, *aandacht*, *last* (code niet van het bedrijf, één kenner, of geen documentatie en geen onderhoud) of *onbekend*.
+- **Integratie bij de koper**: de koperskant geeft aan wat ze willen (zelfstandig, deels, volledig) en welke systemen ze gebruiken. Daaruit volgt een schatting in weken per fase, met wat het kan vertragen (maatwerk, eigen servers, opzegtermijnen, domeinhouder).
+
+Antwoorden van de verkoper zijn claims: in de DD-checklist staan ze als "beantwoord door verkoper", nooit als "gecontroleerd".

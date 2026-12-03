@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
-import type { AuditPackage, Deal, DealDeelnemer, DealRapport, DealToegang, DealVoortgang, Kleur } from '@qbicle/platform';
+import type { AuditPackage, Deal, DealDeelnemer, DealRapport, DealToegang, DealVoortgang, DealVragenlijst, Kleur } from '@qbicle/platform';
+import { APP_OORDEEL_NAAM, APP_SOORT_NAAM, DOMEIN_NAAM, MAX_APPLICATIES, NIVEAU_NAAM, VRAGEN, vragenlijstVoortgang, type Domein } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { LANDEN } from '../landen.ts';
 import { datum, euroKort, FormError, Status, type PageUser } from '../layout.tsx';
@@ -9,6 +10,7 @@ const DD_STAND_KIND: Record<string, 'ok' | 'warn' | 'crit' | 'unk' | 'info'> = {
   gecontroleerd: 'ok',
   deels: 'info',
   'niet gecontroleerd': 'unk',
+  'beantwoord door verkoper': 'info',
   'opvragen bij verkoper': 'warn',
   'geregeld in de kluis': 'ok',
 };
@@ -254,7 +256,7 @@ export function AuditDealsPage(props: { user: PageUser; deals: (Deal & DealToega
                     <b>{d.codenaam}</b>
                   </a>
                   <span class="small muted">
-                    {d.pakketNaam.replace(/^Qbicle Audit /, '')} · {d.rol === 'eigenaar' ? 'eigenaar' : 'meelezer'} · gestart {datum(d.aangemaaktOp)}
+                    {d.pakketNaam.replace(/^Qbicle Audit /, '')} · {d.rol} · gestart {datum(d.aangemaaktOp)}
                     {d.verwijderenNa ? ` · wordt verwijderd op ${datum(d.verwijderenNa)}` : ''}
                   </span>
                 </span>
@@ -388,7 +390,7 @@ export function AuditNdaPage(props: { user: PageUser; deal: Deal }) {
   );
 }
 
-function DealKop(props: { deal: Deal; toegang: DealToegang; actief: 'rapport' | 'deelnemers' }) {
+function DealKop(props: { deal: Deal; toegang: DealToegang; actief: 'rapport' | 'deelnemers' | 'vragenlijst' }) {
   const { deal } = props;
   return (
     <div class="intro">
@@ -398,12 +400,19 @@ function DealKop(props: { deal: Deal; toegang: DealToegang; actief: 'rapport' | 
       <h1>{deal.doelNaam}</h1>
       <p class="small muted">{deal.domeinen.join(', ')}</p>
       <nav class="subnav" aria-label="Deal">
-        <a href={`/audit/d/${deal.id}`} aria-current={props.actief === 'rapport' ? 'page' : undefined}>
-          Rapport
+        {props.toegang.rol !== 'verkoper' ? (
+          <a href={`/audit/d/${deal.id}`} aria-current={props.actief === 'rapport' ? 'page' : undefined}>
+            Rapport
+          </a>
+        ) : null}
+        <a href={`/audit/d/${deal.id}/vragenlijst`} aria-current={props.actief === 'vragenlijst' ? 'page' : undefined}>
+          Vragenlijst
         </a>
-        <a href={`/audit/d/${deal.id}/deelnemers`} aria-current={props.actief === 'deelnemers' ? 'page' : undefined}>
-          Deelnemers
-        </a>
+        {props.toegang.rol !== 'verkoper' ? (
+          <a href={`/audit/d/${deal.id}/deelnemers`} aria-current={props.actief === 'deelnemers' ? 'page' : undefined}>
+            Deelnemers
+          </a>
+        ) : null}
       </nav>
     </div>
   );
@@ -608,6 +617,8 @@ function RapportWeergave(props: { deal: Deal; rapport: DealRapport }) {
         </ul>
       </section>
 
+      <VragenlijstRapport r={r} dealId={deal.id} />
+
       {r.leveranciers?.length ? (
         <section class="card stack">
           <h2>Leveranciers die we van buitenaf zien</h2>
@@ -738,6 +749,7 @@ export function AuditDeelnemersPage(props: { user: PageUser; deal: Deal; toegang
             <select name="rol">
               <option value="meelezer">Meelezer: leest het rapport en downloadt het</option>
               <option value="eigenaar">Eigenaar: kan ook uitnodigen en verwijderen</option>
+              <option value="verkoper">Verkoper: vult alleen de vragenlijst in, ziet het rapport niet</option>
             </select>
           </label>
           <button class="btn wide" type="submit">
@@ -796,5 +808,303 @@ export function AuditBetalingPage(props: { user: PageUser; status: string; dealI
         ) : null}
       </section>
     </AuditLayout>
+  );
+}
+
+function Keuze(props: { name: string; label: string; waarde: string | undefined; opties: [string, string][]; uitleg?: string }) {
+  return (
+    <label>
+      {props.label}
+      {props.uitleg ? <span class="small muted"> {props.uitleg}</span> : null}
+      <select name={props.name}>
+        <option value="">Kies…</option>
+        {props.opties.map(([w, l]) => (
+          <option value={w} selected={props.waarde === w}>
+            {l}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const JA_NEE: [string, string][] = [
+  ['ja', 'Ja'],
+  ['nee', 'Nee'],
+  ['weet-niet', 'Weet ik niet'],
+];
+const KANTOOR: [string, string][] = [
+  ['microsoft365', 'Microsoft 365'],
+  ['google', 'Google Workspace'],
+  ['anders', 'Iets anders'],
+];
+
+export function AuditVragenlijstPage(props: { user: PageUser; deal: Deal; toegang: DealToegang; v: DealVragenlijst }) {
+  const { deal, v } = props;
+  const f = v.velden;
+  const stand = vragenlijstVoortgang(v.invoer);
+  const appRijen = Math.min(MAX_APPLICATIES, Math.max(3, v.invoer.apps.length + 2));
+  const domeinen = Object.keys(DOMEIN_NAAM) as Domein[];
+  return (
+    <AuditLayout title={`${deal.codenaam}: vragenlijst`} user={props.user}>
+      <DealKop deal={deal} toegang={props.toegang} actief="vragenlijst" />
+
+      {v.magKoperPlan ? (
+        <form class="card stack" data-api={`/api/v1/audit/deals/${deal.id}/koperplan`}>
+          <h2>Plan van de koper</h2>
+          <p class="small muted">Alleen zichtbaar voor de koperskant, nooit voor de verkoper. Hiermee schatten we hoe lang het duurt om jullie eigen systemen in te voeren.</p>
+          <FormError />
+          <Keuze
+            name="ambitie"
+            label="Wat willen jullie met het bedrijf?"
+            waarde={v.koperVelden.ambitie}
+            opties={[
+              ['zelfstandig', 'Zelfstandig laten draaien, met onze beveiligingsbasis'],
+              ['deels', 'Mail en accounts samenvoegen, de rest blijft'],
+              ['volledig', 'Volledig integreren in onze systemen'],
+            ]}
+          />
+          <Keuze name="koper_kantoor" label="Welke kantoorsoftware gebruiken jullie?" waarde={v.koperVelden.koper_kantoor} opties={KANTOOR} />
+          <label>
+            Jullie kernsystemen (bijvoorbeeld boekhouding, CRM)
+            <input type="text" name="koper_kernsystemen" maxlength={200} value={v.koperVelden.koper_kernsystemen ?? ''} />
+          </label>
+          <button class="btn" type="submit">
+            Plan opslaan
+          </button>
+        </form>
+      ) : null}
+
+      <form class="stack" data-api={`/api/v1/audit/deals/${deal.id}/vragenlijst`}>
+        <section class="card stack">
+          <h2>Vragenlijst voor de verkoper</h2>
+          <p>
+            {stand.beantwoord} van {stand.totaal} beantwoord
+            {v.ingediendOp ? ` · ingediend op ${datum(v.ingediendOp)}` : ' · nog niet ingediend'}
+          </p>
+          <p class="small muted">
+            Kies per vraag wat het beste past. "Weet ik niet" mag: dat telt als onbekend, niet als fout. De koperskant ziet je antwoorden pas als je op Indienen klikt. We
+            vragen nooit om broncode of wachtwoorden.
+          </p>
+          {v.magInvullen ? null : <p class="small">Je leest mee. Alleen de verkoper of de eigenaar van de deal vult dit in.</p>}
+          <FormError />
+        </section>
+
+        <fieldset class="card stack" disabled={!v.magInvullen}>
+          <h2>Het bedrijf</h2>
+          <label>
+            Hoeveel medewerkers hebben een account (mail, systemen)?
+            <input type="number" name="medewerkers" min={0} max={100000} value={f.medewerkers ?? ''} />
+          </label>
+          <Keuze name="kantoor" label="Welke kantoorsoftware gebruikt het bedrijf?" waarde={f.kantoor} opties={KANTOOR} />
+          <Keuze name="eigen_servers" label="Staan er eigen servers (op kantoor of in een datacenter)?" waarde={f.eigen_servers} opties={JA_NEE} />
+        </fieldset>
+
+        {domeinen.map((d) => (
+          <fieldset class="card stack" disabled={!v.magInvullen}>
+            <h2>{DOMEIN_NAAM[d]}</h2>
+            {VRAGEN.filter((q) => q.domein === d).map((q) => (
+              <Keuze name={q.id} label={q.vraag} uitleg={q.uitleg} waarde={f[q.id]} opties={q.opties.map((o) => [o.waarde, o.label] as [string, string])} />
+            ))}
+          </fieldset>
+        ))}
+
+        <fieldset class="card stack" disabled={!v.magInvullen}>
+          <h2>Software en applicaties</h2>
+          <p class="small muted">De belangrijkste programma’s, standaard of maatwerk. Hier zit vaak de echte waarde, of het echte risico. Laat een naam leeg om een regel over te slaan.</p>
+          {Array.from({ length: appRijen }, (_, i) => {
+            const n = i + 1;
+            const k = (x: string) => f[`app_${n}_${x}`];
+            return (
+              <div class="stack audit-app">
+                <h3>Applicatie {n}</h3>
+                <label>
+                  Naam
+                  <input type="text" name={`app_${n}_naam`} maxlength={80} value={k('naam') ?? ''} placeholder="Bijvoorbeeld Exact Online of het klantportaal" />
+                </label>
+                <Keuze name={`app_${n}_soort`} label="Soort" waarde={k('soort')} opties={Object.entries(APP_SOORT_NAAM) as [string, string][]} />
+                <Keuze name={`app_${n}_kritisch`} label="Kan het bedrijf zonder dit programma een week doordraaien?" waarde={k('kritisch') === 'ja' ? 'ja' : k('kritisch') === 'nee' ? 'nee' : undefined} opties={[['nee', 'Ja, het kan zonder'], ['ja', 'Nee, het is kritisch']]} />
+                <Keuze
+                  name={`app_${n}_eigendom`}
+                  label="Van wie is de code? (bij maatwerk of aangepaste software)"
+                  waarde={k('eigendom')}
+                  opties={[
+                    ['bedrijf', 'Van het bedrijf (vastgelegd)'],
+                    ['leverancier', 'Van de leverancier of het bureau'],
+                    ['onduidelijk', 'Onduidelijk'],
+                  ]}
+                />
+                <Keuze
+                  name={`app_${n}_gemaaktdoor`}
+                  label="Wie heeft het gemaakt en onderhoudt het?"
+                  waarde={k('gemaaktdoor')}
+                  opties={[
+                    ['intern', 'Eigen medewerkers'],
+                    ['bureau', 'Een bureau'],
+                    ['freelancer', 'Een freelancer'],
+                    ['leverancier', 'De leverancier van het pakket'],
+                  ]}
+                />
+                <label>
+                  Hoeveel mensen kunnen het onderhouden?
+                  <input type="number" name={`app_${n}_kenners`} min={0} max={1000} value={k('kenners') ?? ''} />
+                </label>
+                <Keuze name={`app_${n}_documentatie`} label="Is er documentatie?" waarde={k('documentatie')} opties={[['geen', 'Nee'], ['deels', 'Deels'], ['goed', 'Ja, actueel']]} />
+                <Keuze name={`app_${n}_update`} label="Wanneer is het voor het laatst bijgewerkt?" waarde={k('update')} opties={[['kwartaal', 'Het afgelopen kwartaal'], ['jaar', 'Het afgelopen jaar'], ['langer', 'Langer geleden']]} />
+                <Keuze name={`app_${n}_export`} label="Kunnen jullie alle gegevens zelf exporteren?" waarde={k('export')} opties={JA_NEE} />
+                <Keuze name={`app_${n}_overdraagbaar`} label="Gaat het contract mee bij een overname?" waarde={k('overdraagbaar')} opties={JA_NEE} />
+                <label>
+                  Opzegtermijn in maanden
+                  <input type="number" name={`app_${n}_opzeg`} min={0} max={120} value={k('opzeg') ?? ''} />
+                </label>
+              </div>
+            );
+          })}
+        </fieldset>
+
+        {v.magInvullen ? (
+          <div class="card row">
+            <button class="btn ghost" type="submit" name="actie" value="opslaan">
+              Opslaan
+            </button>
+            <button class="btn" type="submit" name="actie" value="indienen">
+              {v.ingediendOp ? 'Opnieuw indienen' : 'Indienen'}
+            </button>
+          </div>
+        ) : null}
+      </form>
+      <p class="small muted">Niveaus in het rapport: {Object.entries(NIVEAU_NAAM).map(([n, t]) => `${n} = ${t.split(':')[0]}`).join(', ')}.</p>
+    </AuditLayout>
+  );
+}
+
+const OORDEEL_KIND: Record<string, 'ok' | 'warn' | 'crit' | 'unk' | 'info'> = { bezit: 'ok', standaard: 'info', aandacht: 'warn', last: 'crit', onbekend: 'unk' };
+
+/** De drie koperskant-vragen uit de vragenlijst: volwassenheid, software als bezit, integratie. */
+function VragenlijstRapport(props: { r: DealRapport; dealId: string }) {
+  const u = props.r.vragenlijst;
+  if (!u) {
+    return (
+      <section class="card stack">
+        <h2>Volwassenheid, software en integratie</h2>
+        <p>
+          <Status kind="unk">Niet gecontroleerd</Status> De verkoper heeft de vragenlijst nog niet ingediend. Nodig de verkoper uit via{' '}
+          <a href={`/audit/d/${props.dealId}/deelnemers`}>Deelnemers</a> met de rol verkoper.
+        </p>
+      </section>
+    );
+  }
+  const vw = u.volwassenheid;
+  return (
+    <>
+      <section class="card stack">
+        <p class="kpi-label">Volwassenheid IT en organisatie, volgens de verkoper</p>
+        <p class="audit-bedrag">{vw.niveau === null ? 'Onbekend' : `Niveau ${vw.niveau} van 5`}</p>
+        <p>{vw.zin}</p>
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Onderwerp</th>
+                <th>Niveau</th>
+                <th>Bron</th>
+              </tr>
+            </thead>
+            <tbody>
+              {vw.domeinen.map((d) => (
+                <tr>
+                  <td>{d.naam}</td>
+                  <td>{d.niveau === null ? <Status kind="unk">Onbekend</Status> : `${d.niveau}: ${NIVEAU_NAAM[d.niveau]!.split(':')[0]}`}</td>
+                  <td class="small">
+                    {d.bron} ({d.beantwoord} van {d.vragen} beantwoord)
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {vw.tegenstrijdigheden.length ? (
+          <div class="stack">
+            <h3>Hier ziet de scan iets anders</h3>
+            <ul class="small">
+              {vw.tegenstrijdigheden.map((t) => (
+                <li>{t.tekst}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </section>
+
+      <section class="card stack">
+        <h2>Software als bezit</h2>
+        <p class="small muted">Standaardsoftware is te vervangen. Maatwerk is bezit als het van het bedrijf is, gedocumenteerd is en meer dan één persoon het kent; anders is het een risico.</p>
+        {u.software.length === 0 ? <p>De verkoper heeft geen applicaties ingevuld.</p> : null}
+        {u.software.length ? (
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Applicatie</th>
+                  <th>Oordeel</th>
+                  <th>Waarom</th>
+                </tr>
+              </thead>
+              <tbody>
+                {u.software.map((a) => (
+                  <tr>
+                    <td>
+                      <b>{a.app.naam}</b>
+                      <br />
+                      <span class="small muted">{a.app.soort ? APP_SOORT_NAAM[a.app.soort] : 'soort onbekend'}</span>
+                    </td>
+                    <td>
+                      <Status kind={OORDEEL_KIND[a.oordeel] ?? 'unk'}>{APP_OORDEEL_NAAM[a.oordeel].split(':')[0]}</Status>
+                    </td>
+                    <td class="small">{a.redenen.join(' ')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </section>
+
+      <section class="card stack">
+        <h2>Integratie bij de koper</h2>
+        <p class="lead">
+          {u.integratie.totaalWeken
+            ? `Reken op ${u.integratie.totaalWeken.laag} tot ${u.integratie.totaalWeken.hoog} weken.`
+            : 'Nog niet te schatten: vul het plan van de koper in op de pagina Vragenlijst.'}
+        </p>
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Wanneer</th>
+                <th>Wat</th>
+                <th>Weken</th>
+              </tr>
+            </thead>
+            <tbody>
+              {u.integratie.fases.map((f) => (
+                <tr>
+                  <td>{f.wanneer}</td>
+                  <td>
+                    {f.wat}
+                    {f.let_op.length ? <span class="small muted"> Let op: {f.let_op.join(' ')}</span> : null}
+                  </td>
+                  <td>
+                    {f.wekenLaag}-{f.wekenHoog}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {u.integratie.contractVrijNaMaanden !== null ? <p class="small">Langste opzegtermijn van een contract: {u.integratie.contractVrijNaMaanden} maanden.</p> : null}
+        {u.integratie.onbekend.length ? <p class="small muted">Nog onbekend: {u.integratie.onbekend.join(' ')}</p> : null}
+        <p class="small muted">Een indicatie op basis van de antwoorden van de verkoper en de scan; geen offerte.</p>
+      </section>
+    </>
   );
 }

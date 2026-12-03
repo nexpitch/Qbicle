@@ -1,5 +1,6 @@
 import { buildWebProfiles, type RdapInfo, type ScanReport, type WebProfiel } from '@qbicle/scanner';
 import { bouwDdChecklist, leveranciersVanBuitenaf, type DdPakket, type DdRegel, type Leverancier } from './dealchecklist.ts';
+import { beoordeelVragenlijst, type KoperPlan, type VragenlijstInvoer, type VragenlijstUitkomst } from './dealvragenlijst.ts';
 import { ACTIONS, MODEL_VERSION, score, WEIGHTS, type Finding, type Outcome, type Source } from '@qbicle/score';
 
 /**
@@ -82,6 +83,8 @@ export interface DealRapport {
   ddChecklist: DdRegel[];
   /** Leveranciers die van buitenaf te zien zijn (registrar, DNS, mail, hosting). */
   leveranciers: Leverancier[];
+  /** Uitkomst van de vragenlijst van de verkoper; null zolang die niet is ingediend. */
+  vragenlijst: VragenlijstUitkomst | null;
 }
 
 /** Uren (laag, hoog) per actie uit het scoremodel. Extra assets met dezelfde actie: +50% per stuk. */
@@ -145,7 +148,7 @@ function tegelVoorFindings(
 
 const euro = (uren: number) => Math.round((uren * HERSTEL_UURTARIEF_EURO) / 50) * 50;
 
-export function bouwDealRapport(domeinen: DealDomeinInvoer[], opts: { now?: Date; doelNaam?: string | null; pakket?: DdPakket } = {}): DealRapport {
+export function bouwDealRapport(domeinen: DealDomeinInvoer[], opts: { now?: Date; doelNaam?: string | null; pakket?: DdPakket; vragenlijst?: { invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date } | null } = {}): DealRapport {
   const klaar = domeinen.filter((d) => d.status === 'klaar' && d.report);
   const reports = klaar.map((d) => d.report!);
   const findings = reports.flatMap((r) => r.findings);
@@ -305,6 +308,21 @@ export function bouwDealRapport(domeinen: DealDomeinInvoer[], opts: { now?: Date
     if (a) a.extra = [w.hosting, ...w.software].filter(Boolean).join(' · ') || null;
   }
 
+  const vragenlijst = opts.vragenlijst
+    ? beoordeelVragenlijst(opts.vragenlijst.invoer, opts.vragenlijst.plan, {
+        scan:
+          klaar.length > 0
+            ? {
+                softwareAchter: tegels.some((t) => t.key === 'software' && (t.kleur === 'rood' || t.kleur === 'oranje')),
+                mailNaTeMaken: findings.some((f) => (f.key.startsWith('spf.') || f.key.startsWith('dmarc.')) && f.certainty !== 'onbekend'),
+                geenMeldpunt: findings.some((f) => f.key.startsWith('web.securitytxt')),
+              }
+            : null,
+        domeinHouderOnbekend: domeinen.some((d) => !d.rdap?.houder),
+        ingediendOp: opts.vragenlijst.ingediendOp,
+      })
+    : null;
+
   return {
     versie: DEAL_RAPPORT_VERSIE,
     modelVersie: MODEL_VERSION,
@@ -336,7 +354,8 @@ export function bouwDealRapport(domeinen: DealDomeinInvoer[], opts: { now?: Date
       'Interne netwerken en apparaten: we kijken alleen van buitenaf en proberen niets uit',
     ],
     websites,
-    ddChecklist: bouwDdChecklist(checks, { pakket: opts.pakket ?? 'quick' }),
+    ddChecklist: bouwDdChecklist(checks, { pakket: opts.pakket ?? 'quick', beantwoord: vragenlijst?.beantwoordePunten }),
     leveranciers: leveranciersVanBuitenaf(reports, domeinen.map((d) => d.rdap), profielen),
+    vragenlijst,
   };
 }

@@ -102,6 +102,27 @@ export function dealPdf(deal: Deal, r: DealRapport): Uint8Array {
     );
   }
 
+  const u = r.vragenlijst;
+  kop('Volwassenheid, software en integratie');
+  if (!u) {
+    tekst('Niet gecontroleerd: de verkoper heeft de vragenlijst nog niet ingediend.', { size: 9 });
+  } else {
+    tekst(`Volwassenheid volgens de verkoper: ${u.volwassenheid.niveau === null ? 'onbekend' : `niveau ${u.volwassenheid.niveau} van 5`}. ${u.volwassenheid.zin}`, { size: 9, bold: true });
+    for (const d of u.volwassenheid.domeinen) tekst(`${d.naam}: ${d.niveau === null ? 'onbekend' : `niveau ${d.niveau}`} (${d.bron}, ${d.beantwoord} van ${d.vragen} beantwoord)`, { size: 9 });
+    for (const t of u.volwassenheid.tegenstrijdigheden) tekst(`Scan ziet iets anders: ${t.tekst}`, { size: 9 });
+    y -= 6;
+    tekst('Software als bezit', { size: 10, bold: true });
+    if (!u.software.length) tekst('Geen applicaties ingevuld.', { size: 9 });
+    for (const a of u.software) tekst(`${a.app.naam}: ${a.oordeel}. ${a.redenen.join(' ')}`, { size: 9 });
+    y -= 6;
+    tekst(
+      `Integratie bij de koper: ${u.integratie.totaalWeken ? `${u.integratie.totaalWeken.laag} tot ${u.integratie.totaalWeken.hoog} weken` : 'nog niet te schatten'}`,
+      { size: 10, bold: true },
+    );
+    for (const f of u.integratie.fases) tekst(`${f.wanneer} (${f.wekenLaag}-${f.wekenHoog} weken): ${f.wat}${f.let_op.length ? ` Let op: ${f.let_op.join(' ')}` : ''}`, { size: 9 });
+    if (u.integratie.onbekend.length) tekst(`Nog onbekend: ${u.integratie.onbekend.join(' ')}`, { size: 8, kleur: '0.31 0.41 0.46' });
+  }
+
   if (r.leveranciers?.length) {
     kop('Leveranciers die we van buitenaf zien');
     for (const l of r.leveranciers) tekst(`${l.rol}: ${l.naam} (${l.bron})`, { size: 9 });

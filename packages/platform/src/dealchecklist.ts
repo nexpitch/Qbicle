@@ -364,7 +364,7 @@ export const DD_PUNTEN: DdPunt[] = [
   },
 ];
 
-export type DdStand = 'gecontroleerd' | 'deels' | 'niet gecontroleerd' | 'opvragen bij verkoper' | 'geregeld in de kluis';
+export type DdStand = 'gecontroleerd' | 'deels' | 'beantwoord door verkoper' | 'niet gecontroleerd' | 'opvragen bij verkoper' | 'geregeld in de kluis';
 
 export interface DdRegel {
   id: string;
@@ -393,7 +393,20 @@ export function ddPakketVoor(packageId: string): DdPakket {
  * Zet de checklist tegen de scanresultaten van de deal. Een check telt alleen
  * als hij echt is uitgevoerd (uitkomst ok of bevinding).
  */
-export function bouwDdChecklist(checks: CheckResult[], opts: { pakket: DdPakket }): DdRegel[] {
+export function bouwDdChecklist(checks: CheckResult[], opts: { pakket: DdPakket; beantwoord?: string[] }): DdRegel[] {
+  const regels = bouwDdChecklistScan(checks, opts);
+  const beantwoord = new Set(opts.beantwoord ?? []);
+  // Een antwoord van de verkoper is een claim: "beantwoord", nooit "gecontroleerd".
+  return regels.map((r) =>
+    beantwoord.has(r.id) && (r.stand === 'opvragen bij verkoper' || r.stand === 'niet gecontroleerd')
+      ? { ...r, stand: 'beantwoord door verkoper' as const, uitleg: 'De verkoper heeft deze vraag beantwoord in de vragenlijst; nog niet bevestigd met een document of de scan.' }
+      : beantwoord.has(r.id) && r.stand === 'deels'
+        ? { ...r, uitleg: `${r.uitleg} De verkoper heeft de vragenlijst hierover ingevuld.` }
+        : r,
+  );
+}
+
+function bouwDdChecklistScan(checks: CheckResult[], opts: { pakket: DdPakket }): DdRegel[] {
   const uitgevoerd = new Set(checks.filter((c) => c.outcome === 'ok' || c.outcome === 'finding').map((c) => c.checkKey));
   return DD_PUNTEN.map((p): DdRegel => {
     const basis = { id: p.id, checklist: p.checklist, sectie: p.sectie, onderwerp: p.onderwerp, dekking: p.dekking, vraag: p.vraag ?? null, documenten: p.documenten ?? [] };

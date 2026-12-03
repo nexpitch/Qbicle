@@ -101,6 +101,65 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     // De jurist is geen lid van het koperbedrijf: geen factuur.
     expect(await (await web.request(`/audit/d/${dealId}`, { headers: { cookie: jurist } })).text()).not.toContain('Factuur downloaden');
 
+    // Vragenlijst: zonder antwoorden is alles "niet gecontroleerd".
+    expect(rapport).toContain('De verkoper heeft de vragenlijst nog niet ingediend');
+
+    // De verkoper: vult alleen de vragenlijst in en ziet het rapport en het koperplan niet.
+    expect((await post(`/api/v1/audit/deals/${dealId}/deelnemers`, { email: 'dga@doel.nl', rol: 'verkoper' }, cookie)).status).toBe(201);
+    const vToken = p.mailer.last('dga@doel.nl')!.text.match(/token=(qbu_[A-Za-z0-9_-]+)/)![1]!;
+    const vu = await loginAs(p, 'dga@doel.nl');
+    const verkoper = `${cookieName}=${vu.sessionToken}`;
+    await post('/api/v1/audit/uitnodiging', { token: vToken }, verkoper);
+    expect((await post(`/api/v1/audit/deals/${dealId}/nda`, {}, verkoper)).status).toBe(204);
+    const naarVragen = await web.request(`/audit/d/${dealId}`, { headers: { cookie: verkoper } });
+    expect(naarVragen.headers.get('location')).toBe(`/audit/d/${dealId}/vragenlijst`);
+    expect((await web.request(`/audit/d/${dealId}/rapport.pdf`, { headers: { cookie: verkoper } })).status).toBe(302);
+    expect((await web.request(`/audit/d/${dealId}/deelnemers`, { headers: { cookie: verkoper } })).status).toBe(302);
+    expect((await post(`/api/v1/audit/deals/${dealId}/koperplan`, { ambitie: 'volledig' }, verkoper)).status).toBe(403);
+
+    expect((await post(`/api/v1/audit/deals/${dealId}/koperplan`, { ambitie: 'volledig', koper_kantoor: 'microsoft365', koper_kernsystemen: 'Exact' }, cookie)).status).toBe(200);
+    const vragenVerkoper = await (await web.request(`/audit/d/${dealId}/vragenlijst`, { headers: { cookie: verkoper } })).text();
+    expect(vragenVerkoper).toContain('Vragenlijst voor de verkoper');
+    expect(vragenVerkoper).not.toContain('Plan van de koper');
+    expect(vragenVerkoper).not.toContain('koper_kernsystemen');
+
+    const antwoorden = {
+      medewerkers: '25',
+      kantoor: 'google',
+      'beheer-updates': 'automatisch-rapport',
+      'beheer-overzicht': 'lijst',
+      'toegang-mfa': 'iedereen-mail',
+      'backup-waar': 'andere-plek',
+      'backup-test': 'nooit',
+      'inc-verzekering': 'ja',
+      app_1_naam: 'Klantportaal',
+      app_1_soort: 'maatwerk',
+      app_1_eigendom: 'onduidelijk',
+      app_1_kenners: '1',
+      app_1_documentatie: 'geen',
+      app_1_update: 'jaar',
+      app_2_naam: 'Exact Online',
+      app_2_soort: 'saas',
+      app_2_export: 'ja',
+      app_2_overdraagbaar: 'ja',
+      app_2_opzeg: '12',
+    };
+    expect((await post(`/api/v1/audit/deals/${dealId}/vragenlijst`, { ...antwoorden, actie: 'opslaan' }, verkoper)).status).toBe(200);
+    // Opgeslagen maar niet ingediend: de koper ziet nog niets.
+    expect(await (await web.request(`/audit/d/${dealId}`, { headers: { cookie } })).text()).toContain('nog niet ingediend');
+    expect((await post(`/api/v1/audit/deals/${dealId}/vragenlijst`, { ...antwoorden, actie: 'indienen' }, verkoper)).status).toBe(200);
+    // Meelezers vullen niets in.
+    expect((await post(`/api/v1/audit/deals/${dealId}/vragenlijst`, antwoorden, jurist)).status).toBe(403);
+    const metVragen = await (await web.request(`/audit/d/${dealId}`, { headers: { cookie } })).text();
+    expect(metVragen).toContain('Volwassenheid IT en organisatie');
+    expect(metVragen).toContain('Software als bezit');
+    expect(metVragen).toContain('Klantportaal');
+    expect(metVragen).toContain('Last');
+    expect(metVragen).toContain('Reken op 26 tot 52 weken');
+    expect(metVragen).toContain('beantwoord door verkoper');
+    const pdf2 = Buffer.from(await (await web.request(`/audit/d/${dealId}/rapport.pdf`, { headers: { cookie } })).arrayBuffer()).toString('latin1');
+    expect(pdf2).toContain('Software als bezit');
+
     const deelnemers = await (await web.request(`/audit/d/${dealId}/deelnemers`, { headers: { cookie } })).text();
     expect(deelnemers).toContain('jurist@kantoor.nl');
     expect((await post(`/api/v1/audit/deals/${dealId}/verwijderen`, { bevestiging: 'nee' }, cookie)).status).toBe(400);

@@ -8,6 +8,7 @@ import type { Platform } from './context.ts';
 import { isUniqueViolation, many, one, withTransaction, type Queryable } from './db.ts';
 import { bouwDealRapport, type DealDomeinInvoer, type DealRapport } from './dealrapport.ts';
 import { ddPakketVoor } from './dealchecklist.ts';
+import { leesKoperPlan, leesVragenlijst, VRAGENLIJST_VERSIE, type KoperPlan, type VragenlijstInvoer } from './dealvragenlijst.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { cleanName, createOrganization, isUuid } from './organizations.ts';
 import type { Payment } from './billing.ts';
@@ -31,7 +32,7 @@ import { hashToken, newToken } from './tokens.ts';
 /** Versie van de geheimhoudingstekst waar deelnemers mee akkoord gaan. Concept tot de jurist akkoord is. */
 export const AUDIT_NDA_VERSIE = 'audit-nda-2026.11-concept';
 export const AUDIT_BEWAARDAGEN_STANDAARD = 90;
-export const DEAL_ROLLEN = ['eigenaar', 'meelezer'] as const;
+export const DEAL_ROLLEN = ['eigenaar', 'meelezer', 'verkoper'] as const;
 export type DealRol = (typeof DEAL_ROLLEN)[number];
 export type DealStatus = 'wacht_op_betaling' | 'scan_bezig' | 'in_review' | 'opgeleverd' | 'verwijderd';
 
@@ -271,7 +272,7 @@ export async function listDealMembers(p: Platform, userId: string, dealId: strin
 
 /** Iemand uitnodigen voor deze deal (adviseur, jurist, collega). De genodigde gaat eerst akkoord met de NDA. */
 export async function inviteToDeal(p: Platform, actor: UserActor, dealId: string, input: { email: string; rol: DealRol }): Promise<void> {
-  if (!(DEAL_ROLLEN as readonly string[]).includes(input.rol)) throw new PlatformError('ongeldige_invoer', 'Kies eigenaar of meelezer.');
+  if (!(DEAL_ROLLEN as readonly string[]).includes(input.rol)) throw new PlatformError('ongeldige_invoer', 'Kies eigenaar, meelezer of verkoper.');
   const email = normalizeEmail(input.email);
   const { token, hash } = newToken('uitnodiging');
   const codenaam = await withTransaction(p.pool, async (q) => {
@@ -382,12 +383,19 @@ export async function getDealVoortgang(p: Platform, userId: string, dealId: stri
 export async function getDealRapport(p: Platform, userId: string, dealId: string): Promise<DealRapport> {
   const { row, toegang } = await dealAccess(p.pool, userId, dealId);
   if (!toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
+  if (toegang.rol === 'verkoper') throw new PlatformError('geen_toegang', 'Als verkoper vul je de vragenlijst in; het rapport is voor de koperskant.');
   if (row.status !== 'opgeleverd') throw new PlatformError('conflict', 'Het rapport is nog niet opgeleverd.');
-  return bouwDealRapport(await dealScans(p.pool, dealId), { now: row.delivered_at ?? new Date(), doelNaam: row.target_name, pakket: ddPakketVoor(row.package) });
+  return bouwDealRapport(await dealScans(p.pool, dealId), {
+    now: row.delivered_at ?? new Date(),
+    doelNaam: row.target_name,
+    pakket: ddPakketVoor(row.package),
+    vragenlijst: await ingediendeVragenlijst(p.pool, dealId),
+  });
 }
 
 /** Verwijdert scan, rapport, deelnemers en de naam van de doelonderneming. Facturen blijven (codenaam). */
 async function purgeDeal(q: Queryable, dealId: string): Promise<void> {
+  await q.query('DELETE FROM deal_vragenlijst WHERE deal_id = $1', [dealId]);
   await q.query('DELETE FROM deal_scan WHERE deal_id = $1', [dealId]);
   await q.query('DELETE FROM deal_invite WHERE deal_id = $1', [dealId]);
   await q.query('DELETE FROM deal_member WHERE deal_id = $1', [dealId]);
@@ -476,7 +484,7 @@ export async function getDealRapportForStaff(p: Platform, dealId: string): Promi
     [dealId],
   );
   if (!row) throw notFound('Deze deal');
-  return { deal: toDeal(p, row, true), rapport: bouwDealRapport(await dealScans(p.pool, dealId), { doelNaam: row.target_name, pakket: ddPakketVoor(row.package) }), bedrijf: row.name };
+  return { deal: toDeal(p, row, true), rapport: bouwDealRapport(await dealScans(p.pool, dealId), { doelNaam: row.target_name, pakket: ddPakketVoor(row.package), vragenlijst: await ingediendeVragenlijst(p.pool, dealId) }), bedrijf: row.name };
 }
 
 /**
@@ -547,4 +555,125 @@ export async function dealVoorBetaling(p: Platform, userId: string, paymentId: s
     [paymentId, userId],
   );
   return r?.id ?? null;
+}
+
+// Vragenlijst voor de verkoper ------------------------------------------------------
+
+interface VragenlijstRow {
+  antwoorden: Record<string, unknown>;
+  koper_plan: Record<string, unknown>;
+  ingediend_at: Date | null;
+  bijgewerkt_at: Date;
+}
+
+async function vragenlijstRow(q: Queryable, dealId: string): Promise<VragenlijstRow | null> {
+  return (await one<VragenlijstRow>(q, 'SELECT antwoorden, koper_plan, ingediend_at, bijgewerkt_at FROM deal_vragenlijst WHERE deal_id = $1', [dealId])) ?? null;
+}
+
+/** Opgeslagen antwoorden opnieuw door de invoercontrole: wat niet (meer) klopt, valt weg. */
+const invoerUit = (r: VragenlijstRow | null): VragenlijstInvoer => leesVragenlijst((r?.antwoorden ?? {}) as Record<string, unknown>);
+
+async function ingediendeVragenlijst(q: Queryable, dealId: string): Promise<{ invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date } | null> {
+  const r = await vragenlijstRow(q, dealId);
+  if (!r?.ingediend_at) return null;
+  return { invoer: invoerUit(r), plan: leesKoperPlan(r.koper_plan), ingediendOp: r.ingediend_at };
+}
+
+export interface DealVragenlijst {
+  invoer: VragenlijstInvoer;
+  /** Ruwe formulierwaarden, om het formulier opnieuw te vullen. */
+  velden: Record<string, string>;
+  /** Plan van de koper; null voor de verkoper (die ziet het niet). */
+  koperPlan: KoperPlan | null;
+  koperVelden: Record<string, string>;
+  ingediendOp: Date | null;
+  bijgewerktOp: Date | null;
+  magInvullen: boolean;
+  magKoperPlan: boolean;
+}
+
+const tekstVelden = (o: Record<string, unknown>): Record<string, string> =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, v as string]));
+
+export async function getDealVragenlijst(p: Platform, userId: string, dealId: string): Promise<DealVragenlijst> {
+  const { toegang } = await dealAccess(p.pool, userId, dealId);
+  if (!toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
+  const r = await vragenlijstRow(p.pool, dealId);
+  const verkoper = toegang.rol === 'verkoper';
+  return {
+    invoer: invoerUit(r),
+    velden: tekstVelden(r?.antwoorden ?? {}),
+    koperPlan: verkoper ? null : leesKoperPlan(r?.koper_plan ?? {}),
+    koperVelden: verkoper ? {} : tekstVelden(r?.koper_plan ?? {}),
+    ingediendOp: r?.ingediend_at ?? null,
+    bijgewerktOp: r?.bijgewerkt_at ?? null,
+    magInvullen: toegang.rol === 'eigenaar' || verkoper,
+    magKoperPlan: toegang.rol === 'eigenaar',
+  };
+}
+
+/**
+ * Antwoorden van de verkoper opslaan, en desgewenst indienen. Alleen geldige
+ * waarden worden bewaard (zelfde controle als bij het lezen).
+ */
+export async function saveDealVragenlijst(p: Platform, actor: UserActor, dealId: string, body: Record<string, unknown>, opts: { indienen: boolean }): Promise<void> {
+  await withTransaction(p.pool, async (q) => {
+    const { row, toegang } = await dealAccess(q, actor.userId, dealId);
+    if (!toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
+    if (toegang.rol !== 'eigenaar' && toegang.rol !== 'verkoper') throw new PlatformError('geen_toegang', 'Alleen de verkoper of de eigenaar van de deal vult de vragenlijst in.');
+    const schoon = schoonFormulier(body);
+    await q.query(
+      `INSERT INTO deal_vragenlijst (deal_id, versie, antwoorden, bijgewerkt_door, ingediend_at, ingediend_door)
+       VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() END, CASE WHEN $5 THEN $4::uuid END)
+       ON CONFLICT (deal_id) DO UPDATE SET versie = EXCLUDED.versie, antwoorden = EXCLUDED.antwoorden, bijgewerkt_door = EXCLUDED.bijgewerkt_door, bijgewerkt_at = now(),
+         ingediend_at = CASE WHEN $5 THEN now() ELSE deal_vragenlijst.ingediend_at END,
+         ingediend_door = CASE WHEN $5 THEN $4::uuid ELSE deal_vragenlijst.ingediend_door END`,
+      [dealId, VRAGENLIJST_VERSIE, schoon, actor.userId, opts.indienen],
+    );
+    await audit(q, actor, { organizationId: row.organization_id, action: opts.indienen ? 'deal.vragenlijst_ingediend' : 'deal.vragenlijst_opgeslagen', subject: dealId, detail: { rol: toegang.rol } });
+  });
+}
+
+export async function saveDealKoperPlan(p: Platform, actor: UserActor, dealId: string, body: Record<string, unknown>): Promise<void> {
+  await withTransaction(p.pool, async (q) => {
+    const row = await requireOwner(q, actor.userId, dealId);
+    const plan = leesKoperPlan(body);
+    const opslag = Object.fromEntries(
+      Object.entries({ ambitie: plan.ambitie, koper_kantoor: plan.kantoor, koper_kernsystemen: plan.kernsystemen }).filter(([, v]) => v !== null),
+    );
+    await q.query(
+      `INSERT INTO deal_vragenlijst (deal_id, versie, koper_plan, bijgewerkt_door) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (deal_id) DO UPDATE SET koper_plan = EXCLUDED.koper_plan, bijgewerkt_door = EXCLUDED.bijgewerkt_door, bijgewerkt_at = now()`,
+      [dealId, VRAGENLIJST_VERSIE, opslag, actor.userId],
+    );
+    await audit(q, actor, { organizationId: row.organization_id, action: 'deal.koperplan_opgeslagen', subject: dealId, detail: {} });
+  });
+}
+
+/** Alleen bekende velden met geldige waarden, als tekst (zoals het formulier ze stuurt). */
+function schoonFormulier(body: Record<string, unknown>): Record<string, string> {
+  const invoer = leesVragenlijst(body);
+  const uit: Record<string, string> = { ...invoer.antwoorden };
+  const v = invoer.verkoper;
+  if (v.medewerkers !== null) uit.medewerkers = String(v.medewerkers);
+  if (v.kantoor) uit.kantoor = v.kantoor;
+  if (v.eigenServers !== null) uit.eigen_servers = v.eigenServers ? 'ja' : 'nee';
+  invoer.apps.forEach((a, i) => {
+    const n = i + 1;
+    const zet = (k: string, w: string | number | boolean | null) => {
+      if (w !== null) uit[`app_${n}_${k}`] = typeof w === 'boolean' ? (w ? 'ja' : 'nee') : String(w);
+    };
+    zet('naam', a.naam);
+    zet('soort', a.soort);
+    zet('kritisch', a.kritisch);
+    zet('eigendom', a.eigendom);
+    zet('gemaaktdoor', a.gemaaktDoor);
+    zet('kenners', a.kenners);
+    zet('documentatie', a.documentatie);
+    zet('update', a.laatsteUpdate);
+    zet('export', a.dataExport);
+    zet('overdraagbaar', a.overdraagbaar);
+    zet('opzeg', a.opzegMaanden);
+  });
+  return uit;
 }
