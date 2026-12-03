@@ -20,6 +20,10 @@ verwijdert nooit een plugin, skill of MCP-server: dat doet Erik na zijn advies.
    - secret `ANTHROPIC_API_KEY` (bestaat al als de wekelijkse AI-securityreview aanstaat);
    - variabele `QBICLE_PR_REVIEW` = `aan`. Uitzetten = variabele weghalen.
    Kosten: schatting €1-4 per PR-ronde; bij elke nieuwe push draait hij opnieuw.
+   Poort: de check **Architect-review** faalt bij "Mergen: nee" of "Mergen: ja na fix",
+   zonder oordeel, of als de variabele aanstaat maar de sleutel ontbreekt. Verplicht maken:
+   GitHub → Settings → Branches → main → required status check "Architect-review".
+   Overgeslagen (variabele uit, fork, Dependabot, concept-PR) telt als geslaagd.
 3. Hooks in `.claude/settings.json` werken vanzelf in Claude Code zodra de PR op main
    staat. Lokaal eenmalig `npm ci`, anders slaat de Stop-hook de tests over.
 
