@@ -72,8 +72,8 @@ jobs:
         id: diff
         run: |
           basis="origin/${{ github.base_ref }}"
-          if git -c core.quotePath=false diff --name-only "$basis...HEAD" | grep -q '^review/'; then
-            echo "Deze PR zet bestanden in review/. Dat is gereserveerd voor de review zelf." | tee -a "$GITHUB_STEP_SUMMARY"
+          if git -c core.quotePath=false diff --name-only "$basis...HEAD" | grep -qE '^(review|\.claude-pr)/'; then
+            echo "Deze PR zet bestanden in review/ of .claude-pr/. Die zijn gereserveerd voor de review zelf." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           if git -c core.quotePath=false diff --name-only "$basis...HEAD" | grep -qE '(^|/)CLAUDE(\.local)?\.md$|(^|/)\.mcp\.json$|(^|/)\.claude/' && \

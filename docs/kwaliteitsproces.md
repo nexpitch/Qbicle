@@ -79,6 +79,7 @@ GitHub → Settings → Branches → Add branch ruleset (of "Add rule") voor `ma
 
 - Require a pull request before merging. **Geen** verplichte goedkeuring: de PR's staan op
   Eriks account en je kunt je eigen PR niet goedkeuren. De architect-check vervangt dat.
+  Zet ook "Require review from Code Owners" **niet** aan, om dezelfde reden.
 - Require status checks to pass, en "Require branches to be up to date". Verplichte checks:
   `test`, `database`, `docker`, `SAST (Semgrep)`, `Afhankelijkheden (npm audit)`,
   `Geheimen (gitleaks)`, `Container (Trivy)`, `DAST (eigen beveiligingstest + ZAP)`,
@@ -96,3 +97,11 @@ De repository is openbaar. Standaard GitHub-runners (Linux én macOS) zijn dan g
 niet mee voor de minutenbundel. Wordt de repository privé, dan telt macOS ongeveer tien keer
 zo zwaar als Linux; de Mac-rooktest draait daarom alleen als een Mac-script verandert
 (~3 minuten per keer).
+
+## Grens: groene checks bewijzen niet alles
+
+Alle checks draaien op `pull_request`, met de workflows en scripts uit de PR zelf. Een PR die
+de controles aanpast, kan dus zijn eigen checks groen maken. Daarom: PR's die `.github/`,
+`.claude/`, `CLAUDE.md`, `scripts/scripts-check.sh`, `scripts/pr-kwaliteitscheck.sh` of
+`scripts/tests/` wijzigen, leest Erik zelf na, ook als alles groen is. `.github/CODEOWNERS`
+markeert die paden, zodat GitHub bij zo'n PR laat zien dat ze geraakt worden.
