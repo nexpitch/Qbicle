@@ -40,6 +40,7 @@ import {
   type ShodanVerzoekSoort,
   type Verschil,
   type Waarneming,
+  vanBuitenEenvoudigAan,
 } from '@qbicle/shodan';
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
@@ -174,17 +175,16 @@ function gedeeldNu(adres: string, bron: { rdap?: RdapGegevens | null; ptr?: stri
 }
 
 /** RDAP-antwoorden voor de voorstellen op de pagina, 24 uur per bron bewaard: sneller, en RIPE niet onnodig belasten. */
-const RDAP_CACHE = new WeakMap<IpBron, Map<string, { tot: number; r: RdapGegevens }>>();
+const RDAP_CACHE = new WeakMap<IpBron, Map<string, { tot: number; r: RdapGegevens | null }>>();
 async function rdapGecached(ib: IpBron, ip: string): Promise<RdapGegevens | null> {
   let m = RDAP_CACHE.get(ib);
   if (!m) RDAP_CACHE.set(ib, (m = new Map()));
   const hit = m.get(ip);
   if (hit && hit.tot > Date.now()) return hit.r;
   const r = await ib.rdap(ip).catch(() => null);
-  if (r) {
-    if (m.size >= 2000) m.delete(m.keys().next().value as string);
-    m.set(ip, { tot: Date.now() + 86_400_000, r });
-  }
+  // Een mislukte opzoeking ook kort bewaren (5 minuten), zodat herladen RIPE niet steeds opnieuw bevraagt.
+  if (m.size >= 2000) m.delete(m.keys().next().value as string);
+  m.set(ip, { tot: Date.now() + (r ? 86_400_000 : 300_000), r });
   return r;
 }
 
@@ -203,12 +203,19 @@ function wachtOp(r: AdresRow, heeftSterkDomein: boolean): string | null {
   return null;
 }
 
+/** Telt bewijs 'aansluiting' (kantoorklik) voor deze organisatie? Alleen als beide vlaggen aan staan. */
+function kantoorklikAan(organizationId: string): boolean {
+  return vanBuitenEenvoudigAan(organizationId) && aansluitingAan();
+}
+
 function isActief(r: AdresRow, heeftSterkDomein: boolean, nu = new Date()): boolean {
   // Ook vóór de volgende verversing: gedeeld is nooit actief, en onbekend + alleen dns vraagt "vast adres, alleen van ons".
   if (gedeeldNu(r.adres, r.bron as { rdap?: RdapGegevens | null; ptr?: string[] })) return false;
   if (dnsVraagtBevestiging(r.soort, r.bewijs_methode) && !r.eigen_adres_bevestigd) return false;
   // Bewijs 'aansluiting' geldt zo lang als de kantoorbevestiging (7 dagen), niet 30 dagen.
   if (r.bewijs_methode && !shodanMethodes(r.soort).includes(r.bewijs_methode)) return false;
+  // Noodstop: zet iemand de eenvoudige flow of de aansluiting uit, dan telt bewijs 'aansluiting' meteen niet meer.
+  if (r.bewijs_methode === 'aansluiting' && !kantoorklikAan(r.organization_id)) return false;
   if (r.bewijs_methode === 'aansluiting' && (!r.bewijs_at || nu.getTime() - r.bewijs_at.getTime() > BEVESTIGING_GELDIG_DAGEN * 86_400_000)) return false;
   return magOphalen(
     {
@@ -1007,7 +1014,7 @@ export async function porShodanAdres(q: Queryable, alertId: string, ip: string, 
 
 /** Bewijs 'aansluiting' geldt zolang de kantoorbevestiging (7 dagen, vast adres, alleen van ons) voor dit adres geldt. */
 async function kantoorBewijsGeldig(q: Queryable, a: TeVerversen): Promise<boolean> {
-  const k = await one<{ id: string }>(
+  const k = !kantoorklikAan(a.organizationId) ? null : await one<{ id: string }>(
     q,
     `SELECT id FROM kantooraansluiting
       WHERE organization_id = $1 AND adres = $2::inet AND vervangen_at IS NULL AND ingetrokken_at IS NULL AND geldig_tot > now() AND vast_alleen_wij`,
@@ -1083,6 +1090,8 @@ export async function shodanVoorstel(p: Platform, userId: string, organizationId
 
 export type KantoorUitslag = { ok: true; adres: string; actief: boolean } | { ok: false; melding: string };
 
+const KANTOOR_NIET_AUTOMATISCH = 'We kunnen dit adres niet automatisch als jullie kantooradres vastleggen. Vul het zelf in met een bewijs, of neem contact met ons op.';
+
 /**
  * "Kantooradres toevoegen" met één klik. Het adres komt van de verbinding zelf (actor.ip), nooit uit de invoer.
  * Alleen een beheerder van het bedrijf zelf (geen IT-partner, die zit op zijn eigen kantoor), alleen een gewone
@@ -1090,7 +1099,7 @@ export type KantoorUitslag = { ok: true; adres: string; actief: boolean } | { ok
  */
 export async function voegKantoorToeAanShodan(p: Platform, actor: UserActor, organizationId: string, invoer: { vastAlleenWij: boolean }): Promise<KantoorUitslag> {
   vereisShodan();
-  if (!aansluitingAan()) throw new PlatformError('ongeldige_invoer', 'Kantooradres met één klik is nog niet beschikbaar. Vul het adres zelf in.');
+  if (!kantoorklikAan(organizationId)) throw new PlatformError('ongeldige_invoer', 'Kantooradres met één klik is nog niet beschikbaar. Vul het adres zelf in.');
   // Rechten eerst, vóór elke opzoeking: alleen een beheerder van het bedrijf zelf.
   await vereisDirecteBeheerder(p.pool, actor.userId, organizationId);
   if (invoer.vastAlleenWij !== true) throw new PlatformError('ongeldige_invoer', 'Bevestig dat dit de internetaansluiting van jullie kantoor is, met een vast adres dat jullie beheren.');
@@ -1113,7 +1122,7 @@ export async function voegKantoorToeAanShodan(p: Platform, actor: UserActor, org
   if (regel === 'uitsluiten') return { ok: false, melding: 'Dit adres is van een gedeelde dienst. Dit adres nemen we niet mee.' };
   // De registers kunnen verschillen (netwerknummer zegt "aansluiting", RIPE zegt "hosting"): dan nooit via de kantoorklik.
   if (!shodanMethodes(indeling.soort).includes('aansluiting')) {
-    return { ok: false, melding: 'Dit adres hoort bij een hosting- of cloudpartij. Vul het zelf in en laat met een bewijs zien dat het van jullie is.' };
+    return { ok: false, melding: KANTOOR_NIET_AUTOMATISCH };
   }
   const frequentie = await frequentieVoor(p.pool, organizationId);
   const nu = new Date();
@@ -1130,7 +1139,10 @@ export async function voegKantoorToeAanShodan(p: Platform, actor: UserActor, org
       [organizationId, ip],
     );
     if (Number(elders?.n ?? 0) > 0) {
-      return { ok: false, melding: 'We kunnen dit adres niet automatisch als jullie kantooradres vastleggen. Vul het zelf in met een bewijs, of neem contact met ons op.' };
+      // Zelfde melding als bij andere weigeringen: de klikker mag niet kunnen afleiden dat een ander bedrijf dit adres volgt.
+      // De reden staat alleen in het audit-log.
+      await audit(q, actor, { organizationId, action: 'shodan.kantoor_geweigerd', detail: { reden: 'adres_bij_andere_organisatie' } });
+      return { ok: false, melding: KANTOOR_NIET_AUTOMATISCH };
     }
     // Hooguit één ander kantooradres per 30 dagen: zo kan niemand via wisselende verbindingen (gastnetwerk, proxy)
     // adressen van anderen laten volgen. Een echte verhuizing: zelf invullen met bewijs, of contact met ons.
@@ -1151,7 +1163,7 @@ export async function voegKantoorToeAanShodan(p: Platform, actor: UserActor, org
         throw new PlatformError('conflict', 'We kunnen op dit moment geen nieuwe adressen aannemen. We breiden de capaciteit uit; probeer het over een paar dagen opnieuw.');
       }
     }
-    const k = await schrijfKantooraansluiting(q, organizationId, ip, herkend, true, actor.userId, nu);
+    const k = await schrijfKantooraansluiting(q, organizationId, ip, herkend, true, actor.userId, nu, true);
     const detail = { kantooraansluiting: k.id, provider: herkend.provider.naam };
     if (bestaand) {
       await q.query(

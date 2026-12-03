@@ -162,11 +162,10 @@ export async function herkenVerbinding(p: Platform, ip: string): Promise<Herkenn
   if (hit && hit.tot > Date.now()) return hit.h;
   const [rdap, ptr, asn] = await Promise.all([b.rdap(ip).catch(() => null), b.ptr(ip).catch(() => []), b.asn(ip).catch(() => null)]);
   const h = herkenAansluiting({ ip, rdap, ptr, asn });
-  // Alleen bewaren als RDAP antwoordde; 1 uur, zodat herladen van de pagina RIPE niet steeds opnieuw bevraagt.
-  if (rdap) {
-    if (m.size >= 2000) m.delete(m.keys().next().value as string);
-    m.set(ip, { tot: Date.now() + 3_600_000, h });
-  }
+  // 1 uur bewaren als RDAP antwoordde, anders 5 minuten: herladen van de pagina bevraagt RIPE dan niet steeds opnieuw,
+  // en een storing bij RIPE herstelt zich snel.
+  if (m.size >= 2000) m.delete(m.keys().next().value as string);
+  m.set(ip, { tot: Date.now() + (rdap ? 3_600_000 : 300_000), h });
   return h;
 }
 const HERKEN_CACHE = new WeakMap<AansluitingBron, Map<string, { tot: number; h: Herkenning }>>();
@@ -222,6 +221,8 @@ export async function schrijfKantooraansluiting(
   vastAlleenWij: boolean,
   userId: string,
   nu: Date,
+  /** Alleen de kantoorklik bij Van buiten gezien (met al zijn controles) verlengt het Shodan-bewijs. */
+  verlengShodan = false,
 ): Promise<{ rij: Rij; id: string; adresGewisseld: boolean }> {
   const vorige = await one<{ modem_keuze: string | null; adres: string }>(
     q,
@@ -238,12 +239,13 @@ export async function schrijfKantooraansluiting(
   );
   const rij = res.rows[0]!;
   // Van buiten gezien (bewijs 'aansluiting'): een ander adres verliest zijn bewijs meteen. Hetzelfde adres krijgt alleen
-  // een verse datum als het nog steeds een vast, eigen adres is ("vast, alleen van ons" en de herkenning staat het toe).
+  // een verse datum via de kantoorklik (die ook indeling, andere organisaties en vlaggen controleert), en alleen als het
+  // nog steeds een vast, eigen adres is. De aansluitingspagina verlengt nooit; is het adres daar niet meer vast, dan vervalt het.
   await q.query(`UPDATE shodan_adres SET bewijs_methode = NULL, bewijs_at = NULL WHERE organization_id = $1 AND bewijs_methode = 'aansluiting' AND adres <> $2::inet`, [organizationId, ip]);
-  if (vastAlleenWij && kantoorKanNiet(herkenning) === null) {
-    await q.query(`UPDATE shodan_adres SET bewijs_at = $3 WHERE organization_id = $1 AND bewijs_methode = 'aansluiting' AND adres = $2::inet`, [organizationId, ip, nu]);
-  } else {
+  if (!vastAlleenWij || kantoorKanNiet(herkenning) !== null) {
     await q.query(`UPDATE shodan_adres SET bewijs_methode = NULL, bewijs_at = NULL WHERE organization_id = $1 AND bewijs_methode = 'aansluiting'`, [organizationId]);
+  } else if (verlengShodan) {
+    await q.query(`UPDATE shodan_adres SET bewijs_at = $3 WHERE organization_id = $1 AND bewijs_methode = 'aansluiting' AND adres = $2::inet`, [organizationId, ip, nu]);
   }
   return { rij, id: rij.id, adresGewisseld: Boolean(vorige && vorige.adres !== ip) };
 }

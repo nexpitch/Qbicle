@@ -182,6 +182,12 @@ https://claude.ai/artifact/BaMt4hfsXXrEQkHydGoRrC. Standaard uit; `aan` of een l
   meestal niet. We sturen niets naar een adres zolang niet vaststaat dat het van de klant is.
 - Grenzen van de kantoorklik: alleen een adres dat (vermoedelijk) vast is en niet gedeeld; hooguit één ander kantooradres per
   30 dagen per organisatie; intrekken of vervangen van het kantooradres haalt het bewijs meteen weg; na 7 dagen niet meer actief.
+- Alleen de kantoorklik verlengt het bewijs (met al zijn controles). De aansluitingspagina verlengt nooit; lijkt het adres daar
+  niet meer vast, dan vervalt het bewijs.
+- Noodstop: staat `QBICLE_VANBUITEN_EENVOUDIG` (voor die organisatie) of `QBICLE_AANSLUITING` uit, dan telt bewijs `aansluiting`
+  meteen niet meer en vervalt het bij de volgende verversing.
+- Een adres dat al bij een ander bedrijf staat, krijgt dezelfde algemene weigering als andere gevallen; de reden staat alleen in
+  het audit-log (`shodan.kantoor_geweigerd`).
 - Jurist (vóór de vlag aangaat): het bewijs "klik op kantoor + 7 dagen" staat al op de agenda (docs/aansluiting.md). Restrisico
   uit de architect-review: een beheerder op een gastnetwerk of via een proxy op een vaste KPN-lijn van een ander kan één keer per
   30 dagen een vreemd adres bevestigen. Vraag aan jurist en Erik: is één klik plus het vinkje genoeg, of vragen we een tweede

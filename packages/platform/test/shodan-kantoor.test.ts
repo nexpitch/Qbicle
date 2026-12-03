@@ -71,6 +71,7 @@ describe.skipIf(!hasDb)('Van buiten gezien: eenvoudige flow (kantoor met één k
     p.aansluitingBron = new NepAansluiting();
     process.env.QBICLE_SHODAN = 'aan';
     process.env.QBICLE_AANSLUITING = 'aan';
+    process.env.QBICLE_VANBUITEN_EENVOUDIG = 'aan';
     anna = await loginAs(p, 'anna@bakkerij.nl');
     org = (await createOrganization(p, anna, { name: 'Bakkerij Jansen', kind: 'klant' })).id;
     const d = await addDomain(p, anna, org, { name: 'bakkerij.nl' });
@@ -106,7 +107,7 @@ describe.skipIf(!hasDb)('Van buiten gezien: eenvoudige flow (kantoor met één k
 
   it('registers verschillen (aansluiting volgens het netwerk, hosting volgens RIPE): nooit via de kantoorklik', async () => {
     const r = await voegKantoorToeAanShodan(p, { ...anna, ip: HOSTING }, org, { vastAlleenWij: true });
-    expect(r).toMatchObject({ ok: false, melding: expect.stringMatching(/hosting- of cloudpartij/) });
+    expect(r).toMatchObject({ ok: false, melding: expect.stringMatching(/niet automatisch/) });
     expect((await shodanOverzicht(p, anna.userId, org)).adressen.find((x) => x.adres === HOSTING)).toBeUndefined();
     expect((await p.pool.query(`SELECT count(*)::int AS n FROM kantooraansluiting WHERE organization_id = $1`, [org])).rows[0].n).toBe(0);
   });
@@ -153,6 +154,7 @@ describe.skipIf(!hasDb)('Van buiten gezien: kantoorbewijs volgt de kantoorbevest
     p.aansluitingBron = new NepAansluiting();
     process.env.QBICLE_SHODAN = 'aan';
     process.env.QBICLE_AANSLUITING = 'aan';
+    process.env.QBICLE_VANBUITEN_EENVOUDIG = 'aan';
     anna = await loginAs(p, 'anna@bakkerij.nl');
     org = (await createOrganization(p, anna, { name: 'Bakkerij Jansen', kind: 'klant' })).id;
     const d = await addDomain(p, anna, org, { name: 'bakkerij.nl' });
@@ -190,6 +192,29 @@ describe.skipIf(!hasDb)('Van buiten gezien: kantoorbewijs volgt de kantoorbevest
     expect((await shodanOverzicht(p, bert.userId, org2)).adressen).toHaveLength(0);
     expect((await p.pool.query(`SELECT count(*)::int AS n FROM kantooraansluiting WHERE organization_id = $1`, [org2])).rows[0].n).toBe(0);
     expect((await kantoor()).actief).toBe(true);
+  });
+
+  it('aansluitingspagina verlengt het Shodan-bewijs nooit (alleen de kantoorklik, met al zijn controles)', async () => {
+    await p.pool.query(`UPDATE shodan_adres SET bewijs_at = now() - interval '3 days' WHERE organization_id = $1 AND adres = $2::inet`, [org, KANTOOR]);
+    await bevestigKantooradres(p, { ...anna, ip: KANTOOR }, org, { vastAlleenWij: true });
+    const r = (await p.pool.query(`SELECT bewijs_methode, bewijs_at < now() - interval '2 days' AS oud FROM shodan_adres WHERE organization_id = $1 AND adres = $2::inet`, [org, KANTOOR])).rows[0];
+    expect(r).toEqual({ bewijs_methode: 'aansluiting', oud: true });
+    expect((await kantoor()).actief).toBe(true);
+  });
+
+  it('vlag uit = noodstop: kantoorbewijs telt meteen niet meer, ook niet bij de verversing', async () => {
+    process.env.QBICLE_VANBUITEN_EENVOUDIG = 'uit';
+    try {
+      expect((await kantoor()).actief).toBe(false);
+      const a = await kantoor();
+      const rij = { id: a.id, organizationId: org, adres: KANTOOR, soort: 'provider', regel: 'bevestiging', bewijsMethode: 'aansluiting', bewijsDetail: null } as unknown as Parameters<typeof herControleerShodanBewijs>[2];
+      expect(await herControleerShodanBewijs(p.pool, ipbron, rij)).toBe(false);
+      expect((await kantoor()).bewijsMethode).toBeNull();
+    } finally {
+      process.env.QBICLE_VANBUITEN_EENVOUDIG = 'aan';
+    }
+    // Weer aan: opnieuw klikken op kantoor zet het terug (geen ander adres, dus geen grens van 30 dagen).
+    expect(await voegKantoorToeAanShodan(p, { ...anna, ip: KANTOOR }, org, { vastAlleenWij: true })).toMatchObject({ ok: true });
   });
 
   it('aansluitingspagina met een adres dat nu wisselend lijkt: het Shodan-bewijs wordt niet verlengd maar weggehaald', async () => {
