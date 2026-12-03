@@ -1417,11 +1417,14 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   // Interesse in een integratie die nog komt (Jira, Linear, ...): telt mee bij het kiezen wat eerst komt.
   v1.post('/organisaties/:org/integraties/:integratie/interesse', requireUser, async (c) => {
     const org = param(c, 'org');
-    const i = vindIntegratie(param(c, 'integratie'));
-    if (!i || i.fase === 'nu') throw new PlatformError('niet_gevonden', 'Deze integratie bestaat niet.');
+    // Integraties hebben een korte naam als id (azure-devops, jira), geen uuid: dus niet via param(),
+    // dat alleen uuid's toelaat en hier altijd "bestaat niet" gaf.
+    const ruw = c.req.param('integratie') ?? '';
+    const i = /^[a-z0-9-]{1,40}$/.test(ruw) ? vindIntegratie(ruw) : undefined;
+    if (!i || i.fase === 'nu') throw new PlatformError('niet_gevonden', 'Deze koppeling kennen we niet. Herlaad de pagina en probeer het opnieuw.');
     await authorize(p.pool, user(c).userId, org, 'org:lezen');
     await audit(p.pool, user(c), { organizationId: org, action: 'integratie.interesse', subject: i.id });
-    return c.json({ ok: true, bericht: 'Genoteerd, dank je. Dit telt mee bij wat we eerst bouwen.' });
+    return c.json({ ok: true, bericht: 'Genoteerd, we laten het je weten zodra het er is.' });
   });
   // Ontvanger van een e-mailkanaal: bevestigen of afmelden. Openbaar; de code uit de mail is de toegang.
   v1.post('/meldingen/bevestigen', async (c) => {

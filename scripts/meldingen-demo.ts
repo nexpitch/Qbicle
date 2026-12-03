@@ -12,14 +12,16 @@ import { addMeldkanaal, extractToken, kluisUitSleutels, meldViaKanalen, type Pos
 import { createTestPlatform } from '../packages/platform/test/support/db.ts';
 import { createWeb } from '../apps/web/src/app.tsx';
 
-const ORIGIN = 'https://app.qbicle.test';
+const ORIGIN = 'http://localhost:3078';
 const p = await createTestPlatform();
 p.kluis = kluisUitSleutels(`demo:${randomBytes(32).toString('base64')}`);
 p.webhookAan = process.env.QBICLE_WEBHOOK_AAN !== '0';
+// De browser stuurt Origin http://localhost:3078: die moet de API toelaten, anders weigert hij elke knop.
+p.config = { ...p.config, appOrigin: ORIGIN };
 const web = createWeb(p, { secureCookies: false, trustProxy: false });
 const post = (path: string, body: unknown) =>
   web.request(path, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-await post('/api/v1/registratie', { email: 'eigenaar@korenschoof.nl', organisatie: 'Bakkerij De Korenschoof', pakket: 'mkb', interval: 'maand' });
+await post('/api/v1/registratie', { email: 'eigenaar@korenschoof.nl', organisatie: 'Bakkerij De Korenschoof', pakket: 'mkb', interval: 'maand', akkoord: true });
 const login = await post('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('eigenaar@korenschoof.nl')!.text, 'qbl_')! });
 const json = (await login.json()) as { registratie: { organizationId: string } };
 const org = json.registratie.organizationId;
