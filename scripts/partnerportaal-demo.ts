@@ -12,6 +12,12 @@ import { createTestPlatform } from '../packages/platform/test/support/db.ts';
 import { loginAs } from '../packages/platform/test/support/users.ts';
 import { createWeb } from '../apps/web/src/app.tsx';
 
+// Alleen lokaal: nooit in productie en alleen tegen een database op deze computer.
+const dbHost = new URL(process.env.DATABASE_URL ?? 'postgres://x').hostname;
+if (process.env.NODE_ENV === 'production' || !['localhost', '127.0.0.1', '::1'].includes(dbHost)) {
+  console.error('Dit demoscript draait alleen lokaal: NODE_ENV mag niet production zijn en DATABASE_URL moet naar localhost wijzen.');
+  process.exit(1);
+}
 process.env.QBICLE_PARTNERPORTAAL = 'aan';
 const p = await createTestPlatform();
 p.kluis = kluisUitSleutels(`t1:${randomBytes(32).toString('base64')}`);
@@ -26,4 +32,5 @@ for (const [i, naam] of ['Drukkerij Van Lier', 'Bakkerij De Korst', 'Advocatenka
   const r = await klantToevoegen(p, u, s, partner, { naam, pakket: 'mkb', interval: 'jaar' });
   if (i === 0) await seedDemoData(p, u, r.klantId);
 }
-serve({ fetch: web.fetch, port: Number(process.env.PORT ?? 3082) }, () => console.log(JSON.stringify({ partner, cookie: `qbicle_sessie=${u.sessionToken}` })));
+// Alleen op deze computer bereikbaar: de geprinte cookie is een ingelogde eigenaarssessie.
+serve({ fetch: web.fetch, hostname: '127.0.0.1', port: Number(process.env.PORT ?? 3082) }, () => console.log(JSON.stringify({ partner, cookie: `qbicle_sessie=${u.sessionToken}` })));
