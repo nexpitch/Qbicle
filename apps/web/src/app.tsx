@@ -1523,9 +1523,17 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const org = await getOrganization(p, s.user.id, id).catch(() => null);
     return org ? { id: org.id, name: org.name } : undefined;
   };
+  // Idem voor het partnerportaal (?partner=), alleen als je er lid van bent en er geen ?org= is.
+  const optionelePartner = async (c: Context<{ Variables: Vars }>) => {
+    const s = c.get('session');
+    const id = c.req.query('partner');
+    if (!s || c.req.query('org') || !id || !/^[0-9a-f-]{36}$/i.test(id)) return undefined;
+    const t = await portaalToegang(p, s, id).catch(() => null);
+    return t ? { id: t.partner.id, name: t.partner.naam, eigenaar: t.rol === 'eigenaar' } : undefined;
+  };
   app.get('/status', async (c) => {
     const s = c.get('session');
-    return c.html(<StatusPage s={await huidigeStatus()} user={s?.user} org={await optioneleOrg(c)} />);
+    return c.html(<StatusPage s={await huidigeStatus()} user={s?.user} org={await optioneleOrg(c)} partner={await optionelePartner(c)} />);
   });
   app.get('/status.json', async (c) => {
     c.header('Cache-Control', 'public, max-age=30');
@@ -1543,7 +1551,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (q && uitslag && !uitslag.zeker && user) {
       await registreerLeervraag(p.pool, { bron: 'zoeken', vraag: q, reden: uitslag.treffers.length ? 'zwak' : 'geen' }).catch(() => false);
     }
-    return c.html(<HelpPage user={user} org={await optioneleOrg(c)} q={q || undefined} uitslag={uitslag} />);
+    return c.html(<HelpPage user={user} org={await optioneleOrg(c)} partner={await optionelePartner(c)} q={q || undefined} uitslag={uitslag} />);
   });
   app.get('/help/contact', async (c) => {
     const s = needUser(c);
@@ -1561,6 +1569,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       <HelpContactPage
         user={s.user}
         org={await optioneleOrg(c)}
+        partner={await optionelePartner(c)}
         orgs={orgs}
         van={van && !van.startsWith('/help/contact') ? van : undefined}
         verstuurd={verstuurd && /^\d{1,9}$/.test(verstuurd) ? verstuurd : undefined}
@@ -1570,7 +1579,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/help/:slug', async (c) => {
     const a = helpArtikel(c.req.param('slug'));
     if (!a) return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
-    return c.html(<HelpArtikelPage a={a} user={c.get('session')?.user} org={await optioneleOrg(c)} />);
+    return c.html(<HelpArtikelPage a={a} user={c.get('session')?.user} org={await optioneleOrg(c)} partner={await optionelePartner(c)} />);
   });
 
   // Betalen ----------------------------------------------------------------------------
