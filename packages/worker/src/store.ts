@@ -30,6 +30,8 @@ export interface ScanJob {
   claimedBy: string;
   /** Hercontrole: alleen deze checks (null = volledige scan). */
   checkKeys?: string[] | null;
+  /** "Controleer nu" (of de automatische herhaling daarvan) voor deze bevinding. */
+  findingId?: string | null;
 }
 
 export interface StoreResult {

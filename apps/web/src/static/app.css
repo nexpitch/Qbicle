@@ -607,6 +607,7 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .doorsturen { flex: 1 1 260px; }
 .doorsturen[open] { flex-basis: 100%; }
 .hercontrole { display: flex; gap: 10px; align-items: center; margin: 0; }
+.hercontrole .gemeten code { overflow-wrap: anywhere; white-space: normal; }
 .spinner { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: draai 0.9s linear infinite; }
 @keyframes draai { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }

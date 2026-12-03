@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type pg from 'pg';
-import { BEWAKING_CHECKS, TWEEDE_METING_MINUTEN, TWEEDE_METING_UITERLIJK_UUR, ctFeiten, datumKort, dkimSelectorsVoorScan, many, meldViaKanalen, one, referentieVoor, signaalOpmaak, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
+import { BEWAKING_CHECKS, TWEEDE_METING_MINUTEN, TWEEDE_METING_UITERLIJK_UUR, ctFeiten, datumKort, dkimSelectorsVoorScan, many, meldViaKanalen, one, planAutoHercontrole, referentieVoor, signaalOpmaak, withTransaction, type Kluis, type Mailer, type ScanControle, type ScanProgress } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
-import { CHECKS, DomainNotFoundError, metContrast, type ContrastResultaat, type ToegankelijkheidRapport, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport } from '@qbicle/scanner';
+import { CHECKS, DomainNotFoundError, metContrast, type ContrastResultaat, type ToegankelijkheidRapport, OptOutError, organizationalDomain, scanDomain, type Check, type CheckResult, type CtWaarneming, type Net, type ScanReport, verseTxtNet } from '@qbicle/scanner';
 import { ACTIONS, WEIGHTS } from '@qbicle/score';
 import { StaleScanError, storeScanReport, type ScanJob, type StoreResult } from './store.ts';
 
@@ -62,7 +62,7 @@ export function newWorkerId(): string {
  * achter de dagelijkse bewaking hoeft te wachten.
  */
 export async function claimNextScan(pool: pg.Pool, workerId: string): Promise<ScanJob | null> {
-  const r = await one<{ id: string; domain_id: string; domain_name: string; organization_id: string; max_level: number; attempts: number; check_keys: string[] | null }>(
+  const r = await one<{ id: string; domain_id: string; domain_name: string; organization_id: string; max_level: number; attempts: number; check_keys: string[] | null; finding_id: string | null }>(
     pool,
     `WITH next AS (
        SELECT id FROM scan WHERE status = 'wachtrij' AND (niet_voor IS NULL OR niet_voor <= now()) ORDER BY (trigger = 'handmatig') DESC, (check_keys IS NULL) DESC, created_at FOR UPDATE SKIP LOCKED LIMIT 1
@@ -70,7 +70,7 @@ export async function claimNextScan(pool: pg.Pool, workerId: string): Promise<Sc
      UPDATE scan s SET status = 'bezig', started_at = now(), finished_at = NULL, claimed_by = $1
        FROM next, domain d
       WHERE s.id = next.id AND d.id = s.domain_id
-     RETURNING s.id, s.domain_id, d.name AS domain_name, d.organization_id, s.max_level, s.attempts, s.check_keys`,
+     RETURNING s.id, s.domain_id, d.name AS domain_name, d.organization_id, s.max_level, s.attempts, s.check_keys, s.finding_id`,
     [workerId],
   );
   if (!r) return null;
@@ -83,7 +83,20 @@ export async function claimNextScan(pool: pg.Pool, workerId: string): Promise<Sc
     attempts: r.attempts,
     claimedBy: workerId,
     checkKeys: r.check_keys?.length ? r.check_keys : null,
+    findingId: r.finding_id,
   };
+}
+
+/** Checks waarvan we de letterlijke DNS-regels tonen (openbaar, kort, geen geheimen). */
+const GEMETEN_CHECKS = new Set(['mail.dmarc', 'mail.spf', 'mail.mtasts', 'dns.caa']);
+
+/** Wat de check letterlijk zag (evidence.records), ingekort. Alleen bij een echte meting. */
+export function gemetenVan(r: Pick<CheckResult, 'checkKey' | 'outcome' | 'evidence'>): { gemeten?: string[] } {
+  if (!GEMETEN_CHECKS.has(r.checkKey) || (r.outcome !== 'ok' && r.outcome !== 'finding')) return {};
+  const recs = (r.evidence as Record<string, unknown> | undefined)?.records;
+  if (!Array.isArray(recs)) return {};
+  const tekst = recs.map((x) => (typeof x === 'string' ? x : x && typeof x === 'object' && 'tag' in x ? `${(x as { tag: string }).tag} ${(x as { value?: string }).value ?? ''}` : null));
+  return { gemeten: tekst.filter((x): x is string => Boolean(x)).slice(0, 5).map((x) => x.replace(/\s+/g, ' ').trim().slice(0, 300)) };
 }
 
 /**
@@ -135,6 +148,7 @@ class ProgressWriter {
       asset: r.asset.value.replace(/^https?:\/\//, '').replace(/\/$/, ''),
       uitkomst: r.outcome,
       bevindingen: r.findings.length,
+      ...gemetenVan(r),
     });
     void this.write();
   }
@@ -198,7 +212,9 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
     await progress.start();
     const report: ScanReport = await withTimeout(
       run(job.domainName, {
-        net: ctx.net,
+        // "Controleer nu": TXT-regels direct bij de nameservers van het domein vragen, zodat een
+        // net gewijzigde regel niet verborgen blijft achter een oude waarde in een cache.
+        net: job.findingId ? verseTxtNet(ctx.net) : ctx.net,
         maxLevel: job.maxLevel,
         optOut: ctx.optOut,
         onCheck: (r) => progress.checkDone(r),
@@ -222,6 +238,10 @@ export async function runScanJob(ctx: WorkerContext, job: ScanJob): Promise<JobO
     if (result.bewaking.wachten > 0) {
       const gepland = await planTweedeMeting(ctx.pool, job.domainId);
       log(`Bewaking ${job.domainName}: ${result.bewaking.wachten} afwijking(en), eerst een tweede meting${gepland ? '' : ' (stond al gepland)'}.`);
+    }
+    if (job.findingId) {
+      const volgende = await planAutoHercontrole(ctx.pool, job.id).catch(() => null);
+      if (volgende) log(`Hercontrole ${job.domainName}: nog niet zichtbaar, vanzelf opnieuw om ${volgende.toISOString()}.`);
     }
     if (result.herinneringen.length) await mailHerinneringen(ctx, job, result.herinneringen);
     if (result.nagemaaktVeranderd?.length) await mailNagemaaktVeranderd(ctx, job, result.nagemaaktVeranderd);

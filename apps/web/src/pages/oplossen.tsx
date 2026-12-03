@@ -262,7 +262,10 @@ export function OplosBlok(props: {
           data-hercontrole={loopt ? `/api/v1/organisaties/${props.orgId}/hercontroles/${h.scanId}` : undefined}
         >
           {loopt ? <span class="spinner" aria-hidden="true"></span> : null}
-          <span data-hercontrole-tekst>{h.tekst}</span>
+          <span class="stack-xs">
+            <span data-hercontrole-tekst>{h.tekst}</span>
+            {!loopt && h.gemeten ? <Gemeten regels={h.gemeten} /> : null}
+          </span>
         </p>
       ) : null}
       <div class="oplos-acties">
@@ -287,5 +290,22 @@ export function OplosBlok(props: {
         </details>
       </div>
     </div>
+  );
+}
+
+/** Wat de controle letterlijk zag, zodat de klant het naast zijn eigen instelling kan leggen. */
+export function Gemeten(props: { regels: string[] }) {
+  return props.regels.length ? (
+    <span class="gemeten small">
+      Wat we nu zien:{' '}
+      {props.regels.map((r, i) => (
+        <>
+          {i ? ' en ' : ''}
+          <code>{r}</code>
+        </>
+      ))}
+    </span>
+  ) : (
+    <span class="gemeten small">Wat we nu zien: geen regel.</span>
   );
 }
