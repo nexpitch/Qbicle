@@ -484,6 +484,17 @@ describe.skipIf(!hasDb)('web-app', () => {
       const soort = await (await get(`/o/${org}/assets?soort=servers`)).text();
       expect(soort).toContain('Wat we gecontroleerd hebben');
       expect(html).toContain('Verloop');
+      // Verloop: kopzin, staafjes per urgentie, weekregel en teller met echte opgeloste punten.
+      const verloop = html.match(/id="verloop".*?<\/section>/s)![0];
+      expect(verloop).toMatch(/Sinds \d+ \w+ (is 1 punt|zijn \d+ punten) opgelost\./);
+      expect(verloop).toContain('class="vl-staaf');
+      expect(verloop).toContain('data-weekregel');
+      // Voorbeelddata heeft geen afgevinkte acties: dus geen claim "met Qbicle".
+      expect(verloop).toMatch(/punten? opgelost/);
+      expect(verloop).not.toContain('met Qbicle');
+      expect(verloop).toContain('niet volledige controle die week');
+      expect(verloop).toContain('Geen controle in deze week');
+      expect(verloop).not.toMatch(/sneller dan|in orde/i);
       expect(html).toContain('Netwerkapparatuur');
       expect(html).not.toMatch(/style="/);
 
