@@ -336,6 +336,17 @@ services:
       # Koppelingen: leeg = testmodus (docs/cloudkoppelingen.md). Echte koppelingen alleen voor je eigen organisatie.
       QBICLE_ECHTE_KOPPELINGEN: ${QBICLE_ECHTE_KOPPELINGEN:-}
       QBICLE_ECHTE_KOPPELINGEN_ORGS: ${QBICLE_ECHTE_KOPPELINGEN_ORGS:-}
+      # Qbicle Audit: vragenlijst voor de verkoper en tabblad Bewijs. Leeg = uit; aan of lijst organisatie-id's.
+      QBICLE_AUDIT_KLUIS: ${QBICLE_AUDIT_KLUIS:-}
+      # Qbicle Audit (tabblad Bewijs): echte koppelingen alleen met deze aparte vlag. Aanzetten: bash scripts/audit-koppelingen.sh aan
+      QBICLE_AUDIT_ECHTE_KOPPELINGEN: ${QBICLE_AUDIT_ECHTE_KOPPELINGEN:-}
+      # Bekende kwetsbaarheden in bibliotheken via api.osv.dev; "uit" = niet opvragen (dan "niet gecontroleerd").
+      QBICLE_OSV: ${QBICLE_OSV:-}
+      # Eigen Microsoft-app en eigen Google-serviceaccount voor Audit (los van de gewone koppelingen),
+      # zodat toestemmingen van gewone klanten nooit meetellen. Sleutelbestand in ./geheim (niet gecommit).
+      QBICLE_AUDIT_M365_CLIENT_ID: ${QBICLE_AUDIT_M365_CLIENT_ID:-}
+      QBICLE_AUDIT_M365_CLIENT_SECRET: ${QBICLE_AUDIT_M365_CLIENT_SECRET:-}
+      QBICLE_AUDIT_GOOGLE_SLEUTEL: ${QBICLE_AUDIT_GOOGLE_SLEUTEL:-}
       QBICLE_KOPPEL_GEHEIM: ${QBICLE_KOPPEL_GEHEIM:-}
       QBICLE_AWS_ROL_ARN: ${QBICLE_AWS_ROL_ARN:-}
       QBICLE_AWS_SJABLOON_URL: ${QBICLE_AWS_SJABLOON_URL:-}
@@ -354,6 +365,8 @@ services:
     ports:
       # Andere poort op je computer: QBICLE_WEB_PORT=3300 (scripts/klantomgeving.sh kiest zelf een vrije).
       - "127.0.0.1:${QBICLE_WEB_PORT:-3000}:3000"
+    volumes:
+      - ./geheim:/geheim:ro
     entrypoint: ["node_modules/.bin/tsx", "apps/web/src/server.ts"]
 
   # Interne cockpit voor Qbicle-medewerkers (klanten, abonnementen, incasso's, gebruik, support, agents).

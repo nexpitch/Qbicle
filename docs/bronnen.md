@@ -101,6 +101,7 @@ Handmatig: `npm run bronnen:bijwerken -- --samenvatting s.md --uitkomst u.json`.
 | `crt-sh` | crt.sh | live | kwartaal | nee |
 | `shodan` | Shodan (betaald) | live | maandelijks | nee |
 | `hibp` | Have I Been Pwned (betaald) | live | maandelijks | nee |
+| `osv-dev` | OSV.dev, kwetsbaarheden in bibliotheken (Audit) | live | maandelijks | nee |
 | `software-kennis` | Startset softwarekennis | eigen lijst | maandelijks | nee |
 | `wordpress-plugins-kennis` | Kennisbasis WordPress-plug-ins | eigen lijst | kwartaal | nee |
 | `dns-providers` | Instructies per DNS-partij | eigen lijst | kwartaal | nee |

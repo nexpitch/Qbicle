@@ -239,6 +239,23 @@
       "valideerregel": "Prijs, limieten en voorwaarden voor gebruik namens klanten nagelopen."
     },
     {
+      "id": "osv-dev",
+      "naam": "OSV.dev (Open Source Vulnerabilities)",
+      "soort": "live",
+      "url": "https://osv.dev",
+      "licentie": "Data CC-BY-4.0 (bronvermelding), API gratis; per bron (GitHub Advisory, PyPA, Go, RustSec) eigen open licentie",
+      "waarvoor": "Qbicle Audit: bekende kwetsbaarheden in bibliotheken van maatwerk (alleen pakketnaam en versie; interne pakketnamen met de naam of het domein van het doelbedrijf gaan niet mee).",
+      "bestanden": [
+        "packages/platform/src/dealbewijs.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer (maandelijks: voorwaarden en beschikbaarheid API); Erik bij wijziging voorwaarden",
+      "frequentieDagen": 30,
+      "laatsteControle": "2026-12-03",
+      "impact": "score",
+      "automatisch": false,
+      "valideerregel": "Voorwaarden en licentie (CC-BY-4.0) nagelopen; querybatch geeft per vraag een resultaat; bronvermelding staat in het tabblad Bewijs; bij storing toont het rapport 'niet gecontroleerd'."
+    },
+    {
       "id": "software-kennis",
       "naam": "Startset softwarekennis",
       "soort": "eigen-lijst",
