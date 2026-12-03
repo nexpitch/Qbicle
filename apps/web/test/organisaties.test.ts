@@ -58,6 +58,18 @@ describe.skipIf(!hasDb)('organisatiekeuze in de web-app', () => {
     expect(kies).toContain(`/o/${leeg}/verwijderen`);
     expect(kies).not.toContain(`/o/${actief}/verwijderen`);
     expect(kies).not.toContain('Opruimen');
+    // Het keuzescherm heeft geen menu: abonnement en facturen staan er per organisatie bij (Erik 3-12).
+    expect(kies).toContain(`href="/o/${actief}/abonnement"`);
+    expect(kies).toContain('Abonnement en facturen');
+    // In een organisatie blijft het logo in die organisatie, en het profielmenu noemt abonnement en facturen.
+    const binnen = await (await web.request(`/o/${actief}/overzicht`, { headers: { cookie } })).text();
+    expect(binnen).toContain(`class="logo" href="/o/${actief}/overzicht"`);
+    expect(binnen).toContain('Account, abonnement en facturen');
+    // Een lezer ziet de knop niet (die mag het abonnement niet inzien).
+    await p.pool.query("UPDATE membership SET role = 'lezer' WHERE organization_id = $1 AND user_id = $2", [leeg, uid]);
+    const alsLezer = await (await web.request('/overzicht', { headers: { cookie } })).text();
+    expect(alsLezer).not.toContain(`href="/o/${leeg}/abonnement"`);
+    await p.pool.query("UPDATE membership SET role = 'eigenaar' WHERE organization_id = $1 AND user_id = $2", [leeg, uid]);
 
     // De actieve organisatie: de pagina legt uit waarom niet, zonder formulier; de API weigert ook met vinkje.
     const actiefPagina = await (await web.request(`/o/${actief}/verwijderen`, { headers: { cookie } })).text();

@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { OrgKeuze, OrgVerwijderInfo } from '@qbicle/platform';
+import { can, type OrgKeuze, type OrgVerwijderInfo } from '@qbicle/platform';
 import { controleTijd, datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -128,6 +128,12 @@ export function KiesOrganisatiePage(props: { user: PageUser; orgs: OrgKeuze[]; v
                     {magWeg ? (
                       <a class="btn secondary small-btn" href={`/o/${o.id}/verwijderen`}>
                         Lege organisatie verwijderen
+                      </a>
+                    ) : null}
+                    {can({ role: o.role, via: o.via }, 'abonnement:lezen') ? (
+                      // Het keuzescherm heeft geen menu: zo kom je toch direct bij abonnement en facturen.
+                      <a class="btn secondary small-btn" href={`/o/${o.id}/abonnement`}>
+                        Abonnement en facturen
                       </a>
                     ) : null}
                     <a class="btn small-btn" href={`/o/${o.id}/overzicht`}>
