@@ -93,7 +93,7 @@ jobs:
           rm -rf .claude CLAUDE.md
           git checkout "$basis" -- .claude CLAUDE.md
           # Momentopname: na de review mag alleen review/ veranderd zijn.
-          git -c core.quotePath=false status --porcelain --untracked-files=all --ignored | cut -c4- | grep -vE '^"?review/' | sort > "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"; chmod 444 "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"
+          git -c core.quotePath=false status --porcelain --untracked-files=all --ignored | cut -c4- | grep -vE '^"?(review|\.claude-pr)/' | sort > "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"; chmod 444 "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"
       - uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -119,7 +119,9 @@ jobs:
             "Geen bevindingen." en dan "Mergen: ja".
       - name: Alleen review/ gewijzigd
         run: |
-          git -c core.quotePath=false status --porcelain --untracked-files=all --ignored | cut -c4- | grep -vE '^"?review/' | sort > /tmp/na.txt
+          # .claude-pr/ maakt claude-code-action zelf aan als de PR .claude/ of CLAUDE.md raakt
+          # (kopie van de PR-versie, buiten gebruik gezet); dat is geen wijziging door de agent.
+          git -c core.quotePath=false status --porcelain --untracked-files=all --ignored | cut -c4- | grep -vE '^"?(review|\.claude-pr)/' | sort > /tmp/na.txt
           if ! diff -q "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt" /tmp/na.txt >/dev/null; then
             echo "De agent heeft bestanden buiten review/ gewijzigd; review ongeldig." | tee -a "$GITHUB_STEP_SUMMARY"
             diff "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt" /tmp/na.txt | head -20

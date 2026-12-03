@@ -19,7 +19,8 @@
 # Alles blijft op je eigen computer, in de map netwerk/ (staat niet in git).
 set -Eeuo pipefail
 # Nooit stil stoppen: zeg waar het misging en wat je kunt doen.
-trap 'code=$?; echo; echo "Er ging iets mis (stap op regel $LINENO, foutcode $code). Er is geen overzicht gemaakt."; echo "Stuur een schermafbeelding van dit venster naar Qbicle, dan zoeken we het uit."; exit $code' ERR
+# shellcheck disable=SC2154 # $code wordt in de trap zelf gezet
+trap 'code=$?; if [[ ${BASH_SUBSHELL:-0} -eq 0 ]]; then { echo; echo "Er ging iets mis (stap op regel $LINENO, foutcode $code). Er is geen overzicht gemaakt."; echo "Stuur een schermafbeelding van dit venster naar Qbicle, dan zoeken we het uit."; } >&2; fi; exit $code' ERR
 cd "$(dirname "$0")/.."
 
 if [[ "$(uname)" != "Darwin" ]]; then

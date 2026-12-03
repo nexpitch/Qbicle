@@ -4,7 +4,10 @@
 # Gebruik (vanuit de map qbicle, met Docker): bash scripts/wordpress-kennis.sh
 # Daarna: git add packages/scanner/src/kennis/wordpress-org-snapshot.json en committen.
 # Eens per week bijwerken is genoeg; in productie wordt dit een vaste taak.
-set -euo pipefail
+set -Eeuo pipefail
+# Nooit stil stoppen: zeg waar het misging (alleen in het hoofdscript, niet dubbel vanuit subshells).
+# shellcheck disable=SC2154 # $code wordt in de trap zelf gezet
+trap 'code=$?; [[ ${BASH_SUBSHELL:-0} -eq 0 ]] && echo "Er ging iets mis in $0 (regel $LINENO, foutcode $code). Het script is gestopt." >&2; exit $code' ERR
 cd "$(dirname "$0")/.."
 docker compose run --build --rm --entrypoint node_modules/.bin/tsx scanner packages/scanner/src/kennis/wordpress-bijwerken.ts /data/wordpress-org-snapshot.json
 cp testset/wordpress-org-snapshot.json packages/scanner/src/kennis/wordpress-org-snapshot.json

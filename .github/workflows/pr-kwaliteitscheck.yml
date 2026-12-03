@@ -1,0 +1,57 @@
+name: PR-kwaliteitscheck
+
+# Elke PR moet in de tekst laten zien dat er is gereviewd, getest, gevalideerd en op security
+# gecontroleerd, en of het op een echte omgeving is getest (ja / nee / n.v.t. met toelichting).
+# Sjabloon: .github/pull_request_template.md. Controle: scripts/pr-kwaliteitscheck.sh.
+# Draait opnieuw zodra de PR-tekst wordt aangepast. Kost een paar seconden Linux-tijd.
+# PR's van Dependabot en van GitHub Actions zelf (bronnen/wekelijks) slaan over.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-kwaliteitscheck-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  kwaliteitscheck:
+    name: PR-kwaliteitscheck
+    if: github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.user.login != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: PR-tekst controleren
+        env:
+          # Via een omgevingsvariabele, nooit direct in het script: PR-tekst is invoer van buiten.
+          PR_TEKST: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set +e
+          uitvoer="$(printf '%s' "$PR_TEKST" | bash scripts/pr-kwaliteitscheck.sh)"
+          code=$?
+          set -e
+          echo "$uitvoer"
+          {
+            echo "### PR-kwaliteitscheck"
+            echo '```'
+            echo "$uitvoer"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          antwoord="$(sed -n 's/^echt-getest=//p' <<<"$uitvoer")"
+          if [[ "$antwoord" == "nee" ]]; then
+            echo "::warning title=Niet op echte omgeving getest::Deze PR is niet op een echte omgeving getest. Lees in de PR-tekst wat nog getest moet worden en door wie."
+          fi
+          if [[ "$antwoord" != "ja" ]] && git diff --name-only "$BASE" HEAD | grep -qE '^scripts/(mijn-netwerk|mac-tabellen|connector-test|klantomgeving|cockpit)\.sh$'; then
+            echo "::warning title=Script voor de Mac niet echt getest::Deze PR wijzigt een script dat op een Mac draait. Draai het vóór het mergen op een echte Mac (Remote Control of zelf)."
+          fi
+          if (( code != 0 )); then
+            echo "::error title=Kwaliteitscheck onvolledig::Vul de kwaliteitscheck in de PR-tekst in (zie .github/pull_request_template.md)."
+            exit 1
+          fi

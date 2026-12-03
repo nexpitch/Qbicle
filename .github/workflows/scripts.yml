@@ -1,0 +1,69 @@
+name: Scripts
+
+# Controle van de shell-scripts in scripts/. Aanleiding: mijn-netwerk.sh stopte op 3-12-2026
+# stil op Eriks Mac, terwijl het alleen met nagemaakte macOS-commando's op Linux was getest.
+#
+#  - controle (Linux, elke PR): shellcheck, 'set -Eeuo pipefail', ERR-trap, syntaxis.
+#  - mac (echte macOS-runner): alleen als een script verandert dat op een Mac draait, of deze
+#    workflow zelf. Draait de scripts met de echte macOS-commando's en de bash van macOS (3.2).
+#    Docker zit niet op GitHub-macOS-runners; die stap wordt nagemaakt (zie rooktest-mac.sh).
+#
+# Een overgeslagen job telt in GitHub als geslaagd, dus beide jobs kunnen verplicht worden in
+# branch protection zonder dat PR's zonder scriptwijziging blijven hangen.
+# Kosten: deze repository is openbaar, dan zijn standaard GitHub-runners (ook macOS) gratis.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scripts-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  controle:
+    name: Scripts controleren
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mac: ${{ steps.wijzigingen.outputs.mac }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: shellcheck installeren
+        run: sudo apt-get install -y -qq shellcheck >/dev/null && shellcheck --version | head -n2
+      - name: Eisen voor alle scripts
+        run: bash scripts/scripts-check.sh
+      - name: Raakt deze wijziging scripts voor de Mac?
+        id: wijzigingen
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mac=nee
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]] || ! git cat-file -e "$BASE" 2>/dev/null; then
+            mac=ja
+          elif git diff --name-only "$BASE" HEAD | grep -qE '^scripts/(mijn-netwerk|mac-tabellen|oui-update|connector-test|klantomgeving|cockpit)\.sh$|^scripts/tests/|^\.github/workflows/scripts\.yml$'; then
+            mac=ja
+          fi
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          echo "Mac-rooktest nodig: $mac" >> "$GITHUB_STEP_SUMMARY"
+
+  mac:
+    name: Rooktest op echte Mac
+    needs: controle
+    if: needs.controle.outputs.mac == 'ja'
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Syntaxis in de bash van macOS (3.2)
+        run: |
+          /bin/bash --version | head -n1
+          for f in scripts/*.sh scripts/tests/*.sh; do /bin/bash -n "$f" || { echo "Syntaxfout in $f"; exit 1; }; done
+      - name: Rooktest
+        run: /bin/bash scripts/tests/rooktest-mac.sh

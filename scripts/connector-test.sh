@@ -10,7 +10,10 @@
 #     Op Linux: de Connector draait met --network host en kijkt zelf.
 #  4. De Connector koppelt, kijkt één keer mee en geeft het overzicht door. Daarna open je Apparaten.
 # Er wordt niet op poorten gescand en er worden geen kwetsbaarheden uitgeprobeerd. Alles blijft op je computer.
-set -euo pipefail
+set -Eeuo pipefail
+# Nooit stil stoppen: zeg waar het misging (alleen in het hoofdscript, niet dubbel vanuit subshells).
+# shellcheck disable=SC2154 # $code wordt in de trap zelf gezet
+trap 'code=$?; [[ ${BASH_SUBSHELL:-0} -eq 0 ]] && echo "Er ging iets mis in $0 (regel $LINENO, foutcode $code). Het script is gestopt." >&2; exit $code' ERR
 cd "$(dirname "$0")/.."
 
 if ! docker info >/dev/null 2>&1; then
@@ -25,8 +28,9 @@ if [[ ! -f geheim/connector-test.pem ]]; then
   openssl pkey -in geheim/connector-test.pem -pubout -out geheim/connector-test.pub 2>/dev/null
 fi
 export QBICLE_CONNECTOR=aan
-export QBICLE_CONNECTOR_TEKENSLEUTEL="$(base64 < geheim/connector-test.pem | tr -d '\n')"
-export QBICLE_OPDRACHT_SLEUTEL="$(base64 < geheim/connector-test.pub | tr -d '\n')"
+QBICLE_CONNECTOR_TEKENSLEUTEL="$(base64 < geheim/connector-test.pem | tr -d '\n')"
+QBICLE_OPDRACHT_SLEUTEL="$(base64 < geheim/connector-test.pub | tr -d '\n')"
+export QBICLE_CONNECTOR_TEKENSLEUTEL QBICLE_OPDRACHT_SLEUTEL
 
 echo "== Stap 1: klantomgeving starten (met Apparaten aan) =="
 QBICLE_GEEN_LOGS=aan bash scripts/klantomgeving.sh
