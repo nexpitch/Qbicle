@@ -14,7 +14,7 @@ import {
 } from '@qbicle/platform';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../platform/test/support/db.ts';
 import { loginAs } from '../../platform/test/support/users.ts';
-import { runBereikbaarheid } from '../src/bereikbaarheid.ts';
+import { controleerBereikbaar, runBereikbaarheid } from '../src/bereikbaarheid.ts';
 import { meldWebsiteGebeurtenis, verwerkMeting } from '../src/websitemelding.ts';
 import type { WorkerContext } from '../src/worker.ts';
 
@@ -202,7 +202,7 @@ describe.skipIf(!hasDb)('mail bij websitestoring', () => {
     expect((await getWebsiteMelding(p, anna.userId, org)).ontvangers.find((o) => o.extern)).toMatchObject({ status: 'afgemeld' });
   });
 
-  it('bevestigingsmail: niet zonder lopend abonnement, hooguit twee per adres, afmelden kan vóór bevestigen', async () => {
+  it('bevestigingsmail: niet zonder lopend abonnement, hooguit twee per adres, ook na adres wijzigen', async () => {
     await setContact(p, anna, org, 'technisch', { naam: 'Pixelwerk', email: 'support@pixelwerk.nl' });
     const contact = (await getWebsiteMelding(p, anna.userId, org)).ontvangers.find((o) => o.extern)!;
     const kies = () => setWebsiteMelding(p, anna, org, { aan: ['plat'], ontvangers: [`u:${anna.userId}`, contact.sleutel] });
@@ -220,12 +220,39 @@ describe.skipIf(!hasDb)('mail bij websitestoring', () => {
     await p.pool.query(`UPDATE org_contact SET meldingen_token_verloopt = now() - interval '1 minute' WHERE organization_id = $1`, [org]);
     await kies();
     expect(naarContact()).toHaveLength(2);
+    expect(naarContact()[0]!.naam).toBeNull(); // geen vrije tekst van de klant in de aanhef
+    // Adres wijzigen en terugzetten telt gewoon mee: geen derde mail.
+    await setContact(p, anna, org, 'technisch', { naam: 'Pixelwerk', email: 'ander@pixelwerk.nl' });
+    await setContact(p, anna, org, 'technisch', { naam: 'Pixelwerk', email: 'support@pixelwerk.nl' });
+    await kies();
+    expect(naarContact()).toHaveLength(2);
 
-    // Afmelden met de link uit de uitnodiging, zonder ooit te bevestigen.
-    const afmeld = naarContact()[1]!.text.match(/\/meldingen\/website\/afmelden\/([A-Za-z0-9_-]+)/)![1]!;
+  });
+
+  it('afmelden kan met de link uit de bevestigingsmail, zonder te bevestigen', async () => {
+    await setContact(p, anna, org, 'technisch', { naam: 'Pixelwerk', email: 'support@pixelwerk.nl' });
+    const contact = (await getWebsiteMelding(p, anna.userId, org)).ontvangers.find((o) => o.extern)!;
+    await setWebsiteMelding(p, anna, org, { aan: ['plat'], ontvangers: [`u:${anna.userId}`, contact.sleutel] });
+    const tekst = p.mailer.last('support@pixelwerk.nl')!.text;
+    const afmeld = tekst.match(/\/meldingen\/website\/afmelden\/([A-Za-z0-9_-]+)/)![1]!;
     expect(await afmeldenWebsiteContact(p, afmeld)).toEqual({ organisatie: 'Bakkerij Jansen' });
-    const bevestig = naarContact()[1]!.text.match(/\/meldingen\/website\/bevestigen\/([A-Za-z0-9_-]+)/)![1]!;
+    const bevestig = tekst.match(/\/meldingen\/website\/bevestigen\/([A-Za-z0-9_-]+)/)![1]!;
     expect(await bevestigWebsiteContact(p, bevestig)).toBeNull();
+  });
+
+  it('zelfde adres bij twee soorten contactpersoon: één bevestigingsmail', async () => {
+    await setContact(p, anna, org, 'technisch', { naam: 'Pixelwerk', email: 'support@pixelwerk.nl' });
+    await setContact(p, anna, org, 'security', { naam: 'Pixelwerk', email: 'Support@pixelwerk.nl' });
+    const ext = (await getWebsiteMelding(p, anna.userId, org)).ontvangers.filter((o) => o.extern).map((o) => o.sleutel);
+    expect(ext).toHaveLength(2);
+    await setWebsiteMelding(p, anna, org, { aan: ['plat'], ontvangers: [`u:${anna.userId}`, ...ext] });
+    expect(p.mailer.sent.filter((m) => m.to.toLowerCase() === 'support@pixelwerk.nl')).toHaveLength(1);
+  });
+
+  it('meten alleen bij publieke adressen: intern adres = niet gecontroleerd, niet plat', async () => {
+    expect(await controleerBereikbaar('http://127.0.0.1/')).toMatchObject({ ok: false, nietGecontroleerd: true });
+    expect(await controleerBereikbaar('http://[::1]/')).toMatchObject({ nietGecontroleerd: true });
+    expect(await controleerBereikbaar('http://localhost/')).toMatchObject({ nietGecontroleerd: true });
   });
 
   it('testmail gaat niet naar contactpersonen buiten het bedrijf', async () => {

@@ -488,5 +488,6 @@ export async function ruimWebsiteMeldingOp(q: Q, now = new Date()): Promise<void
   for (const o of oud) await sluitSignaal(q, o.asset_id, o.soort === 'plat' ? 'web.bereikbaar' : 'web.traag', now);
   await q.query(`DELETE FROM website_snelheid_uur WHERE uur < $1::timestamptz - interval '30 days'`, [now]);
   await q.query(`DELETE FROM website_melding_mail WHERE at < $1::timestamptz - interval '90 days'`, [now]);
+  await q.query(`DELETE FROM website_melding_uitnodiging WHERE at < $1::timestamptz - interval '30 days'`, [now]);
   await q.query(`DELETE FROM website_storing WHERE begon_at < $1::timestamptz - interval '12 months' AND hersteld_at IS NOT NULL`, [now]);
 }

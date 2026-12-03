@@ -96,10 +96,11 @@ lijst organisatie-id's voor de bèta) gelden voor die organisaties deze regels:
 | Traag | Eigen normaal = middelste responstijd van 7 dagen. Eerste 2 dagen leren (alleen boven 10 s). Traag = 3 metingen op rij ≥ 3× normaal én ≥ 3 s, of ≥ 10 s. Weer normaal = 3 metingen op rij < 1,5× normaal. Plat gaat voor traag. |
 | Hooguit 4 per dag | Per website hooguit 4 storingsmails per dag (Nederlandse tijd). Daarboven geen mail (en dus ook geen herstelmail); de volgende ochtend vanaf 08:00 één samenvatting "… haperde gisteren 7 keer". |
 | Ontvangers | Standaard eigenaren en beheerders (die hun meldingenmail aan hebben). De klant kan vinkjes zetten bij gebruikers en contactpersonen (hooguit 10). |
-| Contactpersonen | Krijgen eerst één bevestigingsmail (link 7 dagen geldig), alleen als de organisatie een bevestigd domein en een lopende proef of abonnement heeft. Hooguit 2 per adres; limieten per organisatie (10/dag), per gebruiker (10/dag) en totaal (300/dag). Geen vrije tekst van de klant in die mail, alleen het bevestigde domein. Zonder klik sturen we niets. In de bevestigingsmail en onder elke melding een afmeldlink (ook als `List-Unsubscribe` met één klik, RFC 8058). Afgemeld is blijvend voor die organisatie, ook als het adres wordt gewijzigd en teruggezet (`website_melding_afmelding`, hash van het adres). |
+| Contactpersonen | Krijgen eerst één bevestigingsmail (link 7 dagen geldig), alleen als de organisatie een bevestigd domein en een lopende proef of abonnement heeft. Hooguit 2 per adres per organisatie (30 dagen) en 3 per adres per week over alle organisaties, geteld per adres (hash), dus ook na adres wijzigen of contact opnieuw aanmaken; één mail per adres per keer opslaan. Limieten per organisatie (10/dag), per gebruiker (10/dag) en totaal (300/dag), eerst alle drie geteld en dan pas weggeschreven; opslaan zelf hooguit 30 keer per uur. Geen vrije tekst van de klant in die mail (ook geen naam in de aanhef), alleen het bevestigde domein. Zonder klik sturen we niets. In de bevestigingsmail en onder elke melding een afmeldlink (ook als `List-Unsubscribe` met één klik, RFC 8058). Afgemeld is blijvend voor die organisatie, ook als het adres wordt gewijzigd en teruggezet (`website_melding_afmelding`, hash van het adres). |
 | Testmail | Alleen naar collega's (gebruikers), nooit naar contactpersonen buiten het bedrijf. Hooguit 5 per uur. |
 | Mail mislukt | Mislukt het versturen, of stopt de worker tussen meten en mailen, dan probeert de volgende ronde het opnieuw (hooguit 5 keer), ook voor de herstelmail. Een open storing die 6 uur niet gemeten is, sluit stil. |
 | Per website | Vinkje uit = we meten wel, maar mailen niet (bijv. een testsite). |
+| Interne adressen | De meting verbindt alleen met publieke adressen (`safeLookup` en `isPublicIp` uit de scanner, ook tegen DNS-rebinding). Wijst een website naar een intern adres, dan is hij "niet gecontroleerd": niet opgeslagen, niet plat en niet in orde. Geldt ook zonder vlag. |
 
 Waar het staat:
 
@@ -114,7 +115,7 @@ Waar het staat:
 - Tabellen (migratie 0114): `website_melding`, `website_melding_ontvanger`, `website_melding_uit`, `website_melding_afmelding`,
   `website_snelheid_uur` (30 dagen), `website_storing` (12 maanden), `website_melding_mail` (90 dagen), en
   op `org_contact` de velden `meldingen_bevestigd_at`, `meldingen_afgemeld_at`, `meldingen_token_hash`,
-  `meldingen_token_verloopt`, `meldingen_afmeld_code`, `meldingen_uitnodigingen`. Signalen `web.bereikbaar` (crit) en `web.traag` (warn)
+  `meldingen_token_verloopt`, `meldingen_afmeld_code`; `website_melding_uitnodiging` (30 dagen) telt bevestigingsmails per adres. Signalen `web.bereikbaar` (crit) en `web.traag` (warn)
   op de bewakingspagina.
 - Tests: `packages/platform/test/websitemelding-regels.test.ts`, `packages/worker/test/websitemelding.test.ts`.
 

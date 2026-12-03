@@ -6,7 +6,7 @@ import { many, one, type Queryable } from './db.ts';
 import { PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { geldendPakket } from './pakketfuncties.ts';
-import { hit, LIMITS } from './ratelimit.ts';
+import { hit, hitAlle, LIMITS } from './ratelimit.ts';
 import { can } from './roles.ts';
 import { BEREIKBAAR_MINUTEN } from './bewaking-ritme.ts';
 import { BUSINESS_MINUTEN, websiteMail, websiteMeldingAan } from './websitemelding-regels.ts';
@@ -28,8 +28,10 @@ export const CONTACT_BEVESTIG_DAGEN = 7;
 /** Hooguit zoveel ontvangers per mail. */
 export const MAX_ONTVANGERS = 10;
 
-/** Hooguit zoveel bevestigingsmails per contactadres, tot het adres verandert. */
+/** Hooguit zoveel bevestigingsmails per adres per organisatie in 30 dagen. */
 export const MAX_UITNODIGINGEN = 2;
+/** Hooguit zoveel bevestigingsmails per adres per week, over alle organisaties samen. */
+export const MAX_UITNODIGINGEN_WEEK = 3;
 
 const tokenHash = (token: string) => createHash('sha256').update('qbicle-websitemelding:' + token, 'utf8').digest();
 /** Hash van een e-mailadres voor de afmeldlijst. Zelfde formule als EMAIL_HASH_SQL. */
@@ -190,6 +192,7 @@ export async function setWebsiteMelding(
 ): Promise<WebsiteMeldingInfo & { bericht: string }> {
   await authorize(p.pool, actor.userId, organizationId, 'org:wijzigen');
   eisVlag(organizationId);
+  await hit(p.pool, LIMITS.websiteInstellingPerOrg, organizationId);
   const aan = new Set(input.aan);
   const users: string[] = [];
   const contacts: string[] = [];
@@ -260,8 +263,10 @@ export async function setWebsiteMelding(
  * Bevestigingsmail aan nieuw gekozen contactpersonen. Regels tegen misbruik (Qbicle mag geen spamkanaal worden):
  * - alleen voor een organisatie met een bevestigd domein en een proef of actief abonnement;
  * - niet aan wie al bevestigde, zich afmeldde (ook eerder, onder hetzelfde adres) of een geldige link heeft;
- * - hooguit MAX_UITNODIGINGEN per adres, tot het adres verandert;
- * - limieten per organisatie, per gebruiker en over alle klanten samen;
+ * - hooguit MAX_UITNODIGINGEN per adres per organisatie (30 dagen) en MAX_UITNODIGINGEN_WEEK per adres over alle
+ *   organisaties, geteld per adres (hash), dus ook na adres wijzigen of contact opnieuw aanmaken;
+ * - één mail per adres per keer opslaan;
+ * - limieten per organisatie, per gebruiker en over alle klanten samen (eerst alle drie tellen, dan pas wegschrijven);
  * - geen vrije tekst van de klant in de mail (geen organisatienaam, geen naam van wie uitnodigt),
  *   alleen het bevestigde domein. Met een afmeldlink, ook vóór het bevestigen.
  */
@@ -273,9 +278,12 @@ async function nodigContactenUit(p: Platform, userId: string, organizationId: st
       WHERE organization_id = $1 AND id = ANY($2::uuid[]) AND email IS NOT NULL
         AND meldingen_bevestigd_at IS NULL AND meldingen_afgemeld_at IS NULL
         AND (meldingen_token_hash IS NULL OR meldingen_token_verloopt <= now())
-        AND meldingen_uitnodigingen < $3
-        AND ${NIET_AFGEMELD_SQL('c.organization_id', 'c.email')}`,
-    [organizationId, contacts, MAX_UITNODIGINGEN],
+        AND ${NIET_AFGEMELD_SQL('c.organization_id', 'c.email')}
+        AND (SELECT count(*) FROM website_melding_uitnodiging x
+              WHERE x.organization_id = c.organization_id AND x.email_hash = ${EMAIL_HASH_SQL('c.email')} AND x.at > now() - interval '30 days') < $3
+        AND (SELECT count(*) FROM website_melding_uitnodiging x
+              WHERE x.email_hash = ${EMAIL_HASH_SQL('c.email')} AND x.at > now() - interval '7 days') < $4`,
+    [organizationId, contacts, MAX_UITNODIGINGEN, MAX_UITNODIGINGEN_WEEK],
   );
   if (!vragen.length) return { gevraagd: 0, nietGevraagd: null };
   const mag = await one<{ domein: string | null; abonnement: boolean }>(
@@ -294,11 +302,18 @@ async function nodigContactenUit(p: Platform, userId: string, organizationId: st
   }
   let gevraagd = 0;
   let geremd = false;
+  const gehad = new Set<string>();
   for (const c of vragen) {
+    // Zelfde adres bij meer soorten contactpersoon: één mail per keer opslaan.
+    const adres = c.email.trim().toLowerCase();
+    if (gehad.has(adres)) continue;
+    gehad.add(adres);
     try {
-      await hit(p.pool, LIMITS.websiteUitnodigingTotaal, 'alles');
-      await hit(p.pool, LIMITS.websiteUitnodigingPerGebruiker, userId);
-      await hit(p.pool, LIMITS.websiteUitnodigingPerOrg, organizationId);
+      await hitAlle(p.pool, [
+        [LIMITS.websiteUitnodigingPerOrg, organizationId],
+        [LIMITS.websiteUitnodigingPerGebruiker, userId],
+        [LIMITS.websiteUitnodigingTotaal, 'alles'],
+      ]);
     } catch {
       geremd = true;
       break;
@@ -306,16 +321,21 @@ async function nodigContactenUit(p: Platform, userId: string, organizationId: st
     const code = nieuweCode();
     const afmeldCode = c.afmeld_code ?? nieuweCode();
     await p.pool.query(
-      `UPDATE org_contact SET meldingen_token_hash = $2, meldingen_token_verloopt = now() + make_interval(days => $3),
-              meldingen_afmeld_code = $4, meldingen_uitnodigingen = meldingen_uitnodigingen + 1
+      `UPDATE org_contact SET meldingen_token_hash = $2, meldingen_token_verloopt = now() + make_interval(days => $3), meldingen_afmeld_code = $4
         WHERE id = $1`,
       [c.id, tokenHash(code), CONTACT_BEVESTIG_DAGEN, afmeldCode],
+    );
+    const telling = await one<{ id: string }>(
+      p.pool,
+      `INSERT INTO website_melding_uitnodiging (organization_id, email_hash) VALUES ($1, $2) RETURNING id::text`,
+      [organizationId, emailHash(c.email)],
     );
     const afmelden = `${p.config.appOrigin}/meldingen/website/afmelden/${afmeldCode}`;
     try {
       await p.mailer.send({
         to: c.email,
-        naam: c.name,
+        // Geen naam: die is vrije tekst van de klant, en deze ontvanger heeft nog nergens mee ingestemd ("Hallo,").
+        naam: null,
         subject: 'Wil je een mail krijgen als een website plat ligt?',
         label: 'Bevestigen',
         reden: `Je krijgt deze mail omdat de eigenaar van ${mag.domein} je bij Qbicle als contactpersoon heeft opgegeven.`,
@@ -330,10 +350,8 @@ async function nodigContactenUit(p: Platform, userId: string, organizationId: st
       gevraagd++;
     } catch {
       // LoggingMailer legt de fout vast in de cockpit; de klant ziet "krijgt eerst een mail" en kan opnieuw opslaan.
-      await p.pool.query(
-        'UPDATE org_contact SET meldingen_token_hash = NULL, meldingen_token_verloopt = NULL, meldingen_uitnodigingen = greatest(meldingen_uitnodigingen - 1, 0) WHERE id = $1',
-        [c.id],
-      );
+      await p.pool.query('UPDATE org_contact SET meldingen_token_hash = NULL, meldingen_token_verloopt = NULL WHERE id = $1', [c.id]);
+      await p.pool.query('DELETE FROM website_melding_uitnodiging WHERE id = $1::bigint', [telling!.id]);
     }
   }
   return { gevraagd, nietGevraagd: geremd ? 'Vandaag zijn er al veel bevestigingsmails verstuurd; de rest volgt als je morgen opnieuw opslaat.' : null };

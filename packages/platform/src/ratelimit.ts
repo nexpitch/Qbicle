@@ -18,6 +18,7 @@ export const LIMITS = {
   domeinPerOrg: { bucket: 'domein-org', max: 20, windowSeconds: 86400 },
   /** Mail bij websitestoring: testmails en bevestigingsmails aan contactpersonen (tegen spam via Qbicle). */
   websiteTestmailPerOrg: { bucket: 'websitemelding-test-org', max: 5, windowSeconds: 3600 },
+  websiteInstellingPerOrg: { bucket: 'websitemelding-instelling-org', max: 30, windowSeconds: 3600 },
   websiteUitnodigingPerOrg: { bucket: 'websitemelding-uitnodiging-org', max: 10, windowSeconds: 86400 },
   websiteUitnodigingPerGebruiker: { bucket: 'websitemelding-uitnodiging-gebruiker', max: 10, windowSeconds: 86400 },
   /** Over alle klanten samen: een rem als er toch misbruik ontstaat. */
@@ -62,6 +63,22 @@ export async function hit(q: Queryable, limit: Limit, key: string): Promise<void
     throw new PlatformError('te_veel_verzoeken', 'Te veel pogingen. Probeer het later opnieuw.');
   }
   await q.query('INSERT INTO rate_limit_hit (bucket, key) VALUES ($1, $2)', [limit.bucket, k]);
+}
+
+/**
+ * Meerdere limieten tegelijk: eerst alles tellen, pas wegschrijven als ze alle drie ruimte hebben.
+ * Zo kan een volle limiet (bijv. per gebruiker) een andere (bijv. totaal) niet opmaken.
+ */
+export async function hitAlle(q: Queryable, limieten: [Limit, string][]): Promise<void> {
+  for (const [limit, key] of limieten) {
+    const r = await q.query(`SELECT count(*)::int AS n FROM rate_limit_hit WHERE bucket = $1 AND key = $2 AND at > now() - make_interval(secs => $3)`, [
+      limit.bucket,
+      hashKey(key),
+      limit.windowSeconds,
+    ]);
+    if ((r.rows[0]?.n ?? 0) >= limit.max) throw new PlatformError('te_veel_verzoeken', 'Te veel pogingen. Probeer het later opnieuw.');
+  }
+  for (const [limit, key] of limieten) await q.query('INSERT INTO rate_limit_hit (bucket, key) VALUES ($1, $2)', [limit.bucket, hashKey(key)]);
 }
 
 /** Oude tellingen weggooien (door de worker, bijv. elk uur). */

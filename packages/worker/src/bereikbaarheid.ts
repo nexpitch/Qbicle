@@ -1,4 +1,8 @@
+import http from 'node:http';
+import https from 'node:https';
+import { isIP } from 'node:net';
 import type pg from 'pg';
+import { isPublicIp, safeLookup } from '@qbicle/scanner';
 import { BEREIKBAAR_FOUTEN_VOOR_MELDING, BEREIKBAAR_MINUTEN, BUSINESS_MINUTEN, isEigenFout, isMassaUitval, many, one, websiteMeldingStand } from '@qbicle/platform';
 import { meldSignalen, type WorkerContext } from './worker.ts';
 import { eigenInternetOk, meldEigenFout, meldOnverstuurd, meldWebsiteGebeurtenis, ruimWebsiteMeldingOp, verstuurSamenvattingen, verwerkMeting, type WebsiteGebeurtenis } from './websitemelding.ts';
@@ -34,7 +38,45 @@ export interface BereikUitkomst {
   status: number | null;
   ms: number;
   fout: string | null;
+  /**
+   * De website wijst naar een intern of gereserveerd adres: daar maken we geen verbinding mee. Dat is niet
+   * "plat" en ook niet "in orde", maar niet gecontroleerd. Zo'n meting slaan we niet op.
+   */
+  nietGecontroleerd?: boolean;
 }
+
+/**
+ * fetch voor de bereikbaarheid met dezelfde bescherming als de scanner: alleen publieke adressen
+ * (safeLookup, ook bij DNS-rebinding, want het gecontroleerde adres is het adres waarmee we verbinden).
+ * Volgt geen doorverwijzingen; leest geen inhoud.
+ */
+export const veiligeFetch = ((input: string | URL, init?: RequestInit) =>
+  new Promise<Response>((resolve, reject) => {
+    const u = new URL(String(input));
+    // Een IP-adres in de URL gaat niet langs de lookup: zelf controleren.
+    const ip = u.hostname.replace(/^\[|\]$/g, '');
+    if (isIP(ip) && !isPublicIp(ip)) {
+      const e = Object.assign(new Error(`${ip} is een intern of gereserveerd adres.`), { code: 'EQBICLE_PRIVATE_ADDRESS' });
+      return reject(Object.assign(new Error(e.message, { cause: e }), { name: 'FetchError' }));
+    }
+    const mod = u.protocol === 'https:' ? https : http;
+    const req = mod.request(
+      u,
+      { method: init?.method ?? 'GET', headers: init?.headers as Record<string, string> | undefined, lookup: safeLookup as never, signal: init?.signal ?? undefined },
+      (res) => {
+        res.resume();
+        const status = res.statusCode ?? 0;
+        resolve(new Response(null, { status: status >= 200 && status <= 599 ? status : 599 }));
+        res.destroy();
+      },
+    );
+    req.once('error', (e: Error) => {
+      const fout = new Error(e.message, { cause: e });
+      fout.name = e.name === 'AbortError' ? 'TimeoutError' : 'FetchError';
+      reject(fout);
+    });
+    req.end();
+  })) as unknown as typeof fetch;
 
 /**
  * Welke websites zijn aan de beurt (laatste controle langer dan `minuten` geleden of nooit).
@@ -74,7 +116,7 @@ export async function bereikDoelen(
 }
 
 /** Eén controle: HEAD, en GET als de server HEAD niet kent. */
-export async function controleerBereikbaar(url: string, f: typeof fetch = fetch, klok = () => Date.now()): Promise<BereikUitkomst> {
+export async function controleerBereikbaar(url: string, f: typeof fetch = veiligeFetch, klok = () => Date.now()): Promise<BereikUitkomst> {
   const start = klok();
   const vraag = (method: 'HEAD' | 'GET') =>
     f(url, { method, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'user-agent': 'Qbicle-bereikbaarheid/1.0 (+https://www.qbicle.nl/scanner)' } });
@@ -86,7 +128,10 @@ export async function controleerBereikbaar(url: string, f: typeof fetch = fetch,
     return { ok, status: res.status, ms: klok() - start, fout: ok ? null : `De server gaf een fout (${res.status}).` };
   } catch (err) {
     const naam = err instanceof Error ? err.name : '';
-    const oorzaak = err instanceof Error && err.cause instanceof Error ? err.cause.message : '';
+    const oorzaak = err instanceof Error && err.cause instanceof Error ? `${(err.cause as NodeJS.ErrnoException).code ?? ''} ${err.cause.message}` : '';
+    if (/EQBICLE_PRIVATE_ADDRESS/.test(oorzaak)) {
+      return { ok: false, status: null, ms: klok() - start, fout: 'Wijst naar een intern adres; niet gecontroleerd.', nietGecontroleerd: true };
+    }
     const fout =
       naam === 'TimeoutError' || naam === 'AbortError'
         ? 'Geen antwoord binnen 15 seconden.'
@@ -188,6 +233,8 @@ export async function runBereikbaarheid(
         while (i < doelen.length) {
           const d = doelen[i++]!;
           const u = await controleerBereikbaar(d.url, opts.fetch);
+          // Intern adres: niet gecontroleerd. Niet opslaan, niet als plat tellen.
+          if (u.nietGecontroleerd) continue;
           res.gecontroleerd++;
           if (!u.ok) res.neer++;
           // Vlag aan: eerst alle metingen, dan pas beslissen (zijn wij het zelf?).

@@ -17,6 +17,7 @@
 --    samenvatting de volgende ochtend.
 -- 9. website_melding_afmelding: wie zich afmeldde, blijft afgemeld voor die organisatie, ook als het
 --    e-mailadres van het contact wordt gewijzigd en weer teruggezet. Alleen een hash van het adres.
+-- 10. website_melding_uitnodiging: verstuurde bevestigingsmails per adres (hash), voor de limieten.
 
 CREATE TABLE website_melding (
   organization_id     uuid PRIMARY KEY REFERENCES organization(id) ON DELETE CASCADE,
@@ -52,9 +53,7 @@ ALTER TABLE org_contact
   ADD COLUMN meldingen_token_hash     bytea,
   ADD COLUMN meldingen_token_verloopt timestamptz,
   -- Afmeldcode onder elke melding. Kan alleen afmelden, niets anders; daarom leesbaar bewaard.
-  ADD COLUMN meldingen_afmeld_code    text CHECK (meldingen_afmeld_code ~ '^[A-Za-z0-9_-]{20,64}$'),
-  -- Hoeveel bevestigingsmails dit adres kreeg (hooguit 2, tot het adres verandert).
-  ADD COLUMN meldingen_uitnodigingen  smallint NOT NULL DEFAULT 0;
+  ADD COLUMN meldingen_afmeld_code    text CHECK (meldingen_afmeld_code ~ '^[A-Za-z0-9_-]{20,64}$');
 CREATE UNIQUE INDEX org_contact_meldingen_token_idx ON org_contact (meldingen_token_hash) WHERE meldingen_token_hash IS NOT NULL;
 CREATE UNIQUE INDEX org_contact_meldingen_afmeld_idx ON org_contact (meldingen_afmeld_code) WHERE meldingen_afmeld_code IS NOT NULL;
 
@@ -123,12 +122,23 @@ CREATE TABLE website_melding_afmelding (
   PRIMARY KEY (organization_id, email_hash)
 );
 
+-- Elke verstuurde bevestigingsmail, per adres (hash), los van de contactregel: adres wijzigen en terugzetten
+-- of het contact opnieuw aanmaken telt gewoon mee. Hooguit 2 per organisatie per adres in 30 dagen en
+-- 3 per adres per week over alle organisaties samen. 30 dagen bewaard.
+CREATE TABLE website_melding_uitnodiging (
+  id               bigserial PRIMARY KEY,
+  organization_id  uuid NOT NULL REFERENCES organization(id) ON DELETE CASCADE,
+  email_hash       bytea NOT NULL,
+  at               timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX website_melding_uitnodiging_adres_idx ON website_melding_uitnodiging (email_hash, at DESC);
+
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qbicle_app') THEN
     GRANT SELECT, INSERT, UPDATE, DELETE ON website_melding, website_melding_ontvanger, website_melding_uit,
-      website_snelheid_uur, website_storing, website_melding_mail, website_melding_afmelding TO qbicle_app;
-    GRANT USAGE, SELECT ON SEQUENCE website_melding_mail_id_seq TO qbicle_app;
+      website_snelheid_uur, website_storing, website_melding_mail, website_melding_afmelding, website_melding_uitnodiging TO qbicle_app;
+    GRANT USAGE, SELECT ON SEQUENCE website_melding_mail_id_seq, website_melding_uitnodiging_id_seq TO qbicle_app;
   END IF;
 END
 $$;

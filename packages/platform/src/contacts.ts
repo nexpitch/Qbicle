@@ -79,8 +79,7 @@ export async function setContact(
            meldingen_afgemeld_at = CASE WHEN org_contact.email IS DISTINCT FROM EXCLUDED.email THEN NULL ELSE org_contact.meldingen_afgemeld_at END,
            meldingen_token_hash = CASE WHEN org_contact.email IS DISTINCT FROM EXCLUDED.email THEN NULL ELSE org_contact.meldingen_token_hash END,
            meldingen_token_verloopt = CASE WHEN org_contact.email IS DISTINCT FROM EXCLUDED.email THEN NULL ELSE org_contact.meldingen_token_verloopt END,
-           meldingen_afmeld_code = CASE WHEN org_contact.email IS DISTINCT FROM EXCLUDED.email THEN NULL ELSE org_contact.meldingen_afmeld_code END,
-           meldingen_uitnodigingen = CASE WHEN org_contact.email IS DISTINCT FROM EXCLUDED.email THEN 0 ELSE org_contact.meldingen_uitnodigingen END
+           meldingen_afmeld_code = CASE WHEN org_contact.email IS DISTINCT FROM EXCLUDED.email THEN NULL ELSE org_contact.meldingen_afmeld_code END
      RETURNING updated_at`,
     [organizationId, kind, name, email, phone, actor.userId],
   );
