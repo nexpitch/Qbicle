@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Qbicle Audit, tabblad Bewijs: echte koppelingen alleen-lezen (Microsoft 365 / Google) aan- of uitzetten
+# in je LOKALE klantomgeving. Zonder deze vlag gebruikt het tabblad nagebootste gegevens.
+#
+#   bash scripts/audit-koppelingen.sh aan      vlag aan in .env (maakt eerst een reservekopie .env.bak)
+#   bash scripts/audit-koppelingen.sh uit      vlag weer uit
+#   bash scripts/audit-koppelingen.sh status   laat zien wat er staat en wat nog ontbreekt
+#
+# Daarna opnieuw starten: bash scripts/klantomgeving.sh
+# Sleutels zet je zelf in .env (nooit committen); dit script leest ze alleen om te controleren of ze er zijn.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ ! -f .env ]]; then
+  echo "Er is nog geen .env. Start eerst één keer: bash scripts/klantomgeving.sh"
+  exit 1
+fi
+
+waarde() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- || true; }
+
+zet() {
+  local naam="$1" w="$2"
+  if grep -qE "^$naam=" .env; then
+    # Vervang de bestaande regel (werkt op macOS en Linux).
+    local tmp; tmp="$(mktemp)"
+    awk -v n="$naam" -v w="$w" 'BEGIN{FS=OFS="="} $1==n {print n "=" w; next} {print}' .env >"$tmp" && cat "$tmp" >.env && rm -f "$tmp"
+  else
+    printf '%s=%s\n' "$naam" "$w" >>.env
+  fi
+}
+
+voeg_toe_aan_lijst() {
+  local item="$1" lijst
+  lijst="$(waarde QBICLE_ECHTE_KOPPELINGEN)"
+  [[ ",$lijst," == *",$item,"* ]] && return
+  zet QBICLE_ECHTE_KOPPELINGEN "${lijst:+$lijst,}$item"
+}
+
+status() {
+  local origin; origin="$(waarde QBICLE_WEB_ORIGIN)"; origin="${origin:-http://localhost:3000}"
+  echo "QBICLE_AUDIT_ECHTE_KOPPELINGEN = $(waarde QBICLE_AUDIT_ECHTE_KOPPELINGEN)"
+  echo "QBICLE_ECHTE_KOPPELINGEN       = $(waarde QBICLE_ECHTE_KOPPELINGEN)"
+  echo
+  if [[ -n "$(waarde QBICLE_M365_CLIENT_ID)" && -n "$(waarde QBICLE_M365_CLIENT_SECRET)" ]]; then
+    echo "Microsoft 365: sleutels staan in .env."
+    echo "  Zet in Azure bij de app 'Qbicle' (Verificatie → Omleidings-URI's, platform Web) dit adres:"
+    echo "  $origin/audit/koppeling/microsoft365/terug"
+  else
+    echo "Microsoft 365: QBICLE_M365_CLIENT_ID en/of QBICLE_M365_CLIENT_SECRET ontbreken in .env (zie docs/microsoft365.md)."
+  fi
+  if [[ -n "$(waarde QBICLE_GOOGLE_SLEUTEL_WEB)" && -f geheim/google-sleutel.json ]]; then
+    echo "Google Workspace: sleutel gevonden (geheim/google-sleutel.json)."
+  else
+    echo "Google Workspace: zet de sleutel in geheim/google-sleutel.json en QBICLE_GOOGLE_SLEUTEL_WEB=/geheim/google-sleutel.json in .env."
+  fi
+}
+
+case "${1:-}" in
+  aan)
+    cp .env .env.bak
+    zet QBICLE_AUDIT_ECHTE_KOPPELINGEN aan
+    voeg_toe_aan_lijst microsoft365
+    if [[ -f geheim/google-sleutel.json ]]; then
+      voeg_toe_aan_lijst google-workspace
+      [[ -n "$(waarde QBICLE_GOOGLE_SLEUTEL_WEB)" ]] || zet QBICLE_GOOGLE_SLEUTEL_WEB /geheim/google-sleutel.json
+    fi
+    echo "Aangezet (reservekopie: .env.bak)."
+    echo
+    status
+    echo
+    echo "Start opnieuw: bash scripts/klantomgeving.sh"
+    echo "Let op: zonder sleutels blijft het tabblad Bewijs nagebootste gegevens gebruiken."
+    ;;
+  uit)
+    cp .env .env.bak
+    zet QBICLE_AUDIT_ECHTE_KOPPELINGEN ""
+    echo "Uitgezet (reservekopie: .env.bak). Start opnieuw: bash scripts/klantomgeving.sh"
+    ;;
+  status)
+    status
+    ;;
+  *)
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    exit 1
+    ;;
+esac

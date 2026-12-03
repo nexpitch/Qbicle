@@ -86,6 +86,7 @@ describe('bewijs: koppeling alleen-lezen', () => {
     expect(kluisKoppelModus('microsoft365', { ...env, QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan' })).toBe('echt');
     expect(kluisKoppelModus('microsoft365', { ...env, NODE_ENV: 'production' })).toBe('uit');
     expect(kluisKoppelModus('google', { ...env, QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan', NODE_ENV: 'production' })).toBe('uit');
+    expect(kluisKoppelModus('google', { QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan', QBICLE_ECHTE_KOPPELINGEN: 'google-workspace', QBICLE_GOOGLE_SLEUTEL: '/geheim/google-sleutel.json' })).toBe('echt');
   });
 });
 

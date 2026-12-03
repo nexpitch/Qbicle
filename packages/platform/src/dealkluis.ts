@@ -146,8 +146,10 @@ export type KoppelModus = 'echt' | 'test' | 'uit';
  */
 export function kluisKoppelModus(bron: KluisBron, env: Record<string, string | undefined> = process.env): KoppelModus {
   const lijst = (env.QBICLE_ECHTE_KOPPELINGEN ?? '').split(',').map((x) => x.trim());
+  // In .env heet de Google-koppeling google-workspace; 'google' mag ook.
+  const genoemd = bron === 'google' ? lijst.includes('google') || lijst.includes('google-workspace') : lijst.includes(bron);
   const sleutels = bron === 'microsoft365' ? Boolean(env.QBICLE_M365_CLIENT_ID && env.QBICLE_M365_CLIENT_SECRET) : Boolean(env.QBICLE_GOOGLE_SLEUTEL);
-  if (env.QBICLE_AUDIT_ECHTE_KOPPELINGEN === 'aan' && lijst.includes(bron) && sleutels) return 'echt';
+  if (env.QBICLE_AUDIT_ECHTE_KOPPELINGEN === 'aan' && genoemd && sleutels) return 'echt';
   return env.NODE_ENV === 'production' ? 'uit' : 'test';
 }
 

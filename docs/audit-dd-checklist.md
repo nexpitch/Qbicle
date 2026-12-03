@@ -86,7 +86,7 @@ Een antwoord in de vragenlijst is een claim. Op het tabblad **Bewijs** maakt de 
 
 Rechten: eigenaar en verkoper voegen toe en verwijderen; meelezers lezen en downloaden; elke download staat in het logboek (`deal.document_gedownload`).
 
-Aanzetten van echte koppelingen (anders nagebootst buiten productie, uit in productie):
-- `QBICLE_AUDIT_ECHTE_KOPPELINGEN=aan` plus de bron in `QBICLE_ECHTE_KOPPELINGEN` en de sleutels (`QBICLE_M365_CLIENT_ID/SECRET`, `QBICLE_GOOGLE_SLEUTEL`).
+Aanzetten van echte koppelingen (anders nagebootst buiten productie, uit in productie). Lokaal in één stap: `bash scripts/audit-koppelingen.sh aan` (zet de vlag in je eigen `.env`, maakt een reservekopie en zegt wat nog ontbreekt), daarna `bash scripts/klantomgeving.sh`. Op een server hoort de vlag in de omgeving van de web-container, niet als GitHub-variabele.
+- `QBICLE_AUDIT_ECHTE_KOPPELINGEN=aan` plus `microsoft365` en/of `google-workspace` in `QBICLE_ECHTE_KOPPELINGEN` en de sleutels (`QBICLE_M365_CLIENT_ID/SECRET`; Google: `geheim/google-sleutel.json` met `QBICLE_GOOGLE_SLEUTEL_WEB=/geheim/google-sleutel.json`).
 - Microsoft: redirect-URI `<audit-adres>/audit/koppeling/microsoft365/terug` toevoegen aan de app-registratie.
 - OSV: uitgaand verkeer naar `api.osv.dev` toestaan; `QBICLE_OSV=uit` zet het uit (dan "niet gecontroleerd").
