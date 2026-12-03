@@ -72,6 +72,64 @@ describe.skipIf(!hasDb)('meldingen, systeemstatus en helpcentrum', () => {
     expect(JSON.stringify(j)).not.toContain('hulp');
   });
 
+  it('vinkje in de kop houdt het menu: statuspagina opent met dezelfde organisatie (2-12-2026)', async () => {
+    const overzicht = await (await web.request(`/o/${org}/overzicht`, { headers: { cookie } })).text();
+    const vinkje = overzicht.match(/<a class="top-icoon" href="([^"]+)" data-status-bron/)?.[1];
+    expect(vinkje).toBe(`/status?org=${org}`);
+    // Ook de links onderaan houden de organisatie vast.
+    expect(overzicht).toContain(`href="/status?org=${org}">Systeemstatus</a>`);
+    expect(overzicht).toContain(`href="/help?org=${org}">Help</a>`);
+    // Volg de link: het hoofdmenu van de organisatie staat er nog, en het vinkje is de huidige pagina.
+    const status = await (await web.request(vinkje!, { headers: { cookie } })).text();
+    expect(status).toContain(`href="/o/${org}/acties"`);
+    expect(status).toContain(`href="/o/${org}/assets"`);
+    expect(status).toMatch(/<a class="top-icoon" href="[^"]+" data-status-bron="\/status.json" aria-label="Systeemstatus van Qbicle" title="Systeemstatus" aria-current="page"/);
+    // Zonder inlog blijft de pagina openbaar, met het publieke menu.
+    const publiek = await (await web.request(`/status?org=${org}`)).text();
+    expect(publiek).toContain('href="/inloggen"');
+    expect(publiek).not.toContain('Hulp BV');
+  });
+
+  it('Waarom-links en het helpcentrum houden het menu van de organisatie vast', async () => {
+    // "Hoe lees ik dit?" op de statuspagina en "Wat staat hier?" op meldingen.
+    const status = await (await web.request(`/status?org=${org}`, { headers: { cookie } })).text();
+    expect(status).toContain(`href="/help/systeemstatus?org=${org}"`);
+    const meldingen = await (await web.request(`/o/${org}/meldingen`, { headers: { cookie } })).text();
+    expect(meldingen).toContain(`href="/help/meldingen?org=${org}"`);
+    // In een artikel: kruimelpad, zie ook en links in de tekst zelf.
+    const art = await (await web.request(`/help/systeemstatus?org=${org}`, { headers: { cookie } })).text();
+    expect(art).toContain(`href="/o/${org}/acties"`);
+    expect(art).toContain(`href="/help?org=${org}">Helpcentrum</a>`);
+    expect(art).not.toMatch(/href="\/(help|status)(\/[a-z0-9-]+)?"/);
+    // Zoeken neemt de organisatie mee.
+    const help = await (await web.request(`/help?org=${org}`, { headers: { cookie } })).text();
+    expect(help).toContain(`<input type="hidden" name="org" value="${org}"/>`);
+    // Uitgelogd: gewone links, geen parameters.
+    expect(await (await web.request('/status')).text()).toContain('href="/help/systeemstatus"');
+  });
+
+  it('vinkje in het partnerportaal houdt het partnermenu vast', async () => {
+    const vlag = process.env.QBICLE_PARTNERPORTAAL;
+    process.env.QBICLE_PARTNERPORTAAL = 'aan';
+    try {
+      const uid = (await p.pool.query("SELECT id FROM app_user WHERE email = 'hulp@test.nl'")).rows[0].id;
+      const partner = (await p.pool.query("INSERT INTO organization (name, kind, created_by) VALUES ('Hulp IT', 'it-partner', $1) RETURNING id", [uid])).rows[0].id;
+      await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')", [partner, uid]);
+      const status = await (await web.request(`/status?partner=${partner}`, { headers: { cookie } })).text();
+      expect(status).toContain(`href="/p/${partner}"`);
+      expect(status).toContain(`href="/p/${partner}/commissie"`);
+      expect(status).toContain(`href="/status?partner=${partner}"`);
+      expect(status).toContain(`href="/help/systeemstatus?partner=${partner}"`);
+      const help = await (await web.request(`/help/meldingen?partner=${partner}`, { headers: { cookie } })).text();
+      expect(help).toContain(`href="/p/${partner}"`);
+      // Geen lid: geen partnermenu, ook niet met een geldig id.
+      expect(await (await web.request(`/status?partner=${partner}`)).text()).not.toContain('Hulp IT');
+    } finally {
+      if (vlag === undefined) delete process.env.QBICLE_PARTNERPORTAAL;
+      else process.env.QBICLE_PARTNERPORTAAL = vlag;
+    }
+  });
+
   it('helpcentrum: openbaar, zoeken, artikel; vraag stellen wordt een ticket', async () => {
     expect(await (await web.request('/help')).text()).toContain('Hoe kunnen we helpen?');
     expect(await (await web.request('/help?q=dmarc')).text()).toContain('Wat is DMARC en waarom heb je het nodig?');

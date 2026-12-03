@@ -28,7 +28,7 @@ Alle pakketten en prijzen staan in **`config/abonnementen.json`** (euro's per ma
 
 - **Betalen**: €29 per maand excl. btw, jaarlijks vooraf: €348 excl. btw (€421,08 incl. 21% btw). Dat is het bestaande jaarabonnement, dus incasso, facturen, verlengen en opzeggen werken zoals bij MKB en Business per jaar.
 - **Looptijd**: 1 jaar vast, daarna stilzwijgend met een jaar verlengd, opzegtermijn 1 maand (algemene regel).
-- **Proef**: de 14 dagen proef met betaalmethode vooraf blijft. Na de proef volgt de eerste jaarbetaling; Start je proef zegt dat je dan 1 jaar vastzit.
+- **Proef**: de proef met betaalmethode vooraf blijft (sinds 2-12-2026 7 dagen). Na de proef volgt de eerste jaarbetaling; Start je proef zegt dat je dan 1 jaar vastzit.
 - **In de code**: `intervalVoorPakket()` (catalog.ts) zet een keuze voor maandelijks bij Start om naar jaarlijks: bij aanmelden (ook als "Per maand" aan staat), proef, pakket wijzigen en partnerportaal. Pakket wijzigen toont bij Start alleen de jaaroptie. Van MKB per maand naar Start = Start per jaar, na de lopende periode.
 - **Teksten**: aanmeldpagina, Abonnement, Start je proef en de website zeggen "alleen als jaarabonnement (€348 per jaar)".
 - **Jurist**: punt 96 (jaarcontract voor een instappakket, verlenging met een jaar, informatie vooraf).
@@ -81,19 +81,21 @@ Rechten: alleen de **eigenaar** betaalt, wijzigt het pakket of zegt op. Een behe
 
 ## Proef met betaalmethode vooraf (Erik, 1-12-2026)
 
+**Wijziging 2-12-2026 (Erik):** "ik wil ipv 14 dagen, terug naar 7 dagen gratis." `proefDagen` is 7 en `herinneringDagenVoorEinde` 2: de herinneringsmail gaat op dag 5, de eerste incasso op dag 7. Proeven die al liepen houden hun einddatum (`trial_ends_at` staat vast bij de start). Waar hieronder nog 14 dagen of drie dagen staat, lees 7 en twee.
+
 Erik: drie pakketten, de €0-kaart weg, op de homepage een gratis analyse en daarna 14 dagen gratis een pakket naar keuze, met de betaalmethode "direct in het begin" en binnen 14 dagen opzeggen. Zo werkt het:
 
 | Stap | Wat de klant ziet | In de code |
 |---|---|---|
 | 1. Aanmelden met een pakket | Inloglink, daarna **Start je proef** (`/o/:org/proef`): "Geen kosten als je opzegt vóór [datum]", wat er na de proef wordt afgeschreven, één knop "Kies je betaalmethode" | Organisatie = gratis basisaccount, keuze in `organization.trial_plan`/`trial_interval` (migratie 0093). `/o/:org/welkom` stuurt door naar `/proef` zolang de keuze openstaat. |
 | 2. Betaalmethode | iDEAL (machtiging voor incasso) of creditcard, €0,01 om de rekening te bevestigen. Met een bestaande machtiging start de proef zonder betaling. | `startProefMetBetaalmethode`: betaling met `purpose = 'bevestiging'`, soort `eerste` bij de provider, geen factuur. |
-| 3. Proef loopt (14 dagen) | Alles van het gekozen pakket. Bij Abonnement: "Geen kosten als je opzegt vóór [datum]", geen knop "Nu betalen". | `syncPayment` legt de machtiging vast en maakt het abonnement: `status = 'proef'`, `trial_mandate = true`. |
-| 4. Herinnering | Drie dagen voor het einde één mail: eerste regel "Geen kosten als je opzegt vóór [datum]", bedrag, link naar Abonnement. | `verstuurProefHerinneringen` (worker, elke planronde, één keer per proef via `trial_reminder_sent_at`). |
+| 3. Proef loopt (7 dagen) | Alles van het gekozen pakket. Bij Abonnement: "Geen kosten als je opzegt vóór [datum]", geen knop "Nu betalen". | `syncPayment` legt de machtiging vast en maakt het abonnement: `status = 'proef'`, `trial_mandate = true`. |
+| 4. Herinnering | Twee dagen voor het einde (dag 5) één mail: eerste regel "Geen kosten als je opzegt vóór [datum]", bedrag, link naar Abonnement. | `verstuurProefHerinneringen` (worker, elke planronde, één keer per proef via `trial_reminder_sent_at`). |
 | 5. Eerste incasso | Op de einddatum automatisch. Zolang de bank bezig is (tot 7 dagen) houdt de klant alles. | Cockpit-incassobatch (ook de dagelijkse agent, PR 131) neemt proeven met machtiging mee, periode vanaf `trial_ends_at`. Daarna gewone verlenging. |
 | Opzeggen in de proef | Stopt direct, niets betaald, geen incasso. Klant houdt het gratis basisaccount (1 domein, elke 30 dagen een controle). | `cancelSubscription`: `beeindigd` + `basis_since`. |
 | Geen betaalmethode gegeven | Blijft het gratis basisaccount, met de keuze klaar op `/o/:org/proef`. | |
 
-Instellen in `config/abonnementen.json` onder `proef`: `betaalmethodeVooraf` (aan/uit), `bevestigingsbedrag` (0,01) en `herinneringDagenVoorEinde` (3). Een basisaccount dat later een pakket kiest (Abonnement, Pakket wijzigen), gaat ook via Start je proef. Een organisatie die al eens een abonnement had, krijgt geen tweede proef. Factuurklanten (cockpit) en klanten die een IT-partner aanmaakt, krijgen de oude proef zonder machtiging; voor partnerklanten volgt dat nog (de klant geeft dan zelf de betaalmethode na het accepteren van de uitnodiging).
+Instellen in `config/abonnementen.json` onder `proef`: `betaalmethodeVooraf` (aan/uit), `bevestigingsbedrag` (0,01) en `herinneringDagenVoorEinde` (2). Een basisaccount dat later een pakket kiest (Abonnement, Pakket wijzigen), gaat ook via Start je proef. Een organisatie die al eens een abonnement had, krijgt geen tweede proef. Factuurklanten (cockpit) en klanten die een IT-partner aanmaakt, krijgen de oude proef zonder machtiging; voor partnerklanten volgt dat nog (de klant geeft dan zelf de betaalmethode na het accepteren van de uitnodiging).
 
 **Samen met de abonnementsregels**: upgrade tijdens de proef gaat direct in (geen bijbetaling, er is nog niets betaald); downgrade en termijnwissel ook direct, omdat er nog geen betaalde periode is. Na de eerste incasso gelden de gewone regels: upgrade direct naar rato, downgrade na de betaalde periode, opzegtermijn 1 maand, stilzwijgend verlengd met dezelfde termijn. Een jaarcontract begint dus op de einddatum van de proef. Juristvragen: punten 90 tot en met 95 in `website/juridisch/5-open-punten-jurist.md` (projectbestanden).
 

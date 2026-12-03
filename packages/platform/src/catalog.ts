@@ -162,7 +162,7 @@ export interface ProefRegels {
   herinneringDagenVoorEinde: number;
 }
 
-export const STANDAARD_PROEF: ProefRegels = { betaalmethodeVooraf: true, bevestigingCenten: 1, herinneringDagenVoorEinde: 3 };
+export const STANDAARD_PROEF: ProefRegels = { betaalmethodeVooraf: true, bevestigingCenten: 1, herinneringDagenVoorEinde: 2 };
 
 export const STANDAARD_COMMISSIE: PartnerCommissieRegels = { procent: 20, uitbetaalDrempelCenten: 15_000 };
 
@@ -286,7 +286,7 @@ export function parseCatalog(raw: unknown): Catalog {
     uitbetaalDrempelCenten: pc.uitbetalenVanaf === undefined ? STANDAARD_COMMISSIE.uitbetaalDrempelCenten : euros(pc.uitbetalenVanaf, 'partnerCommissie.uitbetalenVanaf'),
   };
   const pr = (r.proef ?? {}) as Record<string, unknown>;
-  const proefDagen = int(r.proefDagen ?? 14, 'proefDagen');
+  const proefDagen = int(r.proefDagen ?? 7, 'proefDagen');
   const proef: ProefRegels = {
     betaalmethodeVooraf: pr.betaalmethodeVooraf === undefined ? STANDAARD_PROEF.betaalmethodeVooraf : pr.betaalmethodeVooraf === true,
     bevestigingCenten: pr.bevestigingsbedrag === undefined ? STANDAARD_PROEF.bevestigingCenten : euros(pr.bevestigingsbedrag, 'proef.bevestigingsbedrag'),

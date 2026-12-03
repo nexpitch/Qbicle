@@ -91,15 +91,43 @@
   function showError(form, text, upgrade) {
     var box = form.querySelector('.form-fout');
     if (!box) { box = document.createElement('p'); box.className = 'form-fout'; box.setAttribute('role', 'alert'); form.prepend(box); }
-    box.textContent = text;
+    box.textContent = '';
+    var zin = document.createElement('span');
+    zin.className = 'form-fout-tekst';
+    zin.textContent = text;
+    box.appendChild(zin);
     // Niet in je pakket (Qbicle Start): één zin, één knop naar het pakket waarin het wel zit.
     if (upgrade && upgrade.url && /^\/o\//.test(upgrade.url)) {
       var a = document.createElement('a');
       a.className = 'btn klein upgrade-knop'; a.href = upgrade.url; a.textContent = upgrade.knop || 'Pakket bekijken';
       box.appendChild(a);
     }
+    // Een melding blijft nooit voor altijd staan: wegklikken met het kruisje, Esc of ergens anders klikken.
+    var sluit = document.createElement('button');
+    sluit.type = 'button'; sluit.className = 'form-fout-sluit'; sluit.setAttribute('aria-label', 'Melding sluiten'); sluit.textContent = '×';
+    box.appendChild(sluit);
     box.hidden = false;
   }
+  function verbergFouten(behalve) {
+    document.querySelectorAll('.form-fout:not([hidden])').forEach(function (f) {
+      if (behalve && behalve.contains(f)) return;
+      f.hidden = true;
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var t = e.target instanceof Element ? e.target : null;
+    if (!t) return;
+    var sluit = t.closest('.form-fout-sluit');
+    if (sluit) { sluit.closest('.form-fout').hidden = true; return; }
+    // Klik buiten het formulier van de melding: dat is een nieuwe actie, de oude melding gaat weg.
+    verbergFouten(t.closest('form'));
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') verbergFouten(null); });
+  document.addEventListener('input', function (e) {
+    var f = e.target instanceof Element ? e.target.closest('form') : null;
+    var err = f && f.querySelector('.form-fout:not([hidden])');
+    if (err) err.hidden = true;
+  });
 
   // Tijdstip zoals op de server: "vandaag om 09:56" of "op 29 november om 09:56".
   function controleTijd(iso) {
@@ -248,6 +276,9 @@
         // Toon een waarde uit het antwoord (bijv. een deellink) in plaats van te herladen.
         var out = document.getElementById(form.dataset.toonIn || '');
         var waarde = String(pick(r.json, form.dataset.toonVeld) ?? '');
+        // Alleen invoervelden kun je selecteren; een <output> heeft wel .value maar geen .select()
+        // (dat gaf na een gelukte "Dit wil ik" ten onrechte "Geen verbinding met Qbicle").
+        var veld = out instanceof HTMLInputElement || out instanceof HTMLTextAreaElement;
         if (out && 'value' in out) { out.value = waarde; out.hidden = false; }
         else if (out) { out.textContent = waarde; out.hidden = false; }
         // Sjablonen naast het formulier (bijv. het bericht voor de webbouwer) met de waarde invullen.
@@ -264,7 +295,9 @@
           blok.querySelectorAll('[data-href-sjabloon]').forEach(function (el) { el.setAttribute('href', vul(el.getAttribute('data-href-sjabloon'), true)); });
           blok.querySelectorAll('[data-sjabloon-tekst]').forEach(function (el) { el.textContent = vul(el.getAttribute('data-sjabloon-tekst'), false); });
         }
-        if (out && 'value' in out) { out.focus(); out.select(); }
+        // Eenmalige actie (bijv. "Dit wil ik"): knop weg, alleen de rustige bevestiging blijft staan.
+        if (form.hasAttribute('data-verberg-knop')) buttons.forEach(function (b) { if (!b.classList.contains('form-fout-sluit')) b.hidden = true; });
+        if (veld) { out.focus(); out.select(); }
         return;
       }
       blijft = true;
