@@ -2,7 +2,10 @@
 # Haalt het openbare MAC-prefixregister van de IEEE op (MA-L, MA-M, MA-S) en voegt het samen.
 # Gebruik: bash scripts/oui-update.sh data/oui.csv  en zet daarna QBICLE_OUI_FILE=data/oui.csv
 # Het register verandert wekelijks; eens per maand bijwerken is genoeg.
-set -euo pipefail
+set -Eeuo pipefail
+# Nooit stil stoppen: zeg waar het misging (alleen in het hoofdscript, niet dubbel vanuit subshells).
+# shellcheck disable=SC2154 # $code wordt in de trap zelf gezet
+trap 'code=$?; [[ ${BASH_SUBSHELL:-0} -eq 0 ]] && echo "Er ging iets mis in $0 (regel $LINENO, foutcode $code). Het script is gestopt." >&2; exit $code' ERR
 out="${1:-data/oui.csv}"
 mkdir -p "$(dirname "$out")"
 tmp="$(mktemp -d)"
