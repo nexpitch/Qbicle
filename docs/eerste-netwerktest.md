@@ -33,6 +33,7 @@ Vraagt macOS of Docker of Terminal "apparaten in je lokale netwerk" mag vinden: 
 Geen brede poortscan, geen banners of versies uitlezen, niet inloggen, geen kwetsbaarheden uitproberen, niets veranderen op het modem.
 Riskante beheerpoorten (Telnet hoog; FTP, RTSP, RDP en VNC midden) tellen mee in het risico van het apparaat. Webbeheer, SSH
 en SMB staan er als informatie bij. Zonder de tweede ja staat bovenaan eerlijk "beheerpoorten: niet gecontroleerd".
+Alleen adressen in het eigen /24, niet in een VPN- of Docker-netwerk dat in de ARP-tabel staat.
 Code: `packages/devices/src/beheerpoorten.ts` (alleen Node `net`, geen nmap/masscan of andere scanner).
 Alles blijft op je computer in `netwerk/` (staat in `.gitignore`: bevat MAC-adressen).
 Elke run bewaart de inventaris als `netwerk/inventaris-<datum>.json`.

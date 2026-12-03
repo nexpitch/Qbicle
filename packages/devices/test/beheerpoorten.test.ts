@@ -4,9 +4,11 @@ import { BEHEERPOORTEN, beheerpoortRisico, controleerBeheerpoorten, tcpOpen } fr
 import { deviceRows } from '../src/rapport.ts';
 
 describe('beheerpoorten-check (eigen netwerk)', () => {
-  it('meldt alleen open poorten en slaat publieke adressen over', async () => {
+  it('meldt alleen open poorten en blijft binnen het eigen subnet', async () => {
     const gevraagd: string[] = [];
-    const open = await controleerBeheerpoorten(['192.168.2.40', '8.8.8.8', '192.168.2.40'], {
+    // 8.8.8.8 is openbaar, 10.8.0.5 is een VPN- of ander privénetwerk, 172.17.0.2 Docker: allemaal overslaan.
+    const open = await controleerBeheerpoorten(['192.168.2.40', '8.8.8.8', '10.8.0.5', '172.17.0.2', '192.168.2.40', '192.168.2.255'], {
+      subnet: '192.168.2.0/24',
       connect: async (ip, poort) => {
         gevraagd.push(`${ip}:${poort}`);
         return ip === '192.168.2.40' && (poort === 23 || poort === 80);
@@ -19,8 +21,15 @@ describe('beheerpoorten-check (eigen netwerk)', () => {
     expect(open.has('8.8.8.8')).toBe(false);
   });
 
+  it('doet niets bij een te groot of openbaar subnet', async () => {
+    let n = 0;
+    const open = await controleerBeheerpoorten(['10.0.5.5'], { subnet: '10.0.0.0/16', connect: async () => (n++, true) });
+    expect(n).toBe(0);
+    expect(open.size).toBe(0);
+  });
+
   it('telt een fout als dicht', async () => {
-    const open = await controleerBeheerpoorten(['10.0.0.5'], { connect: async () => { throw new Error('x'); } });
+    const open = await controleerBeheerpoorten(['10.0.0.5'], { subnet: '10.0.0.0/24', connect: async () => { throw new Error('x'); } });
     expect(open.size).toBe(0);
   });
 
