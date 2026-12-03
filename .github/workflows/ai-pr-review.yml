@@ -19,9 +19,9 @@ name: AI-securityreview per PR
 #   extra drempel naast menselijke review, geen vervanging.
 #
 # Kosten (docs/modelkeuze.md): Opus met inspanning high alleen bij gevoelige onderdelen,
-# anders Sonnet met medium; een budgetplafond per review; en een eerder "Mergen: ja" voor
-# precies dezelfde diff (zelfde agentdefinitie en model) wordt hergebruikt zonder nieuwe
-# modelaanroep. Dat gebeurt vooral na het bijwerken van een branch met main of een herhaalde run.
+# anders Sonnet met medium, en een budgetplafond per review. Een eerder oordeel hergebruiken
+# doen we bewust niet: elke workflow schrijft als github-actions[bot], dus een opmerking is geen
+# betrouwbaar bewijs van een eerdere review (securityreview PR 187).
 #
 # Aanzetten: repository-secret ANTHROPIC_API_KEY (dezelfde als de wekelijkse review) en
 # repository-variabele QBICLE_PR_REVIEW=aan. Zonder die variabele slaat hij over.
@@ -55,11 +55,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      # Alleen lezen: eerdere opmerkingen van deze workflow zoeken (hergebruik van een oordeel).
-      pull-requests: read
-    outputs:
-      hash: ${{ steps.eerder.outputs.hash }}
-      hergebruik: ${{ steps.eerder.outputs.hergebruik }}
     env:
       HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
       IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
@@ -104,42 +99,7 @@ jobs:
           git checkout "$basis" -- .claude CLAUDE.md
           # Momentopname: na de review mag alleen review/ veranderd zijn.
           git -c core.quotePath=false status --porcelain --untracked-files=all --ignored | cut -c4- | grep -vE '^"?(review|\.claude-pr)/' | sort > "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"; chmod 444 "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"
-      - name: Eerder oordeel over precies deze wijziging
-        id: eerder
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MODEL: ${{ steps.diff.outputs.gevoelig == 'ja' && 'opus' || 'sonnet' }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          # Vingerafdruk van wat de agent zou beoordelen: diff, agentdefinitie en model. De hash
-          # gaat via de job-output naar het oordeel (niet via review/, waar de agent mag schrijven).
-          hash="$( { cat review/pr.diff review/architect.md; printf '%s\n' "$MODEL"; } | sha256sum | cut -d' ' -f1)"
-          echo "hash=$hash" >> "$GITHUB_OUTPUT"
-          # Alleen opmerkingen van deze workflow zelf tellen: iedereen kan bij een openbare PR reageren.
-          # Lukt het zoeken niet, dan gewoon een nieuwe review (nooit een oordeel aannemen).
-          vorige=""
-          for pagina in 1 2 3 4 5; do
-            json="$(gh api "repos/${{ github.repository }}/issues/$PR/comments?per_page=100&page=$pagina" || echo '[]')"
-            deel="$(printf '%s' "$json" | jq -r --arg m "<!-- architect-diff: $hash -->" \
-              '.[] | select(.user.login == "github-actions[bot]" and (.body | contains($m))) | .body | @base64' || true)"
-            if [[ -n "$deel" ]]; then vorige="$(printf '%s\n' "$deel" | tail -1)"; fi
-            if [[ "$(printf '%s' "$json" | jq 'length' || echo 0)" -lt 100 ]]; then break; fi
-          done
-          hergebruik=nee
-          if [[ -n "$vorige" ]]; then
-            body="$(printf '%s' "$vorige" | base64 -d)"
-            # Alleen een eenduidig "Mergen: ja" hergebruiken; bij "nee" of "ja na fix" opnieuw kijken.
-            if [[ "$(printf '%s\n' "$body" | grep -cE '^[[:space:]]*Mergen:')" == 1 ]] && printf '%s\n' "$body" | grep -qxE 'Mergen: ja[[:space:]]*'; then
-              hergebruik=ja
-              printf '%s\n\n%s\n' \
-                "Deze wijziging is eerder beoordeeld (zelfde diff, zelfde agentdefinitie en model). Oordeel hergebruikt zonder nieuwe modelaanroep; de bevindingen staan in de eerdere opmerking." \
-                "Mergen: ja" > review/uitkomst.md
-            fi
-          fi
-          echo "hergebruik=$hergebruik" >> "$GITHUB_OUTPUT"
-          echo "Eerder oordeel hergebruikt: $hergebruik" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: anthropics/claude-code-action@v1
-        if: steps.eerder.outputs.hergebruik != 'ja'
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           # Eigen token meegeven: anders haalt de action via OIDC een GitHub App-token op
@@ -218,7 +178,6 @@ jobs:
         if: steps.filter.outputs.schoon == 'ja'
         env:
           GH_TOKEN: ${{ github.token }}
-          DIFF_HASH: ${{ needs.review.outputs.hash }}
         run: |
           {
             echo "### AI-securityreview (architect-agent)"
@@ -227,8 +186,6 @@ jobs:
             echo
             echo "---"
             echo "_Automatische review, alleen advies. Gegenereerd door [Claude Code](https://claude.ai/code)._"
-            # Vingerafdruk van de beoordeelde diff, voor hergebruik bij een volgende run.
-            if [[ "$DIFF_HASH" =~ ^[0-9a-f]{64}$ ]]; then echo "<!-- architect-diff: $DIFF_HASH -->"; fi
           } > /tmp/opmerking.md
           gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" -F body=@/tmp/opmerking.md
       - name: Oordeel (poort)
