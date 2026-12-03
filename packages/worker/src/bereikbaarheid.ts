@@ -102,6 +102,8 @@ export async function bereikDoelen(
         AND d.verified_at IS NOT NULL
         AND a.last_seen > $1::timestamptz - interval '14 days'
         AND NOT EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name)
+        -- Wees naar een intern adres: pas na een uur opnieuw proberen, zodat zulke websites de ronde niet vullen.
+        AND NOT EXISTS (SELECT 1 FROM website_niet_gecontroleerd x WHERE x.asset_id = a.id AND x.laatst_at > $1::timestamptz - interval '1 hour')
         AND (b.laatst_at IS NULL
              OR b.laatst_at < $1::timestamptz - make_interval(secs => (CASE WHEN n.nieuw AND s.plan = 'business' THEN $5::int ELSE $2::int END) * 60 - 20)
              OR (n.nieuw AND b.herhaal_at <= $1::timestamptz))
@@ -233,8 +235,16 @@ export async function runBereikbaarheid(
         while (i < doelen.length) {
           const d = doelen[i++]!;
           const u = await controleerBereikbaar(d.url, opts.fetch);
-          // Intern adres: niet gecontroleerd. Niet opslaan, niet als plat tellen.
-          if (u.nietGecontroleerd) continue;
+          // Intern adres: niet gecontroleerd. Niet als plat of in orde tellen; de laatst gemeten stand blijft
+          // staan ("niet gecontroleerd" is nooit "in orde"). Pas over een uur opnieuw.
+          if (u.nietGecontroleerd) {
+            await ctx.pool.query(
+              `INSERT INTO website_niet_gecontroleerd (asset_id, organization_id, laatst_at) VALUES ($1, $2, $3)
+               ON CONFLICT (asset_id) DO UPDATE SET laatst_at = EXCLUDED.laatst_at`,
+              [d.assetId, d.organizationId, opts.now ?? new Date()],
+            );
+            continue;
+          }
           res.gecontroleerd++;
           if (!u.ok) res.neer++;
           // Vlag aan: eerst alle metingen, dan pas beslissen (zijn wij het zelf?).

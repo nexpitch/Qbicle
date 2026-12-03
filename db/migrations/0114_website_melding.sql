@@ -18,6 +18,8 @@
 -- 9. website_melding_afmelding: wie zich afmeldde, blijft afgemeld voor die organisatie, ook als het
 --    e-mailadres van het contact wordt gewijzigd en weer teruggezet. Alleen een hash van het adres.
 -- 10. website_melding_uitnodiging: verstuurde bevestigingsmails per adres (hash), voor de limieten.
+-- 11. website_niet_gecontroleerd: websites die naar een intern adres wijzen. Daar verbinden we niet mee;
+--     ze komen pas na een uur weer aan de beurt, zodat ze de ronde niet vullen. Geldt ook zonder vlag.
 
 CREATE TABLE website_melding (
   organization_id     uuid PRIMARY KEY REFERENCES organization(id) ON DELETE CASCADE,
@@ -133,11 +135,17 @@ CREATE TABLE website_melding_uitnodiging (
 );
 CREATE INDEX website_melding_uitnodiging_adres_idx ON website_melding_uitnodiging (email_hash, at DESC);
 
+CREATE TABLE website_niet_gecontroleerd (
+  asset_id         uuid PRIMARY KEY REFERENCES asset(id) ON DELETE CASCADE,
+  organization_id  uuid NOT NULL REFERENCES organization(id) ON DELETE CASCADE,
+  laatst_at        timestamptz NOT NULL
+);
+
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qbicle_app') THEN
     GRANT SELECT, INSERT, UPDATE, DELETE ON website_melding, website_melding_ontvanger, website_melding_uit,
-      website_snelheid_uur, website_storing, website_melding_mail, website_melding_afmelding, website_melding_uitnodiging TO qbicle_app;
+      website_snelheid_uur, website_storing, website_melding_mail, website_melding_afmelding, website_melding_uitnodiging, website_niet_gecontroleerd TO qbicle_app;
     GRANT USAGE, SELECT ON SEQUENCE website_melding_mail_id_seq, website_melding_uitnodiging_id_seq TO qbicle_app;
   END IF;
 END

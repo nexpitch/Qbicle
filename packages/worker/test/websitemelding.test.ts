@@ -180,6 +180,9 @@ describe.skipIf(!hasDb)('mail bij websitestoring', () => {
     expect(naarContact.headers?.['List-Unsubscribe']).toContain('/meldingen/website/afmelden/');
     expect(naarContact.headers?.['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
     expect(mails().find((m) => m.to === anna.email)!.opmaak?.afmelden).toBeUndefined();
+    // Aan een contactpersoon: de website, niet de organisatienaam (vrije tekst van de klant).
+    expect(JSON.stringify(naarContact)).not.toContain('Bakkerij Jansen');
+    expect(JSON.stringify(mails().find((m) => m.to === anna.email))).toContain('Bakkerij Jansen');
 
     const afmeld = naarContact.opmaak!.afmelden!.split('/').at(-1)!;
     expect(await afmeldenWebsiteContact(p, afmeld)).toEqual({ organisatie: 'Bakkerij Jansen' });
@@ -253,6 +256,15 @@ describe.skipIf(!hasDb)('mail bij websitestoring', () => {
     expect(await controleerBereikbaar('http://127.0.0.1/')).toMatchObject({ ok: false, nietGecontroleerd: true });
     expect(await controleerBereikbaar('http://[::1]/')).toMatchObject({ nietGecontroleerd: true });
     expect(await controleerBereikbaar('http://localhost/')).toMatchObject({ nietGecontroleerd: true });
+    // In de ronde: geen storing, niet als plat geteld, en pas na een uur weer aan de beurt.
+    const intern = (async () => {
+      throw Object.assign(new Error('fetch failed'), { cause: Object.assign(new Error('intern adres'), { code: 'EQBICLE_PRIVATE_ADDRESS' }) });
+    }) as unknown as typeof fetch;
+    expect(await runBereikbaarheid(ctx, { fetch: intern, now: om(0), stand })).toMatchObject({ gecontroleerd: 0, neer: 0 });
+    expect(await runBereikbaarheid(ctx, { fetch: intern, now: om(5), stand })).toMatchObject({ gecontroleerd: 0 });
+    expect(await one(p.pool, `SELECT 1 FROM website_niet_gecontroleerd WHERE asset_id = $1`, [asset])).toBeDefined();
+    expect(await one(p.pool, `SELECT 1 FROM website_storing`)).toBeUndefined();
+    expect(await ronde(61)).toMatchObject({ gecontroleerd: 1 });
   });
 
   it('testmail gaat niet naar contactpersonen buiten het bedrijf', async () => {

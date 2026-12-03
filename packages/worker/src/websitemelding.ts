@@ -297,7 +297,8 @@ async function stuur(ctx: WorkerContext, org: string, inhoud: WebsiteMailInhoud,
   const ontvangers = await websiteOntvangers(ctx.pool, org);
   let ok = false;
   for (const o of ontvangers) {
-    const mail = websiteMail(inhoud, links(ctx, org, o.afmeldcode), now);
+    // Contactpersonen buiten het bedrijf: de websitenaam in plaats van de organisatienaam (vrije tekst van de klant).
+    const mail = websiteMail(o.afmeldcode ? { ...inhoud, organisatie: inhoud.host } : inhoud, links(ctx, org, o.afmeldcode), now);
     try {
       await ctx.mailer.send({
         to: o.email,
@@ -489,5 +490,6 @@ export async function ruimWebsiteMeldingOp(q: Q, now = new Date()): Promise<void
   await q.query(`DELETE FROM website_snelheid_uur WHERE uur < $1::timestamptz - interval '30 days'`, [now]);
   await q.query(`DELETE FROM website_melding_mail WHERE at < $1::timestamptz - interval '90 days'`, [now]);
   await q.query(`DELETE FROM website_melding_uitnodiging WHERE at < $1::timestamptz - interval '30 days'`, [now]);
+  await q.query(`DELETE FROM website_niet_gecontroleerd WHERE laatst_at < $1::timestamptz - interval '30 days'`, [now]);
   await q.query(`DELETE FROM website_storing WHERE begon_at < $1::timestamptz - interval '12 months' AND hersteld_at IS NOT NULL`, [now]);
 }

@@ -6,7 +6,7 @@ import { many, one, type Queryable } from './db.ts';
 import { PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { geldendPakket } from './pakketfuncties.ts';
-import { hit, hitAlle, LIMITS } from './ratelimit.ts';
+import { hit, hitAlle, LimietVol, LIMITS } from './ratelimit.ts';
 import { can } from './roles.ts';
 import { BEREIKBAAR_MINUTEN } from './bewaking-ritme.ts';
 import { BUSINESS_MINUTEN, websiteMail, websiteMeldingAan } from './websitemelding-regels.ts';
@@ -286,10 +286,11 @@ async function nodigContactenUit(p: Platform, userId: string, organizationId: st
     [organizationId, contacts, MAX_UITNODIGINGEN, MAX_UITNODIGINGEN_WEEK],
   );
   if (!vragen.length) return { gevraagd: 0, nietGevraagd: null };
-  const mag = await one<{ domein: string | null; abonnement: boolean }>(
+  const mag = await one<{ domein: string | null; abonnement: boolean; proef: boolean }>(
     p.pool,
     `SELECT (SELECT d.name FROM domain d WHERE d.organization_id = $1 AND d.verified_at IS NOT NULL ORDER BY d.verified_at LIMIT 1) AS domein,
-            EXISTS (SELECT 1 FROM subscription s WHERE s.organization_id = $1 AND s.status IN ('proef', 'actief')) AS abonnement`,
+            EXISTS (SELECT 1 FROM subscription s WHERE s.organization_id = $1 AND s.status IN ('proef', 'actief')) AS abonnement,
+            NOT EXISTS (SELECT 1 FROM subscription s WHERE s.organization_id = $1 AND s.status = 'actief') AS proef`,
     [organizationId],
   );
   if (!mag?.domein || !mag.abonnement) {
@@ -310,11 +311,23 @@ async function nodigContactenUit(p: Platform, userId: string, organizationId: st
     gehad.add(adres);
     try {
       await hitAlle(p.pool, [
-        [LIMITS.websiteUitnodigingPerOrg, organizationId],
+        [mag.proef ? LIMITS.websiteUitnodigingPerProefOrg : LIMITS.websiteUitnodigingPerOrg, organizationId],
         [LIMITS.websiteUitnodigingPerGebruiker, userId],
         [LIMITS.websiteUitnodigingTotaal, 'alles'],
       ]);
-    } catch {
+    } catch (err) {
+      // Totaal vol: dat kan op misbruik wijzen en raakt alle klanten. Laten zien in de cockpit.
+      if (err instanceof LimietVol && err.bucket === LIMITS.websiteUitnodigingTotaal.bucket) {
+        await p.pool
+          .query(
+            `INSERT INTO system_error AS e (fingerprint, source, message, organization_id)
+             VALUES ('websitemelding:uitnodiging-totaal', 'api', $1, $2)
+             ON CONFLICT (fingerprint) DO UPDATE SET occurrences = e.occurrences + 1, last_seen = now(), message = EXCLUDED.message,
+               organization_id = EXCLUDED.organization_id, resolved_at = NULL, resolved_by = NULL`,
+            [`Totaallimiet bevestigingsmails (${LIMITS.websiteUitnodigingTotaal.max} per dag) bereikt. Kijk of één organisatie veel uitnodigt.`, organizationId],
+          )
+          .catch(() => undefined);
+      }
       geremd = true;
       break;
     }
