@@ -105,8 +105,15 @@ het testcommando in `package.json` of een workflow), kan dus zijn eigen checks g
 
 Daarom faalt de check `Controles gewijzigd` als een PR een pad uit `config/controle-paden.txt` raakt (dat is de enige lijst). Erik leest die bestanden zelf na en
 zet dan het label **controles-nagelezen** op de PR; de check wordt dan groen. Het telt alleen
-als de eigenaar van de repository het zelf zette (niet een bot of een workflow), en het gaat er
-automatisch af bij elke nieuwe push: nieuwe commits betekent opnieuw nalezen. De check draait
+als de eigenaar van de repository het zelf zette (niet een bot of een workflow), en alleen als
+het ná de nieuwste push en ná een eventuele wissel van basisbranch is gezet. Het gaat er
+automatisch af bij elke nieuwe push of andere basisbranch: nieuwe commits betekent opnieuw nalezen.
+
+De check slaat ook aan op toegevoegde regels die een controle stilzetten of tests overslaan
+(`nosemgrep`, `gitleaks:allow`, `.skip(`, `.only(`, `@ts-ignore`, `eslint-disable`, ...), op
+toevoegingen zonder leesbare diff, en faalt bij meer dan 3000 gewijzigde bestanden. Wat hij niet
+ziet: een test die inhoudelijk zwakker wordt zonder zo'n patroon (bijvoorbeeld een verwachting
+weghalen). Dat blijft werk voor de architect-review. De check draait
 met de workflow en de lijst uit de basisbranch (`pull_request_target`) en voert geen PR-code
 uit, dus een PR kan hem niet zelf uitzetten. Daardoor draait hij pas na de merge van de PR die
 hem invoert.

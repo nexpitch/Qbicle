@@ -14,7 +14,9 @@
 ^\.dockerignore$
 ^\.semgrep/
 ^package\.json$
-^vitest\.config\.ts$
+^vitest\.(config|workspace|setup)\.[cm]?[jt]s$
+^packages/[^/]+/test/support/
+^packages/[^/]+/vitest\.(config|workspace|setup)\.[cm]?[jt]s$
 ^tsconfig(\..*)?\.json$
 ^scripts/scripts-check\.sh$
 ^scripts/pr-kwaliteitscheck\.sh$

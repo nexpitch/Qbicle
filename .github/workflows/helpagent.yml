@@ -175,7 +175,10 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      issues: write
+    # Melden en sluiten gebeurt in de job concepten-melding (alleen issues: write).
+    outputs:
+      api_fout: ${{ steps.apifout.outputs.soort }}
+      api_ok: ${{ steps.concept.outcome == 'success' }}
     services:
       postgres:
         image: postgres:16
@@ -227,25 +230,14 @@ jobs:
           cat "$RUNNER_TEMP/concepten.md" >> "$GITHUB_STEP_SUMMARY"
           if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard packages/help/artikelen)" ]; then echo "gewijzigd=0" >> "$GITHUB_OUTPUT"; else echo "gewijzigd=1" >> "$GITHUB_OUTPUT"; fi
 
-      - name: Claude-API niet beschikbaar (conceptagent)
+      - name: API-fout herkennen (conceptagent)
+        id: apifout
         if: failure() && steps.concept.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           grep -iE '"type": ?"error"|error' "$RUNNER_TEMP/concepten.log" > "$RUNNER_TEMP/concepten-fouten.log" || true
           soort="$(bash scripts/api-fout.sh herken "$RUNNER_TEMP/concepten-fouten.log")"
-          if [ -n "$soort" ]; then
-            uitleg="$(bash scripts/api-fout.sh tekst "$soort" "Helpagent-conceptagent")"
-            echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
-            echo "::error title=Claude-API niet beschikbaar (geen fout in de code)::$uitleg"
-            bash scripts/api-fout.sh meld "$soort" "Helpagent-conceptagent" ANTHROPIC_API_KEY_HELPAGENT || true
-          fi
-
-      - name: Eerdere API-melding sluiten
-        if: steps.concept.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/api-fout.sh opgelost "Helpagent" ANTHROPIC_API_KEY_HELPAGENT || true
+          case "$soort" in tegoed|sleutel|limiet|overbelast|api) ;; *) soort="" ;; esac
+          echo "soort=$soort" >> "$GITHUB_OUTPUT"
 
       - name: Alleen artikelen gewijzigd
         if: steps.concept.outputs.gewijzigd == '1'
@@ -313,3 +305,35 @@ jobs:
       - name: Automatisch samenvoegen (alleen groen, geslaagd en ingesteld)
         if: steps.risico.outputs.risico == 'groen' && steps.eval.outputs.geslaagd == '1' && vars.QBICLE_HELPAGENT_AUTOMERGE == '1'
         run: gh pr merge "${{ steps.pr.outputs.nr }}" --squash --delete-branch
+
+  concepten-melding:
+    name: Melding conceptagent
+    needs: concepten
+    if: always() && needs.concepten.result != 'skipped' && (needs.concepten.outputs.api_fout != '' || needs.concepten.outputs.api_ok == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/api-fout.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Melden of sluiten
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOORT: ${{ needs.concepten.outputs.api_fout }}
+          OK: ${{ needs.concepten.outputs.api_ok }}
+          QBICLE_EIGENAAR: ${{ vars.QBICLE_EIGENAAR }}
+        run: |
+          case "$SOORT" in tegoed|sleutel|limiet|overbelast|api|'') ;; *) SOORT=api ;; esac
+          if [ -n "$SOORT" ]; then
+            uitleg="$(bash scripts/api-fout.sh tekst "$SOORT" "Helpagent-conceptagent")"
+            echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Claude-API niet beschikbaar (geen fout in de code)::$uitleg"
+            bash scripts/api-fout.sh meld "$SOORT" "Helpagent-conceptagent" ANTHROPIC_API_KEY_HELPAGENT
+            exit 1
+          fi
+          bash scripts/api-fout.sh opgelost "Helpagent" ANTHROPIC_API_KEY_HELPAGENT
