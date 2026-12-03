@@ -18,11 +18,11 @@ Lokaal bekijken: zet `QBICLE_ONTWERP_V08=aan` in `.env` en start `bash scripts/k
 
 ## Stappen
 
-1. **Thema en verhaalplaat (deze stap).** Extra stijllaag `apps/web/src/static/v08.css`, laadt ná `qbicle.css`
+1. **Thema en verhaalplaat (gemerged, PR 195).** Extra stijllaag `apps/web/src/static/v08.css`, laadt ná `qbicle.css`
    als de vlag aan staat. Geen andere opbouw of tekst, dus elke pagina, elk filter en elke recente functie krijgt
    vanzelf de nieuwe stijl. Het urgentieblok op Overzicht (`.stand`) wordt de donkere verhaalplaat.
 2. **Overzicht in de indeling van demo v2.** Groet met "Qbicle kijkt mee", band "Vandaag voor je gedaan",
-   open acties als één verdeelde balk. Raakt `dashboard.tsx`, dus pas na de open PR's op dat bestand.
+   open acties als één verdeelde balk. Onderdelen in `apps/web/src/pages/overzicht-v08.tsx`, zie hieronder.
 3. **Partnerportaal.**
 4. **Openbare pagina's en website** (aanmelden, gratis check, status) in Nachtglas.
 5. **Vlag standaard aan**, oude regels uit `qbicle.css` halen en `docs/designsysteem.md` bijwerken.
@@ -51,4 +51,20 @@ Lokaal bekijken: zet `QBICLE_ONTWERP_V08=aan` in `.env` en start `bash scripts/k
 - Gloed alleen in de verhaalplaat; elders geen gradients of schaduw onder kaarten.
 - Met "verminderde beweging" aan beweegt er niets extra.
 
-Voor/na-screenshots: projectmap `ontwerp-v08/stap1/`.
+## Wat stap 2 toevoegt (zelfde vlag)
+
+- **Groet** ("Goedemorgen/Goedemiddag/Goedenavond", Nederlandse tijd) boven de naam van de organisatie, en
+  "Qbicle kijkt mee · laatst gekeken ..." eronder. We kennen alleen het e-mailadres, dus geen voornaam.
+- **Vandaag voor je gedaan** vervangt de bewakingskaart, met dezelfde gegevens (`getBewaking`):
+  controles van vandaag uit de geslaagde rondes (staan alle 12 opgehaalde rondes op vandaag, dan "minstens"),
+  het nieuws over actief misbruikte lekken met het antwoord "raakt het jou?", de stand van de bewaking met
+  zijn eigen label, en de laatste vier rondes als rustige lijst. Geen ronde vandaag of geen nieuwscontrole:
+  een streepje en een zin, nooit een verzonnen getal. Een ronde zonder vastgelegde controles of met controles
+  die niet lukten is "onbekend" (gestippelde ruit), nooit "niets veranderd".
+- **Verdeelde balk** vervangt de vier vakken in de plaat: één balk met per urgentie een deel zo breed als het
+  aantal (klassen `vb-g1` t/m `vb-g20`, want de CSP staat geen `style` toe), elk deel een knop naar Acties
+  met dat filter. Getal en woord staan in de legenda eronder, dus kleur draagt nooit alleen. Opgelost staat
+  ernaast en opent "Wat is er veranderd".
+- Zonder vlag, of als de bewakingsgegevens ontbreken, blijft het overzicht precies zoals het was.
+
+Voor/na-screenshots: projectmap `ontwerp-v08/stap1/` en `ontwerp-v08/stap2/`.
