@@ -170,14 +170,4 @@ describe.skipIf(!hasDb)('Qbicle Audit: Quick Scan als dealflow', () => {
     expect(await purgeExpiredDeals(p.pool)).toBe(1);
     expect((await one<{ status: string }>(p.pool, 'SELECT status FROM deal WHERE id = $1', [r.dealId]))!.status).toBe('verwijderd');
   });
-
-  it('nooit betaald: na 30 dagen gewist, eerder niet', async () => {
-    const oud = await createDeal(p, koper, { organizationId: account, package: 'audit-quick', codenaam: 'Project Linde', doelNaam: 'Oud BV', domeinen: [DOEL], ndaAkkoord: true });
-    const nieuw = await createDeal(p, koper, { organizationId: account, package: 'audit-quick', codenaam: 'Project Wilg', doelNaam: 'Nieuw BV', domeinen: [DOEL], ndaAkkoord: true });
-    await p.pool.query(`UPDATE deal SET status = 'wacht_op_betaling', created_at = now() - interval '40 days' WHERE id = $1`, [oud.dealId]);
-    await p.pool.query(`UPDATE deal SET status = 'wacht_op_betaling', created_at = now() - interval '5 days' WHERE id = $1`, [nieuw.dealId]);
-    expect(await purgeExpiredDeals(p.pool)).toBe(1);
-    expect((await one<{ status: string }>(p.pool, 'SELECT status FROM deal WHERE id = $1', [oud.dealId]))!.status).toBe('verwijderd');
-    expect((await one<{ status: string }>(p.pool, 'SELECT status FROM deal WHERE id = $1', [nieuw.dealId]))!.status).toBe('wacht_op_betaling');
-  });
 });

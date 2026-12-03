@@ -492,7 +492,7 @@ async function wpJson(c: Context): Promise<Record<string, unknown>> {
 
 /**
  * Hooguit een paar grote uploads tegelijk per proces (lezen, base64, uitpakken kosten geheugen en CPU),
- * en per gebruiker één tegelijk. Duurt een aanvraag langer dan UPLOAD_PLEK_MS (bijvoorbeeld heel
+ * en per gebruiker en per deal één tegelijk; elke poging telt mee in een limiet per uur. Duurt een aanvraag langer dan UPLOAD_PLEK_MS (bijvoorbeeld heel
  * langzaam versturen), dan breken we de verbinding af; de plek komt pas vrij als de aanvraag echt
  * klaar is. Alleen als vangnet komt de plek in de procesteller na UPLOAD_VANGNET_MS toch vrij.
  * Rechten worden vóór het nemen van een plek gecontroleerd.
@@ -502,10 +502,13 @@ const UPLOAD_PLEK_MS = 30_000;
 const UPLOAD_VANGNET_MS = 120_000;
 let uploadsBezig = 0;
 const uploadsPerGebruiker = new Set<string>();
-export function neemUploadPlek(userId: string, afbreken: () => void, ms = { plek: UPLOAD_PLEK_MS, vangnet: UPLOAD_VANGNET_MS }): (() => void) | null {
-  if (uploadsBezig >= MAX_UPLOADS_TEGELIJK || uploadsPerGebruiker.has(userId)) return null;
+const uploadsPerDeal = new Set<string>();
+export function neemUploadPlek(userId: string, dealId: string, afbreken: () => void, ms = { plek: UPLOAD_PLEK_MS, vangnet: UPLOAD_VANGNET_MS }): (() => void) | null {
+  // Eén tegelijk per gebruiker én per deal: één deal (met zelf uitgenodigde accounts) krijgt nooit alle plekken.
+  if (uploadsBezig >= MAX_UPLOADS_TEGELIJK || uploadsPerGebruiker.has(userId) || uploadsPerDeal.has(dealId)) return null;
   uploadsBezig++;
   uploadsPerGebruiker.add(userId);
+  uploadsPerDeal.add(dealId);
   let telVrij = false;
   const procesVrij = () => {
     if (telVrij) return;
@@ -521,6 +524,7 @@ export function neemUploadPlek(userId: string, afbreken: () => void, ms = { plek
     clearTimeout(vangnet);
     procesVrij();
     uploadsPerGebruiker.delete(userId);
+    uploadsPerDeal.delete(dealId);
   };
 }
 
@@ -1247,7 +1251,10 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   const uploadPlek: MiddlewareHandler<Env> = async (c, next) => {
     // Te lang bezig: verbinding dicht, zodat het lezen stopt en het geheugen vrijkomt (alleen onder de echte server).
     const incoming = (c.env as { incoming?: { destroy?: (e?: Error) => void } } | undefined)?.incoming;
-    const geefVrij = neemUploadPlek(user(c).userId, () => incoming?.destroy?.(new Error('upload te langzaam')));
+    // Elke poging telt mee vóór het lezen, zodat steeds opnieuw beginnen na het afbreken ook ophoudt.
+    await hit(p.pool, LIMITS.auditUploadPerGebruiker, user(c).userId);
+    await hit(p.pool, LIMITS.auditUploadPerDeal, param(c, 'deal'));
+    const geefVrij = neemUploadPlek(user(c).userId, param(c, 'deal'), () => incoming?.destroy?.(new Error('upload te langzaam')));
     if (!geefVrij) return c.json({ fout: 'druk', bericht: 'Er loopt al een upload, of het is even druk. Probeer het over een minuut opnieuw.' }, 503);
     try {
       await next();

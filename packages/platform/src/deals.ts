@@ -438,18 +438,11 @@ export async function deleteDeal(p: Platform, actor: UserActor, dealId: string):
   });
 }
 
-/** Een deal die nooit is betaald, wissen we zoveel dagen na het aanmaken. */
-export const ONBETAALD_BEWAREN_DAGEN = 30;
-
 /** Bewaartermijn: deals na hun termijn opruimen (de worker roept dit regelmatig aan). */
 export async function purgeExpiredDeals(pool: pg.Pool): Promise<number> {
   const due = await many<{ id: string; organization_id: string }>(
     pool,
-    // Ook nooit betaalde deals (met wat er in de kluis staat) na een vaste termijn, anders blijven ze voor altijd staan.
-    `SELECT id, organization_id FROM deal WHERE deleted_at IS NULL
-        AND ((delete_after IS NOT NULL AND delete_after < now()) OR (status = 'wacht_op_betaling' AND created_at < now() - make_interval(days => $1)))
-      LIMIT 100`,
-    [ONBETAALD_BEWAREN_DAGEN],
+    `SELECT id, organization_id FROM deal WHERE deleted_at IS NULL AND delete_after IS NOT NULL AND delete_after < now() LIMIT 100`,
   );
   for (const d of due) {
     await withTransaction(pool, async (q) => {

@@ -70,7 +70,7 @@ async function magToevoegen(q: Queryable, actor: UserActor, dealId: string) {
   if (!auditKluisAan(d.organizationId)) throw new PlatformError('conflict', 'Bewijs in de kluis staat nog niet aan voor dit account.');
   if (!d.toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
   if (d.toegang.rol !== 'eigenaar' && d.toegang.rol !== 'verkoper') throw new PlatformError('geen_toegang', 'Alleen de verkoper of de eigenaar van de deal voegt bewijs toe.');
-  // Pas na de betaling: anders is de kluis gratis bestandsopslag (een onbetaalde deal wordt na 30 dagen gewist).
+  // Pas na de betaling: anders is de kluis gratis bestandsopslag. Zo staat er in een onbetaalde deal ook nooit iets in de kluis.
   if (d.status === 'wacht_op_betaling' || d.status === 'verwijderd') throw new PlatformError('conflict', 'Na de betaling kun je bewijs toevoegen.');
   return d;
 }

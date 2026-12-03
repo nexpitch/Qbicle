@@ -9,6 +9,8 @@
 # Daarna opnieuw starten: bash scripts/klantomgeving.sh
 # Sleutels zet je zelf in .env (nooit committen); dit script leest ze alleen om te controleren of ze er zijn.
 set -Eeuo pipefail
+# Alles wat dit script aanmaakt (.env, .env.bak, tijdelijke bestanden) is alleen voor jou leesbaar.
+umask 077
 # shellcheck disable=SC2154 # $code wordt in de trap zelf gezet
 trap 'code=$?; [[ ${BASH_SUBSHELL:-0} -eq 0 ]] && echo "Er ging iets mis in $0 (regel $LINENO, foutcode $code). Controleer je .env; bij aan of uit staat de oude versie in .env.bak." >&2; exit $code' ERR
 cd "$(dirname "$0")/.."
@@ -25,9 +27,10 @@ zet() {
   if grep -qE "^$naam=" .env; then
     # Vervang de bestaande regel (werkt op macOS en Linux).
     # Eerst naar een tijdelijk bestand naast .env, dan in één keer vervangen (nooit een half geschreven .env).
+    # Het tijdelijke bestand bestaat vanaf het begin alleen leesbaar voor jou (600), vóór er een sleutel in staat.
     local tmp=".env.tmp.$$"
+    install -m 600 /dev/null "$tmp"
     awk -v n="$naam" -v w="$w" 'BEGIN{FS=OFS="="} $1==n {print n "=" w; next} {print}' .env >"$tmp"
-    chmod 600 "$tmp"
     mv "$tmp" .env
   else
     printf '%s=%s\n' "$naam" "$w" >>.env
