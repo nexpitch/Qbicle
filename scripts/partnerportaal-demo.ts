@@ -13,8 +13,11 @@ import { loginAs } from '../packages/platform/test/support/users.ts';
 import { createWeb } from '../apps/web/src/app.tsx';
 
 // Alleen lokaal: nooit in productie en alleen tegen een database op deze computer.
-const dbHost = new URL(process.env.DATABASE_URL ?? 'postgres://x').hostname;
-if (process.env.NODE_ENV === 'production' || !['localhost', '127.0.0.1', '::1'].includes(dbHost)) {
+// Een host- of hostaddr-parameter in de querystring zou de driver naar een andere server sturen: dan weigeren.
+const dbUrl = new URL(process.env.DATABASE_URL ?? 'postgres://x');
+const dbHost = dbUrl.hostname.replace(/^\[|\]$/g, '');
+const omweg = dbUrl.searchParams.has('host') || dbUrl.searchParams.has('hostaddr');
+if (process.env.NODE_ENV === 'production' || omweg || !['localhost', '127.0.0.1', '::1'].includes(dbHost)) {
   console.error('Dit demoscript draait alleen lokaal: NODE_ENV mag niet production zijn en DATABASE_URL moet naar localhost wijzen.');
   process.exit(1);
 }
