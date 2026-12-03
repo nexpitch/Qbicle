@@ -11,7 +11,8 @@ import { datum } from '../layout.tsx';
  * - Open acties: staafjes gestapeld naar urgent, aandacht en ter info (zelfde indeling als de kerncijfers).
  *   Een week zonder controle is gearceerd: de stand is doorgetrokken, niet gemeten, en dus nooit "in orde".
  * - Weekregel: zweven of tikken op een week toont die week in tekst (app.js), zonder script de laatste week.
- * - Teller "opgelost met Qbicle", alleen met echte opgeloste punten. Geen vergelijking met anderen:
+ * - Teller: "opgelost met Qbicle" alleen voor acties die de klant afvinkte en die de controle bevestigde;
+ *   anders neutraal "punten opgelost, Qbicle ziet ze niet meer". Geen vergelijking met anderen:
  *   daar is nog geen eerlijke vergelijkingsgroep voor.
  * - Kleur is nooit de enige drager: legenda, weekregel en tabel zeggen hetzelfde in woorden.
  */
@@ -44,6 +45,8 @@ export interface VerloopSamenvatting {
   sinds: string;
   opgelost: number;
   opgelostUrgent: number;
+  /** Zelf afgevinkte acties die de controle bevestigde. */
+  bevestigd: number;
   nieuw: number;
   urgentOpen: number;
   openNu: number;
@@ -59,6 +62,7 @@ export function verloopSamenvatting(t: TrendPoint[]): VerloopSamenvatting {
     sinds: t[0] ? dagMaand(t[0].at) : '',
     opgelost: na.reduce((s, p) => s + p.opgelost, 0),
     opgelostUrgent: na.reduce((s, p) => s + p.opgelostUrgent, 0),
+    bevestigd: na.reduce((s, p) => s + p.bevestigd, 0),
     nieuw: na.reduce((s, p) => s + p.nieuw, 0),
     urgentOpen: laatste?.perNiveau.crit ?? 0,
     openNu: laatste?.acties ?? 0,
@@ -70,7 +74,7 @@ export function verloopSamenvatting(t: TrendPoint[]): VerloopSamenvatting {
 export function verloopZin(s: VerloopSamenvatting): string {
   const eerst =
     s.opgelost > 0
-      ? `Sinds ${s.sinds} loste je ${meervoud(s.opgelost, 'punt', 'punten')} op.`
+      ? `Sinds ${s.sinds} ${s.opgelost === 1 ? 'is 1 punt' : `zijn ${s.opgelost} punten`} opgelost.`
       : s.nieuw > 0
         ? `Sinds ${s.sinds} kwamen er ${meervoud(s.nieuw, 'nieuw punt', 'nieuwe punten')} bij.`
         : `Sinds ${s.sinds} is er weinig veranderd.`;
@@ -102,6 +106,7 @@ export function weekTekst(p: TrendPoint, eerste: boolean): string {
     delen.push('Geen controle in deze week: dit is de stand van de vorige controle.');
   } else {
     if (!eerste) delen.push(`${p.nieuw} nieuw, ${p.opgelost} opgelost.`);
+    if (p.bevestigd) delen.push(`${meervoud(p.bevestigd, 'afgevinkte actie', 'afgevinkte acties')} bevestigd: de controle ziet ${p.bevestigd === 1 ? 'hem' : 'ze'} niet meer.`);
     if (p.controle === 'deels') delen.push('Niet al je domeinen zijn in deze week gecontroleerd.');
   }
   for (const g of p.gebeurtenissen) delen.push(g.tekst + '.');
@@ -361,13 +366,20 @@ export function VerloopCard(props: { trend: TrendPoint[]; base: string }) {
       <p class="vl-weekregel" data-weekregel aria-live="polite">
         {teksten[n - 1]}
       </p>
-      {s.opgelost > 0 ? (
+      {/* Teller: "met Qbicle" alleen voor acties die je zelf afvinkte en die de controle daarna niet meer zag.
+          Anders neutraal: opgelost betekent dat de controle het niet meer ziet (kan ook door de hoster komen). */}
+      {s.bevestigd > 0 ? (
+        <div class="vl-teller">
+          <b>{s.bevestigd}</b>
+          <span>{s.bevestigd === 1 ? 'actie opgelost met Qbicle' : 'acties opgelost met Qbicle'}</span>
+          <small>je vinkte ze af en de controle ziet ze sinds {s.sinds} niet meer</small>
+        </div>
+      ) : s.opgelost > 0 ? (
         <div class="vl-teller">
           <b>{s.opgelost}</b>
-          <span>{s.opgelost === 1 ? 'punt opgelost met Qbicle' : 'punten opgelost met Qbicle'}</span>
+          <span>{s.opgelost === 1 ? 'punt opgelost' : 'punten opgelost'}</span>
           <small>
-            sinds {s.sinds}
-            {s.opgelostUrgent ? `, waarvan ${s.opgelostUrgent} urgent` : ''}
+            Qbicle ziet {s.opgelost === 1 ? 'het' : 'ze'} sinds {s.sinds} niet meer{s.opgelostUrgent ? `, waarvan ${s.opgelostUrgent} urgent` : ''}
           </small>
         </div>
       ) : null}

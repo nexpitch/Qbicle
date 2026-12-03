@@ -30,14 +30,14 @@ twee varianten: https://claude.ai/artifact/BDD1u3grUcmKkK7YWqWMdF. Erik koos A (
 
 | Onderdeel | Voor | Na | Reden |
 | --- | --- | --- | --- |
-| Kop | Alleen "Verloop, laatste 12 weken". | Kopzin: "Sinds 10 september loste je 6 punten op. Er staan nog 2 urgente open." en één knop (urgente acties, anders alle open acties). | Eén zin, één knop; laat zien wat er gedaan is en wat nog moet. |
+| Kop | Alleen "Verloop, laatste 12 weken". | Kopzin: "Sinds 10 september zijn 6 punten opgelost. Er staan nog 2 urgente acties open." en één knop (urgente acties, anders alle open acties). | Eén zin, één knop; laat zien wat er gedaan is en wat nog moet. |
 | Urgentie | Eén blauwe lijn. | Lijn in de kleur van de band (25/50/75), banden zacht op de achtergrond, markeringen: urgent gevonden (!), opgelost (vinkje), nieuw domein (+). | Je ziet wanneer het spannend werd en wat er gebeurde. |
 | Open acties | Grijze staafjes. | Gestapeld naar urgent, aandacht, ter info (zelfde indeling als de kerncijfers). Week zonder controle gearceerd. | Hoeveel én hoe urgent; "niet gecontroleerd" nooit als in orde. |
 | Interactie | Alleen een tooltip per punt. | Zweven, tikken of Tab op een week zet die week in tekst in de weekregel (app.js; zonder script de laatste week). | Werkt op mobiel en met toetsenbord. |
-| Waarde | Niets. | Teller "x punten opgelost met Qbicle", alleen bij echte opgeloste punten. | "Dankzij Qbicle ben ik in control". |
+| Waarde | Niets. | Teller "x acties opgelost met Qbicle" alleen voor acties die de klant zelf afvinkte en die de controle daarna niet meer zag (checklist "bevestigd"); anders neutraal "x punten opgelost, Qbicle ziet ze niet meer". | "Dankzij Qbicle ben ik in control", zonder meer te claimen dan we weten (opgelost kan ook door de hoster komen). |
 | Tabel | Week, urgentie, open acties. | Plus urgent, aandacht, ter info, nieuw, opgelost en controle ja/nee. | Kleur is nooit de enige drager. |
 
-Bewust niet: "sneller dan gemiddeld" (nog geen eerlijke vergelijkingsgroep). Gegevens: `TrendPoint` in
+Geen vlag (besluit 3-12: herontwerp van een bestaande kaart). Bewust niet: "sneller dan gemiddeld" (nog geen eerlijke vergelijkingsgroep). Gegevens: `TrendPoint` in
 `packages/platform/src/dashboard.ts` (`perNiveau`, `nieuw`, `opgelost`, `opgelostUrgent`, `gecontroleerd`,
 `gebeurtenissen`); kaart in `apps/web/src/pages/verloop.tsx`. Beelden: `/mnt/project-files/verloop-dynamisch/`.
 

@@ -106,6 +106,16 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
       [dom, her],
     );
     expect((await getDashboard(p, eigenaar.userId, org, now)).trend[4]!.controle).toBe('geen');
+    // Alleen een zelf afgevinkte actie die de controle bevestigde telt als "opgelost met Qbicle".
+    expect(d.trend.every((t) => t.bevestigd === 0)).toBe(true);
+    const bevestigdOp = new Date(now.getTime() - 3 * 24 * 3600 * 1000);
+    await p.pool.query(
+      `INSERT INTO action_task (organization_id, action_key, status, done_at, confirmed_at) VALUES ($1, 'dmarc-instellen', 'bevestigd', $2, $2),
+              ($1, 'spf-aanpassen', 'gedaan', $2, NULL)`,
+      [org, bevestigdOp],
+    );
+    expect((await getDashboard(p, eigenaar.userId, org, now)).trend.at(-1)!.bevestigd).toBe(1);
+    await p.pool.query(`DELETE FROM action_task WHERE organization_id = $1`, [org]);
     // Gebeurtenissen noemen het asset en staan alleen bij echte veranderingen.
     const gebeurd = d.trend.flatMap((t) => t.gebeurtenissen);
     expect(gebeurd.some((g) => g.soort === 'urgent-gevonden')).toBe(true);

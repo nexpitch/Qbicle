@@ -186,6 +186,11 @@ export interface TrendPoint {
   opgelost: number;
   opgelostUrgent: number;
   /**
+   * Acties die de klant (of zijn IT-partner) zelf afvinkte en die de controle sinds het vorige punt
+   * bevestigde (niet meer gezien, checklist-status "bevestigd"). Alleen dit heet "opgelost met Qbicle".
+   */
+  bevestigd: number;
+  /**
    * Volledige controles sinds het vorige punt (bij het eerste punt: de 7 dagen ervoor), per domein dat
    * toen al bewaakt werd: "volledig" als elk domein een volledige scan had, "deels" als een deel,
    * "geen" als geen enkel. Hercontroles van losse punten tellen niet. Zonder volledige controle is de
@@ -568,6 +573,8 @@ function trendPunten(o: {
   outcomes: Outcome[];
   /** Afgeronde volledige scans (geen hercontroles), per domein. */
   controles: { domainId: string; at: number }[];
+  /** Momenten waarop een afgevinkte actie door de controle is bevestigd. */
+  bevestigingen: number[];
 }): TrendPoint[] {
   const { l, byId, now } = o;
   const punten: TrendPoint[] = [];
@@ -633,6 +640,7 @@ function trendPunten(o: {
       nieuw,
       opgelost,
       opgelostUrgent,
+      bevestigd: vorige ? o.bevestigingen.filter((b) => b > van.getTime() && b <= t.getTime()).length : 0,
       controle,
       gebeurtenissen: gebeurtenissen.slice(0, 3),
     });
@@ -935,7 +943,15 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
       [organizationId],
     )
   ).map((s) => ({ domainId: s.domain_id, at: s.finished_at.getTime() }));
-  const trend = trendPunten({ l, byId, now, firstKnown, current, outcomes, controles });
+  const bevestigingen = (
+    await many<{ confirmed_at: Date }>(
+      p.pool,
+      `SELECT confirmed_at FROM action_task
+        WHERE organization_id = $1 AND status = 'bevestigd' AND done_at IS NOT NULL AND confirmed_at > $2`,
+      [organizationId, new Date(trendStart.getTime() - 7 * DAY)],
+    )
+  ).map((r) => r.confirmed_at.getTime());
+  const trend = trendPunten({ l, byId, now, firstKnown, current, outcomes, controles, bevestigingen });
   const urgencyBefore = firstKnown && firstKnown <= since ? scoreAt(l, byId, since, outcomes).urgency : null;
 
   const ref = (f: FindingRow): DashboardAssetRef => {

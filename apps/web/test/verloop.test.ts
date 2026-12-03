@@ -12,6 +12,7 @@ function punt(o: Partial<TrendPoint> & { dag: number }): TrendPoint {
     nieuw: o.nieuw ?? 0,
     opgelost: o.opgelost ?? 0,
     opgelostUrgent: o.opgelostUrgent ?? 0,
+    bevestigd: o.bevestigd ?? 0,
     controle: o.controle ?? 'volledig',
     gebeurtenissen: o.gebeurtenissen ?? [],
   };
@@ -27,15 +28,15 @@ describe('verloop: kopzin en weekregel', () => {
   it('telt vanaf het tweede punt: het eerste is het beginpunt', () => {
     const s = verloopSamenvatting(trend);
     expect(s).toMatchObject({ sinds: '10 september', opgelost: 3, opgelostUrgent: 1, nieuw: 3, urgentOpen: 2, openNu: 10, laatsteControle: 'geen' });
-    expect(verloopZin(s)).toBe('Sinds 10 september loste je 3 punten op. Er staan nog 2 urgente acties open. Deze week is nog niet gecontroleerd.');
-    expect(verloopZin({ ...s, laatsteControle: 'volledig' })).toBe('Sinds 10 september loste je 3 punten op. Er staan nog 2 urgente acties open.');
+    expect(verloopZin(s)).toBe('Sinds 10 september zijn 3 punten opgelost. Er staan nog 2 urgente acties open. Deze week is nog niet gecontroleerd.');
+    expect(verloopZin({ ...s, laatsteControle: 'volledig' })).toBe('Sinds 10 september zijn 3 punten opgelost. Er staan nog 2 urgente acties open.');
     expect(verloopZin({ ...s, laatsteControle: 'deels' })).toMatch(/nog niet al je domeinen gecontroleerd\.$/);
   });
 
   it('noemt nooit "in orde": zonder urgente acties zegt hij wat er wel open staat', () => {
-    const basis = { opgelostUrgent: 0, laatsteControle: 'volledig' as const };
+    const basis = { opgelostUrgent: 0, bevestigd: 0, laatsteControle: 'volledig' as const };
     expect(verloopZin({ ...basis, sinds: '1 oktober', opgelost: 1, nieuw: 0, urgentOpen: 0, openNu: 1 })).toBe(
-      'Sinds 1 oktober loste je 1 punt op. Er staat niets urgents open, wel 1 andere actie.',
+      'Sinds 1 oktober is 1 punt opgelost. Er staat niets urgents open, wel 1 andere actie.',
     );
     expect(verloopZin({ ...basis, sinds: '1 oktober', opgelost: 0, nieuw: 2, urgentOpen: 1, openNu: 2 })).toBe(
       'Sinds 1 oktober kwamen er 2 nieuwe punten bij. Er staat nog 1 urgente actie open.',
@@ -72,6 +73,16 @@ describe('verloop: kopzin en weekregel', () => {
     expect(html).toContain('vl-geen-leeg');
     expect(html).toContain('vl-geen-kolom');
     expect(html).toContain('gradientUnits="userSpaceOnUse"');
+  });
+
+  it('teller: "met Qbicle" alleen voor zelf afgevinkte en bevestigde acties', () => {
+    const neutraal = String(VerloopCard({ trend, base: '/o/x' }));
+    expect(neutraal).toContain('punten opgelost');
+    expect(neutraal).not.toContain('met Qbicle');
+    const metAfvinken = trend.map((p, i) => (i === 1 ? { ...p, bevestigd: 2 } : p));
+    const html = String(VerloopCard({ trend: metAfvinken, base: '/o/x' }));
+    expect(html).toContain('acties opgelost met Qbicle');
+    expect(weekTekst(metAfvinken[1]!, false)).toMatch(/2 afgevinkte acties bevestigd/);
   });
 
   it('kleur volgt de urgentiebanden van het scoremodel', () => {
