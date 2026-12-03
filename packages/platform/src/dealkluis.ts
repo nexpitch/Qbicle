@@ -32,6 +32,7 @@ import {
   MAX_MANIFEST_BYTES,
   veiligeBestandsnaam,
   zoekKwetsbaarheden,
+  teToetsen,
   type BibliotheekOordeel,
   type KluisControle,
   type Kwetsbaarheid,
@@ -501,7 +502,9 @@ export async function uploadDealBibliotheek(
   if ((aantal?.n ?? 0) >= MAX_BIBLIOTHEKEN_PER_DEAL) throw new PlatformError('conflict', `Er staan al ${MAX_BIBLIOTHEKEN_PER_DEAL} lijsten in deze kluis. Verwijder er eerst een.`);
   await perUur(p.pool, actor.userId, ['deal.bibliotheken_toegevoegd'], 20, 'een lijst getoetst');
   // OSV alleen als de uploader dat zelf aanzet: pakketnamen gaan dan naar een externe partij.
-  const kwetsbaar = process.env.QBICLE_OSV === 'uit' || !input.osv ? null : await zoekKwetsbaarheden(m.pakketten, { fetch: opts.fetch, intern: interneWoorden(toegang.domeinen, doel?.target_name ?? null) });
+  const intern = interneWoorden(toegang.domeinen, doel?.target_name ?? null);
+  const kwetsbaar = process.env.QBICLE_OSV === 'uit' || !input.osv ? null : await zoekKwetsbaarheden(m.pakketten, { fetch: opts.fetch, intern });
+  const getoetst = kwetsbaar === null ? 0 : teToetsen(m.pakketten, intern).length;
   return withTransaction(p.pool, async (q) => {
     const d = await magToevoegen(q, actor, dealId);
     await q.query('SELECT 1 FROM deal WHERE id = $1 FOR UPDATE', [dealId]);
@@ -509,11 +512,11 @@ export async function uploadDealBibliotheek(
     if (n >= MAX_BIBLIOTHEKEN_PER_DEAL) throw new PlatformError('conflict', `Er staan al ${MAX_BIBLIOTHEKEN_PER_DEAL} lijsten in deze kluis. Verwijder er eerst een.`);
     const r = (await one<{ id: string; created_at: Date }>(
       q,
-      `INSERT INTO deal_bibliotheek (deal_id, applicatie, bestandsnaam, soort, pakketten, kwetsbaar, door, rol) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at`,
-      [dealId, applicatie, naam, m.soort, JSON.stringify(m.pakketten), kwetsbaar === null ? null : JSON.stringify(kwetsbaar), actor.userId, d.toegang.rol],
+      `INSERT INTO deal_bibliotheek (deal_id, applicatie, bestandsnaam, soort, pakketten, kwetsbaar, door, rol, getoetst) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, created_at`,
+      [dealId, applicatie, naam, m.soort, JSON.stringify(m.pakketten), kwetsbaar === null ? null : JSON.stringify(kwetsbaar), actor.userId, d.toegang.rol, getoetst],
     ))!;
     await audit(q, actor, { organizationId: d.organizationId, action: 'deal.bibliotheken_toegevoegd', subject: dealId, detail: { applicatie, pakketten: m.pakketten.length, kwetsbaar: kwetsbaar?.length ?? null } });
-    return { id: r.id, applicatie, bestandsnaam: naam, soort: m.soort, oordeel: beoordeelBibliotheken(m.pakketten, kwetsbaar), op: r.created_at };
+    return { id: r.id, applicatie, bestandsnaam: naam, soort: m.soort, oordeel: beoordeelBibliotheken(m.pakketten, kwetsbaar, getoetst), op: r.created_at };
   });
 }
 
@@ -530,12 +533,12 @@ export async function deleteDealBibliotheek(p: Platform, actor: UserActor, dealI
 }
 
 async function bibliothekenVan(q: Queryable, dealId: string): Promise<DealBibliotheek[]> {
-  const rows = await many<{ id: string; applicatie: string; bestandsnaam: string; soort: string; pakketten: Pakket[]; kwetsbaar: Kwetsbaarheid[] | null; created_at: Date; door: string | null; rol: string | null; door_tekst: string | null }>(
+  const rows = await many<{ id: string; applicatie: string; bestandsnaam: string; soort: string; pakketten: Pakket[]; kwetsbaar: Kwetsbaarheid[] | null; getoetst: number | null; created_at: Date; door: string | null; rol: string | null; door_tekst: string | null }>(
     q,
-    `SELECT b.id, b.applicatie, b.bestandsnaam, b.soort, b.pakketten, b.kwetsbaar, b.created_at, b.door, b.rol, ${DOOR_SQL('door', 'b')} AS door_tekst FROM deal_bibliotheek b WHERE b.deal_id = $1 ORDER BY b.created_at`,
+    `SELECT b.id, b.applicatie, b.bestandsnaam, b.soort, b.pakketten, b.kwetsbaar, b.getoetst, b.created_at, b.door, b.rol, ${DOOR_SQL('door', 'b')} AS door_tekst FROM deal_bibliotheek b WHERE b.deal_id = $1 ORDER BY b.created_at`,
     [dealId],
   );
-  return rows.map((r) => ({ id: r.id, applicatie: r.applicatie, bestandsnaam: r.bestandsnaam, soort: r.soort, oordeel: beoordeelBibliotheken(r.pakketten, r.kwetsbaar), op: r.created_at, door: r.door_tekst, doorId: r.door, rol: r.rol }));
+  return rows.map((r) => ({ id: r.id, applicatie: r.applicatie, bestandsnaam: r.bestandsnaam, soort: r.soort, oordeel: beoordeelBibliotheken(r.pakketten, r.kwetsbaar, r.getoetst), op: r.created_at, door: r.door_tekst, doorId: r.door, rol: r.rol }));
 }
 
 // --- Alles bij elkaar (voor de vragenlijst en het rapport) -------------------

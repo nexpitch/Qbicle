@@ -8,6 +8,8 @@ ALTER TABLE deal_vragenlijst ADD COLUMN ingediend_rol text CHECK (ingediend_rol 
 ALTER TABLE deal_document ADD COLUMN rol text CHECK (rol IN ('eigenaar', 'meelezer', 'verkoper'));
 ALTER TABLE deal_koppeling ADD COLUMN rol text CHECK (rol IN ('eigenaar', 'meelezer', 'verkoper'));
 ALTER TABLE deal_bibliotheek ADD COLUMN rol text CHECK (rol IN ('eigenaar', 'meelezer', 'verkoper'));
+-- Hoeveel pakketten echt op bekende kwetsbaarheden zijn getoetst (een deel getoetst is niet "in orde").
+ALTER TABLE deal_bibliotheek ADD COLUMN getoetst integer CHECK (getoetst >= 0);
 
 -- Bestaande rijen: de rol van nu is de beste schatting.
 UPDATE deal_vragenlijst v SET ingediend_rol = m.role FROM deal_member m WHERE m.deal_id = v.deal_id AND m.user_id = v.ingediend_door AND v.ingediend_at IS NOT NULL;

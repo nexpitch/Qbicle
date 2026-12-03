@@ -219,7 +219,9 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     // Een nagebootste koppeling (testomgeving) telt niet mee als bewijs voor de antwoorden.
     expect(metBewijs).toContain('testomgeving, nagebootste gegevens, telt niet mee');
     expect(metBewijs).not.toContain('Antwoorden getoetst met de koppeling');
-    expect(metBewijs).toContain('bewijs aangeleverd');
+    // Na de oplevering aangeleverd: zichtbaar en gemarkeerd, maar telt niet mee in tegels en checklist.
+    expect(metBewijs).toContain('na de oplevering aangeleverd, niet beoordeeld');
+    expect(metBewijs).not.toContain('bewijs aangeleverd');
     expect(metBewijs).toContain('ghostscript-js (AGPL-3.0)');
     expect(metBewijs).toContain('polis cyber.pdf');
     const pdf3 = Buffer.from(await (await web.request(`/audit/d/${dealId}/rapport.pdf`, { headers: { cookie } })).arrayBuffer()).toString('latin1');

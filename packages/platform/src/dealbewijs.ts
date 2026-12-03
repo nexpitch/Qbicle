@@ -141,30 +141,56 @@ const NAAR_BUITEN = 'Dit bestand haalt iets van internet of start iets zodra je 
  * JavaScript erachter weigeren we, en dat vangt de JavaScript-controle.
  */
 export function pdfRisico(buf: Buffer): string | null {
+  const ongeldig = 'Het bestand is geen geldige pdf.';
+  const nietTeLezen = 'Deze pdf kunnen we niet volledig controleren. Druk hem opnieuw af als pdf en upload dat.';
   const ruw = buf.toString('latin1');
+  const decodeer = (t: string) => t.replace(/#([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
   const delen = [ruw];
   let uitgepakt = 0;
-  for (const m of ruw.matchAll(/<<([^]{0,2000}?)>>\s*stream\r?\n/g)) {
-    const dict = m[1]!.replace(/#([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+  let objStms = 0;
+  // Lineair: elk sleutelwoord "stream" één keer, en terug naar het begin van zijn object (nooit verder
+  // dan het einde van de vorige stroom). Geen regex die bij elke "<<" vooruit zoekt.
+  let pos = 0;
+  let vorigeEind = 0;
+  for (;;) {
+    const i = ruw.indexOf('stream', pos);
+    if (i < 0) break;
+    if (ruw.startsWith('end', i - 3)) {
+      pos = i + 6;
+      continue;
+    }
+    let data = i + 6;
+    if (ruw[data] === '\r') data++;
+    if (ruw[data] !== '\n') {
+      pos = i + 6;
+      continue;
+    }
+    data++;
+    const objBegin = Math.max(vorigeEind, ruw.lastIndexOf('obj', i));
+    const dict = decodeer(ruw.slice(objBegin, i));
+    const eind = ruw.indexOf('endstream', data);
+    if (eind < 0) return ongeldig;
+    pos = vorigeEind = eind + 9;
     if (!/\/ObjStm\b/.test(dict)) continue;
+    objStms++;
     // Alleen een objectstroom met precies /FlateDecode en zonder extra parameters kunnen we lezen.
     // Een ander filter, een filterlijst of een predictor: niet te controleren, dus weigeren.
     const filter = dict.match(/\/Filter\s*(\[[^\]]*\]|\/[A-Za-z0-9]+)/)?.[1] ?? null;
     if (filter === null) continue; // ongecomprimeerd: staat al in de ruwe tekst
-    if (filter !== '/FlateDecode' || /\/DecodeParms\b/.test(dict)) return 'Deze pdf kunnen we niet volledig controleren. Druk hem opnieuw af als pdf en upload dat.';
-    const start = m.index! + m[0].length;
-    const eind = ruw.indexOf('endstream', start);
-    if (eind < 0) return 'Het bestand is geen geldige pdf.';
+    if (filter !== '/FlateDecode' || /\/DecodeParms\b/.test(dict)) return nietTeLezen;
     try {
-      const s = inflateSync(buf.subarray(start, eind), { maxOutputLength: 10_000_000 }).toString('latin1');
+      const s = inflateSync(buf.subarray(data, eind), { maxOutputLength: 10_000_000 }).toString('latin1');
       uitgepakt += s.length;
-      if (uitgepakt > 40_000_000) return 'Het bestand is geen geldige pdf.';
+      if (uitgepakt > 40_000_000) return ongeldig;
       delen.push(s);
     } catch {
-      return 'Het bestand is geen geldige pdf.';
+      return ongeldig;
     }
   }
-  const tekst = delen.join('\n').replace(/#([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+  const tekst = decodeer(delen.join('\n'));
+  // Elke objectstroom die in het bestand genoemd wordt, moeten we ook echt gelezen hebben.
+  const genoemd = (decodeer(ruw).match(/\/ObjStm\b/g) ?? []).length;
+  if (genoemd !== objStms) return nietTeLezen;
   if (/\/(JavaScript|JS|Launch|EmbeddedFiles?|RichMedia|SubmitForm|ImportData|GoToR|GoToE)\b/.test(tekst)) {
     return 'Deze pdf bevat iets dat bij openen kan draaien of iets ophaalt (bijvoorbeeld JavaScript of een ingesloten bestand). Druk hem opnieuw af als pdf en upload dat.';
   }
@@ -414,29 +440,36 @@ export interface BibliotheekOordeel {
   aantal: number;
   metVersie: number;
   kwetsbaar: Kwetsbaarheid[];
-  /** null = niet kunnen controleren (geen versies, of de kwetsbaarhedendatabase antwoordde niet). */
+  /** Alleen true als élk pakket is getoetst; een deel getoetst is niet "gecontroleerd". */
   kwetsbaarGecontroleerd: boolean;
+  /** Aantal pakketten dat naar de kwetsbaarhedendatabase ging (0 als niet gecontroleerd). */
+  getoetst: number;
   sterkCopyleft: string[];
   copyleft: string[];
   licentieOnbekend: number;
   zin: string;
 }
 
-export function beoordeelBibliotheken(pakketten: Pakket[], kwetsbaar: Kwetsbaarheid[] | null): BibliotheekOordeel {
+export function beoordeelBibliotheken(pakketten: Pakket[], kwetsbaar: Kwetsbaarheid[] | null, getoetstAantal?: number | null): BibliotheekOordeel {
   const metVersie = pakketten.filter((p) => p.versie).length;
+  const getoetst = kwetsbaar === null ? 0 : Math.min(pakketten.length, getoetstAantal ?? Math.min(metVersie, MAX_OSV_PAKKETTEN));
+  const volledig = kwetsbaar !== null && getoetst >= pakketten.length;
   const sterk = pakketten.filter((p) => licentieRisico(p.licentie) === 'sterk-copyleft').map((p) => `${p.naam} (${p.licentie})`);
   const copy = pakketten.filter((p) => licentieRisico(p.licentie) === 'copyleft').map((p) => `${p.naam} (${p.licentie})`);
   const onbekend = pakketten.filter((p) => !p.licentie).length;
   const delen: string[] = [`${pakketten.length} bibliotheken`];
   if (kwetsbaar === null) delen.push('bekende kwetsbaarheden niet gecontroleerd');
-  else delen.push(kwetsbaar.length ? `${kwetsbaar.length} met een bekende kwetsbaarheid` : 'geen bekende kwetsbaarheden');
+  else if (!volledig) {
+    delen.push(`${getoetst} van ${pakketten.length} getoetst op bekende kwetsbaarheden: ${kwetsbaar.length ? `${kwetsbaar.length} met een bekende kwetsbaarheid` : 'daarin geen bekende kwetsbaarheden'}; ${pakketten.length - getoetst} niet getoetst (geen versie, eigen pakket of boven de grens)`);
+  } else delen.push(kwetsbaar.length ? `${kwetsbaar.length} met een bekende kwetsbaarheid` : 'geen bekende kwetsbaarheden');
   if (sterk.length) delen.push(`${sterk.length} met een licentie die kan verplichten eigen code te delen (AGPL of vergelijkbaar)`);
   if (onbekend === pakketten.length) delen.push('licenties niet in het bestand');
   return {
     aantal: pakketten.length,
     metVersie,
     kwetsbaar: kwetsbaar ?? [],
-    kwetsbaarGecontroleerd: kwetsbaar !== null,
+    kwetsbaarGecontroleerd: volledig,
+    getoetst,
     sterkCopyleft: sterk.slice(0, 20),
     copyleft: copy.slice(0, 20),
     licentieOnbekend: onbekend,
@@ -460,9 +493,16 @@ export function interneWoorden(domeinen: string[], doelNaam: string | null): str
   return [...new Set(woorden.filter((w) => w.length >= 4 && !algemeen.has(w)))];
 }
 
+/** Hooguit zoveel pakketten per lijst naar OSV. */
+export const MAX_OSV_PAKKETTEN = 1000;
+
+/** Welke pakketten we naar OSV sturen: met versie, geen eigen (interne) naam, tot de grens. */
+export function teToetsen(pakketten: Pakket[], intern: string[] = []): Pakket[] {
+  return pakketten.filter((p) => p.versie && !intern.some((w) => p.naam.toLowerCase().includes(w))).slice(0, MAX_OSV_PAKKETTEN);
+}
+
 export async function zoekKwetsbaarheden(pakketten: Pakket[], opts: { fetch?: typeof fetch; timeoutMs?: number; intern?: string[] } = {}): Promise<Kwetsbaarheid[] | null> {
-  const intern = opts.intern ?? [];
-  const metVersie = pakketten.filter((p) => p.versie && !intern.some((w) => p.naam.toLowerCase().includes(w))).slice(0, 1000);
+  const metVersie = teToetsen(pakketten, opts.intern ?? []);
   if (metVersie.length === 0) return null;
   const f = opts.fetch ?? fetch;
   try {

@@ -1019,6 +1019,7 @@ function VragenlijstRapport(props: { r: DealRapport; dealId: string }) {
           Ingediend{u.ingediendOp ? ` op ${datum(new Date(u.ingediendOp))}` : ''}
           {u.ingediendDoor ? ` door ${u.ingediendDoor}` : ''}.
           {u.gewijzigdOp ? ` Daarna nog gewijzigd op ${datum(new Date(u.gewijzigdOp))}${u.gewijzigdDoor ? ` door ${u.gewijzigdDoor}` : ''}: je ziet de nieuwste antwoorden.` : ''}
+          {u.naOplevering ? ' Ingediend of gewijzigd na de oplevering: niet door een Qbicle-expert beoordeeld.' : ''}
         </p>
         {u.ingediendDoor && !u.ingediendDoor.endsWith('(verkoper)') ? (
           <p class="small">
@@ -1510,7 +1511,8 @@ function BewijsRapport(props: { r: DealRapport; dealId: string }) {
             {b.bibliotheken.map((x) => (
               <li>
                 <BibStatus o={x.oordeel} /> <b>{x.applicatie}</b>
-                {x.door ? <span class="muted"> (aangeleverd door {x.door})</span> : null}: {x.oordeel.zin}
+                {x.door ? <span class="muted"> (aangeleverd door {x.door})</span> : null}
+                {x.naOplevering ? <span class="muted"> · na de oplevering aangeleverd, niet beoordeeld</span> : null}: {x.oordeel.zin}
                 {x.oordeel.kwetsbaar.length ? <span class="muted"> Kwetsbaar: {x.oordeel.kwetsbaar.slice(0, 5).map((v) => `${v.pakket} ${v.versie ?? ''} (${v.ids.slice(0, 2).join(', ')})`).join('; ')}.</span> : null}
                 {x.oordeel.sterkCopyleft.length ? <span class="muted"> Licenties: {x.oordeel.sterkCopyleft.slice(0, 5).join('; ')}.</span> : null}
               </li>
@@ -1528,6 +1530,7 @@ function BewijsRapport(props: { r: DealRapport; dealId: string }) {
                 <span class="muted">
                   · {datum(new Date(d.op))}
                   {d.door ? ` · ${d.door}` : ''}
+                  {d.naOplevering ? ' · na de oplevering aangeleverd, niet beoordeeld' : ''}
                 </span>
               </li>
             ))}

@@ -401,6 +401,7 @@ export async function getDealRapport(p: Platform, userId: string, dealId: string
   if (row.status !== 'opgeleverd') throw new PlatformError('conflict', 'Het rapport is nog niet opgeleverd.');
   return bouwDealRapport(await dealScans(p.pool, dealId), {
     now: row.delivered_at ?? new Date(),
+    opgeleverdOp: row.delivered_at,
     doelNaam: row.target_name,
     pakket: ddPakketVoor(row.package),
     ...(auditKluisAan(row.organization_id) ? { vragenlijst: await ingediendeVragenlijst(p.pool, dealId), bewijs: await dealBewijsIntern(p.pool, dealId) } : {}),
@@ -501,7 +502,7 @@ export async function getDealRapportForStaff(p: Platform, dealId: string): Promi
     [dealId],
   );
   if (!row) throw notFound('Deze deal');
-  return { deal: toDeal(p, row, true), rapport: bouwDealRapport(await dealScans(p.pool, dealId), { doelNaam: row.target_name, pakket: ddPakketVoor(row.package), ...(auditKluisAan(row.organization_id) ? { vragenlijst: await ingediendeVragenlijst(p.pool, dealId), bewijs: await dealBewijsIntern(p.pool, dealId) } : {}) }), bedrijf: row.name };
+  return { deal: toDeal(p, row, true), rapport: bouwDealRapport(await dealScans(p.pool, dealId), { opgeleverdOp: row.delivered_at, doelNaam: row.target_name, pakket: ddPakketVoor(row.package), ...(auditKluisAan(row.organization_id) ? { vragenlijst: await ingediendeVragenlijst(p.pool, dealId), bewijs: await dealBewijsIntern(p.pool, dealId) } : {}) }), bedrijf: row.name };
 }
 
 /**

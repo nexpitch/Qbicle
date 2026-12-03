@@ -119,6 +119,19 @@ describe('bewijs: documenten', () => {
     expect(pdfRisico(stm('/Filter [/FlateDecode /ASCII85Decode]'))).toMatch(/niet volledig/);
     expect(pdfRisico(stm('/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 5 >>'))).toMatch(/niet volledig/);
     expect(pdfRisico(Buffer.from('%PDF-1.7\n4 0 obj << /Type /Obj#53tm /Filter /RunLengthDecode /Length 4 >> stream\nabcd\nendstream endobj'))).toMatch(/niet volledig/);
+    // Een opgevulde kop (lang woordenboek) verstopt de objectstroom niet.
+    const js = deflateSync(Buffer.from('<< /OpenAction << /S /JavaScript /JS (x) >> >>'));
+    const opgevuld = Buffer.concat([Buffer.from(`%PDF-1.7\n4 0 obj << /Type /ObjStm /Pad (${'A'.repeat(5000)}) /Filter /FlateDecode /Length ${js.length} >> stream\n`), js, Buffer.from('\nendstream endobj')]);
+    expect(pdfRisico(opgevuld)).toMatch(/JavaScript/);
+    // /ObjStm genoemd maar geen stroom gelezen: weigeren.
+    expect(pdfRisico(Buffer.from('%PDF-1.7\n4 0 obj << /Type /ObjStm /Filter /FlateDecode >> endobj'))).toMatch(/niet volledig/);
+  });
+
+  it('pdf-controle blijft snel bij een kwaadaardig bestand', () => {
+    const t = Date.now();
+    expect(pdfRisico(Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(5 * 1024 * 1024 - 20, '<')]))).toBeNull();
+    expect(pdfRisico(Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from('obj stream\n'.repeat(200_000))]))).toMatch(/geen geldige/);
+    expect(Date.now() - t).toBeLessThan(3000);
     expect(() => controleerDocument(b64('%PDF-1.4\n<< /AA << /O << /S /JavaScript >> >> >>'), 'a.pdf')).toThrow(/JavaScript/);
   });
 
@@ -243,6 +256,16 @@ describe('bewijs: bibliotheken zonder broncode', () => {
     expect(o.zin).toContain('1 met een bekende kwetsbaarheid');
     expect(o.sterkCopyleft).toEqual(['a (AGPL-3.0)']);
     expect(beoordeelBibliotheken([{ ecosysteem: 'npm', naam: 'a', versie: null, licentie: null }], null).kwetsbaarGecontroleerd).toBe(false);
+    // Deels getoetst is niet "geen bekende kwetsbaarheden".
+    const deels = beoordeelBibliotheken(
+      [{ ecosysteem: 'PyPI', naam: 'a', versie: '1', licentie: null }, { ecosysteem: 'PyPI', naam: 'b', versie: null, licentie: null }, { ecosysteem: 'PyPI', naam: 'c', versie: null, licentie: null }],
+      [],
+      1,
+    );
+    expect(deels.kwetsbaarGecontroleerd).toBe(false);
+    expect(deels.zin).toContain('1 van 3 getoetst');
+    expect(deels.zin).toContain('2 niet getoetst');
+    expect(deels.zin).not.toContain('geen bekende kwetsbaarheden.');
   });
 
   it('OSV: stuurt alleen naam en versie; bij een fout "niet gecontroleerd" (null)', async () => {
@@ -305,5 +328,28 @@ describe('bewijs in het rapport', () => {
     expect(r.bewijs!.documenten[0]!.door).toBe('dga@doel.nl (verkoper)');
     // Zonder ingediende vragenlijst zijn er geen claims te toetsen.
     expect(r.bewijs!.claims).toEqual([]);
+  });
+
+  it('na de oplevering aangeleverd: gemarkeerd, telt niet mee voor checklist en groene tegel', () => {
+    const op = new Date('2026-12-03T10:00:00Z');
+    const schoon = beoordeelBibliotheken([{ ecosysteem: 'npm', naam: 'x', versie: '1', licentie: 'MIT' }], []);
+    const bewijs = {
+      documenten: [{ id: DEAL, onderwerp: 'verzekering', onderwerpNaam: 'Verzekering', bestandsnaam: 'polis.pdf', bytes: 1000, sha256: 'a'.repeat(64), door: 'dga@doel.nl (verkoper)', doorId: USER, op }],
+      koppelingen: [],
+      verwijderd: 0,
+      bibliotheken: [{ id: USER, applicatie: 'Portaal', bestandsnaam: 'package-lock.json', soort: 'npm', oordeel: schoon, op }],
+    };
+    const voor = bouwDealRapport([], { pakket: 'deal', bewijs, opgeleverdOp: new Date('2026-12-03T11:00:00Z') });
+    expect(voor.tegels.find((t) => t.key === 'code')!.kleur).toBe('groen');
+    expect(voor.ddChecklist.find((x) => x.id === 'verzekering')!.stand).toBe('bewijs aangeleverd');
+    const na = bouwDealRapport([], { pakket: 'deal', bewijs, opgeleverdOp: new Date('2026-12-03T09:00:00Z') });
+    expect(na.tegels.find((t) => t.key === 'code')!.kleur).toBe('grijs');
+    expect(na.tegels.find((t) => t.key === 'code')!.zin).toContain('na de oplevering');
+    expect(na.ddChecklist.find((x) => x.id === 'verzekering')!.stand).not.toBe('bewijs aangeleverd');
+    expect(na.bewijs!.documenten[0]!.naOplevering).toBe(true);
+    // Deels getoetst: nooit groen.
+    const deels = beoordeelBibliotheken([{ ecosysteem: 'npm', naam: 'x', versie: '1', licentie: 'MIT' }, { ecosysteem: 'npm', naam: 'y', versie: null, licentie: 'MIT' }], [], 1);
+    const r = bouwDealRapport([], { pakket: 'deal', bewijs: { ...bewijs, bibliotheken: [{ ...bewijs.bibliotheken[0]!, oordeel: deels }] } });
+    expect(r.tegels.find((t) => t.key === 'code')!.kleur).toBe('grijs');
   });
 });

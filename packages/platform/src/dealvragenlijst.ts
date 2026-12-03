@@ -640,6 +640,8 @@ export interface VragenlijstUitkomst {
   /** Laatste keer opgeslagen na het indienen (de koper ziet dan de nieuwe antwoorden). */
   gewijzigdOp?: string | null;
   gewijzigdDoor?: string | null;
+  /** Ingediend of gewijzigd na de oplevering: niet door de reviewer gezien. */
+  naOplevering?: boolean;
   volwassenheid: Volwassenheid;
   software: AppBeoordeling[];
   integratie: Integratie;
