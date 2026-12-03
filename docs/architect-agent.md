@@ -27,7 +27,9 @@ verwijdert nooit een plugin, skill of MCP-server: dat doet Erik na zijn advies.
    faalt met "handmatige review nodig". Het oordeel moet als laatste regel precies
    "Mergen: ja" zijn. De uitkomst wordt op geheimen gefilterd voordat hij geplaatst wordt.
    Grens: een PR kan de workflow of de agent zelf wijzigen; zulke PR's (in `.github/` of
-   `.claude/`) altijd zelf bekijken. De agent leest zijn opdracht wel van main.
+   `.claude/`) altijd zelf bekijken. De agent leest zijn opdracht, hooks en regels wel
+   van main. De poort is een extra drempel, geen garantie: tekst in een diff kan een model
+   in theorie overhalen. Houd daarom naast "Architect-review" je eigen akkoord aan.
 3. Hooks in `.claude/settings.json` werken vanzelf in Claude Code zodra de PR op main
    staat. Lokaal eenmalig `npm ci`, anders slaat de Stop-hook de tests over.
 

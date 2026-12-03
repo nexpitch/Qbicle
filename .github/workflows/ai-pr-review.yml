@@ -8,11 +8,13 @@ name: AI-securityreview per PR
 # - Fork-PR's krijgen geen sleutel en geen review: de check faalt met "handmatige review
 #   nodig", zodat ze niet ongezien langs de poort komen. Dependabot slaat hij over.
 # - De PR-titel en -tekst gaan niet in de prompt (geen prompt injection via PR-tekst).
-# - De agentdefinitie komt van de basisbranch, niet uit de PR.
+# - Agentdefinitie, .claude/ (hooks, instellingen, regels) en CLAUDE.md komen van de
+#   basisbranch, niet uit de PR. Wijzigt de agent iets buiten review/, dan faalt de check.
 # - Checkout zonder opgeslagen token; de uitkomst wordt op geheimen gefilterd voordat hij
 #   als opmerking geplaatst wordt. Een PR mag zelf niets in review/ zetten.
 # - Grens: een PR kan deze workflow zelf wijzigen (pull_request draait de PR-versie).
-#   Wijzigingen in .github/ en .claude/ blijven daarom altijd mensenwerk.
+#   Wijzigingen in .github/ en .claude/ blijven daarom altijd mensenwerk. De poort is een
+#   extra drempel naast menselijke review, geen vervanging.
 #
 # Aanzetten: repository-secret ANTHROPIC_API_KEY (dezelfde als de wekelijkse review) en
 # repository-variabele QBICLE_PR_REVIEW=aan. Zonder die variabele slaat hij over.
@@ -39,7 +41,7 @@ jobs:
     if: >-
       vars.QBICLE_PR_REVIEW == 'aan' &&
       github.event.pull_request.draft == false &&
-      github.actor != 'dependabot[bot]'
+      github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -78,6 +80,12 @@ jobs:
           gevoelig=nee
           if git diff --name-only "$basis...HEAD" | grep -qE '^(apps/api|apps/cockpit|packages/(koppelingen|scanner|worker|poortscan|platform|ontvangst|connector))/|^db/|^\.github/|^\.claude/|auth|sessie|betal|mollie|webhook'; then gevoelig=ja; fi
           echo "gevoelig=$gevoelig" >> "$GITHUB_OUTPUT"
+          # Claude Code laadt projectinstellingen, hooks en instructies uit de werkmap. Zet die
+          # terug op de basisbranch, zodat een PR geen eigen hooks of regels laat meedraaien.
+          rm -rf .claude CLAUDE.md
+          git checkout "$basis" -- .claude CLAUDE.md
+          # Momentopname: na de review mag alleen review/ veranderd zijn.
+          git status --porcelain --untracked-files=all | grep -v ' review/' | sort > /tmp/voor.txt
       - uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -100,6 +108,14 @@ jobs:
             is precies één van: "Mergen: ja", "Mergen: ja na fix", "Mergen: nee", en nergens
             anders staat een regel die met "Mergen:" begint. Geen bevindingen: schrijf
             "Geen bevindingen." en dan "Mergen: ja".
+      - name: Alleen review/ gewijzigd
+        run: |
+          git status --porcelain --untracked-files=all | grep -v ' review/' | sort > /tmp/na.txt
+          if ! diff -q /tmp/voor.txt /tmp/na.txt >/dev/null; then
+            echo "De agent heeft bestanden buiten review/ gewijzigd; review ongeldig." | tee -a "$GITHUB_STEP_SUMMARY"
+            diff /tmp/voor.txt /tmp/na.txt | head -20
+            exit 1
+          fi
       - name: Uitkomst op geheimen controleren
         id: filter
         if: always() && hashFiles('review/uitkomst.md') != ''
