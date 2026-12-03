@@ -47,8 +47,9 @@ import { many, one, withTransaction, type Queryable } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { systeemIpBron, sterkBevestigdeDomeinen, type IpBron } from './poortscan.ts';
-import { bevestigKantooradres, herkenVerbinding, vereisDirecteBeheerder } from './aansluiting.ts';
-import { aansluitingAan, BEVESTIGING_GELDIG_DAGEN, normaalIp, type Herkenning } from '@qbicle/aansluiting';
+import { herkenVerbinding, kantoorKanNiet, schrijfKantooraansluiting, vereisDirecteBeheerder } from './aansluiting.ts';
+export { kantoorKanNiet } from './aansluiting.ts';
+import { aansluitingAan, BEVESTIGING_GELDIG_DAGEN, normaalIp } from '@qbicle/aansluiting';
 import { newVerificationCode } from './tokens.ts';
 import { poortSignaal } from './bewaking-ritme.ts';
 
@@ -207,6 +208,7 @@ function isActief(r: AdresRow, heeftSterkDomein: boolean, nu = new Date()): bool
   if (gedeeldNu(r.adres, r.bron as { rdap?: RdapGegevens | null; ptr?: string[] })) return false;
   if (dnsVraagtBevestiging(r.soort, r.bewijs_methode) && !r.eigen_adres_bevestigd) return false;
   // Bewijs 'aansluiting' geldt zo lang als de kantoorbevestiging (7 dagen), niet 30 dagen.
+  if (r.bewijs_methode && !shodanMethodes(r.soort).includes(r.bewijs_methode)) return false;
   if (r.bewijs_methode === 'aansluiting' && (!r.bewijs_at || nu.getTime() - r.bewijs_at.getTime() > BEVESTIGING_GELDIG_DAGEN * 86_400_000)) return false;
   return magOphalen(
     {
@@ -1079,19 +1081,6 @@ export async function shodanVoorstel(p: Platform, userId: string, organizationId
   return { websites, suggesties };
 }
 
-/** Waarom deze verbinding niet als kantooradres kan, in gewone taal; null als het wel kan. */
-export function kantoorKanNiet(h: Herkenning): string | null {
-  if (h.soortAdres !== 'aansluiting' && h.soortAdres !== 'eigen-bereik') {
-    const waar: Record<string, string> = { mobiel: 'mobiel internet', hosting: 'een hostingpartij of VPN', cloud: 'een clouddienst of VPN', cdn: 'een gedeelde dienst' };
-    return `Je zit nu via ${waar[h.soortAdres] ?? 'een verbinding die we niet herkennen'}. Open deze pagina op kantoor, via het wifi of netwerk van kantoor.`;
-  }
-  // Alleen een adres dat (vermoedelijk) vast is en niet gedeeld: een wisselend adres gaat later naar een andere klant van de provider.
-  if (h.adres.waarde !== 'vast' || h.gedeeld.waarde === 'ja') {
-    return 'We kunnen niet vaststellen dat jullie kantoor een vast internetadres van jezelf heeft (het kan wisselen, of gedeeld worden met andere klanten van de provider). Heb je een vast adres afgesproken met je provider? Vul het dan zelf in. Tot die tijd blijft dit onderdeel "niet gecontroleerd".';
-  }
-  return null;
-}
-
 export type KantoorUitslag = { ok: true; adres: string; actief: boolean } | { ok: false; melding: string };
 
 /**
@@ -1122,34 +1111,39 @@ export async function voegKantoorToeAanShodan(p: Platform, actor: UserActor, org
   const indeling = deelIn({ rdap, ptr, ip }, [org?.name ?? '', ...domeinen.map((d) => d.split('.')[0] ?? '')]);
   const regel = shodanRegel(indeling.soort);
   if (regel === 'uitsluiten') return { ok: false, melding: 'Dit adres is van een gedeelde dienst. Dit adres nemen we niet mee.' };
-  // Hooguit één ander kantooradres per 30 dagen: zo kan niemand via wisselende verbindingen (gastnetwerk, proxy)
-  // adressen van anderen laten volgen. Een echte verhuizing: zelf invullen met bewijs, of contact met ons.
-  const anderKantoor = await one<{ n: string }>(
-    p.pool,
-    `SELECT count(*)::text AS n FROM kantooraansluiting WHERE organization_id = $1 AND adres <> $2::inet AND bevestigd_at > now() - interval '30 days'`,
-    [organizationId, ip],
-  );
-  if (Number(anderKantoor?.n ?? 0) > 0) {
-    return { ok: false, melding: 'Jullie hebben de afgelopen 30 dagen al een ander kantooradres bevestigd. Is het kantoor verhuisd? Vul het nieuwe adres dan zelf in, of neem contact met ons op.' };
+  // De registers kunnen verschillen (netwerknummer zegt "aansluiting", RIPE zegt "hosting"): dan nooit via de kantoorklik.
+  if (!shodanMethodes(indeling.soort).includes('aansluiting')) {
+    return { ok: false, melding: 'Dit adres hoort bij een hosting- of cloudpartij. Vul het zelf in en laat met een bewijs zien dat het van jullie is.' };
   }
-  const alBijOns = await one<{ id: string }>(p.pool, `SELECT id FROM shodan_adres WHERE organization_id = $1 AND adres = $2::inet AND regel <> 'uitsluiten'`, [organizationId, ip]);
-  if (!alBijOns) {
-    const perOrg = await one<{ n: string }>(p.pool, `SELECT count(*)::text AS n FROM shodan_adres WHERE organization_id = $1 AND regel <> 'uitsluiten'`, [organizationId]);
-    const max = maxPerOrganisatie();
-    if (Number(perOrg?.n ?? 0) + 1 > max) throw new PlatformError('conflict', `Je kunt hooguit ${max} adressen laten volgen. Verwijder eerst adressen die je niet meer gebruikt.`);
-    if (!pastErbij(await shodanAdressenInGebruik(p.pool), 1, ipLimiet())) {
-      throw new PlatformError('conflict', 'We kunnen op dit moment geen nieuwe adressen aannemen. We breiden de capaciteit uit; probeer het over een paar dagen opnieuw.');
-    }
-  }
-  // Legt het kantooradres vast (alleen directe beheerder, 7 dagen geldig).
-  const k = await bevestigKantooradres(p, actor, organizationId, { vastAlleenWij: true });
   const frequentie = await frequentieVoor(p.pool, organizationId);
-  const detail = { kantooraansluiting: k.id, provider: k.herkenning.provider.naam };
-  await withTransaction(p.pool, async (q) => {
+  const nu = new Date();
+  // Alles in één transactie met een slot per organisatie: controles, kantoorbevestiging en Shodan-rij. Een mislukte klik
+  // laat dus niets achter, en twee klikken tegelijk kunnen de grens van 30 dagen niet omzeilen.
+  const uitslag = await withTransaction(p.pool, async (q): Promise<KantoorUitslag> => {
+    await q.query(`SELECT pg_advisory_xact_lock(hashtext('qbicle.kantoor.' || $1))`, [organizationId]);
     await q.query(`SELECT pg_advisory_xact_lock(hashtext('qbicle.shodan.limiet'))`);
-    const bestaand = await one<{ id: string; regel: ShodanRegel }>(q, `SELECT id, regel FROM shodan_adres WHERE organization_id = $1 AND adres = $2::inet`, [organizationId, k.adres]);
-    if (bestaand?.regel === 'uitsluiten') {
-      // Telt opnieuw mee: dezelfde grenzen als bij een nieuw adres.
+    // Staat dit adres al bij een ander bedrijf (kantoor of gevolgd adres)? Dan is het een gedeeld of vreemd netwerk.
+    const elders = await one<{ n: string }>(
+      q,
+      `SELECT (SELECT count(*) FROM kantooraansluiting WHERE adres = $2::inet AND organization_id <> $1 AND vervangen_at IS NULL AND ingetrokken_at IS NULL)
+            + (SELECT count(*) FROM shodan_adres WHERE adres = $2::inet AND organization_id <> $1 AND regel <> 'uitsluiten') AS n`,
+      [organizationId, ip],
+    );
+    if (Number(elders?.n ?? 0) > 0) {
+      return { ok: false, melding: 'We kunnen dit adres niet automatisch als jullie kantooradres vastleggen. Vul het zelf in met een bewijs, of neem contact met ons op.' };
+    }
+    // Hooguit één ander kantooradres per 30 dagen: zo kan niemand via wisselende verbindingen (gastnetwerk, proxy)
+    // adressen van anderen laten volgen. Een echte verhuizing: zelf invullen met bewijs, of contact met ons.
+    const anderKantoor = await one<{ n: string }>(
+      q,
+      `SELECT count(*)::text AS n FROM kantooraansluiting WHERE organization_id = $1 AND adres <> $2::inet AND bevestigd_at > now() - interval '30 days'`,
+      [organizationId, ip],
+    );
+    if (Number(anderKantoor?.n ?? 0) > 0) {
+      return { ok: false, melding: 'Jullie hebben de afgelopen 30 dagen al een ander kantooradres bevestigd. Is het kantoor verhuisd? Vul het nieuwe adres dan zelf in, of neem contact met ons op.' };
+    }
+    const bestaand = await one<{ id: string; regel: ShodanRegel }>(q, `SELECT id, regel FROM shodan_adres WHERE organization_id = $1 AND adres = $2::inet`, [organizationId, ip]);
+    if (!bestaand || bestaand.regel === 'uitsluiten') {
       const perOrg = await one<{ n: string }>(q, `SELECT count(*)::text AS n FROM shodan_adres WHERE organization_id = $1 AND regel <> 'uitsluiten'`, [organizationId]);
       const max = maxPerOrganisatie();
       if (Number(perOrg?.n ?? 0) + 1 > max) throw new PlatformError('conflict', `Je kunt hooguit ${max} adressen laten volgen. Verwijder eerst adressen die je niet meer gebruikt.`);
@@ -1157,6 +1151,8 @@ export async function voegKantoorToeAanShodan(p: Platform, actor: UserActor, org
         throw new PlatformError('conflict', 'We kunnen op dit moment geen nieuwe adressen aannemen. We breiden de capaciteit uit; probeer het over een paar dagen opnieuw.');
       }
     }
+    const k = await schrijfKantooraansluiting(q, organizationId, ip, herkend, true, actor.userId, nu);
+    const detail = { kantooraansluiting: k.id, provider: herkend.provider.naam };
     if (bestaand) {
       await q.query(
         `UPDATE shodan_adres SET soort = $2, partij = $3, regel = $4, klant_bevestigd_door = $5, klant_bevestigd_at = now(), eigen_adres_bevestigd = true,
@@ -1164,21 +1160,16 @@ export async function voegKantoorToeAanShodan(p: Platform, actor: UserActor, org
         [bestaand.id, indeling.soort, indeling.partij, regel, actor.userId, JSON.stringify(detail)],
       );
     } else {
-      const perOrg = await one<{ n: string }>(q, `SELECT count(*)::text AS n FROM shodan_adres WHERE organization_id = $1 AND regel <> 'uitsluiten'`, [organizationId]);
-      const max = maxPerOrganisatie();
-      if (Number(perOrg?.n ?? 0) + 1 > max) throw new PlatformError('conflict', `Je kunt hooguit ${max} adressen laten volgen. Verwijder eerst adressen die je niet meer gebruikt.`);
-      const alGevolgd = Number((await one<{ n: string }>(q, `SELECT count(*)::text AS n FROM shodan_adres WHERE regel <> 'uitsluiten' AND adres = $1::inet`, [k.adres]))?.n ?? 0);
-      if (!pastErbij(await shodanAdressenInGebruik(q), alGevolgd ? 0 : 1, ipLimiet())) {
-        throw new PlatformError('conflict', 'We kunnen op dit moment geen nieuwe adressen aannemen. We breiden de capaciteit uit; probeer het over een paar dagen opnieuw.');
-      }
       await q.query(
         `INSERT INTO shodan_adres (organization_id, adres, soort, partij, regel, bron, klant_bevestigd_door, klant_bevestigd_at, eigen_adres_bevestigd,
                                    bewijs_code, bewijs_methode, bewijs_at, bewijs_detail, frequentie, created_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7, now(), true, $8, 'aansluiting', now(), $9, $10, $7)`,
-        [organizationId, k.adres, indeling.soort, indeling.partij, regel, JSON.stringify({ rdap, ptr }), actor.userId, newVerificationCode(), JSON.stringify(detail), frequentie],
+        [organizationId, ip, indeling.soort, indeling.partij, regel, JSON.stringify({ rdap, ptr }), actor.userId, newVerificationCode(), JSON.stringify(detail), frequentie],
       );
     }
-    await audit(q, actor, { organizationId, action: 'shodan.kantoor_toegevoegd', detail: { adres: k.adres, soort: indeling.soort, provider: k.herkenning.provider.id } });
+    await audit(q, actor, { organizationId, action: 'aansluiting.bevestigd', subject: k.id, detail: { provider: herkend.provider.id, soort: herkend.soortAdres, adres_gewisseld: k.adresGewisseld } });
+    await audit(q, actor, { organizationId, action: 'shodan.kantoor_toegevoegd', detail: { adres: ip, soort: indeling.soort, provider: herkend.provider.id } });
+    return { ok: true, adres: ip, actief: true };
   });
-  return { ok: true, adres: k.adres, actief: true };
+  return uitslag;
 }
