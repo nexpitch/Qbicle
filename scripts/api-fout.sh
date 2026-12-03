@@ -22,8 +22,16 @@ LABEL=api-melding
 EIGENAAR="${QBICLE_API_MELDING_AAN:-nexpitch}"
 
 herken() {
-  local tekst
-  tekst="$(cat "$@" 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
+  local tekst ruw
+  # Uitvoer van claude-code-action is een JSON-lijst met berichten. Alleen de antwoorden en
+  # het eindresultaat tellen; het startbericht (lijst met tools en skills) bevat woorden als
+  # "billing" of "permission" en gaf zo een valse melding.
+  if command -v jq >/dev/null 2>&1 && jq -e 'type == "array"' "$1" >/dev/null 2>&1; then
+    ruw="$(jq -r '.[] | select(.type == "result" or .type == "assistant" or .type == "error") | tostring' "$@" 2>/dev/null || true)"
+  else
+    ruw="$(cat "$@" 2>/dev/null || true)"
+  fi
+  tekst="$(tr '[:upper:]' '[:lower:]' <<<"$ruw")"
   local soort=""
   if grep -qE 'credit balance|insufficient.?credit|billing|purchase credits|spend(ing)? limit|usage limit' <<<"$tekst"; then
     soort=tegoed
@@ -41,8 +49,8 @@ herken() {
   fi
   # De regel die de doorslag gaf, voor in de log (sleutels weggepoetst).
   if [[ -n "$soort" ]]; then
-    grep -ihE 'credit|billing|limit|authentication|api.?key|permission|rate|overloaded|api_error|server error|"result"' "$@" 2>/dev/null \
-      | sed -E 's/sk-ant-[A-Za-z0-9_-]+/[sleutel]/g' | head -n 3 | cut -c1-300 >&2 || true
+    grep -iE 'credit|billing|limit|authentication|api.?key|permission|rate|overloaded|error' <<<"$ruw" \
+      | sed -E 's/sk-ant-[A-Za-z0-9_-]+/[sleutel]/g' | head -n 3 | cut -c1-400 >&2 || true
   fi
   echo "$soort"
 }
