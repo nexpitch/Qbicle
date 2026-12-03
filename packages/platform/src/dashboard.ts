@@ -935,14 +935,19 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
   // Trend: wekelijks punt, teruggerekend uit de geschiedenis van bevindingen, met per week wat er
   // bij kwam, wat is opgelost en of er echt gecontroleerd is.
   const firstKnown = l.assets.reduce<Date | null>((m, a) => (!m || a.first_seen < m ? a.first_seen : m), null);
-  const controles = (
-    await many<{ domain_id: string; finished_at: Date }>(
-      p.pool,
-      `SELECT s.domain_id, s.finished_at FROM scan s JOIN domain d ON d.id = s.domain_id
-        WHERE d.organization_id = $1 AND s.status = 'klaar' AND s.check_keys IS NULL AND s.finished_at IS NOT NULL`,
-      [organizationId],
-    )
-  ).map((s) => ({ domainId: s.domain_id, at: s.finished_at.getTime() }));
+  // Volledige scans (geen hercontroles) in het venster van het verloop, plus per domein de eerste
+  // volledige scan (vanaf dan geldt het domein als bewaakt). Zo blijft het aantal rijen begrensd.
+  const controleRijen = await many<{ domain_id: string; finished_at: Date }>(
+    p.pool,
+    `SELECT s.domain_id, s.finished_at FROM scan s JOIN domain d ON d.id = s.domain_id
+      WHERE d.organization_id = $1 AND s.status = 'klaar' AND s.check_keys IS NULL AND s.finished_at > $2
+     UNION ALL
+     SELECT s.domain_id, min(s.finished_at) FROM scan s JOIN domain d ON d.id = s.domain_id
+      WHERE d.organization_id = $1 AND s.status = 'klaar' AND s.check_keys IS NULL AND s.finished_at IS NOT NULL
+      GROUP BY s.domain_id`,
+    [organizationId, new Date(trendStart.getTime() - 7 * DAY)],
+  );
+  const controles = controleRijen.map((s) => ({ domainId: s.domain_id, at: s.finished_at.getTime() }));
   const bevestigingen = (
     await many<{ confirmed_at: Date }>(
       p.pool,
