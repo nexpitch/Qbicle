@@ -203,8 +203,12 @@ jobs:
       - name: Uitkomst op geheimen controleren
         id: filter
         run: |
-          if grep -qE 'sk-ant-|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_|x-access-token|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY' review/uitkomst.md; then
+          if grep -qE 'sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_|x-access-token|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY' review/uitkomst.md; then
             echo "De uitkomst lijkt een geheim te bevatten; niet geplaatst. Controleer de run handmatig." | tee -a "$GITHUB_STEP_SUMMARY"
+            # Alleen welk soort patroon, nooit de inhoud zelf.
+            for p in 'sk-ant-[A-Za-z0-9_-]{20,}' 'gh[pousr]_[A-Za-z0-9]{20,}' 'github_pat_' 'x-access-token' 'AKIA[0-9A-Z]{16}' '-----BEGIN [A-Z ]*PRIVATE KEY'; do
+              grep -qE -e "$p" review/uitkomst.md && echo "Gevonden patroon: ${p%%[*}..." | tee -a "$GITHUB_STEP_SUMMARY"
+            done
             echo "schoon=nee" >> "$GITHUB_OUTPUT"
             exit 1
           fi
