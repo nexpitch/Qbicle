@@ -291,6 +291,11 @@ function WebsiteKaart(props: { v: ShodanVoorstel; orgId: string }) {
             <strong>Je website {x.domein} draait bij {x.partij}.</strong> Daar staan heel veel websites op hetzelfde adres. Dat adres is niet van jou, dus daar
             kijken we niet. Je website zelf controleren we onder Websites.
           </p>
+        ) : !x.zeker ? (
+          <p>
+            <strong>We konden niet vaststellen waar je website {x.domein} draait.</strong> Daarom stellen we geen adres voor. Je website zelf controleren we
+            onder Websites.
+          </p>
         ) : (
           <p>
             <strong>Je website {x.domein} lijkt op een eigen adres te staan.</strong> Is dat een server die jullie zelf beheren? Dan kun je hem hieronder bij

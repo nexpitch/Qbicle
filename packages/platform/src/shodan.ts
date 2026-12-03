@@ -161,6 +161,37 @@ export function dnsVraagtBevestiging(soort: Soort, methode: ShodanMethode | null
   return soort === 'onbekend' && methode === 'dns';
 }
 
+/**
+ * Is dit adres (inmiddels) een gedeelde dienst? Vaste bereiken eerst, daarna de bewaarde RDAP/PTR met de huidige
+ * herkenningsregels. Zo vallen ook rijen van vóór een nieuwe regel (bijvoorbeeld Wix) er meteen uit.
+ */
+function gedeeldNu(adres: string, bron: { rdap?: RdapGegevens | null; ptr?: string[] } | null | undefined): string | null {
+  const vast = gedeeldeDienst(adres);
+  if (vast) return vast;
+  const i = deelIn({ rdap: bron?.rdap ?? null, ptr: Array.isArray(bron?.ptr) ? bron.ptr : [], ip: adres });
+  return i.soort === 'cdn' ? (i.partij ?? 'een gedeelde dienst') : null;
+}
+
+/** RDAP-antwoorden voor de voorstellen op de pagina, 24 uur per bron bewaard: sneller, en RIPE niet onnodig belasten. */
+const RDAP_CACHE = new WeakMap<IpBron, Map<string, { tot: number; r: RdapGegevens }>>();
+async function rdapGecached(ib: IpBron, ip: string): Promise<RdapGegevens | null> {
+  let m = RDAP_CACHE.get(ib);
+  if (!m) RDAP_CACHE.set(ib, (m = new Map()));
+  const hit = m.get(ip);
+  if (hit && hit.tot > Date.now()) return hit.r;
+  const r = await ib.rdap(ip).catch(() => null);
+  if (r) {
+    if (m.size >= 2000) m.delete(m.keys().next().value as string);
+    m.set(ip, { tot: Date.now() + 86_400_000, r });
+  }
+  return r;
+}
+
+/** Alleen adressen voorstellen die van de klant zelf kunnen zijn; cloud en hosting kunnen gedeeld zijn (zelf invullen kan). */
+function magVoorstellen(soort: Soort): boolean {
+  return soort === 'eigen' || soort === 'provider' || soort === 'onbekend';
+}
+
 function wachtOp(r: AdresRow, heeftSterkDomein: boolean): string | null {
   if (r.regel === 'uitsluiten') return 'Niet meegenomen: dit adres is van een gedeelde dienst, zoals een CDN of websitebouwer.';
   if (!heeftSterkDomein) return 'Bevestig eerst je domein via DNS of een beheermailbox (admin@, postmaster@).';
@@ -172,6 +203,9 @@ function wachtOp(r: AdresRow, heeftSterkDomein: boolean): string | null {
 }
 
 function isActief(r: AdresRow, heeftSterkDomein: boolean, nu = new Date()): boolean {
+  // Ook vóór de volgende verversing: gedeeld is nooit actief, en onbekend + alleen dns vraagt "vast adres, alleen van ons".
+  if (gedeeldNu(r.adres, r.bron as { rdap?: RdapGegevens | null; ptr?: string[] })) return false;
+  if (dnsVraagtBevestiging(r.soort, r.bewijs_methode) && !r.eigen_adres_bevestigd) return false;
   return magOphalen(
     {
       regel: r.regel,
@@ -349,9 +383,9 @@ export async function shodanSuggesties(p: Platform, userId: string, organization
   const kandidaten = [...uit].filter((ip) => !gedeeldeDienst(ip)).slice(0, 6);
   const ingedeeld = await Promise.all(
     kandidaten.map(async (ip) => {
-      const [rdap, ptr] = await Promise.all([ib.rdap(ip).catch(() => null), ib.ptr(ip).catch(() => [])]);
+      const [rdap, ptr] = await Promise.all([rdapGecached(ib, ip), ib.ptr(ip).catch(() => [])]);
       if (!rdap) return null;
-      return deelIn({ rdap, ptr, ip }).soort === 'cdn' ? null : ip;
+      return magVoorstellen(deelIn({ rdap, ptr, ip }).soort) ? ip : null;
     }),
   );
   return ingedeeld.filter((ip): ip is string => ip !== null);
@@ -498,7 +532,14 @@ export async function controleerShodanBewijs(
   // Voor elke methode: een adres dat (inmiddels) een gedeelde dienst blijkt, nemen we nooit mee. Een adres dat bij het
   // toevoegen niet herkend werd (RDAP gaf geen antwoord), delen we daarom hier opnieuw in met verse gegevens.
   const versRdap = methode === 'ptr' ? null : await ib.rdap(r.adres).catch(() => null);
-  if (deelIn({ rdap: versRdap, ptr: [], ip: r.adres }).soort === 'cdn') {
+  const versIndeling = deelIn({ rdap: versRdap, ptr: [], ip: r.adres });
+  if (versIndeling.soort === 'cdn') {
+    // Meteen vastleggen: uitgesloten, bewijs weg, zodat ander bewijs het adres niet actief houdt.
+    await p.pool.query(
+      `UPDATE shodan_adres SET soort = 'cdn', partij = $2, regel = 'uitsluiten', bewijs_methode = NULL, bewijs_at = NULL WHERE id = $1`,
+      [id, versIndeling.partij],
+    );
+    await audit(p.pool, actor, { organizationId, action: 'shodan.gedeeld_uitgesloten', subject: id, detail: { adres: r.adres, partij: versIndeling.partij } });
     return { ok: false, melding: 'Dit adres is van een gedeelde dienst, zoals een CDN of websitebouwer. Dit adres nemen we niet mee.' };
   }
   const domeinen = await sterkBevestigdeDomeinen(p.pool, organizationId);
@@ -791,7 +832,8 @@ export async function shodanTeVerversen(q: Queryable, nu: Date, max: number): Pr
 export async function herControleerShodanBewijs(q: Queryable, ib: IpBron, a: TeVerversen): Promise<boolean> {
   // Eerst: is dit (inmiddels) een bekend gedeeld adres? Dan nooit meer opvragen, welk bewijs er ook ligt.
   // Dit vangt ook adressen die eerder als 'onbekend' zijn bewaard omdat RDAP niet antwoordde.
-  const gedeeld = gedeeldeDienst(a.adres);
+  const bewaard = await one<{ bron: { rdap?: RdapGegevens | null; ptr?: string[] } | null }>(q, `SELECT bron FROM shodan_adres WHERE id = $1`, [a.id]);
+  const gedeeld = gedeeldNu(a.adres, bewaard?.bron);
   if (gedeeld) {
     await q.query(
       `UPDATE shodan_adres SET soort = 'cdn', partij = $2, regel = 'uitsluiten', bewijs_methode = NULL, bewijs_at = NULL,
@@ -982,6 +1024,8 @@ export interface WebsiteUitleg {
   partij: string | null;
   /** De adressen waar de website naar wijst, voor onder "Technisch". */
   adressen: string[];
+  /** Konden we van elk adres vaststellen van wie het is? Zo niet, dan zeggen we niets over "eigen adres". */
+  zeker: boolean;
 }
 
 export interface ShodanVoorstel {
@@ -1009,21 +1053,22 @@ export async function shodanVoorstel(p: Platform, userId: string, organizationId
     }),
   );
   const uniek = [...new Set(perDomein.flatMap((d) => d.adressen))].slice(0, 6);
-  const indeling = new Map<string, { partij: string | null; gedeeld: boolean; bekend: boolean }>();
+  const indeling = new Map<string, { partij: string | null; gedeeld: boolean; bekend: boolean; zeker: boolean }>();
   await Promise.all(
     uniek.map(async (ip) => {
       const vast = gedeeldeDienst(ip);
-      if (vast) return void indeling.set(ip, { partij: vast, gedeeld: true, bekend: true });
-      const [rdap, ptr] = await Promise.all([ib.rdap(ip).catch(() => null), ib.ptr(ip).catch(() => [])]);
+      if (vast) return void indeling.set(ip, { partij: vast, gedeeld: true, bekend: true, zeker: true });
+      const [rdap, ptr] = await Promise.all([rdapGecached(ib, ip), ib.ptr(ip).catch(() => [])]);
       const i = deelIn({ rdap, ptr, ip });
-      indeling.set(ip, { partij: i.partij, gedeeld: i.soort === 'cdn', bekend: Boolean(rdap) });
+      indeling.set(ip, { partij: i.partij, gedeeld: i.soort === 'cdn', bekend: Boolean(rdap) && magVoorstellen(i.soort), zeker: Boolean(rdap) });
     }),
   );
   const websites: WebsiteUitleg[] = perDomein
     .filter((d) => d.adressen.length)
     .map((d) => {
       const gedeeld = d.adressen.map((a) => indeling.get(a)).find((x) => x?.gedeeld);
-      return { domein: d.domein, partij: gedeeld?.partij ?? null, adressen: d.adressen };
+      const zeker = d.adressen.every((a) => indeling.get(a)?.zeker);
+      return { domein: d.domein, partij: gedeeld?.partij ?? null, adressen: d.adressen, zeker };
     });
   const suggesties = uniek.filter((ip) => {
     const i = indeling.get(ip);

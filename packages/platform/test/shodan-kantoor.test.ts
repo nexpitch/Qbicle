@@ -70,7 +70,7 @@ describe.skipIf(!hasDb)('Van buiten gezien: eenvoudige flow (kantoor met één k
 
   it('website achter Cloudflare en Wix: uitleg in gewone taal, niets voorgesteld', async () => {
     const v = await shodanVoorstel(p, anna.userId, org);
-    expect(v.websites).toEqual([{ domein: 'bakkerij.nl', partij: 'Cloudflare', adressen: ['172.66.3.8', '185.230.63.107'] }]);
+    expect(v.websites).toEqual([{ domein: 'bakkerij.nl', partij: 'Cloudflare', adressen: ['172.66.3.8', '185.230.63.107'], zeker: true }]);
     expect(v.suggesties).toEqual([]);
   });
 
