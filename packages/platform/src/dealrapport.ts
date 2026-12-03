@@ -92,11 +92,13 @@ export interface DealRapport {
 }
 
 export interface RapportBewijs {
-  documenten: { id: string; onderwerp: string; onderwerpNaam: string; bestandsnaam: string; bytes: number; sha256: string; op: string }[];
-  koppelingen: { bron: 'microsoft365' | 'google'; status: 'toestemming' | 'gelezen' | 'mislukt'; tenantNaam: string | null; melding: string | null; controles: KluisControle[]; test: boolean; gelezenOp: string | null }[];
+  documenten: { id: string; onderwerp: string; onderwerpNaam: string; bestandsnaam: string; bytes: number; sha256: string; op: string; door: string | null }[];
+  koppelingen: { bron: 'microsoft365' | 'google'; status: 'toestemming' | 'gelezen' | 'mislukt'; tenantNaam: string | null; melding: string | null; controles: KluisControle[]; test: boolean; gelezenOp: string | null; door: string | null }[];
+  /** Hoe vaak er bewijs is verwijderd (logboek). */
+  verwijderd: number;
   /** Antwoorden van de verkoper naast wat de koppeling zag. */
   claims: ClaimToets[];
-  bibliotheken: { applicatie: string; soort: string; bestandsnaam: string; oordeel: BibliotheekOordeel; op: string }[];
+  bibliotheken: { applicatie: string; soort: string; bestandsnaam: string; oordeel: BibliotheekOordeel; op: string; door: string | null }[];
 }
 
 /** Uren (laag, hoog) per actie uit het scoremodel. Extra assets met dezelfde actie: +50% per stuk. */
@@ -166,14 +168,14 @@ export function bouwDealRapport(
     now?: Date;
     doelNaam?: string | null;
     pakket?: DdPakket;
-    vragenlijst?: { invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date } | null;
+    vragenlijst?: { invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date; ingediendDoor?: string | null; gewijzigdOp?: Date | null } | null;
     bewijs?: DealBewijs | null;
   } = {},
 ): DealRapport {
   const klaar = domeinen.filter((d) => d.status === 'klaar' && d.report);
-  const b = opts.bewijs ?? { documenten: [], koppelingen: [], bibliotheken: [] };
+  const b = opts.bewijs ?? { documenten: [], koppelingen: [], bibliotheken: [], verwijderd: 0 };
   const gelezen = b.koppelingen.filter((k) => k.status === 'gelezen');
-  const bibliotheken = b.bibliotheken.map((x) => ({ applicatie: x.applicatie, soort: x.soort, bestandsnaam: x.bestandsnaam, oordeel: x.oordeel, op: x.op.toISOString() }));
+  const bibliotheken = b.bibliotheken.map((x) => ({ applicatie: x.applicatie, soort: x.soort, bestandsnaam: x.bestandsnaam, oordeel: x.oordeel, op: x.op.toISOString(), door: x.door ?? null }));
   const claims = opts.vragenlijst ? toetsClaims(opts.vragenlijst.invoer.antwoorden, gelezen.flatMap((k) => k.controles)) : [];
   const reports = klaar.map((d) => d.report!);
   const findings = reports.flatMap((r) => r.findings);
@@ -356,6 +358,11 @@ export function bouwDealRapport(
       })
     : null;
 
+  if (vragenlijst && opts.vragenlijst) {
+    vragenlijst.ingediendDoor = opts.vragenlijst.ingediendDoor ?? null;
+    vragenlijst.gewijzigdOp = opts.vragenlijst.gewijzigdOp?.toISOString() ?? null;
+  }
+
   return {
     versie: DEAL_RAPPORT_VERSIE,
     modelVersie: MODEL_VERSION,
@@ -400,10 +407,11 @@ export function bouwDealRapport(
     leveranciers: leveranciersVanBuitenaf(reports, domeinen.map((d) => d.rdap), profielen),
     vragenlijst,
     bewijs:
-      b.documenten.length || b.koppelingen.length || bibliotheken.length
+      b.documenten.length || b.koppelingen.length || bibliotheken.length || b.verwijderd
         ? {
-            documenten: b.documenten.map((d) => ({ id: d.id, onderwerp: d.onderwerp, onderwerpNaam: d.onderwerpNaam, bestandsnaam: d.bestandsnaam, bytes: d.bytes, sha256: d.sha256, op: d.op.toISOString() })),
-            koppelingen: b.koppelingen.map((k) => ({ bron: k.bron, status: k.status, tenantNaam: k.tenantNaam, melding: k.melding, controles: k.controles, test: k.test, gelezenOp: k.gelezenOp?.toISOString() ?? null })),
+            documenten: b.documenten.map((d) => ({ id: d.id, onderwerp: d.onderwerp, onderwerpNaam: d.onderwerpNaam, bestandsnaam: d.bestandsnaam, bytes: d.bytes, sha256: d.sha256, op: d.op.toISOString(), door: d.door })),
+            koppelingen: b.koppelingen.map((k) => ({ bron: k.bron, status: k.status, tenantNaam: k.tenantNaam, melding: k.melding, controles: k.controles, test: k.test, gelezenOp: k.gelezenOp?.toISOString() ?? null, door: k.door ?? null })),
+            verwijderd: b.verwijderd,
             claims,
             bibliotheken,
           }

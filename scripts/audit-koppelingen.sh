@@ -24,8 +24,11 @@ zet() {
   local naam="$1" w="$2"
   if grep -qE "^$naam=" .env; then
     # Vervang de bestaande regel (werkt op macOS en Linux).
-    local tmp; tmp="$(mktemp)"
-    awk -v n="$naam" -v w="$w" 'BEGIN{FS=OFS="="} $1==n {print n "=" w; next} {print}' .env >"$tmp" && cat "$tmp" >.env && rm -f "$tmp"
+    # Eerst naar een tijdelijk bestand naast .env, dan in één keer vervangen (nooit een half geschreven .env).
+    local tmp=".env.tmp.$$"
+    awk -v n="$naam" -v w="$w" 'BEGIN{FS=OFS="="} $1==n {print n "=" w; next} {print}' .env >"$tmp"
+    chmod 600 "$tmp"
+    mv "$tmp" .env
   else
     printf '%s=%s\n' "$naam" "$w" >>.env
   fi
@@ -43,18 +46,22 @@ status() {
   echo "QBICLE_AUDIT_ECHTE_KOPPELINGEN = $(waarde QBICLE_AUDIT_ECHTE_KOPPELINGEN)"
   echo "QBICLE_ECHTE_KOPPELINGEN       = $(waarde QBICLE_ECHTE_KOPPELINGEN)"
   echo
-  if [[ -n "$(waarde QBICLE_M365_CLIENT_ID)" && -n "$(waarde QBICLE_M365_CLIENT_SECRET)" ]]; then
-    echo "Microsoft 365: sleutels staan in .env."
-    echo "  Zet in Azure bij de app 'Qbicle' (Verificatie → Omleidings-URI's, platform Web) dit adres:"
+  if [[ -n "$(waarde QBICLE_AUDIT_M365_CLIENT_ID)" && -n "$(waarde QBICLE_AUDIT_M365_CLIENT_SECRET)" ]]; then
+    echo "Microsoft 365: Audit-sleutels staan in .env."
+    echo "  Zet in Azure bij de app 'Qbicle Audit' (Verificatie → Omleidings-URI's, platform Web) dit adres:"
     echo "  $origin/audit/koppeling/microsoft365/terug"
   else
-    echo "Microsoft 365: QBICLE_M365_CLIENT_ID en/of QBICLE_M365_CLIENT_SECRET ontbreken in .env (zie docs/microsoft365.md)."
+    echo "Microsoft 365: QBICLE_AUDIT_M365_CLIENT_ID en/of QBICLE_AUDIT_M365_CLIENT_SECRET ontbreken in .env."
+    echo "  Maak in Azure een aparte app 'Qbicle Audit' met dezelfde alleen-lezen rechten als de app 'Qbicle' (docs/microsoft365.md)."
   fi
-  if [[ -n "$(waarde QBICLE_GOOGLE_SLEUTEL_WEB)" && -f geheim/google-sleutel.json ]]; then
-    echo "Google Workspace: sleutel gevonden (geheim/google-sleutel.json)."
+  if [[ -n "$(waarde QBICLE_AUDIT_GOOGLE_SLEUTEL)" && -f geheim/audit-google-sleutel.json ]]; then
+    echo "Google Workspace: Audit-sleutel gevonden (geheim/audit-google-sleutel.json)."
   else
-    echo "Google Workspace: zet de sleutel in geheim/google-sleutel.json en QBICLE_GOOGLE_SLEUTEL_WEB=/geheim/google-sleutel.json in .env."
+    echo "Google Workspace: zet de sleutel van een apart serviceaccount in geheim/audit-google-sleutel.json"
+    echo "  en QBICLE_AUDIT_GOOGLE_SLEUTEL=/geheim/audit-google-sleutel.json in .env."
   fi
+  echo
+  echo "Daarna lezen we pas echt als de verkoper het TXT-record uit het tabblad Bewijs op een domein van het bedrijf zet."
 }
 
 case "${1:-}" in
@@ -62,16 +69,16 @@ case "${1:-}" in
     cp .env .env.bak
     zet QBICLE_AUDIT_ECHTE_KOPPELINGEN aan
     voeg_toe_aan_lijst microsoft365
-    if [[ -f geheim/google-sleutel.json ]]; then
+    if [[ -f geheim/audit-google-sleutel.json ]]; then
       voeg_toe_aan_lijst google-workspace
-      [[ -n "$(waarde QBICLE_GOOGLE_SLEUTEL_WEB)" ]] || zet QBICLE_GOOGLE_SLEUTEL_WEB /geheim/google-sleutel.json
+      [[ -n "$(waarde QBICLE_AUDIT_GOOGLE_SLEUTEL)" ]] || zet QBICLE_AUDIT_GOOGLE_SLEUTEL /geheim/audit-google-sleutel.json
     fi
     echo "Aangezet (reservekopie: .env.bak)."
     echo
     status
     echo
     echo "Start opnieuw: bash scripts/klantomgeving.sh"
-    echo "Let op: zonder sleutels blijft het tabblad Bewijs nagebootste gegevens gebruiken."
+    echo "Let op: zonder Audit-sleutels blijft het tabblad Bewijs nagebootste gegevens gebruiken."
     ;;
   uit)
     cp .env .env.bak

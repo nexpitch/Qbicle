@@ -1007,6 +1007,16 @@ function VragenlijstRapport(props: { r: DealRapport; dealId: string }) {
         <p class="kpi-label">Volwassenheid IT en organisatie, volgens de verkoper</p>
         <p class="audit-bedrag">{vw.niveau === null ? 'Onbekend' : `Niveau ${vw.niveau} van 5`}</p>
         <p>{vw.zin}</p>
+        <p class="small muted">
+          Ingediend{u.ingediendOp ? ` op ${datum(new Date(u.ingediendOp))}` : ''}
+          {u.ingediendDoor ? ` door ${u.ingediendDoor}` : ''}.
+          {u.gewijzigdOp ? ` Daarna nog gewijzigd op ${datum(new Date(u.gewijzigdOp))}: je ziet de nieuwste antwoorden.` : ''}
+        </p>
+        {u.ingediendDoor && !u.ingediendDoor.endsWith('(verkoper)') ? (
+          <p class="small">
+            <Status kind="warn">Let op</Status> Deze antwoorden zijn ingediend door de koperskant, niet door de verkoper zelf.
+          </p>
+        ) : null}
         <div class="table-wrap">
           <table class="table">
             <thead>
@@ -1132,6 +1142,8 @@ const DOC_ONDERWERPEN = DD_PUNTEN.filter((p) => p.dekking !== 'scan' && p.dekkin
 
 export function AuditBewijsPage(props: {
   user: PageUser;
+  userId: string;
+  domeinBewijs: { domein: string; naam: string; waarde: string; bewezen: boolean }[] | null;
   deal: Deal;
   toegang: DealToegang;
   bewijs: DealBewijs;
@@ -1165,6 +1177,41 @@ export function AuditBewijsPage(props: {
 
       <section class="card stack" id="koppeling">
         <h2>Koppeling alleen-lezen</h2>
+        {props.domeinBewijs ? (
+          <div class="stack">
+            <h3>Stap 1: laat zien dat het domein van het bedrijf is</h3>
+            <p class="small">
+              Zet bij de domeinbeheerder dit TXT-record. Alleen wie het domein beheert kan dat, en zonder record lezen we niets. Daarna lezen we alleen voor domeinen met het record.
+            </p>
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>Domein</th>
+                    <th>Naam (host)</th>
+                    <th>Waarde</th>
+                    <th>Stand</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {props.domeinBewijs.map((r) => (
+                    <tr>
+                      <td>{r.domein}</td>
+                      <td>
+                        <code class="kopieer-waarde">{r.naam}</code>
+                      </td>
+                      <td>
+                        <code class="kopieer-waarde">{r.waarde}</code>
+                      </td>
+                      <td>{r.bewezen ? <Status kind="ok">Gevonden</Status> : <Status kind="unk">Nog niet gevonden</Status>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <h3>Stap 2: koppel alleen-lezen</h3>
+          </div>
+        ) : null}
         <p class="small muted">
           We lezen alleen als de omgeving aantoonbaar bij {deal.domeinen.join(', ')} hoort. De koper ziet per controle één uitkomst en aantallen, geen namen of mailadressen. Na het lezen kun je de toegang direct intrekken.
         </p>
@@ -1179,7 +1226,7 @@ export function AuditBewijsPage(props: {
             ) : null}
             {mag && !props.m365.link ? <p class="small muted">Nog niet beschikbaar in Audit.</p> : null}
             {props.m365.modus === 'test' ? <p class="small muted">Testomgeving: de knop gebruikt nagebootste gegevens, er gaat niets naar Microsoft.</p> : null}
-            {mag && k365 ? <StopKoppeling dealId={deal.id} bron="microsoft365" /> : null}
+            {mag && k365 && k365.doorId === props.userId ? <StopKoppeling dealId={deal.id} bron="microsoft365" /> : null}
           </div>
           <div class="stack">
             <h3>Google Workspace</h3>
@@ -1211,7 +1258,7 @@ export function AuditBewijsPage(props: {
               </form>
             ) : null}
             {mag && props.google.modus === 'uit' ? <p class="small muted">Nog niet beschikbaar in Audit.</p> : null}
-            {mag && kgw ? <StopKoppeling dealId={deal.id} bron="google" /> : null}
+            {mag && kgw && kgw.doorId === props.userId ? <StopKoppeling dealId={deal.id} bron="google" /> : null}
           </div>
         </div>
       </section>
@@ -1246,7 +1293,7 @@ export function AuditBewijsPage(props: {
                       {d.door ? <> · {d.door}</> : null}
                     </td>
                     <td>
-                      {mag ? (
+                      {mag && d.doorId === props.userId ? (
                         <form data-api={`/api/v1/audit/deals/${deal.id}/documenten/${d.id}`} data-method="DELETE" data-bevestig={`${d.bestandsnaam} verwijderen?`}>
                           <button class="linkbtn" type="submit">
                             Verwijderen
@@ -1299,7 +1346,7 @@ export function AuditBewijsPage(props: {
       <section class="card stack">
         <h2>Bibliotheken van maatwerk</h2>
         <p class="small muted">
-          Upload per maatwerkapplicatie een SBOM (CycloneDX of SPDX, JSON) of een lockbestand (package-lock.json, composer.lock, requirements.txt, go.mod, Gemfile.lock). Geen broncode. We bewaren alleen naam, versie en licentie, en sturen alleen pakketnaam en versie naar de openbare kwetsbaarhedendatabase OSV.
+          Upload per maatwerkapplicatie een SBOM (CycloneDX of SPDX, JSON) of een lockbestand (package-lock.json, composer.lock, requirements.txt, go.mod, Gemfile.lock). Geen broncode. We bewaren alleen naam, versie en licentie, en sturen alleen pakketnaam en versie naar de openbare kwetsbaarhedendatabase OSV.dev (CC-BY 4.0). Pakketten met de naam of het domein van het bedrijf erin sturen we niet mee.
         </p>
         {bewijs.bibliotheken.length ? (
           <div class="table-wrap">
@@ -1319,13 +1366,14 @@ export function AuditBewijsPage(props: {
                       <br />
                       <span class="small muted">
                         {b.soort} · {b.bestandsnaam}
+                        {b.door ? ` · ${b.door}` : ''}
                       </span>
                     </td>
                     <td class="small">
                       <BibStatus o={b.oordeel} /> {b.oordeel.zin}
                     </td>
                     <td>
-                      {mag ? (
+                      {mag && b.doorId === props.userId ? (
                         <form data-api={`/api/v1/audit/deals/${deal.id}/bibliotheken/${b.id}`} data-method="DELETE" data-bevestig="Deze lijst verwijderen?">
                           <button class="linkbtn" type="submit">
                             Verwijderen
@@ -1377,7 +1425,7 @@ function KoppelStand(props: { k: DealBewijs['koppelingen'][number] | undefined }
   return (
     <div class="stack">
       <p class="small">
-        <Status kind="ok">Gelezen</Status> {k.tenantNaam ?? ''} {k.gelezenOp ? `· ${datum(k.gelezenOp)}` : ''} {k.test ? '· testomgeving' : ''}
+        <Status kind="ok">Gelezen</Status> {k.tenantNaam ?? ''} {k.gelezenOp ? `· ${datum(k.gelezenOp)}` : ''} {k.door ? `· door ${k.door}` : ''} {k.test ? '· testomgeving' : ''}
       </p>
       <ul class="small">
         {k.controles.map((c) => (
@@ -1450,7 +1498,8 @@ function BewijsRapport(props: { r: DealRapport; dealId: string }) {
           <ul class="small">
             {b.bibliotheken.map((x) => (
               <li>
-                <BibStatus o={x.oordeel} /> <b>{x.applicatie}</b>: {x.oordeel.zin}
+                <BibStatus o={x.oordeel} /> <b>{x.applicatie}</b>
+                {x.door ? <span class="muted"> (aangeleverd door {x.door})</span> : null}: {x.oordeel.zin}
                 {x.oordeel.kwetsbaar.length ? <span class="muted"> Kwetsbaar: {x.oordeel.kwetsbaar.slice(0, 5).map((v) => `${v.pakket} ${v.versie ?? ''} (${v.ids.slice(0, 2).join(', ')})`).join('; ')}.</span> : null}
                 {x.oordeel.sterkCopyleft.length ? <span class="muted"> Licenties: {x.oordeel.sterkCopyleft.slice(0, 5).join('; ')}.</span> : null}
               </li>
@@ -1464,12 +1513,21 @@ function BewijsRapport(props: { r: DealRapport; dealId: string }) {
           <ul class="small">
             {b.documenten.map((d) => (
               <li>
-                {d.onderwerpNaam}: <a href={`/audit/d/${props.dealId}/documenten/${d.id}`}>{d.bestandsnaam}</a> <span class="muted">· {datum(new Date(d.op))}</span>
+                {d.onderwerpNaam}: <a href={`/audit/d/${props.dealId}/documenten/${d.id}`}>{d.bestandsnaam}</a>{' '}
+                <span class="muted">
+                  · {datum(new Date(d.op))}
+                  {d.door ? ` · ${d.door}` : ''}
+                </span>
               </li>
             ))}
           </ul>
           <p class="small muted">Qbicle controleert of een bestand echt is wat het lijkt, niet wat erin staat. Lees de documenten zelf na.</p>
         </div>
+      ) : null}
+      {b.verwijderd ? (
+        <p class="small">
+          <Status kind="warn">Let op</Status> Er is {b.verwijderd === 1 ? 'één keer' : `${b.verwijderd} keer`} bewijs uit de kluis gehaald. Wie en wanneer staat in het logboek van de deal.
+        </p>
       ) : null}
     </section>
   );

@@ -322,8 +322,20 @@ export function beoordeelBibliotheken(pakketten: Pakket[], kwetsbaar: Kwetsbaarh
  * We sturen alleen pakketnaam en versie, nooit de naam van de deal of het bedrijf.
  * null = niet kunnen controleren.
  */
-export async function zoekKwetsbaarheden(pakketten: Pakket[], opts: { fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<Kwetsbaarheid[] | null> {
-  const metVersie = pakketten.filter((p) => p.versie).slice(0, 1000);
+/**
+ * Woorden die verraden om welk bedrijf het gaat (eerste deel van de domeinen, woorden uit
+ * de bedrijfsnaam). Pakketten met zo'n woord in de naam zijn vaak eigen, interne pakketten
+ * (bijv. @doelbedrijf/core): die sturen we niet naar OSV, zodat de deal binnen de NDA blijft.
+ */
+export function interneWoorden(domeinen: string[], doelNaam: string | null): string[] {
+  const algemeen = new Set(['holding', 'groep', 'group', 'beheer', 'nederland', 'services', 'diensten', 'software', 'online', 'digital']);
+  const woorden = [...domeinen.map((d) => d.toLowerCase().split('.')[0] ?? ''), ...(doelNaam ?? '').toLowerCase().split(/[^a-z0-9]+/)];
+  return [...new Set(woorden.filter((w) => w.length >= 4 && !algemeen.has(w)))];
+}
+
+export async function zoekKwetsbaarheden(pakketten: Pakket[], opts: { fetch?: typeof fetch; timeoutMs?: number; intern?: string[] } = {}): Promise<Kwetsbaarheid[] | null> {
+  const intern = opts.intern ?? [];
+  const metVersie = pakketten.filter((p) => p.versie && !intern.some((w) => p.naam.toLowerCase().includes(w))).slice(0, 1000);
   if (metVersie.length === 0) return null;
   const f = opts.fetch ?? fetch;
   try {

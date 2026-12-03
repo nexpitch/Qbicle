@@ -208,6 +208,28 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     expect(metBewijs).toContain('polis cyber.pdf');
     const pdf3 = Buffer.from(await (await web.request(`/audit/d/${dealId}/rapport.pdf`, { headers: { cookie } })).arrayBuffer()).toString('latin1');
     expect(pdf3).toContain('Bewijs in de kluis');
+    // De koperskant haalt geen bewijs van de verkoper weg; het rapport zegt wie wat aanleverde.
+    expect((await web.request(`/api/v1/audit/deals/${dealId}/documenten/${docId}`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie } })).status).toBe(403);
+    expect((await web.request(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie } })).status).toBe(403);
+    expect(metBewijs).toContain('dga@doel.nl (verkoper)');
+    // De verkoper ziet de deelnemers en voortgang van de koperskant ook via de API niet.
+    expect((await web.request(`/api/v1/audit/deals/${dealId}/voortgang`, { headers: { cookie: verkoper } })).status).toBe(403);
+
+    // Echte koppeling: pas na het TXT-record op een dealdomein (eigendomsbewijs).
+    Object.assign(process.env, { QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan', QBICLE_ECHTE_KOPPELINGEN: 'google-workspace', QBICLE_AUDIT_GOOGLE_SLEUTEL: '{"type":"geen"}' });
+    try {
+      const zonderTxt = await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, verkoper);
+      expect(zonderTxt.status).toBe(409);
+      expect(((await zonderTxt.json()) as any).bericht).toContain('TXT-record');
+      const stap = await (await web.request(`/audit/d/${dealId}/bewijs`, { headers: { cookie: verkoper } })).text();
+      const waarde = stap.match(/qbicle-audit=[0-9a-f]{32}/)![0];
+      expect(stap).toContain('_qbicle-audit.doel.nl');
+      p.dns.set('_qbicle-audit.doel.nl', [waarde]);
+      // Met record komen we langs het bewijs; daarna faalt hier de (nep)sleutel, dus "niet gelukt", geen gegevens.
+      expect((await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, verkoper)).status).toBe(422);
+    } finally {
+      for (const k of ['QBICLE_AUDIT_ECHTE_KOPPELINGEN', 'QBICLE_ECHTE_KOPPELINGEN', 'QBICLE_AUDIT_GOOGLE_SLEUTEL']) delete process.env[k];
+    }
     expect((await web.request(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: verkoper } })).status).toBe(204);
     delete process.env.QBICLE_OSV;
 

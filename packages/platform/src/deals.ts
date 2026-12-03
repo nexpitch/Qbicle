@@ -259,6 +259,8 @@ export interface DealDeelnemer {
 export async function listDealMembers(p: Platform, userId: string, dealId: string): Promise<DealDeelnemer[]> {
   const { toegang } = await dealAccess(p.pool, userId, dealId);
   if (!toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
+  // De verkoper ziet niet wie er aan de koperskant meekijkt.
+  if (toegang.rol === 'verkoper') throw new PlatformError('geen_toegang', 'De deelnemers zijn alleen zichtbaar voor de koperskant.');
   const leden = await many<{ user_id: string; email: string; role: DealRol; nda: boolean }>(
     p.pool,
     `SELECT m.user_id, u.email::text, m.role, (m.nda_accepted_at IS NOT NULL AND m.nda_version = d.nda_version) AS nda
@@ -376,7 +378,8 @@ async function dealScans(q: Queryable, dealId: string): Promise<DealDomeinInvoer
 }
 
 export async function getDealVoortgang(p: Platform, userId: string, dealId: string): Promise<DealVoortgang> {
-  await dealAccess(p.pool, userId, dealId);
+  const { toegang } = await dealAccess(p.pool, userId, dealId);
+  if (toegang.rol === 'verkoper') throw new PlatformError('geen_toegang', 'De voortgang van de scan is alleen zichtbaar voor de koperskant.');
   const r = await one<DealVoortgang>(
     p.pool,
     `SELECT count(*)::int AS totaal, count(*) FILTER (WHERE status = 'klaar')::int AS klaar, count(*) FILTER (WHERE status = 'mislukt')::int AS mislukt
@@ -584,10 +587,21 @@ async function vragenlijstRow(q: Queryable, dealId: string): Promise<Vragenlijst
 /** Opgeslagen antwoorden opnieuw door de invoercontrole: wat niet (meer) klopt, valt weg. */
 const invoerUit = (r: VragenlijstRow | null): VragenlijstInvoer => leesVragenlijst((r?.antwoorden ?? {}) as Record<string, unknown>);
 
-async function ingediendeVragenlijst(q: Queryable, dealId: string): Promise<{ invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date } | null> {
+async function ingediendeVragenlijst(
+  q: Queryable,
+  dealId: string,
+): Promise<{ invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date; ingediendDoor: string | null; gewijzigdOp: Date | null } | null> {
   const r = await vragenlijstRow(q, dealId);
   if (!r?.ingediend_at) return null;
-  return { invoer: invoerUit(r), plan: leesKoperPlan(r.koper_plan), ingediendOp: r.ingediend_at };
+  // Wie diende in (mail en rol), en is er daarna nog iets opgeslagen? Dat ziet de koper in het rapport.
+  const door = await one<{ t: string | null }>(
+    q,
+    `SELECT u.email::text || ' (' || CASE m.role WHEN 'verkoper' THEN 'verkoper' WHEN 'eigenaar' THEN 'koperskant, eigenaar' ELSE 'koperskant' END || ')' AS t
+       FROM deal_vragenlijst v JOIN app_user u ON u.id = v.ingediend_door LEFT JOIN deal_member m ON m.deal_id = v.deal_id AND m.user_id = u.id WHERE v.deal_id = $1`,
+    [dealId],
+  );
+  const later = await one<{ at: Date | null }>(q, `SELECT max(at) AS at FROM audit_log WHERE subject = $1 AND action = 'deal.vragenlijst_opgeslagen' AND at > $2`, [dealId, r.ingediend_at]);
+  return { invoer: invoerUit(r), plan: leesKoperPlan(r.koper_plan), ingediendOp: r.ingediend_at, ingediendDoor: door?.t ?? null, gewijzigdOp: later?.at ?? null };
 }
 
 export interface DealVragenlijst {

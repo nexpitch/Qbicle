@@ -635,6 +635,10 @@ function metBibliotheken(
 
 export interface VragenlijstUitkomst {
   ingediendOp: string | null;
+  /** "mail (rol)" van wie indiende: verkoper of koperskant. */
+  ingediendDoor?: string | null;
+  /** Laatste keer opgeslagen na het indienen (de koper ziet dan de nieuwe antwoorden). */
+  gewijzigdOp?: string | null;
   volwassenheid: Volwassenheid;
   software: AppBeoordeling[];
   integratie: Integratie;

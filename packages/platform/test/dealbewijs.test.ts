@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { beoordeelM365, beoordeelWorkspace, M365_TEST_NU, TEST_NU, testRuwM365, testRuwWorkspace } from '@qbicle/koppelingen';
 import {
+  interneWoorden,
   beoordeelBibliotheken,
   controleerDocument,
   kluisControlesGoogle,
@@ -13,7 +14,7 @@ import {
   type KluisControle,
 } from '../src/dealbewijs.ts';
 import { bouwDealRapport } from '../src/dealrapport.ts';
-import { kluisKoppelModus, kluisM365State, kluisM365StateOk } from '../src/dealkluis.ts';
+import { bewezenDealDomeinen, kluisDomeinRecord, kluisKoppelModus, kluisM365State, kluisM365StateOk } from '../src/dealkluis.ts';
 import { beoordeelVolwassenheid, beoordeelVragenlijst, leesVragenlijst } from '../src/dealvragenlijst.ts';
 
 const b64 = (s: string | Buffer) => Buffer.from(s).toString('base64');
@@ -80,13 +81,26 @@ describe('bewijs: koppeling alleen-lezen', () => {
     expect(kluisM365StateOk(s, USER, 'ander')).toBeNull();
   });
 
+  it('eigendomsbewijs: alleen domeinen met het juiste TXT-record tellen; DNS-fout telt nooit', async () => {
+    const records = new Map<string, string[]>();
+    const dns = { resolveTxt: async (n: string) => { if (n.includes('kapot')) throw new Error('SERVFAIL'); return records.get(n) ?? []; } };
+    const a = kluisDomeinRecord(DEAL, 'doel.nl', 'geheim');
+    expect(a.naam).toBe('_qbicle-audit.doel.nl');
+    expect(kluisDomeinRecord(USER, 'doel.nl', 'geheim').waarde).not.toBe(a.waarde);
+    records.set(a.naam, [`"${a.waarde}"`]);
+    records.set('_qbicle-audit.ander.nl', [kluisDomeinRecord(USER, 'ander.nl', 'geheim').waarde]);
+    expect(await bewezenDealDomeinen({ dns }, DEAL, ['doel.nl', 'ander.nl', 'kapot.nl'], 'geheim')).toEqual(['doel.nl']);
+  });
+
   it('echte koppeling alleen met aparte vlag voor Audit; nooit nagebootst in productie', () => {
-    const env = { QBICLE_ECHTE_KOPPELINGEN: 'microsoft365', QBICLE_M365_CLIENT_ID: 'x', QBICLE_M365_CLIENT_SECRET: 'y' };
+    const env = { QBICLE_ECHTE_KOPPELINGEN: 'microsoft365', QBICLE_AUDIT_M365_CLIENT_ID: 'x', QBICLE_AUDIT_M365_CLIENT_SECRET: 'y' };
+    // De sleutels van de gewone koppeling tellen niet: Audit heeft een eigen app.
+    expect(kluisKoppelModus('microsoft365', { QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan', QBICLE_ECHTE_KOPPELINGEN: 'microsoft365', QBICLE_M365_CLIENT_ID: 'x', QBICLE_M365_CLIENT_SECRET: 'y' })).toBe('test');
     expect(kluisKoppelModus('microsoft365', env)).toBe('test');
     expect(kluisKoppelModus('microsoft365', { ...env, QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan' })).toBe('echt');
     expect(kluisKoppelModus('microsoft365', { ...env, NODE_ENV: 'production' })).toBe('uit');
     expect(kluisKoppelModus('google', { ...env, QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan', NODE_ENV: 'production' })).toBe('uit');
-    expect(kluisKoppelModus('google', { QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan', QBICLE_ECHTE_KOPPELINGEN: 'google-workspace', QBICLE_GOOGLE_SLEUTEL: '/geheim/google-sleutel.json' })).toBe('echt');
+    expect(kluisKoppelModus('google', { QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan', QBICLE_ECHTE_KOPPELINGEN: 'google-workspace', QBICLE_AUDIT_GOOGLE_SLEUTEL: '/geheim/audit-google-sleutel.json' })).toBe('echt');
   });
 });
 
@@ -133,6 +147,10 @@ describe('bewijs: bibliotheken zonder broncode', () => {
     );
     expect(r).toEqual([{ pakket: 'lodash', versie: '4.17.15', ids: ['GHSA-1'] }]);
     expect(JSON.parse(verzonden)).toEqual({ queries: [{ package: { ecosystem: 'npm', name: 'lodash' }, version: '4.17.15' }, { package: { ecosystem: 'npm', name: 'hono' }, version: '4.0.0' }] });
+    // Interne pakketten (naam of domein van het doelbedrijf) gaan niet naar OSV.
+    expect(interneWoorden(['doelbedrijf.nl', 'doel.com'], 'Doelbedrijf Holding BV')).toEqual(['doelbedrijf', 'doel']);
+    await zoekKwetsbaarheden([{ ecosysteem: 'npm', naam: '@doelbedrijf/core', versie: '1.0.0', licentie: null }, { ecosysteem: 'npm', naam: 'hono', versie: '4.0.0', licentie: null }], { fetch: fake, intern: ['doelbedrijf'] }).catch(() => null);
+    expect(verzonden).not.toContain('doelbedrijf');
     const kapot = (async () => new Response('nee', { status: 500 })) as unknown as typeof fetch;
     expect(await zoekKwetsbaarheden([{ ecosysteem: 'npm', naam: 'a', versie: '1', licentie: null }], { fetch: kapot })).toBeNull();
   });
@@ -158,8 +176,9 @@ describe('bewijs in het rapport', () => {
     const r = bouwDealRapport([], {
       pakket: 'deal',
       bewijs: {
-        documenten: [{ id: DEAL, onderwerp: 'verzekering', onderwerpNaam: 'Verzekering', bestandsnaam: 'polis.pdf', bytes: 1000, sha256: 'a'.repeat(64), door: 'dga@doel.nl', op }],
+        documenten: [{ id: DEAL, onderwerp: 'verzekering', onderwerpNaam: 'Verzekering', bestandsnaam: 'polis.pdf', bytes: 1000, sha256: 'a'.repeat(64), door: 'dga@doel.nl (verkoper)', doorId: USER, op }],
         koppelingen: [{ bron: 'microsoft365', status: 'gelezen', tenantNaam: 'Doel BV', melding: null, controles: [{ code: 'mfa', titel: 'MFA voor iedereen', stand: 'aandacht', zin: '3 accounts zonder MFA.' }], test: false, gelezenOp: op }],
+        verwijderd: 0,
         bibliotheken: [{ id: USER, applicatie: 'Portaal', bestandsnaam: 'package-lock.json', soort: 'npm', oordeel: beoordeelBibliotheken([{ ecosysteem: 'npm', naam: 'x', versie: '1', licentie: 'AGPL-3.0' }], []), op }],
       },
     });
@@ -169,7 +188,7 @@ describe('bewijs in het rapport', () => {
     expect(dd('ip-eigen-software').stand).toBe('deels');
     expect(r.tegels.find((t) => t.key === 'code')!.kleur).toBe('oranje');
     expect(r.nietGecontroleerd.join(' ')).not.toContain('Microsoft 365 of Google Workspace');
-    expect(r.bewijs!.documenten[0]).not.toHaveProperty('door');
+    expect(r.bewijs!.documenten[0]!.door).toBe('dga@doel.nl (verkoper)');
     // Zonder ingediende vragenlijst zijn er geen claims te toetsen.
     expect(r.bewijs!.claims).toEqual([]);
   });

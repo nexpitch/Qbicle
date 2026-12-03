@@ -109,6 +109,8 @@ import {
   kluisM365State,
   kluisM365StateOk,
   kluisGoogleClientId,
+  bewezenDealDomeinen,
+  kluisDomeinRecord,
   getDealVoortgang,
   dealVoorBetaling,
   listAuditAccounts,
@@ -1705,21 +1707,38 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const terug = `${p.config.auditOrigin ?? p.config.appOrigin}/audit/koppeling/microsoft365/terug`;
     const m365Link =
       m365 === 'echt'
-        ? azureToestemmingsLink(process.env.QBICLE_M365_CLIENT_ID, terug, state)
+        ? azureToestemmingsLink(process.env.QBICLE_AUDIT_M365_CLIENT_ID, terug, state)
         : m365 === 'test'
           ? `/audit/koppeling/microsoft365/terug?test=1&admin_consent=True&tenant=11111111-2222-4333-8444-555555555555&state=${encodeURIComponent(state)}`
           : null;
     const koppeling = c.req.query('koppeling');
+    const google = kluisKoppelModus('google');
+    // Bij een echte koppeling eerst eigendomsbewijs: een TXT-record per domein.
+    const domeinBewijs =
+      m365 === 'echt' || google === 'echt'
+        ? await (async () => {
+            const bewezen = new Set(await bewezenDealDomeinen(p, deal.id, deal.domeinen));
+            return deal.domeinen.map((d) => ({ domein: d, ...kluisDomeinRecord(deal.id, d), bewezen: bewezen.has(d) }));
+          })()
+        : null;
     return c.html(
       <AuditBewijsPage
+        userId={s.user.id}
+        domeinBewijs={domeinBewijs}
         user={s.user}
         deal={deal}
         toegang={toegang}
         bewijs={bewijs}
         maatwerk={v.invoer.apps.filter((a) => a.soort === 'maatwerk' || a.soort === 'standaard-aangepast').map((a) => a.naam)}
         m365={{ modus: m365, link: m365Link }}
-        google={{ modus: kluisKoppelModus('google'), clientId: kluisGoogleClientId() }}
-        melding={koppeling === 'mislukt' ? 'De toestemming in Microsoft is niet gelukt of afgebroken. Probeer het opnieuw met een beheerdersaccount.' : null}
+        google={{ modus: google, clientId: kluisGoogleClientId() }}
+        melding={
+          koppeling === 'bewijs'
+            ? 'Microsoft gaf toestemming, maar we lezen pas als het TXT-record op een domein van het bedrijf staat. Zet het record en probeer het opnieuw.'
+            : koppeling === 'mislukt'
+              ? 'De toestemming in Microsoft is niet gelukt of afgebroken. Probeer het opnieuw met een beheerdersaccount.'
+              : null
+        }
       />,
     );
   });
@@ -1749,7 +1768,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       await verbindDealM365(p, { userId: s.user.id, email: s.user.email, ip: clientIp(c, opts.trustProxy) }, dealId, tenant, { modus });
     } catch (err) {
       if (!(err instanceof PlatformError)) throw err;
-      return c.redirect(`/audit/d/${dealId}/bewijs?koppeling=mislukt`);
+      return c.redirect(`/audit/d/${dealId}/bewijs?koppeling=${err.message.includes('TXT-record') ? 'bewijs' : 'mislukt'}`);
     }
     return c.redirect(`/audit/d/${dealId}/bewijs#koppeling`);
   });
