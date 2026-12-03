@@ -70,7 +70,13 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(d.hasData).toBe(true);
     expect(d.urgency).toBeGreaterThan(0);
     expect(d.actions.length).toBeGreaterThan(3);
-    expect(d.actions[0]!.weight).toBeGreaterThanOrEqual(d.actions[1]!.weight);
+    // Eerst op urgentie, binnen dezelfde urgentie op gewicht (Erik 3-12-2026).
+    const rang = { crit: 0, warn: 1, info: 2, unk: 3, ok: 4 } as const;
+    for (let i = 1; i < d.actions.length; i++) {
+      const [x, y] = [d.actions[i - 1]!, d.actions[i]!];
+      expect(rang[x.level]).toBeLessThanOrEqual(rang[y.level]);
+      if (x.level === y.level) expect(x.weight).toBeGreaterThanOrEqual(y.weight);
+    }
     // Alle soorten assets, niet alleen websites.
     const groups = Object.fromEntries(d.groups.map((g) => [g.key, g.count]));
     expect(groups).toMatchObject({ websites: 4, mail: 1, servers: 1, cloud: 2, netwerk: 2, apparaten: 3 });
