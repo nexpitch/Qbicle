@@ -30,6 +30,8 @@ jobs:
         run: echo "ANTHROPIC_API_KEY ontbreekt; AI-securityreview overgeslagen." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v7
         if: env.HAS_KEY == 'true'
+        with:
+          persist-credentials: false
       - uses: anthropics/claude-code-action@v1
         if: env.HAS_KEY == 'true'
         with:

@@ -23,7 +23,11 @@ verwijdert nooit een plugin, skill of MCP-server: dat doet Erik na zijn advies.
    Poort: de check **Architect-review** faalt bij "Mergen: nee" of "Mergen: ja na fix",
    zonder oordeel, of als de variabele aanstaat maar de sleutel ontbreekt. Verplicht maken:
    GitHub → Settings → Branches → main → required status check "Architect-review".
-   Overgeslagen (variabele uit, fork, Dependabot, concept-PR) telt als geslaagd.
+   Overgeslagen (variabele uit, Dependabot, concept-PR) telt als geslaagd; een fork-PR
+   faalt met "handmatige review nodig". Het oordeel moet als laatste regel precies
+   "Mergen: ja" zijn. De uitkomst wordt op geheimen gefilterd voordat hij geplaatst wordt.
+   Grens: een PR kan de workflow of de agent zelf wijzigen; zulke PR's (in `.github/` of
+   `.claude/`) altijd zelf bekijken. De agent leest zijn opdracht wel van main.
 3. Hooks in `.claude/settings.json` werken vanzelf in Claude Code zodra de PR op main
    staat. Lokaal eenmalig `npm ci`, anders slaat de Stop-hook de tests over.
 
