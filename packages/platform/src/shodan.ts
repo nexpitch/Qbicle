@@ -151,6 +151,14 @@ export interface ShodanOverzicht {
   tijdelijkVol: boolean;
 }
 
+/**
+ * Erik 3-12-2026: bij een onbekende partij is "een naam onder je domein wijst hierheen" alleen niet genoeg.
+ * Onze lijst met gedeelde diensten is nooit compleet, dus vragen we dan ook "vast adres, alleen van ons".
+ */
+export function dnsVraagtBevestiging(soort: Soort, methode: ShodanMethode | null | undefined): boolean {
+  return soort === 'onbekend' && methode === 'dns';
+}
+
 function wachtOp(r: AdresRow, heeftSterkDomein: boolean): string | null {
   if (r.regel === 'uitsluiten') return 'Niet meegenomen: dit adres is van een gedeelde dienst, zoals een CDN of websitebouwer.';
   if (!heeftSterkDomein) return 'Bevestig eerst je domein via DNS of een beheermailbox (admin@, postmaster@).';
@@ -391,7 +399,8 @@ export async function voegShodanAdressenToe(
       const indeling = deelIn(g, [org?.name ?? '', ...domeinen.map((d) => d.split('.')[0] ?? '')]);
       const regel = shodanRegel(indeling.soort);
       const bewijs = regel === 'uitsluiten' ? null : await automatischBewijs(ib, ip, indeling.soort, g, domeinen, kaart);
-      return { ip, g, soort: indeling.soort, partij: indeling.partij, regel, bewijs };
+      const definitief: ShodanRegel = dnsVraagtBevestiging(indeling.soort, bewijs?.methode) ? 'bevestiging' : regel;
+      return { ip, g, soort: indeling.soort, partij: indeling.partij, regel: definitief, bewijs };
     }),
   );
   const nieuwTelt = ingedeeld.filter((d) => d.regel !== 'uitsluiten');
@@ -511,10 +520,12 @@ export async function controleerShodanBewijs(
     };
     return { ok: false, melding: melding[methode] };
   }
-  await p.pool.query(`UPDATE shodan_adres SET bewijs_methode = $2, bewijs_at = now(), bewijs_detail = $3, volgende_op = now() WHERE id = $1`, [
+  const nieuweRegel: ShodanRegel = dnsVraagtBevestiging(r.soort, gevonden.methode) ? 'bevestiging' : r.regel;
+  await p.pool.query(`UPDATE shodan_adres SET bewijs_methode = $2, bewijs_at = now(), bewijs_detail = $3, regel = $4, volgende_op = now() WHERE id = $1`, [
     id,
     gevonden.methode,
     JSON.stringify(gevonden.detail),
+    nieuweRegel,
   ]);
   await audit(p.pool, actor, { organizationId, action: 'shodan.bewijs_geldig', subject: id, detail: { adres: r.adres, methode: gevonden.methode, ...gevonden.detail } });
   return { ok: true, methode: gevonden.methode };
@@ -783,6 +794,12 @@ export async function herControleerShodanBewijs(q: Queryable, ib: IpBron, a: TeV
     );
     await audit(q, { userId: null }, { organizationId: a.organizationId, action: 'shodan.gedeeld_uitgesloten', subject: a.id, detail: { adres: a.adres, partij: gedeeld } });
     return false;
+  }
+  // Rijen van vóór de regel "onbekend + dns vraagt een extra bevestiging": eenmalig omzetten.
+  if (a.regel === 'bewijs' && dnsVraagtBevestiging(a.soort, a.bewijsMethode)) {
+    const r = await one<{ eigen_adres_bevestigd: boolean }>(q, `UPDATE shodan_adres SET regel = 'bevestiging' WHERE id = $1 RETURNING eigen_adres_bevestigd`, [a.id]);
+    await audit(q, { userId: null }, { organizationId: a.organizationId, action: 'shodan.bevestiging_nodig', subject: a.id, detail: { adres: a.adres, reden: 'onbekend+dns' } });
+    if (!r?.eigen_adres_bevestigd) return false;
   }
   if (a.bewijsMethode !== 'dns' && a.bewijsMethode !== 'ptr') return true;
   const domeinen = await sterkBevestigdeDomeinen(q, a.organizationId);

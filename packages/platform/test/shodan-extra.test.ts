@@ -12,6 +12,7 @@ import {
   verifyDomainByDns,
   voegShodanAdressenToe,
   type IpBron,
+  bevestigShodanEigenAdres,
 } from '../src/index.ts';
 import { shodanRonde } from '../../worker/src/shodan.ts';
 import { geenGegevens, vanShodanHistorie, vanShodanHost, type ApiInfo, type HostHistorie, type ShodanBron, type Waarneming } from '@qbicle/shodan';
@@ -126,6 +127,8 @@ describe.skipIf(!hasDb)('Shodan: subdomeinen, historie en querycredits', () => {
 
   it('historie: één keer per adres, daarna "voor het eerst gezien" per dienst', async () => {
     await voegShodanAdressenToe(p, anna, org, { adressen: '81.204.1.10', bevestigd: true });
+    // Onbekende partij + dns-bewijs: ook "vast adres, alleen van ons" nodig (Erik 3-12-2026).
+    await bevestigShodanEigenAdres(p, anna, org, (await shodanOverzicht(p, anna.userId, org)).adressen.find((a) => a.adres === '81.204.1.10')!.id, true);
     const s = new NepShodan();
     const r = await shodanRonde({ pool: p.pool, mailer: p.mailer, shodan: s, ipbron: ib, env: env() });
     expect(r).toMatchObject({ status: 'klaar', opgehaald: 1, historie: 1 });

@@ -160,6 +160,12 @@ describe.skipIf(!hasDb)('Shodan-koppeling', () => {
     expect(await herControleerShodanBewijs(p.pool, ib, rij)).toBe(false);
     expect((await shodanOverzicht(p, anna.userId, o3)).adressen.find((a) => a.adres === '172.66.3.8')).toMatchObject({ soort: 'cdn', regel: 'uitsluiten', actief: false });
 
+    // Een oude rij 'onbekend' met alleen dns-bewijs: bij de verversing is nu ook "vast adres, alleen van ons" nodig.
+    await p.pool.query(`UPDATE shodan_adres SET soort = 'onbekend', regel = 'bewijs', bewijs_methode = 'dns', bewijs_at = now(), eigen_adres_bevestigd = false WHERE id = $1`, [per['9.9.9.201']!.id]);
+    const oud = { id: per['9.9.9.201']!.id, organizationId: o3, adres: '9.9.9.201', soort: 'onbekend', regel: 'bewijs', bewijsMethode: 'dns', bewijsDetail: { naam: 'bakkerij2.nl' } } as unknown as Parameters<typeof herControleerShodanBewijs>[2];
+    expect(await herControleerShodanBewijs(p.pool, ib, oud)).toBe(false);
+    expect((await shodanOverzicht(p, anna.userId, o3)).adressen.find((a) => a.adres === '9.9.9.201')).toMatchObject({ regel: 'bevestiging', actief: false });
+
     // Opruimen: deze adressen tellen anders mee in de limiettest verderop.
     for (const a of Object.values(per)) await verwijderShodanAdres(p, anna, o3, a.id);
     ib.rdaps.delete('9.9.9.201');
@@ -167,7 +173,12 @@ describe.skipIf(!hasDb)('Shodan-koppeling', () => {
 
   it('deelt in: dns-bewijs automatisch, CDN uitgesloten, hosting wacht op bevestiging, onbekend wacht op bewijs', async () => {
     const r = await voegShodanAdressenToe(p, anna, org, { adressen: '81.204.1.10 104.16.1.1 37.97.1.1 5.5.5.5', bevestigd: true });
-    expect(r).toEqual({ toegevoegd: 4, actief: 1, uitgesloten: 1 });
+    expect(r).toEqual({ toegevoegd: 4, actief: 0, uitgesloten: 1 });
+    const eerst = (await shodanOverzicht(p, anna.userId, org)).adressen.find((a) => a.adres === '81.204.1.10')!;
+    expect(eerst).toMatchObject({ regel: 'bevestiging', bewijsMethode: 'dns', actief: false });
+    expect(eerst.wachtOp).toMatch(/vast adres/);
+    // Onbekende partij + dns-bewijs: ook "vast adres, alleen van ons" nodig (Erik 3-12-2026).
+    await bevestigShodanEigenAdres(p, anna, org, (await shodanOverzicht(p, anna.userId, org)).adressen.find((a) => a.adres === '81.204.1.10')!.id, true);
     const o = await shodanOverzicht(p, anna.userId, org);
     const per = Object.fromEntries(o.adressen.map((a) => [a.adres, a]));
     expect(per['81.204.1.10']).toMatchObject({ soort: 'onbekend', bewijsMethode: 'dns', actief: true });
@@ -203,6 +214,8 @@ describe.skipIf(!hasDb)('Shodan-koppeling', () => {
     // Slagerij heeft hetzelfde adres (gedeeld kantoorpand), via mail.slagerij.nl.
     ib.namen.set('mail.slagerij.nl', ['81.204.1.10']);
     await voegShodanAdressenToe(p, kees, org2, { adressen: '81.204.1.10', bevestigd: true });
+    // Onbekende partij + dns-bewijs: ook "vast adres, alleen van ons" nodig (Erik 3-12-2026).
+    await bevestigShodanEigenAdres(p, kees, org2, (await shodanOverzicht(p, kees.userId, org2)).adressen.find((a) => a.adres === '81.204.1.10')!.id, true);
 
     const shodan = new NepShodan();
     shodan.antwoorden.set('81.204.1.10', RDP);
