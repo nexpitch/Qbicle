@@ -27,6 +27,8 @@ import {
   listScanopdrachten,
   sterkBevestigdeDomeinen,
   getKantooraansluiting,
+  herkenVerbinding,
+  shodanVoorstel,
   listSystemen,
   nis2VoorMenu,
   getNis2,
@@ -161,7 +163,7 @@ import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { BedrijfskernPage } from './pages/bedrijfskern.tsx';
 import { NieuweScanopdrachtPage, PoortscanPage, PoortscanUitPage, ScanadresBevestigdPage, ScanopdrachtPage } from './pages/poortscan.tsx';
 import { poortscanAan } from '@qbicle/poortscan';
-import { shodanAan } from '@qbicle/shodan';
+import { shodanAan, vanBuitenEenvoudigAan } from '@qbicle/shodan';
 import { ShodanPage, ShodanUitPage } from './pages/shodan.tsx';
 import { shodanPdf } from './shodanpdf.ts';
 import { shodanOverzicht, shodanRapport, shodanSuggesties } from '@qbicle/platform';
@@ -1184,6 +1186,18 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const grens = await pakketgrens(p, ctx.org.id, 'servers');
     if (grens) return c.html(<NietInPakketPage user={ctx.user} org={ctx.org} titel="Van buiten gezien" grens={grens} />);
     const o = await shodanOverzicht(p, ctx.s.user.id, ctx.org.id);
+    if (vanBuitenEenvoudigAan(ctx.org.id)) {
+      // Eenvoudige flow: niets vooraf invullen; website-uitleg, kantoor met één klik, rustige uitweg.
+      const kantoorAan = aansluitingAan();
+      const ip = clientIp(c, opts.trustProxy);
+      const [voorstel, verbinding] = await Promise.all([
+        o.magBeheren && o.heeftSterkDomein ? shodanVoorstel(p, ctx.s.user.id, ctx.org.id) : Promise.resolve({ websites: [], suggesties: [] }),
+        kantoorAan && ip ? herkenVerbinding(p, normaalIp(ip)).catch(() => null) : Promise.resolve(null),
+      ]);
+      const paginaUrl = new URL(`/o/${ctx.org.id}/shodan#kantoor`, c.req.url).toString();
+      const eenvoudig = { voorstel, verbinding, kantoorAan, directLid: ctx.access.via === 'lid', paginaUrl };
+      return c.html(<ShodanPage user={ctx.user} org={ctx.org} o={o} suggesties={[]} eenvoudig={eenvoudig} />);
+    }
     const suggesties = o.magBeheren && o.heeftSterkDomein && o.adressen.length === 0 ? await shodanSuggesties(p, ctx.s.user.id, ctx.org.id) : [];
     return c.html(<ShodanPage user={ctx.user} org={ctx.org} o={o} suggesties={suggesties} />);
   });

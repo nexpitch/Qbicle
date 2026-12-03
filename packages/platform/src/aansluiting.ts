@@ -153,6 +153,13 @@ export async function getKantooraansluiting(p: Platform, userId: string, organiz
   return r ? vanRij(r, nu) : null;
 }
 
+/** Herkent een adres (provider, mobiel/VPN/cloud, vast of wisselend) uit openbare registers. Stuurt niets naar het adres. */
+export async function herkenVerbinding(p: Platform, ip: string): Promise<Herkenning> {
+  const b = bron(p);
+  const [rdap, ptr, asn] = await Promise.all([b.rdap(ip).catch(() => null), b.ptr(ip).catch(() => []), b.asn(ip).catch(() => null)]);
+  return herkenAansluiting({ ip, rdap, ptr, asn });
+}
+
 /** "Dit is ons kantooradres": adres van de verbinding vastleggen en herkennen. */
 export async function bevestigKantooradres(
   p: Platform,
@@ -165,9 +172,7 @@ export async function bevestigKantooradres(
   await vereisDirecteBeheerder(p.pool, actor.userId, organizationId);
   const ip = actor.ip ? normaalIp(actor.ip) : '';
   if (isIP(ip) === 0) throw new PlatformError('ongeldige_invoer', 'We konden het adres van je verbinding niet bepalen.');
-  const b = bron(p);
-  const [rdap, ptr, asn] = await Promise.all([b.rdap(ip).catch(() => null), b.ptr(ip).catch(() => []), b.asn(ip).catch(() => null)]);
-  const herkenning = herkenAansluiting({ ip, rdap, ptr, asn });
+  const herkenning = await herkenVerbinding(p, ip);
   if (herkenning.soortAdres === 'niet-openbaar') {
     throw new PlatformError('ongeldige_invoer', 'Je verbinding komt niet via internet binnen (intern adres). Open Qbicle via het gewone internetadres.');
   }

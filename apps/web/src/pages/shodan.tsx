@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
-import type { ShodanAdres, ShodanOverzicht } from '@qbicle/platform';
+import type { ShodanAdres, ShodanOverzicht, ShodanVoorstel } from '@qbicle/platform';
+import type { Herkenning } from '@qbicle/aansluiting';
 import type { Soort, Urgentie } from '@qbicle/poortscan';
 import { eersteKeerGezien, NIET_GEZIEN_IS_NIET_IN_ORDE, type GezienDienst, type ShodanMethode } from '@qbicle/shodan';
 import { FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
@@ -23,6 +24,7 @@ const METHODE: Record<ShodanMethode, string> = {
   ptr: 'reverse DNS onder je domein',
   'ripe-domein': 'RIPE-contact op je domein',
   webbestand: 'bestand op de webserver',
+  aansluiting: 'bevestigd op kantoor als jullie internetaansluiting',
 };
 const URG: Record<Urgentie, { kind: 'crit' | 'warn' | 'info'; tekst: string }> = {
   crit: { kind: 'crit', tekst: 'Nu dichtzetten' },
@@ -254,7 +256,167 @@ function AdresKaart(props: { a: ShodanAdres; orgId: string; magBeheren: boolean;
   );
 }
 
-export function ShodanPage(props: Ctx & { o: ShodanOverzicht; suggesties: string[] }) {
+
+/** Wat de eenvoudige flow nodig heeft (QBICLE_VANBUITEN_EENVOUDIG). */
+export interface Eenvoudig {
+  voorstel: ShodanVoorstel;
+  /** Herkenning van de verbinding waarmee de gebruiker nu kijkt; null als die niet te bepalen is of de kantoorklik uit staat. */
+  verbinding: Herkenning | null;
+  /** QBICLE_AANSLUITING aan: kantooradres met één klik kan. */
+  kantoorAan: boolean;
+  /** De gebruiker is lid van het bedrijf zelf (geen IT-partner). */
+  directLid: boolean;
+  /** Volledige link naar deze pagina, om naar een collega op kantoor te sturen. */
+  paginaUrl: string;
+}
+
+const VIA: Record<string, string> = {
+  mobiel: 'mobiel internet',
+  hosting: 'een hostingpartij of VPN',
+  cloud: 'een clouddienst of VPN',
+  cdn: 'een gedeelde dienst',
+  onbekend: 'een verbinding die we niet herkennen',
+  'niet-openbaar': 'een intern netwerk',
+};
+
+function WebsiteKaart(props: { v: ShodanVoorstel; orgId: string }) {
+  const w = props.v.websites;
+  if (!w.length) return null;
+  return (
+    <section class="card stack-sm" aria-label="Je website">
+      <span class="eyebrow">Je website</span>
+      {w.map((x) =>
+        x.partij ? (
+          <p>
+            <strong>Je website {x.domein} draait bij {x.partij}.</strong> Daar staan heel veel websites op hetzelfde adres. Dat adres is niet van jou, dus daar
+            kijken we niet. Je website zelf controleren we onder Websites.
+          </p>
+        ) : (
+          <p>
+            <strong>Je website {x.domein} lijkt op een eigen adres te staan.</strong> Is dat een server die jullie zelf beheren? Dan kun je hem hieronder bij
+            "Vul het adres zelf in" toevoegen.
+          </p>
+        ),
+      )}
+      <details class="small">
+        <summary>Technisch</summary>
+        {w.map((x) => (
+          <p class="small muted">
+            {x.domein} wijst naar {x.adressen.join(', ')}
+            {x.partij ? ` (${x.partij})` : ''}.
+          </p>
+        ))}
+      </details>
+    </section>
+  );
+}
+
+function KantoorKaart(props: { e: Eenvoudig; orgId: string }) {
+  const { e, orgId } = props;
+  const h = e.verbinding;
+  const kantoorLijkt = Boolean(h && (h.soortAdres === 'aansluiting' || h.soortAdres === 'eigen-bereik'));
+  return (
+    <section class="card stack-sm" aria-label="Je kantoor" id="kantoor">
+      <span class="eyebrow">Je kantoor</span>
+      {!e.kantoorAan ? (
+        <p>Heeft jullie kantoor een vast internetadres? Vul het hieronder zelf in. Hoe je het vindt, staat bij "Weet je het niet?".</p>
+      ) : !e.directLid ? (
+        <p>Alleen iemand van het bedrijf zelf kan het kantooradres toevoegen, vanaf de verbinding op kantoor. Stuur deze pagina naar een collega op kantoor.</p>
+      ) : kantoorLijkt && h ? (
+        <form class="stack-sm" data-api={`/api/v1/organisaties/${orgId}/shodan/kantoor`} data-next={`/o/${orgId}/shodan`}>
+          <FormError />
+          <p>
+            <strong>Werk je nu op kantoor? Dan kunnen we het adres van jullie internet voor je toevoegen.</strong>
+          </p>
+          <p class="small">
+            Je bent nu verbonden via <strong>{h.provider.naam ?? 'een internetprovider'}</strong>
+            {h.adres.waarde === 'vast' ? ', een vast adres' : h.adres.waarde === 'wisselend' ? ', een adres dat soms wisselt' : ''}. We kijken alleen welk adres je
+            verbinding nu heeft. We sturen er niets naartoe.
+          </p>
+          <label class="vink">
+            <input type="checkbox" name="vastAlleenWij" required />
+            Dit is de internetaansluiting van ons kantoor, en die beheren wij. We delen hem niet met anderen in het pand.
+          </label>
+          <button class="btn" type="submit">
+            Kantooradres toevoegen
+          </button>
+          <details class="small">
+            <summary>Technisch</summary>
+            <p class="small muted">
+              Adres van je verbinding: {h.ip}. Herkend via openbare registers (RIPE, reverse DNS). De bevestiging geldt 7 dagen; daarna vragen we het opnieuw.
+            </p>
+          </details>
+        </form>
+      ) : (
+        <>
+          <p>
+            <strong>Je zit nu niet op kantoor, dus we zien je kantooradres niet.</strong>
+          </p>
+          <p class="small">
+            Je bent nu verbonden via {h ? VIA[h.soortAdres] ?? VIA.onbekend : VIA.onbekend}. Open deze pagina op kantoor, of stuur hem naar een collega die daar
+            werkt.
+          </p>
+          <p class="small">
+            Link voor je collega: <Copy value={e.paginaUrl} label="de link naar deze pagina" />
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function WeetIkNietKaart() {
+  return (
+    <section class="card stack-sm" aria-label="Weet je het niet?">
+      <span class="eyebrow">Weet je het niet?</span>
+      <p>
+        <strong>Geen probleem. Tot het bekend is, blijft dit onderdeel "niet gecontroleerd".</strong> Het telt dus niet als in orde.
+      </p>
+      <ol class="small">
+        <li>Kijk in de app of op de website van je internetprovider (bijvoorbeeld MijnKPN of Mijn Ziggo) bij je zakelijke aansluiting. Staat er "vast IP-adres", dan staat het adres erbij.</li>
+        <li>Op de factuur of het contract van je provider staat het vaste adres ook.</li>
+        <li>Vraag het je IT-partner. Die weet het meestal meteen.</li>
+      </ol>
+      <p class="small muted">Werken jullie alleen thuis of alles in de cloud (Microsoft 365, Google), zonder kantoor of eigen server? Dan heb je dit onderdeel niet nodig.</p>
+    </section>
+  );
+}
+
+/** De eenvoudige flow in plaats van het formulier met vooraf ingevulde adressen. */
+function EenvoudigToevoegen(props: { e: Eenvoudig; orgId: string }) {
+  const { e, orgId } = props;
+  return (
+    <div class="stack" id="toevoegen">
+      <WebsiteKaart v={e.voorstel} orgId={orgId} />
+      <KantoorKaart e={e} orgId={orgId} />
+      <WeetIkNietKaart />
+      <details class="card stack-sm">
+        <summary>
+          <strong>Vul het adres zelf in</strong>
+        </summary>
+        <form class="stack-sm" data-api={`/api/v1/organisaties/${orgId}/shodan/adressen`} data-next={`/o/${orgId}/shodan`}>
+          <FormError />
+          <label>
+            Vaste IP-adressen of kleine reeksen (tot /28), één per regel
+            <textarea name="adressen" rows={3} required placeholder="203.0.113.10"></textarea>
+          </label>
+          {e.voorstel.suggesties.length ? (
+            <p class="small muted">Je domein wijst ook naar {e.voorstel.suggesties.join(', ')}. Neem dat alleen over als het een server is die jullie zelf beheren.</p>
+          ) : null}
+          <label class="vink">
+            <input type="checkbox" name="bevestigd" required />
+            Deze adressen zijn van ons of worden door ons beheerd.
+          </label>
+          <button class="btn secondary" type="submit">
+            Toevoegen
+          </button>
+        </form>
+      </details>
+    </div>
+  );
+}
+
+export function ShodanPage(props: Ctx & { o: ShodanOverzicht; suggesties: string[]; eenvoudig?: Eenvoudig | null }) {
   const { o, org } = props;
   const laatste = o.adressen.map((a) => a.laatstOpgehaaldAt).filter((d): d is Date => Boolean(d)).sort((x, y) => y.getTime() - x.getTime())[0];
   const heeftGegevens = o.adressen.some((a) => a.waarneming);
@@ -285,7 +447,9 @@ export function ShodanPage(props: Ctx & { o: ShodanOverzicht; suggesties: string
         </section>
       ) : null}
 
-      {o.magBeheren ? (
+      {o.magBeheren && props.eenvoudig && o.heeftSterkDomein && !o.tijdelijkVol && o.ruimte !== 0 ? (
+        <EenvoudigToevoegen e={props.eenvoudig} orgId={org.id} />
+      ) : o.magBeheren ? (
         <section class="card stack-sm" id="toevoegen">
           <h2>Adres toevoegen</h2>
           {!o.heeftSterkDomein ? (

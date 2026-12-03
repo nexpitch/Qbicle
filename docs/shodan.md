@@ -158,3 +158,27 @@ Uitzetten = vlag weghalen: de pagina zegt "binnenkort", de API weigert, de worke
 6. **Doorgeven in rapporten**: mag de klant de pdf met Shodan-gegevens doorgeven aan derden (IT-partner, verzekeraar, koper)?
 7. **Historie voor Qbicle Audit**: mogen we de Shodan-historie van adressen van een overnamekandidaat ophalen als die
    zelf geen eigendom aantoont (de koper vraagt erom)? Nu: nee, alleen met bewijs van de doelonderneming zelf.
+
+## Eenvoudige flow voor niet-IT'ers (vlag `QBICLE_VANBUITEN_EENVOUDIG`, 3-12-2026)
+
+Vraag van Erik: "hoe kom je aan de ingevoerde IP-adressen, en weet de klant dat zelf?" Mock-up en voorbeeld:
+https://claude.ai/artifact/BaMt4hfsXXrEQkHydGoRrC. Standaard uit; `aan` of een lijst organisatie-id's (bèta).
+
+- **Niets meer vooraf ingevuld.** Het oude formulier vulde de adressen in waar het domein naar wijst; bij een website
+  achter Cloudflare of op Wix waren dat gedeelde adressen.
+- **Je website**: per bevestigd domein één zin, bijvoorbeeld "Je website bakkerij.nl draait bij Cloudflare. Dat adres is niet
+  van jou, dus daar kijken we niet." Adressen alleen onder "Technisch" (`shodanVoorstel`).
+- **Je kantoor, met één klik** (vraagt ook `QBICLE_AANSLUITING=aan`): elke website ziet vanaf welk adres je hem bezoekt. Opent
+  een beheerder van het bedrijf zelf Qbicle op kantoor, dan tonen we "je bent verbonden via KPN" en één knop
+  *Kantooradres toevoegen* met het vinkje "dit is de internetaansluiting van ons kantoor, en die beheren wij".
+  `voegKantoorToeAanShodan` neemt het adres van de verbinding (nooit uit invoer), weigert mobiel internet, VPN, cloud en
+  gedeelde diensten, en weigert IT-partners (die zitten op hun eigen kantoor). Bewijs `aansluiting` geldt zolang de
+  kantoorbevestiging geldt (7 dagen, `docs/aansluiting.md`); daarna vervalt het bij de verversing en vragen we het opnieuw.
+  Thuis of onderweg: "je zit nu niet op kantoor" plus een link om naar een collega te sturen.
+- **Weet je het niet?** Drie manieren (provider-app, factuur, IT-partner). Het onderdeel blijft "niet gecontroleerd" en telt
+  nooit als in orde.
+- **Vul het adres zelf in**: het oude formulier, leeg, met het eigendomsvinkje.
+- **Geen ping.** Om te pingen moet je het adres al weten, het antwoord zegt niet van wie het is, en KPN/Ziggo-modems antwoorden
+  meestal niet. We sturen niets naar een adres zolang niet vaststaat dat het van de klant is.
+- Jurist: het bewijs "klik op kantoor + 7 dagen" staat al op de agenda (docs/aansluiting.md). Vlag uit tot dat akkoord is.
+- Migratie `0113_shodan_bewijs_aansluiting.sql`: bewijsmethode `aansluiting` toegestaan.
