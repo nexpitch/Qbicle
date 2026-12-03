@@ -20,5 +20,9 @@
 ^config/controle-paden\.txt$
 ^packages/pentest/
 ^scripts/api-fout\.sh$
-^packages/assistent/testset/basislijn\.json$
+^packages/assistent/testset/
+^scripts/helpagent-risico\.ts$
+^Dockerfile$
+^docker-compose\.yml$
+^\.trivyignore$
 ^package-lock\.json$

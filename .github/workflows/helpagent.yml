@@ -46,8 +46,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-      # Eén melding (issue met label api-melding) als de Claude-API niet werkt.
-      issues: write
+    outputs:
+      # Gevuld als de Claude-API weigerde; melden gebeurt in de job api-melding.
+      api_fout: ${{ steps.testset.outputs.api_fout }}
+      api_ok: ${{ steps.testset.outputs.api_ok }}
     services:
       postgres:
         image: postgres:16
@@ -69,6 +71,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -96,27 +99,27 @@ jobs:
         run: npm run -s helpagent:eval -- droog
 
       - name: Echte testset (123 vragen)
+        id: testset
         if: env.ANTHROPIC_API_KEY != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
         run: |
           set +e
           npm run -s helpagent:eval 2>&1 | tee "$RUNNER_TEMP/eval.log"
           code=${PIPESTATUS[0]}
           set -e
           if [ "$code" -ne 0 ]; then
-            # Kon de helpagent niet verder door de Claude-API? Zeg dat, met één melding.
-            grep -iE '"type": ?"error"|error' "$RUNNER_TEMP/eval.log" > "$RUNNER_TEMP/eval-fouten.log" || true
-            soort="$(bash scripts/api-fout.sh herken "$RUNNER_TEMP/eval-fouten.log")"
-            if [ -n "$soort" ]; then
-              uitleg="$(bash scripts/api-fout.sh tekst "$soort" "Testset helpagent")"
-              echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
-              echo "::error title=Claude-API niet beschikbaar (geen fout in deze PR)::$uitleg"
-              bash scripts/api-fout.sh meld "$soort" "Testset helpagent" ANTHROPIC_API_KEY_HELPAGENT "$PR" || true
+            # Kon de helpagent niet verder door de Claude-API? Het script uit de basisbranch
+            # bepaalt dat; melden gebeurt in een aparte job (deze job draait PR-code).
+            if git show "origin/${{ github.base_ref }}:scripts/api-fout.sh" > "$RUNNER_TEMP/api-fout.sh" 2>/dev/null; then
+              soort="$(bash "$RUNNER_TEMP/api-fout.sh" herken "$RUNNER_TEMP/eval.log")"
+              echo "api_fout=$soort" >> "$GITHUB_OUTPUT"
+              if [ -n "$soort" ]; then
+                uitleg="$(bash "$RUNNER_TEMP/api-fout.sh" tekst "$soort" "Testset helpagent")"
+                echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
+                echo "::error title=Claude-API niet beschikbaar (geen fout in deze PR)::$uitleg"
+              fi
             fi
           else
-            bash scripts/api-fout.sh opgelost "Testset helpagent" ANTHROPIC_API_KEY_HELPAGENT || true
+            echo "api_ok=ja" >> "$GITHUB_OUTPUT"
           fi
           f=rapporten/assistent-testset-laatste.json
           if [ -f "$f" ]; then
@@ -135,6 +138,36 @@ jobs:
           name: testset-helpagent
           path: rapporten/assistent-testset-*
           retention-days: 14
+
+  api-melding:
+    # Melden en opruimen met issues: write, zonder PR-code: alleen scripts/api-fout.sh uit de basisbranch.
+    needs: evaluatie
+    if: always() && github.event_name == 'pull_request' && (needs.evaluatie.outputs.api_fout != '' || needs.evaluatie.outputs.api_ok == 'ja')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: scripts/api-fout.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SOORT: ${{ needs.evaluatie.outputs.api_fout }}
+          OK: ${{ needs.evaluatie.outputs.api_ok }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f scripts/api-fout.sh ] || { echo "scripts/api-fout.sh staat nog niet op de basisbranch."; exit 0; }
+          if [ -n "$SOORT" ]; then
+            bash scripts/api-fout.sh meld "$SOORT" "Testset helpagent" ANTHROPIC_API_KEY_HELPAGENT "$PR"
+          elif [ "$OK" = ja ]; then
+            bash scripts/api-fout.sh opgelost "Testset helpagent" ANTHROPIC_API_KEY_HELPAGENT
+          fi
 
   concepten:
     if: github.event_name != 'pull_request'

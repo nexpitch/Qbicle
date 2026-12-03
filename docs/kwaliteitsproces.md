@@ -103,12 +103,13 @@ Alle checks draaien op `pull_request`, met de workflows, scripts en instellingen
 zelf. Een PR die de controles aanpast (bijvoorbeeld een gitleaks-allowlist, een Semgrep-regel,
 het testcommando in `package.json` of een workflow), kan dus zijn eigen checks groen maken.
 
-Daarom faalt de check `Controles gewijzigd` als een PR een pad uit
-`config/controle-paden.txt` raakt (dat is de enige lijst). Erik leest die bestanden zelf na en
+Daarom faalt de check `Controles gewijzigd` als een PR een pad uit `config/controle-paden.txt` raakt (dat is de enige lijst). Erik leest die bestanden zelf na en
 zet dan het label **controles-nagelezen** op de PR; de check wordt dan groen. Het telt alleen
 als de eigenaar van de repository het zelf zette (niet een bot of een workflow), en het gaat er
-automatisch af bij elke nieuwe push: nieuwe commits betekent opnieuw nalezen. Ook deze check staat in `.github/`: een PR die hem uitzet, valt dus zelf onder
-de lijst en hoort in de PR-tekst te zeggen waarom.
+automatisch af bij elke nieuwe push: nieuwe commits betekent opnieuw nalezen. De check draait
+met de workflow en de lijst uit de basisbranch (`pull_request_target`) en voert geen PR-code
+uit, dus een PR kan hem niet zelf uitzetten. Daardoor draait hij pas na de merge van de PR die
+hem invoert.
 
 ## Als een agent niet verder kan (API-tegoed, sleutel, limiet)
 

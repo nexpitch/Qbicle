@@ -1,60 +1,74 @@
 name: Controles gewijzigd
 
 # Wijzigt een PR iets wat bepaalt wat de checks controleren (lijst: config/controle-paden.txt),
-# dan faalt deze check tot Erik het label 'controles-nagelezen' zet. Zo kan een PR niet
-# ongezien zijn eigen checks groen maken. Agents zetten dat label nooit zelf.
+# dan faalt deze check tot de eigenaar (Erik) het label 'controles-nagelezen' zet.
+# Zo kan een PR niet ongezien zijn eigen checks groen maken. Agents zetten dat label nooit.
+#
+# Veiligheid:
+# - pull_request_target: deze workflow en de padlijst komen uit de BASISbranch, niet uit de PR.
+#   Er wordt geen PR-code uitgecheckt of uitgevoerd; de gewijzigde bestanden komen uit de API
+#   (ook het oude pad bij hernoemen).
+# - Bij elke nieuwe push gaat het label eraf (eigen job, wordt niet geannuleerd, faalt hard).
+# - Het label telt alleen als de eigenaar het als laatste zette (alle pagina's events).
 # Kost een paar seconden Linux-tijd. Dependabot-PR's slaan over (alleen versies).
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
 
-concurrency:
-  group: controle-paden-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   label-weg:
-    # Nieuwe commits na het nalezen: label weg, Erik leest opnieuw. Geen checkout van PR-code.
     name: Label weghalen na nieuwe commits
     if: github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'controles-nagelezen')
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    # Eigen groep zonder annuleren: deze stap mag nooit wegvallen door een volgende run.
+    concurrency:
+      group: controle-paden-label-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     permissions:
       pull-requests: write
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api -X DELETE "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels/controles-nagelezen" >/dev/null || true
-          echo "Nieuwe commits: label 'controles-nagelezen' weggehaald." >> "$GITHUB_STEP_SUMMARY"
+          gh api -X DELETE "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels/controles-nagelezen" >/dev/null
+          echo "Nieuwe commits: label 'controles-nagelezen' weggehaald; opnieuw nalezen." >> "$GITHUB_STEP_SUMMARY"
 
   controle-paden:
     name: Controles gewijzigd
     if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    concurrency:
+      group: controle-paden-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     permissions:
       contents: read
+      pull-requests: read
       issues: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BASE: ${{ github.event.pull_request.base.sha }}
+      EIGENAAR: ${{ github.repository_owner }}
+      # Bij een nieuwe push telt het label niet (het gaat er in de job hierboven af).
+      NAGELEZEN: ${{ github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, 'controles-nagelezen') }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
       - name: Raakt deze PR de controles?
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          # Bij een nieuwe push telt het label niet (het wordt hierboven weggehaald).
-          NAGELEZEN: ${{ github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, 'controles-nagelezen') }}
-          GH_TOKEN: ${{ github.token }}
-          EIGENAAR: ${{ github.repository_owner }}
         run: |
-          grep -vE '^\s*(#|$)' config/controle-paden.txt > /tmp/paden.txt
-          geraakt="$(git -c core.quotePath=false diff --name-only "$BASE" HEAD | grep -Ef /tmp/paden.txt || true)"
+          # Padlijst uit de basisbranch, via de API (geen checkout).
+          gh api "repos/$REPO/contents/config/controle-paden.txt?ref=$BASE" --jq .content | base64 -d \
+            | grep -vE '^\s*(#|$)' > /tmp/paden.txt
+          [[ -s /tmp/paden.txt ]] || { echo "::error::Padlijst uit de basisbranch is leeg of ontbreekt."; exit 1; }
+          # Gewijzigde bestanden, alle pagina's, met het oude pad bij hernoemen.
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' | sort -u > /tmp/bestanden.txt
+          geraakt="$(grep -Ef /tmp/paden.txt /tmp/bestanden.txt || true)"
           if [[ -z "$geraakt" ]]; then
             echo "Deze PR raakt geen controles." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -67,9 +81,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "$geraakt"
           if [[ "$NAGELEZEN" == "true" ]]; then
-            # Alleen geldig als de eigenaar het label zelf zette (geen bot of token uit een workflow).
-            door="$(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/events?per_page=100" \
-              --jq '[.[] | select(.event == "labeled" and .label.name == "controles-nagelezen")] | last | .actor.login // ""')"
+            # Wie zette het label als laatste? Alle pagina's, nieuwste telt.
+            door="$(gh api --paginate "repos/$REPO/issues/$PR/events?per_page=100" \
+              --jq '.[] | select(.event == "labeled" and .label.name == "controles-nagelezen") | .actor.login' | tail -n1)"
             if [[ "$door" == "$EIGENAAR" ]]; then
               echo "Label 'controles-nagelezen' gezet door $door: nagelezen." | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
