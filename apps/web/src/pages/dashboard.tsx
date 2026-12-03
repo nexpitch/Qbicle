@@ -16,7 +16,6 @@ import type {
   DomeinStand,
   Level,
   SysteemRegister,
-  TrendPoint,
 } from '@qbicle/platform';
 import { actiesFilterUrl, PLATFORM_KEUZES, platformLabel, type PlatformKeuze, type WebPartner, type WebsitePlatform } from '@qbicle/platform';
 import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, DEMO_DOMAIN, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
@@ -30,6 +29,7 @@ import { Gemeten, OplosBlok } from './oplossen.tsx';
 import { ChecklistVoortgang } from './acties.tsx';
 import type { Checklist, Pakketgrens, Startgids } from '@qbicle/platform';
 import { StartgidsKaart } from './startgids.tsx';
+import { VerloopCard } from './verloop.tsx';
 import { ShodanBron, VIA_SHODAN_DNS } from './bron.tsx';
 import { softwareSamenvatting, WebProfielSectie } from './webprofiel.tsx';
 import { AssetTabs, kiesTab, type AssetOnderdeel } from './assettabs.tsx';
@@ -163,7 +163,7 @@ export function DashboardPage(
       {d.hasData ? (
         <div class="ov-rij">
           <AandachtKort d={d} base={base} checklist={props.checklist} />
-          <VerloopCard trend={d.trend} />
+          <VerloopCard trend={d.trend} base={base} />
         </div>
       ) : props.gids ? (
         props.demo ? <DemoForm base={base} /> : null
@@ -388,155 +388,6 @@ function Ring(props: { urgentie: number | null; level: Level; band: string }) {
         </text>
       </svg>
     </div>
-  );
-}
-
-/** Dag en maand, voor de as van een grafiek. */
-function asDatum(d: Date | string): string {
-  return kort(d);
-}
-
-/**
- * Verloop over 12 weken als twee kleine grafieken onder elkaar (elk een eigen as, geen dubbele as):
- * de urgentie (lijn, 0 tot 100) en het aantal open acties (staafjes). Eén reeks per grafiek,
- * dus geen legenda; de kop noemt hem. Zweven toont de waarde, een tabel staat eronder.
- */
-function VerloopCard(props: { trend: TrendPoint[] }) {
-  const t = props.trend;
-  const W = 640;
-  const pad = { l: 44, r: 40, t: 12, b: 24 };
-  const iw = W - pad.l - pad.r;
-  const x = (i: number) => pad.l + (t.length <= 1 ? iw : (i / (t.length - 1)) * iw);
-  const ticks = t.length > 2 ? [0, Math.floor((t.length - 1) / 2), t.length - 1] : t.map((_, i) => i);
-  const asLabels = (H: number) =>
-    ticks.map((i) => (
-      <text class="trend-axis" x={x(i)} y={H - 6} text-anchor={i === 0 ? 'start' : i === t.length - 1 ? 'end' : 'middle'}>
-        {asDatum(t[i]!.at)}
-      </text>
-    ));
-
-  // Urgentie: lijn.
-  const H1 = 150;
-  const ih1 = H1 - pad.t - pad.b;
-  const y1 = (v: number) => pad.t + ih1 - (v / 100) * ih1;
-  const path = t.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y1(p.urgency).toFixed(1)}`).join(' ');
-  const area = t.length ? `${path} L${x(t.length - 1).toFixed(1)},${y1(0)} L${x(0).toFixed(1)},${y1(0)} Z` : '';
-  const last = t.at(-1);
-
-  // Open acties: staafjes met afgeronde bovenkant, vanaf de basislijn.
-  const H2 = 120;
-  const ih2 = H2 - pad.t - pad.b;
-  const maxA = Math.max(4, ...t.map((p) => p.acties));
-  const stap = Math.max(1, Math.ceil(maxA / 2));
-  const top = stap * 2;
-  const y2 = (v: number) => pad.t + ih2 - (v / top) * ih2;
-  const slot = t.length > 1 ? iw / (t.length - 1) : iw;
-  const bw = Math.max(6, Math.min(22, slot - 6));
-  const bx = (i: number) => Math.min(Math.max(x(i) - bw / 2, pad.l), W - pad.r - bw);
-  const r = Math.min(4, bw / 2);
-  const bar = (i: number, v: number) => {
-    const h = y2(0) - y2(v);
-    if (h <= 0) return '';
-    const x0 = bx(i);
-    const rr = Math.min(r, h);
-    return `M${x0},${y2(0)} V${y2(v) + rr} Q${x0},${y2(v)} ${x0 + rr},${y2(v)} H${x0 + bw - rr} Q${x0 + bw},${y2(v)} ${x0 + bw},${y2(v) + rr} V${y2(0)} Z`;
-  };
-
-  return (
-    <section class="card verloop" id="verloop" aria-labelledby="verloop-kop">
-      <div class="row between">
-        <h2 id="verloop-kop">Verloop</h2>
-        <span class="small">laatste 12 weken</span>
-      </div>
-      {t.length < 2 ? (
-        <p class="leeg-grafiek">
-          Na de volgende wekelijkse controle zie je hier hoe je urgentie en het aantal open acties veranderen. We tonen alleen wat we echt gemeten hebben.
-        </p>
-      ) : (
-        <>
-          <figure class="grafiek">
-            <figcaption>
-              <b>Urgentie</b> <span class="small">0 tot 100, lager is beter</span>
-            </figcaption>
-            <svg class="trend" viewBox={`0 0 ${W} ${H1}`} role="img" aria-label={`Urgentie van ${t[0]!.urgency} naar ${last!.urgency} in ${t.length - 1} weken`}>
-              {[50, 100].map((v) => (
-                <g>
-                  <line class="trend-grid" x1={pad.l} x2={W - pad.r} y1={y1(v)} y2={y1(v)} />
-                  <text class="trend-axis" x={pad.l - 6} y={y1(v) + 4} text-anchor="end">
-                    {v}
-                  </text>
-                </g>
-              ))}
-              <line class="trend-base" x1={pad.l} x2={W - pad.r} y1={y1(0)} y2={y1(0)} />
-              <path class="trend-area" d={area} />
-              <path class="trend-line" d={path} />
-              {asLabels(H1)}
-              {t.map((p, i) => (
-                <g class="trend-pt">
-                  <circle class="trend-hit" cx={x(i)} cy={y1(p.urgency)} r="12">
-                    <title>{`Week van ${asDatum(p.at)}: urgentie ${p.urgency}`}</title>
-                  </circle>
-                  <circle class="trend-dot" cx={x(i)} cy={y1(p.urgency)} r="4" />
-                </g>
-              ))}
-              <circle class="trend-end" cx={x(t.length - 1)} cy={y1(last!.urgency)} r="5" />
-              <text class="trend-endlabel" x={x(t.length - 1) + 9} y={y1(last!.urgency) + 4}>
-                {last!.urgency}
-              </text>
-            </svg>
-          </figure>
-          <figure class="grafiek">
-            <figcaption>
-              <b>Open acties</b> <span class="small">aantal per week</span>
-            </figcaption>
-            <svg class="trend" viewBox={`0 0 ${W} ${H2}`} role="img" aria-label={`Open acties van ${t[0]!.acties} naar ${last!.acties}`}>
-              {[stap, top].map((v) => (
-                <g>
-                  <line class="trend-grid" x1={pad.l} x2={W - pad.r} y1={y2(v)} y2={y2(v)} />
-                  <text class="trend-axis" x={pad.l - 6} y={y2(v) + 4} text-anchor="end">
-                    {v}
-                  </text>
-                </g>
-              ))}
-              {t.map((p, i) => (
-                <g class="staaf">
-                  <path class={`staaf-vul${i === t.length - 1 ? ' nu' : ''}`} d={bar(i, p.acties)} />
-                  <rect class="trend-hit" x={bx(i) - 3} y={pad.t} width={bw + 6} height={ih2}>
-                    <title>{`Week van ${asDatum(p.at)}: ${meervoud(p.acties, 'open actie', 'open acties')}`}</title>
-                  </rect>
-                </g>
-              ))}
-              <line class="trend-base" x1={pad.l} x2={W - pad.r} y1={y2(0)} y2={y2(0)} />
-              <text class="trend-endlabel" x={bx(t.length - 1) + bw + 6} y={y2(last!.acties) + 4}>
-                {last!.acties}
-              </text>
-              {asLabels(H2)}
-            </svg>
-          </figure>
-          <details class="more">
-            <summary>Toon als tabel</summary>
-            <table class="table">
-              <thead>
-                <tr>
-                  <th>Week</th>
-                  <th class="num">Urgentie</th>
-                  <th class="num">Open acties</th>
-                </tr>
-              </thead>
-              <tbody>
-                {t.map((p) => (
-                  <tr>
-                    <td>{datum(p.at)}</td>
-                    <td class="num">{p.urgency}</td>
-                    <td class="num">{p.acties}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </details>
-        </>
-      )}
-    </section>
   );
 }
 

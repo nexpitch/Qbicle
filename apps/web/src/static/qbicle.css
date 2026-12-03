@@ -292,9 +292,51 @@ a.tag:hover { border-color: var(--accent); color: var(--accent); }
 /* Verloop: twee kleine grafieken onder elkaar, elk met een eigen as. */
 .grafiek { margin: 0; display: grid; gap: 4px; }
 .grafiek figcaption { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: .92rem; }
-.staaf-vul { fill: var(--q-petrol); opacity: .35; }
-.staaf-vul.nu { opacity: 1; }
-.staaf:hover .staaf-vul { opacity: .8; }
+/* Verloop (3-12): kopzin, lijn in de kleur van de urgentieband, gestapelde staafjes naar urgentie,
+   markeringen voor gebeurtenissen en een week zonder controle gearceerd (nooit groen). */
+.verloop-zin { margin: 0; font-size: 1.02rem; font-weight: 500; text-wrap: pretty; }
+.verloop > .btn { justify-self: start; }
+.vl-crit { fill: var(--st-crit-dot); background: var(--st-crit-dot); stop-color: var(--st-crit-dot); }
+.vl-warn { fill: var(--st-warn-dot); background: var(--st-warn-dot); stop-color: var(--st-warn-dot); }
+.vl-geel { fill: #8A6100; stop-color: #8A6100; }
+.vl-ok { fill: var(--st-ok-dot); stop-color: var(--st-ok-dot); }
+.vl-info { fill: var(--st-info-dot); background: var(--st-info-dot); }
+.vl-band-crit { fill: var(--st-crit-bg); opacity: .55; }
+.vl-band-warn { fill: var(--st-warn-bg); opacity: .55; }
+.vl-band-geel { fill: var(--surface-2); }
+.vl-band-ok { fill: var(--st-ok-bg); opacity: .5; }
+.vl-lijn { fill: none; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+.vl-eind { stroke: var(--surface); stroke-width: 2; }
+.vl-mark-lijn { stroke-width: 1; stroke-dasharray: 2 3; opacity: .55; }
+.vl-mark-gevonden path, .vl-mark-gevonden .vl-mark-lijn { fill: var(--st-crit-dot); stroke: var(--st-crit-dot); }
+.vl-mark-opgelost circle, .vl-mark-opgelost .vl-mark-lijn { fill: var(--st-ok-dot); stroke: var(--st-ok-dot); }
+.vl-mark-domein rect, .vl-mark-domein .vl-mark-lijn { fill: var(--petrol); stroke: var(--petrol); }
+.vl-mark .vl-mark-teken { fill: none; stroke: #fff; stroke-width: 1.8; }
+.vl-mark-tekst { fill: #fff; font: 800 10px var(--f-ui); }
+.vl-arcering { fill: var(--surface); }
+.vl-geen-controle { fill: url(#verloop-arcering); opacity: .75; }
+.vl-hit { fill: transparent; cursor: pointer; }
+.vl-hit:focus { outline: none; }
+.vl-hit:focus-visible { fill: var(--petrol); fill-opacity: .08; stroke: var(--petrol); stroke-width: 2; }
+.vl-staaf.gekozen rect:not(.vl-geen-controle) { filter: brightness(.88); }
+.vl-hit.gekozen { fill: var(--petrol); fill-opacity: .06; }
+.vl-legenda { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 2px 0 0; padding: 0; list-style: none; font-size: .8rem; color: var(--muted); }
+.vl-legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.vl-legenda .vl-geen { background: repeating-linear-gradient(45deg, var(--line-strong) 0 2px, transparent 2px 5px); }
+.vl-weekregel { margin: 0; min-height: 3.1em; padding: 8px 12px; border-radius: var(--r-tegel); background: var(--surface-2); font-size: .88rem; }
+.vl-teller { display: grid; grid-template-columns: auto 1fr; gap: 0 14px; align-items: center; padding: 12px 16px; border-radius: var(--r-tegel); background: var(--st-ok-bg); }
+.vl-teller b { grid-row: span 2; font: 800 2rem/1 var(--f-display); color: var(--st-ok); font-variant-numeric: tabular-nums; }
+.vl-teller span { font-weight: 600; }
+.vl-teller small { color: var(--muted); }
+.verloop .tabel-scroll { overflow-x: auto; }
+/* Bij laden: staafjes groeien, de lijn tekent zich. Uit bij "minder beweging". */
+@media (prefers-reduced-motion: no-preference) {
+  .vl-staaf { transform-box: fill-box; transform-origin: bottom; animation: vl-groei .6s var(--ease) both; }
+  .vl-d1 { animation-delay: 35ms; } .vl-d2 { animation-delay: 70ms; } .vl-d3 { animation-delay: 105ms; } .vl-d4 { animation-delay: 140ms; } .vl-d5 { animation-delay: 175ms; } .vl-d6 { animation-delay: 210ms; } .vl-d7 { animation-delay: 245ms; } .vl-d8 { animation-delay: 280ms; } .vl-d9 { animation-delay: 315ms; } .vl-d10 { animation-delay: 350ms; } .vl-d11 { animation-delay: 385ms; } .vl-d12 { animation-delay: 420ms; }
+  .vl-lijn { stroke-dasharray: 1; stroke-dashoffset: 1; animation: vl-teken 1s var(--ease) .1s forwards; }
+  @keyframes vl-groei { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+  @keyframes vl-teken { to { stroke-dashoffset: 0; } }
+}
 /* Op een smal scherm krimpt de grafiek; de assen groeien mee zodat ze leesbaar blijven. */
 @media (max-width: 600px) {
   .verloop .trend-axis { font-size: 20px; }

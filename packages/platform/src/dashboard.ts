@@ -176,6 +176,28 @@ export interface TrendPoint {
   urgency: number;
   /** Aantal open acties op dat moment (zelfde rekenwijze als de actielijst). */
   acties: number;
+  /** Diezelfde open acties per urgentie, zoals de kerncijfers ze indelen; samen precies `acties`. */
+  perNiveau: { crit: number; warn: number; info: number };
+  /**
+   * Bevindingen sinds het vorige punt: nieuw gezien en opgelost (waarvan urgent). Bij het eerste
+   * punt 0: wat daarvoor gebeurde valt buiten het verloop.
+   */
+  nieuw: number;
+  opgelost: number;
+  opgelostUrgent: number;
+  /**
+   * Of er sinds het vorige punt (bij het eerste punt: in de 7 dagen ervoor) een controle is
+   * afgerond. Zonder controle is de stand doorgetrokken, niet gemeten: nooit als "in orde" tonen.
+   */
+  gecontroleerd: boolean;
+  /** Wat er sinds het vorige punt opviel, belangrijkste eerst (hooguit 3). Alleen echte gebeurtenissen. */
+  gebeurtenissen: TrendGebeurtenis[];
+}
+
+export interface TrendGebeurtenis {
+  soort: 'urgent-gevonden' | 'urgent-opgelost' | 'domein';
+  /** Korte zin in gewone taal, met de volledige naam van het asset. */
+  tekst: string;
 }
 
 /** Iets met een einddatum dat je op tijd wilt zien aankomen, zoals een certificaat. */
@@ -491,6 +513,103 @@ function openActies(r: ScoreResult): number {
   return new Set(r.contributions.filter((c) => c.weight > 0).map((c) => c.action)).size;
 }
 
+/**
+ * Open acties per urgentie, met dezelfde indeling als de actielijst (zie `actions` in getDashboard):
+ * per actie het totale gewicht; alleen lichte punten zijn "ter info", een actief misbruikt lek is altijd urgent.
+ */
+export function actiesPerNiveau(r: ScoreResult, kevFps: ReadonlySet<string>): { crit: number; warn: number; info: number } {
+  const per = new Map<string, { weight: number; info: boolean; kev: boolean }>();
+  for (const c of r.contributions) {
+    if (c.weight <= 0) continue;
+    const g = per.get(c.action) ?? { weight: 0, info: true, kev: false };
+    g.weight += c.weight;
+    g.info &&= c.info;
+    g.kev ||= kevFps.has(c.fingerprint);
+    per.set(c.action, g);
+  }
+  const uit = { crit: 0, warn: 0, info: 0 };
+  for (const g of per.values()) {
+    const lvl = g.info && !g.kev && g.weight < CRIT_WEIGHT ? 'info' : levelFromWeight(g.weight, g.kev);
+    if (lvl === 'crit' || lvl === 'warn' || lvl === 'info') uit[lvl]++;
+  }
+  return uit;
+}
+
+/**
+ * De weekpunten van het verloop. Per punt de stand (urgentie, acties per urgentie) en wat er sinds het
+ * vorige punt gebeurde. Het niveau van een opgeloste bevinding komt uit de stand van het vorige punt,
+ * dat van een nieuwe uit de stand van dit punt; staat hij in geen van beide, dan telt hij niet als urgent.
+ */
+function trendPunten(o: {
+  l: Loaded;
+  byId: Map<string, AssetRow>;
+  now: Date;
+  firstKnown: Date | null;
+  current: ScoreResult;
+  outcomes: Outcome[];
+  kevFps: ReadonlySet<string>;
+  controles: number[];
+}): TrendPoint[] {
+  const { l, byId, now } = o;
+  const punten: TrendPoint[] = [];
+  if (!o.firstKnown) return punten;
+  const actief = (f: FindingRow) => byId.get(f.asset_id)?.status === 'actief';
+  const urgentIn = (r: ScoreResult, f: FindingRow): boolean => {
+    const c = r.contributions.find((x) => x.fingerprint === f.fingerprint);
+    return Boolean(c) && levelOf(c, o.kevFps.has(f.fingerprint)) === 'crit';
+  };
+  let vorige: { t: Date; r: ScoreResult } | null = null;
+  for (let w = TREND_WEEKS; w >= 0; w--) {
+    const t = w === 0 ? now : new Date(now.getTime() - w * 7 * DAY);
+    if (t < o.firstKnown) continue;
+    const r = w === 0 ? o.current : scoreAt(l, byId, t, o.outcomes);
+    const van = vorige ? vorige.t : new Date(t.getTime() - 7 * DAY);
+    const tussen = (d: Date | null) => d !== null && d > van && d <= t;
+    let nieuw = 0;
+    let opgelost = 0;
+    let opgelostUrgent = 0;
+    const gebeurtenissen: TrendGebeurtenis[] = [];
+    if (vorige) {
+      const vr = vorige.r;
+      for (const f of l.findings) {
+        if (!actief(f)) continue;
+        const label = assetLabel(byId.get(f.asset_id)!);
+        if (tussen(f.first_seen)) {
+          nieuw++;
+          if (urgentIn(r, f)) gebeurtenissen.push({ soort: 'urgent-gevonden', tekst: `Urgent gevonden op ${label}: ${f.title}` });
+        }
+        if (tussen(f.resolved_at)) {
+          opgelost++;
+          if (urgentIn(vr, f)) {
+            opgelostUrgent++;
+            gebeurtenissen.push({ soort: 'urgent-opgelost', tekst: `Urgent opgelost op ${label}: ${f.title}` });
+          }
+        }
+      }
+      for (const a of l.assets) {
+        if (a.type === 'domein' && a.status === 'actief' && tussen(a.first_seen)) {
+          gebeurtenissen.push({ soort: 'domein', tekst: `Nieuw domein in beeld: ${assetLabel(a)}` });
+        }
+      }
+    }
+    const volgorde = { 'urgent-gevonden': 0, 'urgent-opgelost': 1, domein: 2 } as const;
+    gebeurtenissen.sort((x, y) => volgorde[x.soort] - volgorde[y.soort]);
+    punten.push({
+      at: t,
+      urgency: r.urgency,
+      acties: openActies(r),
+      perNiveau: actiesPerNiveau(r, o.kevFps),
+      nieuw,
+      opgelost,
+      opgelostUrgent,
+      gecontroleerd: o.controles.some((c) => c > van.getTime() && c <= t.getTime()),
+      gebeurtenissen: gebeurtenissen.slice(0, 3),
+    });
+    vorige = { t, r };
+  }
+  return punten;
+}
+
 const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
 
 /**
@@ -774,17 +893,21 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
     return { naam: n.platform, findingCount: n.fingerprints.length, assets: [...refs.values()] };
   });
 
-  // Trend: wekelijks punt, teruggerekend uit de geschiedenis van bevindingen.
+  // Trend: wekelijks punt, teruggerekend uit de geschiedenis van bevindingen, met per week wat er
+  // bij kwam, wat is opgelost en of er echt gecontroleerd is.
   const firstKnown = l.assets.reduce<Date | null>((m, a) => (!m || a.first_seen < m ? a.first_seen : m), null);
-  const trend: TrendPoint[] = [];
-  if (firstKnown) {
-    for (let w = TREND_WEEKS; w >= 0; w--) {
-      const t = w === 0 ? now : new Date(now.getTime() - w * 7 * DAY);
-      if (t < firstKnown) continue;
-      const r = w === 0 ? current : scoreAt(l, byId, t, outcomes);
-      trend.push({ at: t, urgency: r.urgency, acties: openActies(r) });
-    }
-  }
+  const controles = (
+    await many<{ finished_at: Date }>(
+      p.pool,
+      `SELECT s.finished_at FROM scan s JOIN domain d ON d.id = s.domain_id
+        WHERE d.organization_id = $1 AND s.status = 'klaar' AND s.finished_at > $2`,
+      [organizationId, new Date(trendStart.getTime() - 7 * DAY)],
+    )
+  ).map((s) => s.finished_at.getTime());
+  const kevFps = new Set(
+    l.findings.filter((f) => f.certainty === 'vastgesteld' && (l.vulns.get(f.id) ?? []).some((v) => v.in_kev)).map((f) => f.fingerprint),
+  );
+  const trend = trendPunten({ l, byId, now, firstKnown, current, outcomes, kevFps, controles });
   const urgencyBefore = firstKnown && firstKnown <= since ? scoreAt(l, byId, since, outcomes).urgency : null;
 
   const ref = (f: FindingRow): DashboardAssetRef => {

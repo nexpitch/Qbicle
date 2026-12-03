@@ -86,6 +86,24 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(Math.max(...d.trend.map((t) => t.urgency))).toBeGreaterThan(d.trend.at(-1)!.urgency);
     expect(d.trend.at(-1)!.urgency).toBe(d.urgency);
     expect(d.trend.at(-1)!.acties).toBe(d.counts.actions);
+    // Verloop per week: acties per urgentie zoals de kerncijfers, samen precies het aantal acties.
+    for (const t of d.trend) expect(t.perNiveau.crit + t.perNiveau.warn + t.perNiveau.info).toBe(t.acties);
+    const perLevel = (lvl: string) => d.actions.filter((a) => a.level === lvl).length;
+    expect(d.trend.at(-1)!.perNiveau).toEqual({ crit: perLevel('crit'), warn: perLevel('warn'), info: perLevel('info') });
+    // Het eerste punt is het beginpunt: daar tellen we niets als nieuw of opgelost.
+    expect(d.trend[0]).toMatchObject({ nieuw: 0, opgelost: 0, opgelostUrgent: 0, gebeurtenissen: [] });
+    const opgelost = d.trend.slice(1).reduce((s, t) => s + t.opgelost, 0);
+    expect(opgelost).toBeGreaterThanOrEqual(d.counts.resolved);
+    expect(d.trend.slice(1).reduce((s, t) => s + t.opgelostUrgent, 0)).toBeLessThanOrEqual(opgelost);
+    // Controles: de voorbeelddata slaat 63 dagen geleden een week over; die week is niet gecontroleerd.
+    expect(d.trend.at(-1)!.gecontroleerd).toBe(true);
+    expect(d.trend.filter((t) => !t.gecontroleerd).length).toBeGreaterThanOrEqual(1);
+    expect(d.trend.filter((t) => t.gecontroleerd).length).toBeGreaterThanOrEqual(10);
+    // Gebeurtenissen noemen het asset en staan alleen bij echte veranderingen.
+    const gebeurd = d.trend.flatMap((t) => t.gebeurtenissen);
+    expect(gebeurd.some((g) => g.soort === 'urgent-gevonden')).toBe(true);
+    expect(gebeurd.every((g) => /^(Urgent gevonden op|Urgent opgelost op|Nieuw domein in beeld:) \S/.test(g.tekst))).toBe(true);
+    for (const t of d.trend) expect(t.gebeurtenissen.length).toBeLessThanOrEqual(3);
     // Vervaldatums: het certificaat dat binnenkort verloopt staat bovenaan.
     expect(d.vervaldatums.length).toBeGreaterThanOrEqual(2);
     expect(d.vervaldatums[0]!.op.getTime()).toBeLessThan(d.vervaldatums[1]!.op.getTime());

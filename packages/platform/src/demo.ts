@@ -578,7 +578,8 @@ export async function seedDemoData(p: Platform, actor: Actor & { userId: string 
 
     // Wekelijkse bewakingsscans; de laatste met uitkomsten per check voor de dekking.
     let last = '';
-    for (const days of [84, 56, 28, 1]) {
+    // Elke week een controle, behalve 63 dagen geleden: dan laat het verloop zien hoe een week zonder controle eruitziet.
+    for (const days of [84, 77, 70, 56, 49, 42, 35, 28, 21, 14, 7, 1]) {
       const s = await q.query<{ id: string }>(
         `INSERT INTO scan (domain_id, trigger, status, max_level, scanner_version, created_at, started_at, finished_at)
          VALUES ($1, 'bewaking', 'klaar', 1, 'demo', $2, $2, $3) RETURNING id`,

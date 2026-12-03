@@ -1050,6 +1050,27 @@
     });
   });
 
+  // Verloop: zweven, tikken of Tab op een week zet die week in de weekregel (tekst komt van de server).
+  document.querySelectorAll('[data-verloop]').forEach(function (kaart) {
+    var regel = kaart.querySelector('[data-weekregel]');
+    if (!regel) return;
+    function kies(i) {
+      kaart.querySelectorAll('[data-verloop-week]').forEach(function (el) {
+        var aan = el.getAttribute('data-verloop-week') === i;
+        el.classList.toggle('gekozen', aan);
+        if (aan && el.hasAttribute('data-tekst')) regel.textContent = el.getAttribute('data-tekst');
+      });
+      kaart.querySelectorAll('[data-verloop-staaf]').forEach(function (el) {
+        el.classList.toggle('gekozen', el.getAttribute('data-verloop-staaf') === i);
+      });
+    }
+    kaart.querySelectorAll('[data-verloop-week]').forEach(function (el) {
+      var i = el.getAttribute('data-verloop-week');
+      ['mouseenter', 'focus', 'click'].forEach(function (ev) { el.addEventListener(ev, function () { kies(i); }); });
+      el.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); kies(i); } });
+    });
+  });
+
   // Profielmenu sluiten bij een klik ernaast of Escape.
   var profiel = document.querySelector('details.profiel');
   if (profiel) {
