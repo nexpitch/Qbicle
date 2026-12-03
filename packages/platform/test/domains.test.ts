@@ -225,6 +225,20 @@ describe.skipIf(!hasDb)('domeinverificatie en scans', () => {
     await expect(requestScan(p, anna, org, d.id)).rejects.toMatchObject({ code: 'niet_geverifieerd' });
   });
 
+  it('via mail bevestigd en later het TXT-record gezet: wordt dns-txt (nodig voor de datalekcheck)', async () => {
+    const d = await addDomain(p, kees, otherOrg, { name: 'eerstmail.nl' });
+    await p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'email', verification_checked_at = now() WHERE id = $1", [d.id]);
+    p.dns.set('_qbicle-verificatie.eerstmail.nl', [d.instructions.dns.value]);
+    await reverifyDomains(p);
+    expect((await getDomain(p, kees.userId, otherOrg, d.id)).verificationMethod).toBe('dns-txt');
+
+    // Ook direct via de knop "Controleer".
+    const e = await addDomain(p, kees, otherOrg, { name: 'eerstmail2.nl' });
+    await p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'email' WHERE id = $1", [e.id]);
+    p.dns.set('_qbicle-verificatie.eerstmail2.nl', [e.instructions.dns.value]);
+    expect((await verifyDomainByDns(p, kees, otherOrg, e.id)).domain.verificationMethod).toBe('dns-txt');
+  });
+
   it('beperkt het aantal DNS-controles per domein', async () => {
     const d = await addDomain(p, anna, org, { name: 'druk.nl' });
     for (let i = 0; i < 10; i++) await verifyDomainByDns(p, anna, org, d.id);

@@ -17,7 +17,9 @@
 #     Optioneel (tweede vraag): per apparaat 12 vaste beheerpoorten aantikken (verbinden en sluiten).
 #  5. Opent netwerk/rapport.html in je browser.
 # Alles blijft op je eigen computer, in de map netwerk/ (staat niet in git).
-set -euo pipefail
+set -Eeuo pipefail
+# Nooit stil stoppen: zeg waar het misging en wat je kunt doen.
+trap 'code=$?; echo; echo "Er ging iets mis (stap op regel $LINENO, foutcode $code). Er is geen overzicht gemaakt."; echo "Stuur een schermafbeelding van dit venster naar Qbicle, dan zoeken we het uit."; exit $code' ERR
 cd "$(dirname "$0")/.."
 
 if [[ "$(uname)" != "Darwin" ]]; then
@@ -93,7 +95,7 @@ echo "Bonjour-aankondigingen verzamelen (ongeveer 15 seconden)..."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # Elke dns-sd-vraag loopt tot hij gestopt wordt; daarom na een paar seconden stoppen.
-listen() { local secs="$1" out="$2"; shift 2; "$@" > "$out" 2>/dev/null & local pid=$!; sleep "$secs"; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 0; }
+listen() { local secs="$1" out="$2"; shift 2; "$@" > "$out" 2>/dev/null & local pid=$!; sleep "$secs"; kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; return 0; }
 listen 4 "$tmp/types" dns-sd -B _services._dns-sd._udp local.
 n=0
 for t in $(awk '$2=="Add" && NF>=7 { split($6, a, "."); print $7 "." a[1] }' "$tmp/types" | grep -E '^_[A-Za-z0-9-]+\._(tcp|udp)$' | sort -u | head -40); do

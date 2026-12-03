@@ -65,6 +65,10 @@ describe.skipIf(!hasDb)('cockpit: gebruik, gezondheid, support en agents', () =>
     expect(gz).toContain('devries.nl');
     expect(gz).toContain('Vast');
     for (const t of ['fouten', 'mail']) expect((await get(`/gezondheid?tab=${t}`, c)).status).toBe(200);
+    const br = await (await get('/bronnen', c)).text();
+    expect(br).toContain('Alle bronnen');
+    expect(br).toContain('Open Cookie Database');
+    expect(await (await get('/', c)).text()).toMatch(/data-bronnen-(stand|alert)/);
     // Lezer mag niets wijzigen.
     expect((await post('/api/support', { email: 'piet@devries.nl', onderwerp: 'x', bericht: 'x' }, c)).status).toBe(403);
   });

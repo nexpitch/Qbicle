@@ -7,6 +7,9 @@ import {
   type PartnerAccount,
   type PartnerCommissie,
   zoekKlanten,
+  beginVandaag,
+  conceptBericht,
+  volgendeStap,
   zoekAbonnementen,
   type PartnerLogboek,
   type PartnerLogFilter,
@@ -161,6 +164,11 @@ function standaardPakket(c: { plans: { id: string; nietInbegrepen: unknown[] }[]
 export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; now?: Date; zoek?: { zoek?: string; filter?: KlantFilter; soort?: string; sortering?: KlantSortering } }) {
   const { pp } = props;
   const lijst = zoekKlanten(pp.klanten, props.zoek ?? {});
+  // Slimme hulp op vaste regels (Erik 2-12-2026: geen AI voor nu). Alleen zonder zoekopdracht of filter.
+  const zonderFilter = !props.zoek || (!(props.zoek.zoek ?? '').trim() && (props.zoek.filter ?? 'alle') === 'alle' && (props.zoek.soort ?? 'alle') === 'alle');
+  const begin = zonderFilter ? beginVandaag(pp.klanten) : [];
+  const stapVan = (k: PortaalKlant) => volgendeStap(k);
+  const berichtVan = (k: PortaalKlant) => (pp.rol === 'lezer' ? null : conceptBericht(k, { partner: pp.partner.naam }));
   // Alleen de soorten die echt voorkomen, in vaste volgorde.
   const soorten = [...new Map(pp.klanten.map((k) => [k.soort, k.soortNaam])).entries()];
   const t = pp.totalen;
@@ -228,6 +236,27 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
         </section>
       ) : (
         <>
+          {begin.length ? (
+            <section class="card pp-begin" aria-labelledby="pp-begin-kop">
+              <p class="eyebrow">Slimme hulp</p>
+              <h2 id="pp-begin-kop">Begin vandaag bij {begin.length === 1 ? 'deze klant' : `deze ${begin.length} klanten`}</h2>
+              <ol class="pp-begin-lijst">
+                {begin.map((b) => (
+                  <li>
+                    <div>
+                      <b class="break">{b.klant.naam}</b>
+                      <br />
+                      <span class="small">{b.reden}</span>
+                    </div>
+                    <a class="btn secondary klein" href={`/o/${b.klant.id}/acties`}>
+                      Openen
+                    </a>
+                  </li>
+                ))}
+              </ol>
+              <p class="small muted">Op volgorde van wat de controle vond: eerst urgent, dan wat niet meer gecontroleerd is, dan de meeste open acties. Jij bepaalt wat je doet.</p>
+            </section>
+          ) : null}
           <form class="pp-zoekbalk" method="get" action={base} role="search">
             <label class="pp-zoek">
               <span class="sr-only">Zoek een klant</span>
@@ -286,6 +315,11 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
                     <div class="pp-tekst">
                       <h2 class="break">{k.naam}</h2>
                       <p class="pp-zin">{k.dezeWeek}</p>
+                      {stapVan(k) ? (
+                        <p class="small pp-stap">
+                          <b>Volgende stap:</b> {stapVan(k)}
+                        </p>
+                      ) : null}
                       <p class="small muted pp-meta">
                         <Status kind={st.kind}>{st.tekst}</Status>
                         <span class={`pp-soort pp-soort-${k.soort}`}>{k.soortNaam}</span>
@@ -308,6 +342,15 @@ export function PartnerPortaalPage(props: { user: PageUser; pp: PartnerPortaal; 
                     <a class="btn secondary pp-knop" href={`/o/${k.id}/overzicht`}>
                       Openen
                     </a>
+                    {berichtVan(k) ? (
+                      <details class="more pp-bericht">
+                        <summary>Concept-bericht aan de klant</summary>
+                        <label>
+                          <span class="small muted">Pas aan en verstuur het zelf. Qbicle verstuurt niets.</span>
+                          <textarea rows={8} spellcheck={true}>{berichtVan(k)}</textarea>
+                        </label>
+                      </details>
+                    ) : null}
                   </li>
                 );
               })}

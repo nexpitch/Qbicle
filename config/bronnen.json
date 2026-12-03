@@ -1,0 +1,345 @@
+{
+  "_uitleg": "Bronnenregister: elke lijst, database of regelset die Qbicle gebruikt en die verouderd kan raken. Elke bron heeft een eigenaar, licentie, controledatum en vaste herhaling (frequentieDagen). 'automatisch: true' betekent: een verversing die alle validaties haalt mag zonder inhoudelijke review naar main (zie docs/bronnen.md). laatsteControle werkt de wekelijkse workflow (npm run bronnen:bijwerken) of de agent bij die de bron heeft nagelopen. impact: data | score | klantgedrag | juridisch | kosten.",
+  "bronnen": [
+    {
+      "id": "open-cookie-database",
+      "naam": "Open Cookie Database",
+      "soort": "snapshot",
+      "url": "https://github.com/jkwakman/Open-Cookie-Database",
+      "licentie": "Apache-2.0",
+      "waarvoor": "Cookienamen in de cookiecheck die niet in onze eigen trackerlijst staan (telt altijd als 'mogelijk').",
+      "bestanden": [
+        "packages/compliance/data/open-cookie-database.json"
+      ],
+      "eigenaar": "Agent bronnenbeheer (wekelijks); Erik bij afwijkingen",
+      "frequentieDagen": 7,
+      "laatsteControle": "2026-12-02",
+      "impact": "data",
+      "automatisch": true,
+      "bijwerken": "cookies:bijwerken",
+      "licentieGithub": "jkwakman/Open-Cookie-Database",
+      "limieten": {
+        "minAantal": 1500,
+        "maxVerwijderdProcent": 5,
+        "maxGewijzigdProcent": 10
+      },
+      "steekproef": {
+        "_ga|0|": "a",
+        "_gcl_au|0|": "m",
+        "_fbp|0|facebook.com": "m",
+        "IDE|0|doubleclick.net": "m",
+        "MUID|0|bing.com,microsoft.com": "m",
+        "_clck|0|clarity.ms": "a",
+        "li_sugr|0|": "m",
+        "_ttp|0|": "m"
+      },
+      "valideerregel": "Licentie nog Apache-2.0; minimaal 1.500 cookies; hoogstens 5% verdwenen en 10% gewijzigd; bekende cookies (_ga, _fbp, IDE, MUID, ...) nog aanwezig met dezelfde categorie; een bestaande cookie die van categorie wisselt gaat altijd naar een mens; tests groen."
+    },
+    {
+      "id": "endoflife-date",
+      "naam": "endoflife.date",
+      "soort": "snapshot",
+      "url": "https://endoflife.date",
+      "licentie": "MIT",
+      "waarvoor": "Tot wanneer software (PHP, WordPress, servers) beveiligingsupdates krijgt.",
+      "bestanden": [
+        "packages/scanner/src/kennis/eol-snapshot.json"
+      ],
+      "eigenaar": "Agent bronnenbeheer (wekelijks); Erik bij gewijzigde einddatums",
+      "frequentieDagen": 7,
+      "laatsteControle": "2026-11-27",
+      "impact": "score",
+      "automatisch": true,
+      "bijwerken": "kennis:bijwerken",
+      "licentieGithub": "endoflife-date/endoflife.date",
+      "limieten": {
+        "minAantal": 200,
+        "maxVerwijderdProcent": 5
+      },
+      "steekproef": {},
+      "valideerregel": "Licentie nog MIT; alle producten opgehaald; hoogstens 5% reeksen verdwenen. Nieuwe reeksen en nieuwste versies mogen automatisch; een gewijzigde einddatum van een bestaande reeks raakt de score en gaat altijd naar een mens."
+    },
+    {
+      "id": "wordpress-org",
+      "naam": "WordPress.org (plug-ins en thema's)",
+      "soort": "snapshot",
+      "url": "https://wordpress.org",
+      "licentie": "Openbare API van WordPress.org; alleen naam, versie en datum",
+      "waarvoor": "Nieuwste versies van de populairste plug-ins en thema's, om verouderde versies te herkennen.",
+      "bestanden": [
+        "packages/scanner/src/kennis/wordpress-org-snapshot.json"
+      ],
+      "eigenaar": "Agent bronnenbeheer (wekelijks)",
+      "frequentieDagen": 7,
+      "laatsteControle": "2026-11-30",
+      "impact": "data",
+      "automatisch": true,
+      "bijwerken": "kennis:wordpress",
+      "limieten": {
+        "minAantal": 900,
+        "maxVerwijderdProcent": 15
+      },
+      "steekproef": {
+        "plugin|wordpress-seo": "",
+        "plugin|elementor": "",
+        "plugin|woocommerce": "",
+        "plugin|contact-form-7": ""
+      },
+      "valideerregel": "Minimaal 900 plug-ins; hoogstens 15% verdwenen uit de toplijst (die verschuift elke week een beetje); bekende plug-ins nog aanwezig; tests groen."
+    },
+    {
+      "id": "trackers-eigen",
+      "naam": "Eigen trackerlijst cookiecheck",
+      "soort": "eigen-lijst",
+      "url": "packages/compliance/src/trackers.ts",
+      "licentie": "Eigen werk (hosts en cookienamen uit openbare documentatie van de aanbieders zelf)",
+      "waarvoor": "Vastgestelde herkenning van trackers en pixels in de cookiecheck (72 bij start).",
+      "bestanden": [
+        "packages/compliance/src/trackers.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer zoekt maandelijks nieuwe trackers en pixels; Erik keurt de PR",
+      "frequentieDagen": 30,
+      "laatsteControle": "2026-12-02",
+      "impact": "klantgedrag",
+      "automatisch": false,
+      "valideerregel": "Elke nieuwe tracker heeft een link naar de documentatie van de aanbieder zelf, een zin uitleg en een test; niets overnemen uit lijsten met een niet-commerciële licentie (DuckDuckGo, Disconnect, Ghostery) of van Cookiebot."
+    },
+    {
+      "id": "nvd",
+      "naam": "NVD (NIST)",
+      "soort": "live",
+      "url": "https://nvd.nist.gov",
+      "licentie": "Publiek domein (Amerikaanse overheid); bronvermelding gevraagd",
+      "waarvoor": "Bekende kwetsbaarheden (CVE) en hun ernst; de worker haalt ze zelf op.",
+      "bestanden": [
+        "packages/worker/src/dreigingsnieuws.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer (elk kwartaal: voorwaarden, API-versie, limieten)",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-12-02",
+      "impact": "score",
+      "automatisch": false,
+      "valideerregel": "Gebruiksvoorwaarden en API-versie ongewijzigd; worker-tests groen; NVD-sleutel nog geldig."
+    },
+    {
+      "id": "cisa-kev",
+      "naam": "CISA KEV",
+      "soort": "live",
+      "url": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
+      "licentie": "Publiek domein (Amerikaanse overheid)",
+      "waarvoor": "Kwetsbaarheden die aantoonbaar misbruikt worden; zwaarder in de urgentiescore.",
+      "bestanden": [
+        "packages/worker/src/dreigingsnieuws.ts",
+        "packages/scanner/src/kennis/software.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer (elk kwartaal)",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-12-02",
+      "impact": "score",
+      "automatisch": false,
+      "valideerregel": "Feed-URL en velden ongewijzigd; startset in kennis/software.ts klopt nog met de catalogus."
+    },
+    {
+      "id": "epss",
+      "naam": "EPSS (FIRST)",
+      "soort": "live",
+      "url": "https://www.first.org/epss",
+      "licentie": "Vrij te gebruiken met bronvermelding (FIRST)",
+      "waarvoor": "Kans dat een kwetsbaarheid binnenkort misbruikt wordt.",
+      "bestanden": [
+        "packages/worker/src/dreigingsnieuws.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer (elk kwartaal)",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-12-02",
+      "impact": "score",
+      "automatisch": false,
+      "valideerregel": "Voorwaarden en modelversie (EPSS v4 of nieuwer) gecontroleerd; bij een nieuwe modelversie drempels in het scoremodel laten beoordelen."
+    },
+    {
+      "id": "euvd",
+      "naam": "EUVD (ENISA)",
+      "soort": "live",
+      "url": "https://euvd.enisa.europa.eu",
+      "licentie": "Openbare EU-bron; voorwaarden ENISA",
+      "waarvoor": "Europese databank met kwetsbaarheden.",
+      "bestanden": [],
+      "eigenaar": "Agent bronnenbeheer (elk kwartaal)",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-12-02",
+      "impact": "score",
+      "automatisch": false,
+      "valideerregel": "Voorwaarden en API gecontroleerd."
+    },
+    {
+      "id": "ncsc",
+      "naam": "NCSC-NL",
+      "soort": "live",
+      "url": "https://www.ncsc.nl",
+      "licentie": "Openbare beveiligingsadviezen NCSC; bronvermelding",
+      "waarvoor": "Beveiligingsadviezen en dreigingsnieuws.",
+      "bestanden": [
+        "packages/worker/src/dreigingsnieuws.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer (elk kwartaal)",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-12-02",
+      "impact": "score",
+      "automatisch": false,
+      "valideerregel": "Feed-adres en voorwaarden ongewijzigd; dreigingsnieuws-tests groen."
+    },
+    {
+      "id": "crt-sh",
+      "naam": "Certificate Transparency (crt.sh)",
+      "soort": "live",
+      "url": "https://crt.sh",
+      "licentie": "Openbare CT-logs; gebruiksvoorwaarden Sectigo crt.sh",
+      "waarvoor": "Certificaten en subdomeinen van klantdomeinen.",
+      "bestanden": [],
+      "eigenaar": "Agent bronnenbeheer (elk kwartaal)",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-12-02",
+      "impact": "data",
+      "automatisch": false,
+      "valideerregel": "Voorwaarden en limieten gecontroleerd."
+    },
+    {
+      "id": "shodan",
+      "naam": "Shodan",
+      "soort": "live",
+      "url": "https://www.shodan.io",
+      "licentie": "Commercieel abonnement; bronvermelding verplicht",
+      "waarvoor": "Diensten die van buiten te zien zijn ('Van buiten gezien'); achter vlag QBICLE_SHODAN.",
+      "bestanden": [
+        "packages/shodan/src"
+      ],
+      "eigenaar": "Agent bronnenbeheer (maandelijks: prijs, tegoed, voorwaarden); Erik beslist over abonnement",
+      "frequentieDagen": 30,
+      "laatsteControle": "2026-12-02",
+      "impact": "kosten",
+      "automatisch": false,
+      "kosten": "Freelancer $69 per maand (5.120 IP's)",
+      "valideerregel": "Prijs, tegoed en voorwaarden (commercieel gebruik, bronvermelding) nagelopen; afwijking melden in de cockpit."
+    },
+    {
+      "id": "hibp",
+      "naam": "Have I Been Pwned",
+      "soort": "live",
+      "url": "https://haveibeenpwned.com",
+      "licentie": "Commercieel abonnement (HIBP Pro / API); voorwaarden Troy Hunt",
+      "waarvoor": "Datalekcheck en weekmail.",
+      "bestanden": [
+        "packages/platform/src/datalek.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer (maandelijks: prijs en voorwaarden); Erik beslist over abonnement",
+      "frequentieDagen": 30,
+      "laatsteControle": "2026-12-02",
+      "impact": "kosten",
+      "automatisch": false,
+      "valideerregel": "Prijs, limieten en voorwaarden voor gebruik namens klanten nagelopen."
+    },
+    {
+      "id": "software-kennis",
+      "naam": "Startset softwarekennis",
+      "soort": "eigen-lijst",
+      "url": "packages/scanner/src/kennis/software.ts",
+      "licentie": "Eigen werk; elke regel met bron",
+      "waarvoor": "Einde ondersteuning en actief misbruikte lekken als de live bronnen niet bereikbaar zijn.",
+      "bestanden": [
+        "packages/scanner/src/kennis/software.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer (maandelijks); Erik keurt de PR",
+      "frequentieDagen": 30,
+      "laatsteControle": "2026-11-26",
+      "impact": "score",
+      "automatisch": false,
+      "valideerregel": "Elke regel heeft een bron; vergeleken met KEV en endoflife.date; scanner-tests en meetset groen."
+    },
+    {
+      "id": "wordpress-plugins-kennis",
+      "naam": "Kennisbasis WordPress-plug-ins",
+      "soort": "eigen-lijst",
+      "url": "packages/scanner/src/kennis/wordpress-plugins.ts",
+      "licentie": "Eigen werk",
+      "waarvoor": "Herkenning van back-up-, beveiligings-, consent- en risicovolle plug-ins (WordPress-plug-in Qbicle).",
+      "bestanden": [
+        "packages/scanner/src/kennis/wordpress-plugins.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer (elk kwartaal); Erik keurt de PR",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-11-30",
+      "impact": "klantgedrag",
+      "automatisch": false,
+      "valideerregel": "Slugs bestaan nog op WordPress.org; gesloten plug-ins gemarkeerd; tests groen."
+    },
+    {
+      "id": "dns-providers",
+      "naam": "Instructies per DNS- en domeinpartij",
+      "soort": "eigen-lijst",
+      "url": "config/dns-providers.json",
+      "licentie": "Eigen werk",
+      "waarvoor": "Herkennen waar een domein staat en stap-voor-stap uitleg voor de klant.",
+      "bestanden": [
+        "config/dns-providers.json"
+      ],
+      "eigenaar": "Agent bronnenbeheer (elk kwartaal); Erik keurt de PR",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-12-02",
+      "impact": "klantgedrag",
+      "automatisch": false,
+      "valideerregel": "Inloglinks werken nog; menunamen nagelopen bij de partij zelf; naamserver-achtervoegsels kloppen."
+    },
+    {
+      "id": "cloud-partijen",
+      "naam": "Catalogus cloud-, hosting- en opslagpartijen",
+      "soort": "eigen-lijst",
+      "url": "config/cloud-partijen.json",
+      "licentie": "Eigen werk",
+      "waarvoor": "Partijen die een klant kan registreren bij 'Cloud, servers en opslag'.",
+      "bestanden": [
+        "config/cloud-partijen.json"
+      ],
+      "eigenaar": "Agent bronnenbeheer (elk kwartaal)",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-12-02",
+      "impact": "data",
+      "automatisch": false,
+      "valideerregel": "Partijen bestaan nog; land en koppeling kloppen."
+    },
+    {
+      "id": "regels-cookies-privacy",
+      "naam": "Wet- en regelgeving cookiecheck en privacy",
+      "soort": "regels",
+      "url": "docs/compliance.md",
+      "licentie": "Wetteksten en richtsnoeren (AP, ACM, EDPB)",
+      "waarvoor": "Welke waarnemingen de cookiecheck meldt (toestemming vooraf, weigeroptie, na weigeren).",
+      "bestanden": [
+        "packages/compliance/src/model.ts",
+        "docs/compliance.md"
+      ],
+      "eigenaar": "Agent bronnenbeheer signaleert (elk kwartaal); jurist en Erik beslissen",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-12-02",
+      "impact": "juridisch",
+      "automatisch": false,
+      "valideerregel": "Nieuwe richtsnoeren of handhaving van AP/ACM/EDPB nagelopen; wijzigingen alleen als voorstel op de jurist-agenda."
+    },
+    {
+      "id": "regels-toegankelijkheid",
+      "naam": "Toegankelijkheid (WCAG, EAA)",
+      "soort": "regels",
+      "url": "docs/toegankelijkheid.md",
+      "licentie": "W3C WCAG (W3C-licentie); Europese Toegankelijkheidswet",
+      "waarvoor": "Welke toegankelijkheidspunten de check meldt.",
+      "bestanden": [
+        "docs/toegankelijkheid.md"
+      ],
+      "eigenaar": "Agent bronnenbeheer signaleert (elk kwartaal); jurist en Erik beslissen",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-12-02",
+      "impact": "juridisch",
+      "automatisch": false,
+      "valideerregel": "Nieuwe WCAG-versie of wijziging EAA/implementatiewet nagelopen; alleen als voorstel."
+    }
+  ]
+}

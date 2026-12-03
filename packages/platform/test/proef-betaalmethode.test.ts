@@ -23,8 +23,8 @@ import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 
 /**
  * Proef met betaalmethode vooraf (Erik, 1-12-2026): drie pakketten, geen €0-kaart; na de gratis
- * analyse kiest de klant een pakket en geeft meteen een betaalmethode. Eerste incasso na 14 dagen,
- * herinneringsmail 3 dagen ervoor, opzeggen in de proef = gratis basisaccount.
+ * analyse kiest de klant een pakket en geeft meteen een betaalmethode. Eerste incasso na 7 dagen,
+ * herinneringsmail 2 dagen ervoor (dag 5 van 7), opzeggen in de proef = gratis basisaccount.
  */
 
 describe('proefregels in de catalogus', () => {
@@ -34,13 +34,13 @@ describe('proefregels in de catalogus', () => {
       { id: 'mkb', product: 'mkb', naam: 'MKB', kort: 'k', voorWie: 'w', perMaandBijJaar: 49, perMaandBijMaand: 59, limieten: { domeinen: 3, gebruikers: 5, itPartners: 1 }, functies: ['a'] },
     ],
   };
-  it('standaard: betaalmethode vooraf, €0,01 bevestiging, herinnering 3 dagen voor het einde', () => {
-    expect(parseCatalog(base).proef).toEqual({ betaalmethodeVooraf: true, bevestigingCenten: 1, herinneringDagenVoorEinde: 3 });
+  it('standaard: betaalmethode vooraf, €0,01 bevestiging, herinnering 2 dagen voor het einde', () => {
+    expect(parseCatalog(base).proef).toEqual({ betaalmethodeVooraf: true, bevestigingCenten: 1, herinneringDagenVoorEinde: 2 });
   });
   it('vlag uit kan (oude proef zonder betaalgegevens); onzinnige waarden worden geweigerd', () => {
     expect(parseCatalog({ ...base, proef: { betaalmethodeVooraf: false } }).proef.betaalmethodeVooraf).toBe(false);
     expect(() => parseCatalog({ ...base, proef: { bevestigingsbedrag: 5 } })).toThrow(/bevestigingsbedrag/);
-    expect(() => parseCatalog({ ...base, proef: { herinneringDagenVoorEinde: 14 } })).toThrow(/herinneringDagenVoorEinde/);
+    expect(() => parseCatalog({ ...base, proef: { herinneringDagenVoorEinde: 7 } })).toThrow(/herinneringDagenVoorEinde/);
   });
   it('het meegeleverde bestand zet de proef met betaalmethode aan', async () => {
     const { loadCatalog } = await import('../src/index.ts');
@@ -105,7 +105,7 @@ describe.skipIf(!hasDb)('proef met betaalmethode vooraf', () => {
     expect(b.toegang).toBe('geen_abonnement');
     expect(await basisGrens(p, p.pool, org)).toBeDefined();
     const k = await getProefKeuze(p, eva.userId, org);
-    expect(k).toMatchObject({ interval: 'maand', proefDagen: 14, bevestigingCents: 1, heeftMachtiging: false });
+    expect(k).toMatchObject({ interval: 'maand', proefDagen: 7, bevestigingCents: 1, heeftMachtiging: false });
     expect(k!.pakket.id).toBe('mkb');
     expect(k!.eersteBetaling).toEqual({ exclCents: 5900, inclCents: 7139 });
   });
@@ -125,14 +125,14 @@ describe.skipIf(!hasDb)('proef met betaalmethode vooraf', () => {
     expect(await getProefKeuze(p, eva.userId, org)).toBeDefined();
   });
 
-  it('bevestigd: machtiging vastgelegd, proef van 14 dagen met machtiging, geen factuur voor de €0,01', async () => {
+  it('bevestigd: machtiging vastgelegd, proef van 7 dagen met machtiging, geen factuur voor de €0,01', async () => {
     const r = await startProefMetBetaalmethode(p, eva, org);
     const pay = await settleTestPayment(p, eva, r.betaling!.id, 'betaald');
     expect(pay.status).toBe('betaald');
     const b = await getBilling(p, eva.userId, org);
     expect(b.toegang).toBe('proef');
     expect(b.abonnement).toMatchObject({ plan: 'mkb', interval: 'maand', status: 'proef', trialMandate: true });
-    expect(b.dagenOver).toBe(14);
+    expect(b.dagenOver).toBe(7);
     expect(b.betaalwijze.mandaat).toBeTruthy();
     expect(b.volgendeBetaling).toMatchObject({ exclCents: 5900 });
     expect(await listInvoices(p, eva.userId, org)).toHaveLength(0);
@@ -145,9 +145,9 @@ describe.skipIf(!hasDb)('proef met betaalmethode vooraf', () => {
     expect((await p.pool.query('SELECT count(*)::int AS n FROM subscription WHERE organization_id = $1', [org])).rows[0].n).toBe(1);
   });
 
-  it('herinnering: één mail aan de eigenaar, 3 dagen voor het einde, niet twee keer', async () => {
+  it('herinnering: één mail aan de eigenaar, 2 dagen voor het einde, niet twee keer', async () => {
     expect(await verstuurProefHerinneringen(p)).toBe(0);
-    await p.pool.query(`UPDATE subscription SET trial_ends_at = now() + interval '2 days' WHERE organization_id = $1`, [org]);
+    await p.pool.query(`UPDATE subscription SET trial_ends_at = now() + interval '1 day 23 hours' WHERE organization_id = $1`, [org]);
     expect(await verstuurProefHerinneringen(p)).toBe(1);
     const mail = p.mailer.last('eva@drukkerij.nl')!;
     expect(mail.subject).toMatch(/^Je proef van Qbicle MKB loopt op .* af$/);

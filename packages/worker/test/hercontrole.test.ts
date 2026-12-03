@@ -113,6 +113,57 @@ describe.skipIf(!hasDb)('hercontrole van één bevinding', () => {
     expect(opl.netOpgelost.map((n) => n.title).length).toBe(1);
   });
 
+  it('DNS nog niet zichtbaar: eerlijke hint met wat we zien, vanzelf opnieuw na 15 en 60 minuten, naar voren halen kan', async () => {
+    // Stap 1: DMARC aangezet op meekijken. De melding zegt "stap klaar" en noemt de volgende stap.
+    cfg.txt![`_dmarc.${D}`] = [`v=DMARC1; p=none; rua=mailto:dmarc@${D}`];
+    const f = (await dmarc())!;
+    await requestRecheck(p, user, org, f.id);
+    await drainQueue(ctx());
+    const opl = await getAssetOplossingen(p, user.userId, org, f.asset_id);
+    expect(opl.netOpgelost[0]).toMatchObject({
+      title: 'DMARC staat niet aan',
+      klaar: 'DMARC staat aan',
+      volgendeStap: expect.stringMatching(/strenger/),
+      gemeten: [`v=DMARC1; p=none; rua=mailto:dmarc@${D}`],
+    });
+    // Opgelost: niets automatisch gepland.
+    expect(await one(p.pool, "SELECT count(*)::int AS n FROM scan WHERE trigger = 'bewaking' AND finding_id IS NOT NULL")).toEqual({ n: 0 });
+
+    // Stap 2: klant zet het strenger, maar we zien nog p=none.
+    await ouder();
+    const pNone = (await one<{ id: string }>(p.pool, "SELECT id FROM finding WHERE finding_key = 'dmarc.p_none' AND resolved_at IS NULL"))!.id;
+    const h = await requestRecheck(p, user, org, pNone);
+    await drainQueue(ctx());
+    const v = await getRecheck(p, user.userId, org, h.scanId);
+    expect(v).toMatchObject({ uitkomst: 'nog-open', zelfdeAlsVorige: true, gemeten: [`v=DMARC1; p=none; rua=mailto:dmarc@${D}`] });
+    expect(v.tekst).toMatch(/nog de oude waarde.*enkele uren.*vanzelf opnieuw/);
+    const gepland = await many<{ niet_voor: Date; trigger: string }>(p.pool, 'SELECT niet_voor, trigger FROM scan WHERE finding_id = $1 AND niet_voor IS NOT NULL', [pNone]);
+    expect(gepland).toHaveLength(1);
+    expect(gepland[0]!.trigger).toBe('bewaking');
+    expect(Math.round((gepland[0]!.niet_voor.getTime() - Date.now()) / 60000)).toBe(15);
+    expect(v.volgendeControle).toEqual(gepland[0]!.niet_voor);
+    // De geplande controle houdt de knop niet vast en draait nog niet.
+    expect((await getAssetOplossingen(p, user.userId, org, f.asset_id)).perBevinding.get(pNone)!.hercontrole!.status).toBe('klaar');
+    await drainQueue(ctx());
+    expect(await one(p.pool, "SELECT count(*)::int AS n FROM scan WHERE finding_id = $1 AND status = 'wachtrij'", [pNone])).toEqual({ n: 1 });
+
+    // Tijd verstreken, nog steeds oud: de tweede automatische na 60 minuten, daarna stoppen we.
+    await p.pool.query("UPDATE scan SET niet_voor = now() - interval '1 second' WHERE finding_id = $1 AND status = 'wachtrij'", [pNone]);
+    await drainQueue(ctx());
+    const tweede = await one<{ niet_voor: Date }>(p.pool, "SELECT niet_voor FROM scan WHERE finding_id = $1 AND status = 'wachtrij'", [pNone]);
+    expect(Math.round((tweede!.niet_voor.getTime() - Date.now()) / 60000)).toBe(60);
+
+    // De klant klikt toch zelf: de geplande wordt naar voren gehaald (geen dubbele) en lost nu op.
+    await ouder();
+    cfg.txt![`_dmarc.${D}`] = [`v=DMARC1; p=quarantine; rua=mailto:dmarc@${D}`];
+    const nu = await requestRecheck(p, user, org, pNone);
+    expect(nu).toMatchObject({ status: 'wachtrij' });
+    expect(await one(p.pool, "SELECT count(*)::int AS n FROM scan WHERE finding_id = $1 AND status = 'wachtrij'", [pNone])).toEqual({ n: 1 });
+    await drainQueue(ctx());
+    expect(await getRecheck(p, user.userId, org, nu.scanId)).toMatchObject({ uitkomst: 'opgelost', volgendeControle: null });
+    expect(await one(p.pool, "SELECT count(*)::int AS n FROM scan WHERE finding_id = $1 AND status = 'wachtrij'", [pNone])).toEqual({ n: 0 });
+  });
+
   it('weigert bevindingen van een andere organisatie en opgeloste bevindingen', async () => {
     const f = (await dmarc())!;
     const ander = await loginAs(p, 'kees@ander.nl');

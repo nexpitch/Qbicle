@@ -82,8 +82,13 @@ label .hint { font-weight: 400; color: var(--muted); font-size: .84rem; }
 input[type=text], input[type=email], input[type=url], textarea, select { width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: 11px 12px; font: 400 1rem var(--f-ui); background: #fff; color: var(--fg); }
 textarea { min-height: 96px; resize: vertical; }
 .form-fout { background: var(--st-crit-bg); color: var(--st-crit); border-radius: 8px; padding: 10px 12px; font-size: .92rem; }
+.form-fout:not([hidden]) { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.form-fout-tekst { flex: 1 1 12em; }
+.form-fout-sluit { flex: none; margin: -4px -6px -4px auto; padding: 2px 8px; background: none; border: 0; color: inherit; font-size: 1.2rem; line-height: 1; cursor: pointer; border-radius: 6px; }
+.form-fout-sluit:hover, .form-fout-sluit:focus-visible { background: rgba(0,0,0,.06); }
 .melding { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font-size: .94rem; }
 .melding.ok { background: var(--st-ok-bg); border-color: #C7E6D6; color: var(--st-ok); }
+output.melding { display: block; }
 .melding.warn { background: var(--st-warn-bg); border-color: #F0DDBB; color: var(--st-warn); }
 
 /* Productkeuze (tabs zonder JavaScript, via :has) */
@@ -602,6 +607,7 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .doorsturen { flex: 1 1 260px; }
 .doorsturen[open] { flex-basis: 100%; }
 .hercontrole { display: flex; gap: 10px; align-items: center; margin: 0; }
+.hercontrole .gemeten code { overflow-wrap: anywhere; white-space: normal; }
 .spinner { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: draai 0.9s linear infinite; }
 @keyframes draai { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
@@ -1162,6 +1168,18 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
   .logtab td::before { content: attr(data-label); color: var(--muted); font: 600 .7rem/1.6 var(--f-ui); letter-spacing: .04em; text-transform: uppercase; }
   .logtab .log-wanneer { white-space: normal; width: auto; }
 }
+
+/* Slimme hulp in het partnerportaal (vaste regels, geen AI). */
+.pp-begin { border-color: #BFE3DF; background: #F3FAF9; }
+.pp-begin .eyebrow { color: #0F6E68; }
+.pp-begin-lijst { margin: 8px 0; padding-left: 1.4em; display: grid; gap: 8px; }
+.pp-begin-lijst li { padding-left: 4px; }
+.pp-begin-lijst li > div { display: inline-block; vertical-align: middle; max-width: calc(100% - 110px); }
+.pp-begin-lijst li > a { float: right; }
+.pp-stap { margin: 2px 0 0; }
+.pp-klant-rij .pp-bericht { grid-column: 1 / -1; }
+.pp-bericht textarea { width: 100%; font: inherit; font-weight: 400; margin-top: 6px; }
+
 /* Toegankelijkheid per pagina (2-12-2026) */
 .a11y-plekken { margin: 0; padding-left: 1.1rem; display: grid; gap: 2px; }
 .a11y-paginas summary { cursor: pointer; }

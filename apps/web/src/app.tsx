@@ -28,7 +28,8 @@ import {
   sterkBevestigdeDomeinen,
   getKantooraansluiting,
   listSystemen,
-  systemenAlsOnderdeel,
+  nis2VoorMenu,
+  getNis2,
   getBedrijfskern,
   listCloudPartijen,
   getBilling,
@@ -170,10 +171,10 @@ import { ItStappenplanPage, KoppelingDetailPage, KoppelingenPage } from './pages
 import { ApparatenPage } from './pages/apparaten.tsx';
 import { connectorAan, listNetwerken } from '@qbicle/platform';
 import { MeldingenPage } from './pages/meldingen.tsx';
-import { DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
+import { DatalekAdresBevestigdPage, DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
 import { MailNamensJouPage, MailNamensJouUitPage } from './pages/mailnamensjou.tsx';
 import { dmarcAan, getMailNamensJou } from '@qbicle/platform';
-import { audit as auditLog, datalekLancering, datalekZichtbaar, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
+import { audit as auditLog, datalekcheckInPakket, getLosseAdressen, datalekGratisAan, recenteLekken, datalekAankondiging, datalekBewijs, getDatalekInstelling, datalekLancering, datalekZichtbaar, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
 import { StandPage } from './pages/stand.tsx';
 import { BackupPage, BackupUitPage } from './pages/backup.tsx';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien } from '@qbicle/platform';
@@ -429,6 +430,10 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/domein-bevestigen', (c) =>
     c.html(<TokenPage title="Domein bevestigen" api="/api/v1/domeinverificatie/bevestigen" next="/overzicht" />),
   );
+  app.get('/datalek-adres-bevestigen', (c) =>
+    c.html(<TokenPage title="Adres bevestigen voor de datalekcheck" api="/api/v1/datalek-adres/bevestigen" next="/datalek-adres-bevestigd" />),
+  );
+  app.get('/datalek-adres-bevestigd', (c) => c.html(<DatalekAdresBevestigdPage />));
   app.get('/inloggen/bevestigen', (c) => c.html(<TokenPage title="Inloggen" api="/api/v1/auth/inloggen" next="/overzicht" />));
 
   // Ingelogd ------------------------------------------------------------------------
@@ -594,7 +599,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     // Voor "Kies een organisatie": de laatst geopende staat bovenaan. De verwijderpagina telt
     // niet mee, anders lijkt een lege organisatie ineens de actieve.
     if (opts.telAlsGebruik !== false) await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
-    const systemen = await systemenAlsOnderdeel(p, org.id).catch(() => false);
+    const systemen = await nis2VoorMenu(p, org.id).then((n) => n.systemenInMenu, () => false);
     return { s, org: { id: org.id, name: org.name, systemen }, user: s.user, access: org.access };
   };
 
@@ -622,7 +627,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const magWijzigen = Boolean(access && can(access, 'org:wijzigen'));
     // Websites waarop de scan zelf gehoste WordPress zag: dan meteen de stap "Verbind WordPress".
     const wpSites = d.assets.filter((a) => a.type === 'website' && a.platform?.status === 'herkend' && a.platform.naam === 'WordPress');
-    const [leden, uitnodigingen, contacten, keuzes, wpGekoppeld, wpGrens, profiel, kern] = await Promise.all([
+    const [leden, uitnodigingen, contacten, keuzes, wpGekoppeld, wpGrens, profiel, kern, nis2] = await Promise.all([
       listMembers(p, ctx.s.user.id, ctx.org.id).catch(() => []),
       magWijzigen ? listInvitations(p, ctx.s.user.id, ctx.org.id).catch(() => []) : Promise.resolve([]),
       listContacts(p, ctx.s.user.id, ctx.org.id).catch(() => []),
@@ -631,6 +636,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       wpSites.length ? pakketgrens(p, ctx.org.id, 'wordpress') : Promise.resolve(null),
       getBedrijfsprofiel(p, ctx.s.user.id, ctx.org.id),
       getBedrijfskern(p, ctx.s.user.id, ctx.org.id),
+      getNis2(p, ctx.s.user.id, ctx.org.id),
     ]);
     const gids = bouwStartgids({
       base: `/o/${ctx.org.id}`,
@@ -641,6 +647,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       uitnodigingen: uitnodigingen.length,
       lekContact: contacten.some((x) => x.kind === 'security'),
       bedrijfsprofiel: profielCompleet(profiel),
+      nis2: { vragen: nis2.checkVragen, gekozen: nis2.keuze !== null, zin: nis2.indicatie.zin },
       handmatig: keuzes,
       scanAdressen,
       wordpress: wpGrens ? [] : wpSites.map((a) => ({ assetId: a.id, site: a.label, gekoppeld: wpGekoppeld.has(a.id) })),
@@ -912,6 +919,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
           pakketNaam: pakket ? pakket.naam : null,
           magVerwijderen,
           profiel,
+          nis2: await getNis2(p, uid, ctx.org.id),
         }}
       />,
     );
@@ -1216,7 +1224,20 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/koppelingen/meldingen', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    return c.html(<MeldkanalenPage user={ctx.user} org={ctx.org} info={await listMeldkanalen(p, ctx.s.user.id, ctx.org.id)} grens={await pakketgrens(p, ctx.org.id, 'meldkanalen')} />);
+    // Al eerder op "Dit wil ik" geklikt (staat in het logboek): dan tonen we "Genoteerd" in plaats van de knop.
+    const interesse = await p.pool.query<{ subject: string }>(
+      `SELECT DISTINCT subject FROM audit_log WHERE organization_id = $1 AND action = 'integratie.interesse'`,
+      [ctx.org.id],
+    );
+    return c.html(
+      <MeldkanalenPage
+        user={ctx.user}
+        org={ctx.org}
+        info={await listMeldkanalen(p, ctx.s.user.id, ctx.org.id)}
+        grens={await pakketgrens(p, ctx.org.id, 'meldkanalen')}
+        interesse={interesse.rows.map((r) => r.subject)}
+      />,
+    );
   });
 
   // Ontvanger van een e-mailkanaal: eerst een pagina met een knop, zodat linkscanners in mailprogramma's
@@ -1436,10 +1457,20 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/datalekken', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    if (!(await datalekZichtbaar(p.pool, ctx.org.id))) return c.html(<DatalekkenUitPage user={ctx.user} org={ctx.org} />);
+    const inPakket = await datalekcheckInPakket(p, p.pool, ctx.org.id);
+    if (!(await datalekZichtbaar(p.pool, ctx.org.id)) || !inPakket.ok) {
+      // Nog niet aan, of niet in het pakket (Erik 2-12-2026: alleen Business en Corporate). Gratis onderdelen wel.
+      const aankondiging = datalekAankondiging();
+      const domeinen = aankondiging && inPakket.ok ? await datalekBewijs(p.pool, ctx.org.id) : [];
+      const planning = aankondiging && inPakket.ok ? await getDatalekInstelling(p, ctx.s.user.id, ctx.org.id) : null;
+      const gratis = datalekGratisAan() ? { lekken: await recenteLekken(p.pool) } : null;
+      const grens = inPakket.ok ? null : { zin: inPakket.zin!, ...(inPakket.upgrade ? { upgrade: inPakket.upgrade } : {}) };
+      return c.html(<DatalekkenUitPage user={ctx.user} org={ctx.org} aankondiging={aankondiging} domeinen={domeinen} planning={planning} gratis={gratis} grens={grens} />);
+    }
     const o = await getDatalekken(p, ctx.s.user.id, ctx.org.id, datalekBronFromEnv());
     const mag = await authorize(p.pool, ctx.s.user.id, ctx.org.id, 'bevindingen:accepteren').then(() => true, () => false);
-    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} lancering={o.stand === 'test' ? datalekLancering() : null} />);
+    const planning = await getDatalekInstelling(p, ctx.s.user.id, ctx.org.id);
+    return c.html(<DatalekkenPage user={ctx.user} org={ctx.org} o={o} magAfhandelen={mag} lancering={o.stand === 'test' ? datalekLancering() : null} planning={planning} gratis={datalekGratisAan() ? { lekken: await recenteLekken(p.pool) } : null} losseAdressen={await getLosseAdressen(p, ctx.s.user.id, ctx.org.id)} bronRegels={(await datalekBewijs(p.pool, ctx.org.id)).filter((d) => d.bronRegel)} />);
   });
 
   // Back-up-bewijs (vlag QBICLE_BACKUP, standaard uit) -----------------------------------------
@@ -1515,9 +1546,17 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const org = await getOrganization(p, s.user.id, id).catch(() => null);
     return org ? { id: org.id, name: org.name } : undefined;
   };
+  // Idem voor het partnerportaal (?partner=), alleen als je er lid van bent en er geen ?org= is.
+  const optionelePartner = async (c: Context<{ Variables: Vars }>) => {
+    const s = c.get('session');
+    const id = c.req.query('partner');
+    if (!s || c.req.query('org') || !id || !/^[0-9a-f-]{36}$/i.test(id)) return undefined;
+    const t = await portaalToegang(p, s, id).catch(() => null);
+    return t ? { id: t.partner.id, name: t.partner.naam, eigenaar: t.rol === 'eigenaar' } : undefined;
+  };
   app.get('/status', async (c) => {
     const s = c.get('session');
-    return c.html(<StatusPage s={await huidigeStatus()} user={s?.user} org={await optioneleOrg(c)} />);
+    return c.html(<StatusPage s={await huidigeStatus()} user={s?.user} org={await optioneleOrg(c)} partner={await optionelePartner(c)} />);
   });
   app.get('/status.json', async (c) => {
     c.header('Cache-Control', 'public, max-age=30');
@@ -1535,7 +1574,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (q && uitslag && !uitslag.zeker && user) {
       await registreerLeervraag(p.pool, { bron: 'zoeken', vraag: q, reden: uitslag.treffers.length ? 'zwak' : 'geen' }).catch(() => false);
     }
-    return c.html(<HelpPage user={user} org={await optioneleOrg(c)} q={q || undefined} uitslag={uitslag} />);
+    return c.html(<HelpPage user={user} org={await optioneleOrg(c)} partner={await optionelePartner(c)} q={q || undefined} uitslag={uitslag} />);
   });
   app.get('/help/contact', async (c) => {
     const s = needUser(c);
@@ -1553,6 +1592,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       <HelpContactPage
         user={s.user}
         org={await optioneleOrg(c)}
+        partner={await optionelePartner(c)}
         orgs={orgs}
         van={van && !van.startsWith('/help/contact') ? van : undefined}
         verstuurd={verstuurd && /^\d{1,9}$/.test(verstuurd) ? verstuurd : undefined}
@@ -1562,7 +1602,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/help/:slug', async (c) => {
     const a = helpArtikel(c.req.param('slug'));
     if (!a) return c.html(<NietGevonden user={c.get('session')?.user} />, 404);
-    return c.html(<HelpArtikelPage a={a} user={c.get('session')?.user} org={await optioneleOrg(c)} />);
+    return c.html(<HelpArtikelPage a={a} user={c.get('session')?.user} org={await optioneleOrg(c)} partner={await optionelePartner(c)} />);
   });
 
   // Betalen ----------------------------------------------------------------------------

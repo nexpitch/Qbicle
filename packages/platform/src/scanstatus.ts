@@ -37,6 +37,11 @@ export interface ScanControle {
   asset: string;
   uitkomst: 'ok' | 'finding' | 'unknown' | 'error' | 'not_applicable';
   bevindingen: number;
+  /**
+   * Wat de check letterlijk zag, als dat kort en niet geheim is (bijv. het DMARC- of SPF-record).
+   * Zo kan de klant na "controleer nu" vergelijken met wat hij net instelde.
+   */
+  gemeten?: string[];
 }
 
 /** "Dit hebben we gecontroleerd": alleen controles die echt zijn uitgevoerd tellen mee. */

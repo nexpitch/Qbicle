@@ -25,7 +25,7 @@ export interface Limits {
  * gratis basisaccount sluiten deze uit; MKB en Business hebben alles. De code dwingt het af in
  * platform en API (zie pakketfuncties.ts), de teksten hieronder staan in de upgrade-melding.
  */
-export const PAKKET_FUNCTIES = ['koppelingen', 'wordpress', 'assistent', 'meldkanalen', 'itPartner', 'servers', 'datalekDetails'] as const;
+export const PAKKET_FUNCTIES = ['koppelingen', 'wordpress', 'assistent', 'meldkanalen', 'itPartner', 'servers', 'datalekDetails', 'datalekcheck'] as const;
 export type PakketFunctie = (typeof PAKKET_FUNCTIES)[number];
 
 /** Naam van het onderdeel in gewone taal, als onderwerp van een zin ("... zit niet in Qbicle Start"). */
@@ -37,6 +37,7 @@ export const FUNCTIE_NAAM: Record<PakketFunctie, string> = {
   itPartner: 'Je IT-partner laten meekijken',
   servers: 'Servers en IP-adressen bewaken',
   datalekDetails: 'Zien welke mailadressen in een datalek staan',
+  datalekcheck: 'De datalekcheck op je domeinen',
 };
 
 /** Korte naam voor opsommingen ("Niet in Qbicle Start: koppelingen, de WordPress-plug-in en ..."). */
@@ -48,6 +49,7 @@ export const FUNCTIE_KORT: Record<PakketFunctie, string> = {
   itPartner: 'meekijken door je IT-partner',
   servers: 'servers en IP-adressen',
   datalekDetails: 'welke mailadressen in een datalek staan',
+  datalekcheck: 'de datalekcheck op je domeinen',
 };
 
 export interface Plan {
@@ -160,7 +162,7 @@ export interface ProefRegels {
   herinneringDagenVoorEinde: number;
 }
 
-export const STANDAARD_PROEF: ProefRegels = { betaalmethodeVooraf: true, bevestigingCenten: 1, herinneringDagenVoorEinde: 3 };
+export const STANDAARD_PROEF: ProefRegels = { betaalmethodeVooraf: true, bevestigingCenten: 1, herinneringDagenVoorEinde: 2 };
 
 export const STANDAARD_COMMISSIE: PartnerCommissieRegels = { procent: 20, uitbetaalDrempelCenten: 15_000 };
 
@@ -284,7 +286,7 @@ export function parseCatalog(raw: unknown): Catalog {
     uitbetaalDrempelCenten: pc.uitbetalenVanaf === undefined ? STANDAARD_COMMISSIE.uitbetaalDrempelCenten : euros(pc.uitbetalenVanaf, 'partnerCommissie.uitbetalenVanaf'),
   };
   const pr = (r.proef ?? {}) as Record<string, unknown>;
-  const proefDagen = int(r.proefDagen ?? 14, 'proefDagen');
+  const proefDagen = int(r.proefDagen ?? 7, 'proefDagen');
   const proef: ProefRegels = {
     betaalmethodeVooraf: pr.betaalmethodeVooraf === undefined ? STANDAARD_PROEF.betaalmethodeVooraf : pr.betaalmethodeVooraf === true,
     bevestigingCenten: pr.bevestigingsbedrag === undefined ? STANDAARD_PROEF.bevestigingCenten : euros(pr.bevestigingsbedrag, 'proef.bevestigingsbedrag'),

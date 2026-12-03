@@ -22,3 +22,8 @@ netwerk/
 # Qbicle Connector-test: tabellen van je eigen netwerk (persoonsgegevens) en de poort van de lokale app
 netwerk-connector/
 .qbicle-web-poort
+.claude/.laatste-controle
+.claude/settings.local.json
+
+# Uitvoer van de AI-review in CI
+review/
