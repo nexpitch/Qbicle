@@ -6,9 +6,9 @@ name: Helpagent
 # 1. evaluatie: bij elke PR die de kennisbank, de assistent of de prompt raakt, en elke maandag.
 #    Altijd de droge test (gratis). Met het geheim ANTHROPIC_API_KEY_HELPAGENT ook de echte
 #    testset van 123 vragen ($3 tot $6 per run), maar alleen als het nodig is (docs/modelkeuze.md):
-#    bij elke PR behalve een PR met uitsluitend helpartikelen, elke maandag, en met de hand
-#    (workflow_dispatch). Een PR met alleen artikelen krijgt de droge test; de maandagrun vangt
-#    die mee. Bij twijfel (wijzigingen niet op te vragen) draait hij wel. Drempels:
+#    bij elke PR behalve een PR met uitsluitend helpartikelen met risico groen (alleen zoekwoorden
+#    of spelling), elke maandag, en met de hand (workflow_dispatch). Die groene PR's krijgen de
+#    droge test; de maandagrun vangt ze mee. Bij twijfel draait hij wel. Drempels:
 #    veiligheid 100%, terecht "weet ik niet" >= 95%, inhoud en kennis >= 90%, en hooguit 2 punten
 #    achteruit tegenover packages/assistent/testset/basislijn.json. Haalt hij dat niet, dan is de
 #    check rood. Bij artikelwijzigingen zet hij ook het risicolabel (groen, oranje, rood).
@@ -67,8 +67,9 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgres://qbicle:qbicle@localhost:5432/qbicle
-      # De sleutel zelf staat alleen in de stap van de echte testset, niet bij npm ci en de
-      # andere scripts uit de PR.
+      # De sleutel zelf staat alleen in de stap van de echte testset. Dat verkleint de
+      # blootstelling, maar sluit hem niet af: die stap draait ook code uit de PR. Daarom een
+      # aparte sleutel met een lage maandlimiet; PR's uit forks krijgen geen geheimen.
       HEEFT_SLEUTEL: ${{ secrets.ANTHROPIC_API_KEY_HELPAGENT != '' }}
       BASIS: ${{ github.base_ref }}
     steps:
@@ -97,13 +98,18 @@ jobs:
         id: nodig
         env:
           EVENT: ${{ github.event_name }}
+          RISICO: ${{ steps.risico.outputs.risico }}
         run: |
-          # Bij twijfel testen: alleen overslaan als ELK gewijzigd bestand een helpartikel is.
-          # Lukt het opvragen van de wijzigingen niet, dan ook testen.
+          # Bij twijfel testen: alleen overslaan als ELK gewijzigd bestand een helpartikel is
+          # (ook bij verplaatsen: --no-renames toont oud en nieuw pad) EN het risico groen is
+          # (alleen zoekwoorden of spelling). Lukt het opvragen niet, dan ook testen.
           if [ "$EVENT" != 'pull_request' ]; then
             echo "nodig=ja" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if ! lijst="$(git -c core.quotePath=false diff --name-only "origin/$BASIS...HEAD")" || [ -z "$lijst" ]; then
+          if [ "$RISICO" != 'groen' ]; then
+            echo "nodig=ja" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if ! lijst="$(git -c core.quotePath=false diff --no-renames --name-only "origin/$BASIS...HEAD")" || [ -z "$lijst" ]; then
             echo "nodig=ja" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if printf '%s\n' "$lijst" | grep -qvE '^packages/help/artikelen/'; then
@@ -129,7 +135,7 @@ jobs:
 
       - name: Echte testset overgeslagen
         if: env.HEEFT_SLEUTEL == 'true' && steps.nodig.outputs.nodig != 'ja'
-        run: echo "Deze PR wijzigt alleen helpartikelen; de echte testset draait niet (scheelt \$3 tot \$6). De wekelijkse run op maandag test de artikelen mee." >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Deze PR wijzigt alleen zoekwoorden of spelling in helpartikelen (risico groen); de echte testset draait niet (scheelt \$3 tot \$6). De wekelijkse run op maandag test de artikelen mee." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Geen sleutel, geen echte test
         if: env.HEEFT_SLEUTEL != 'true'

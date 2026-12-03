@@ -73,9 +73,10 @@ juridische vragen, mailinhoud, Engelse vragen, geheimen in de vraag, phishing.
   `packages/assistent/testset/basislijn.json` committen.
 - In GitHub (`helpagent.yml`): droog bij elke PR die kennisbank, assistent of prompt raakt; de echte
   set (als het geheim `ANTHROPIC_API_KEY_HELPAGENT` bestaat) bij elke PR behalve een PR met
-  uitsluitend helpartikelen (`packages/help/artikelen/`), elke maandag en met de hand. Bij twijfel
-  draait hij wel. Een PR met alleen artikelen krijgt de droge test; de maandagrun test de artikelen
-  mee. De sleutel staat alleen in de stap van de echte test, niet bij `npm ci` of andere scripts. Zo kost de testset ±$20 per maand in plaats van $3 tot $6 per PR
+  uitsluitend helpartikelen én risico `groen` (alleen zoekwoorden of spelling), elke maandag en met
+  de hand. Bij twijfel draait hij wel. Die groene PR's krijgen de droge test; de maandagrun test ze
+  mee. De sleutel staat alleen in de stap van de echte test; dat verkleint de blootstelling, maar
+  die stap draait ook code uit de PR, dus houd een aparte sleutel met een lage maandlimiet aan. Zo kost de testset ±$20 per maand in plaats van $3 tot $6 per PR
   (`docs/modelkeuze.md`). Rood = niet samenvoegen. Wil je bij een artikel-PR toch de echte set:
   draai `bash scripts/assistent-test.sh` of start de workflow met de hand.
 - Elke les die tot een artikel leidt, hoort ook een testvraag te worden (handmatig in `vragen.ts`).
