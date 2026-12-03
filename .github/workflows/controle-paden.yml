@@ -12,7 +12,7 @@ name: Controles gewijzigd
 # - Het label telt alleen als de eigenaar het als laatste zette (alle pagina's events).
 # - Grens: klikt Erik het label terwijl er net een nieuwe push binnenkomt, dan telt het label
 #   voor die push. Kijk daarom na een push even of de check opnieuw gedraaid heeft.
-# Kost een paar seconden Linux-tijd. Dependabot-PR's met alleen Dependabot-commits slaan over.
+# Kost een paar seconden Linux-tijd. Ook Dependabot-PR's die controles raken, vragen het label.
 
 on:
   pull_request_target:
@@ -57,21 +57,23 @@ jobs:
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       BASE: ${{ github.event.pull_request.base.sha }}
-      EIGENAAR: ${{ github.repository_owner }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      # Login van Erik; repositoryvariabele QBICLE_EIGENAAR, anders de eigenaar van de repository.
+      EIGENAAR: ${{ vars.QBICLE_EIGENAAR || github.repository_owner }}
       # Bij een nieuwe push telt het label niet (het gaat er in de job hierboven af).
       NAGELEZEN: ${{ github.event.action != 'synchronize' && github.event.action != 'reopened' && contains(github.event.pull_request.labels.*.name, 'controles-nagelezen') }}
     steps:
       - name: Raakt deze PR de controles?
         run: |
-          # Dependabot slaat alleen over als ÁLLE commits van Dependabot zijn en alleen
-          # package.json/package-lock.json of .github/workflows (actie-versies) raken.
-          if [[ "${{ github.event.pull_request.user.login }}" == "dependabot[bot]" ]]; then
-            anders="$(gh api --paginate "repos/$REPO/pulls/$PR/commits?per_page=100" --jq '.[] | select(.author.login != "dependabot[bot]") | .sha')"
-            if [[ -z "$anders" ]]; then
-              echo "Dependabot-PR met alleen Dependabot-commits: alleen versies, overgeslagen." | tee -a "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
+          # Geen uitzondering voor Dependabot: ook daar leest Erik controle-wijzigingen na.
+          # Het label moet bij de huidige commit horen: een opnieuw gestarte oude run telt niet.
+          huidig="$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)"
+          if [[ "$huidig" != "$HEAD_SHA" ]]; then
+            echo "::error title=Verouderde run::Deze run hoort bij een oudere commit. De run voor de nieuwste commit telt."
+            exit 1
           fi
+          # Huidige labels uit de API, niet uit de (mogelijk oude) gebeurtenis.
+          if gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name' | grep -qx 'controles-nagelezen'; then heeft_label=ja; else heeft_label=nee; fi
           # Padlijst uit de basisbranch, via de API (geen checkout).
           gh api "repos/$REPO/contents/config/controle-paden.txt?ref=$BASE" --jq .content | base64 -d \
             | grep -vE '^\s*(#|$)' > /tmp/paden.txt
@@ -91,7 +93,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           echo "$geraakt"
-          if [[ "$NAGELEZEN" == "true" ]]; then
+          if [[ "$NAGELEZEN" == "true" && "$heeft_label" == ja ]]; then
             # Wie zette het label als laatste? Alle pagina's, nieuwste telt.
             door="$(gh api --paginate "repos/$REPO/issues/$PR/events?per_page=100" \
               --jq '.[] | select(.event == "labeled" and .label.name == "controles-nagelezen") | .actor.login' | tail -n1)"

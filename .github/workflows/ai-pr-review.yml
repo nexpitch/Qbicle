@@ -189,6 +189,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOORT: ${{ needs.review.outputs.api_fout }}
+          QBICLE_EIGENAAR: ${{ vars.QBICLE_EIGENAAR }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           # Alleen bekende waarden doorlaten; de waarde komt uit een andere job.

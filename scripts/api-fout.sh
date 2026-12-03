@@ -19,7 +19,7 @@ set -Eeuo pipefail
 trap 'code=$?; [[ ${BASH_SUBSHELL:-0} -eq 0 ]] && echo "Er ging iets mis in $0 (regel $LINENO, foutcode $code). Het script is gestopt." >&2; exit $code' ERR
 
 LABEL=api-melding
-EIGENAAR="${QBICLE_API_MELDING_AAN:-nexpitch}"
+EIGENAAR="${QBICLE_EIGENAAR:-nexpitch}"
 
 herken() {
   # Alleen gestructureerde API-fouten tellen, nooit vrije tekst van de agent of het hele log:

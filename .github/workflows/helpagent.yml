@@ -156,6 +156,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          QBICLE_EIGENAAR: ${{ vars.QBICLE_EIGENAAR }}
         run: |
           [ -f scripts/api-fout.sh ] || { echo "scripts/api-fout.sh staat nog niet op de basisbranch."; exit 0; }
           [ -f log/eval.log ] || { echo "Geen log van de testset; niets te herkennen."; exit 0; }
@@ -163,7 +164,8 @@ jobs:
           [ -n "$soort" ] || { echo "Geen API-fout: de testset faalde om een andere reden."; exit 0; }
           uitleg="$(bash scripts/api-fout.sh tekst "$soort" "Testset helpagent")"
           echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
-          echo "::error title=Claude-API niet beschikbaar (geen fout in deze PR)::$uitleg"
+          # Het log komt van PR-code: "waarschijnlijk", en de testset kan ook om andere redenen falen.
+          echo "::error title=Claude-API waarschijnlijk niet beschikbaar (controleer ook de testset)::$uitleg"
           bash scripts/api-fout.sh meld "$soort" "Testset helpagent" ANTHROPIC_API_KEY_HELPAGENT "$PR"
 
   concepten:
