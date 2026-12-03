@@ -52,6 +52,13 @@ describe('koppelcode en schoonmaken (zonder database)', () => {
     expect(s.plugins.map((x) => x.slug)).toEqual(['woocommerce']);
     expect(s.site).toBe('https://www.bakker.nl');
     expect(schoonInventaris({ php: '8.2' }, 'x')).toBeNull();
+    // Plug-in 0.5: soort besturingssysteem, kernel en beheerde hosting; onbekende hosting en rommel vallen weg.
+    expect(schoonInventaris({ ...OVERZICHT, server: { osFamilie: 'Linux', kernel: '5.15.0-91-generic', hosting: 'kinsta' } }, 'https://www.bakker.nl')!.server).toEqual({
+      osFamilie: 'linux',
+      kernel: '5.15.0-91-generic',
+      hosting: 'kinsta',
+    });
+    expect(schoonInventaris({ ...OVERZICHT, server: { kernel: '5.15; rm -rf', hosting: '__proto__' } }, 'https://www.bakker.nl')!.server).toBeUndefined();
   });
 
   it('extra controles: alleen booleans, aantallen, datums en slugs; tekst en namen vallen weg', () => {

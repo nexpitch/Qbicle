@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WpInventaris, WpOnderdeelIn, WpSignalenIn } from '@qbicle/scanner';
-import { beoordeelInventaris, bewaartermijnBericht, PG_MAX_MAANDEN, PG_SOORTEN, schoonPersoonsgegevens, schoonTermijnen, wpInventarisUit, type PgSoort, type PgTermijnen } from '@qbicle/scanner';
+import { beoordeelInventaris, bewaartermijnBericht, WP_BEHEERDE_HOSTING, PG_MAX_MAANDEN, PG_SOORTEN, schoonPersoonsgegevens, schoonTermijnen, wpInventarisUit, type PgSoort, type PgTermijnen } from '@qbicle/scanner';
 import { audit, SYSTEM_ACTOR, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { one, withTransaction } from './db.ts';
@@ -389,6 +389,9 @@ export function schoonInventaris(body: unknown, site: string): WpInventaris | nu
           os: tekst(srv.os, 40)?.replace(/[^A-Za-z0-9 ._-]/g, ''),
           osVersie: versie(srv.osVersie),
           openssl: versie(srv.openssl),
+          osFamilie: slugje(srv.osFamilie, 20),
+          kernel: versie(srv.kernel),
+          hosting: typeof srv.hosting === 'string' && Object.hasOwn(WP_BEHEERDE_HOSTING, srv.hosting) ? srv.hosting : undefined,
         }).filter(([, v]) => v),
       )
     : undefined;

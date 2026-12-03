@@ -1,4 +1,4 @@
-import type { Deal, DealRapport, Kleur } from '@qbicle/platform';
+import { auditKluisAan, type Deal, type DealRapport, type Kleur } from '@qbicle/platform';
 import { pdfDocument, pdfText, wrap } from './pdf.ts';
 
 /**
@@ -100,6 +100,64 @@ export function dealPdf(deal: Deal, r: DealRapport): Uint8Array {
       `${d.domein}: ${d.stand}${d.registrar ? ` · registrar ${d.registrar}` : ''}${d.houder ? ` · houder ${d.houder}` : ' · houder niet openbaar'}${d.geregistreerdOp ? ` · sinds ${datum(d.geregistreerdOp)}` : ''}`,
       { size: 9 },
     );
+  }
+
+  const kluis = auditKluisAan(deal.organizationId);
+  const u = r.vragenlijst;
+  if (kluis) kop('Volwassenheid, software en integratie');
+  if (!kluis) {
+    // Vragenlijst en Bewijs staan uit (vlag QBICLE_AUDIT_KLUIS): geen lege secties in het rapport.
+  } else if (!u) {
+    tekst('Niet gecontroleerd: de verkoper heeft de vragenlijst nog niet ingediend.', { size: 9 });
+  } else {
+    tekst(`Ingediend op ${u.ingediendOp?.slice(0, 10) ?? '-'}${u.ingediendDoor ? ` door ${u.ingediendDoor}` : ''}${u.gewijzigdOp ? `; daarna gewijzigd op ${u.gewijzigdOp.slice(0, 10)}${u.gewijzigdDoor ? ` door ${u.gewijzigdDoor}` : ''}` : ''}${u.naOplevering ? ' (na de oplevering, niet beoordeeld)' : ''}.`, { size: 8, kleur: '0.31 0.41 0.46' });
+    tekst(`Volwassenheid volgens de verkoper: ${u.volwassenheid.niveau === null ? 'onbekend' : `niveau ${u.volwassenheid.niveau} van 5`}. ${u.volwassenheid.zin}`, { size: 9, bold: true });
+    for (const d of u.volwassenheid.domeinen) tekst(`${d.naam}: ${d.niveau === null ? 'onbekend' : `niveau ${d.niveau}`} (${d.bron}, ${d.beantwoord} van ${d.vragen} beantwoord)`, { size: 9 });
+    for (const t of u.volwassenheid.tegenstrijdigheden) tekst(`${t.bron === 'koppeling' ? 'Koppeling' : 'Scan'} ziet iets anders: ${t.tekst}`, { size: 9 });
+    y -= 6;
+    tekst('Software als bezit', { size: 10, bold: true });
+    if (!u.software.length) tekst('Geen applicaties ingevuld.', { size: 9 });
+    for (const a of u.software) tekst(`${a.app.naam}: ${a.oordeel}. ${a.redenen.join(' ')}${a.bibliotheken ? ` Bibliotheken: ${a.bibliotheken}` : ''}`, { size: 9 });
+    y -= 6;
+    tekst(
+      `Integratie bij de koper: ${u.integratie.totaalWeken ? `${u.integratie.totaalWeken.laag} tot ${u.integratie.totaalWeken.hoog} weken` : 'nog niet te schatten'}`,
+      { size: 10, bold: true },
+    );
+    for (const f of u.integratie.fases) tekst(`${f.wanneer} (${f.wekenLaag}-${f.wekenHoog} weken): ${f.wat}${f.let_op.length ? ` Let op: ${f.let_op.join(' ')}` : ''}`, { size: 9 });
+    if (u.integratie.onbekend.length) tekst(`Nog onbekend: ${u.integratie.onbekend.join(' ')}`, { size: 8, kleur: '0.31 0.41 0.46' });
+  }
+
+  const b = r.bewijs;
+  if (kluis) kop('Bewijs in de kluis');
+  if (!kluis) {
+    // uit
+  } else if (!b) {
+    tekst('Niet gecontroleerd: de verkoper heeft nog geen bewijs aangeleverd. Antwoorden blijven claims.', { size: 9 });
+  } else {
+    for (const c of b.claims) tekst(`${c.uitkomst}: ${c.tekst}`, { size: 9, bold: c.uitkomst === 'tegengesproken' });
+    for (const k of b.koppelingen) {
+      tekst(`${k.bron === 'microsoft365' ? 'Microsoft 365' : 'Google Workspace'}${k.test ? ' (testomgeving, nagebootst, telt niet mee)' : ''}: ${k.status}${k.gelezenOp ? `, gelezen ${k.gelezenOp.slice(0, 10)}` : ''}${k.door ? `, door ${k.door}` : ''}`, { size: 10, bold: true });
+      for (const c of k.controles) tekst(`${c.titel}: ${c.stand === 'in_orde' ? 'in orde' : c.stand === 'aandacht' ? 'aandacht' : 'niet gecontroleerd'}. ${c.zin}`, { size: 9 });
+    }
+    for (const x of b.bibliotheken) tekst(`Bibliotheken ${x.applicatie} (${x.soort}${x.door ? `, door ${x.door}` : ''}${x.naOplevering ? ', na de oplevering aangeleverd, niet beoordeeld' : ''}): ${x.oordeel.zin}`, { size: 9 });
+    for (const d of b.documenten) tekst(`Document bij ${d.onderwerpNaam}: ${d.bestandsnaam} (SHA-256 ${d.sha256.slice(0, 16)}, ${d.op.slice(0, 10)}${d.door ? `, door ${d.door}` : ''}${d.naOplevering ? ', na de oplevering aangeleverd, niet beoordeeld' : ''})`, { size: 9 });
+    if (b.verwijderd) tekst(`Let op: er is ${b.verwijderd} keer bewijs uit de kluis gehaald (zie logboek).`, { size: 9, bold: true });
+    if (b.documenten.length) tekst('Qbicle controleert of een bestand echt is wat het lijkt, niet wat erin staat.', { size: 8, kleur: '0.31 0.41 0.46' });
+  }
+
+  if (r.leveranciers?.length) {
+    kop('Leveranciers die we van buitenaf zien');
+    for (const l of r.leveranciers) tekst(`${l.rol}: ${l.naam} (${l.bron})`, { size: 9 });
+  }
+
+  if (r.ddChecklist?.length) {
+    kop('Due-diligencechecklist: IT en security');
+    for (const d of r.ddChecklist) {
+      ruimte(30);
+      tekst(`${d.onderwerp} · ${d.stand}`, { size: 9, bold: true });
+      tekst(`${d.checklist}. ${d.uitleg}`, { size: 8, kleur: '0.31 0.41 0.46' });
+      if ((d.stand === 'opvragen bij verkoper' || d.stand === 'deels') && d.vraag) tekst(`Vraag aan de verkoper: ${d.vraag}`, { size: 8 });
+    }
   }
 
   kop('Niet gecontroleerd');

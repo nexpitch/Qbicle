@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Past alle migraties in db/migrations toe die nog niet gedraaid zijn.
 # Gebruik: DATABASE_URL=postgres://... npm run db:migrate
-set -euo pipefail
+set -Eeuo pipefail
+# Nooit stil stoppen: zeg waar het misging (alleen in het hoofdscript, niet dubbel vanuit subshells).
+# shellcheck disable=SC2154 # $code wordt in de trap zelf gezet
+trap 'code=$?; [[ ${BASH_SUBSHELL:-0} -eq 0 ]] && echo "Er ging iets mis in $0 (regel $LINENO, foutcode $code). Het script is gestopt." >&2; exit $code' ERR
 : "${DATABASE_URL:?Zet DATABASE_URL, zie .env.example}"
 export PGOPTIONS="-c client_min_messages=warning"
 cd "$(dirname "$0")/.."

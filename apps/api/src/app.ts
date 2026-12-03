@@ -150,14 +150,24 @@ import {
   createDeal,
   acceptDealNda,
   inviteToDeal,
+  saveDealKoperPlan,
+  uploadDealDocument,
+  deleteDealDocument,
+  uploadDealBibliotheek,
+  magBewijsToevoegen,
+  deleteDealBibliotheek,
+  verbindDealGoogle,
+  stopDealKoppeling,
+  saveDealVragenlijst,
   acceptDealInvite,
   removeFromDeal,
   deleteDeal,
   getDealVoortgang,
   DEAL_ROLLEN,
 } from '@qbicle/platform';
+import { bodyLimit } from 'hono/body-limit';
 import { createNodeNet, type Net } from '@qbicle/scanner';
-import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetBedrijfskern, zetKritiek } from '@qbicle/platform';
+import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetBedrijfskern, zetKritiek, zetNis2 } from '@qbicle/platform';
 import { blokkeerLid, deblokkeerLid, listGeblokkeerd, verwijderGeblokkeerdLid } from '@qbicle/platform';
 import { vraagOfferteAan } from '@qbicle/platform';
 import { accepteerPartnervoorwaarden, bevestigItPartner, getJeItPartners, getPartnerAccount, getTeDoen, slaPartnerProfielOp } from '@qbicle/platform';
@@ -165,7 +175,7 @@ import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registr
 import { voegDkimSelectorToe } from '@qbicle/platform';
 import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
-import { datalekZichtbaar, datalekBronFromEnv, getDatalekken, handelDatalekAf, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
+import { eisDatalekcheck, bevestigDatalekAdres, getLosseAdressen, verwijderDatalekAdres, voegDatalekAdresToe, datalekAankondiging, datalekGratisAan, geldigHashBegin, nepPwnedFetch, pwnedPasswordsBereik, datalekZichtbaar, datalekBronFromEnv, getDatalekInstelling, getDatalekken, handelDatalekAf, setDatalekInstelling, vraagDatalekControleAan, DATALEK_RITMES, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
 import { createTicket, recordUsage, TICKET_CATEGORIES } from '@qbicle/ops';
 import { laadKennisbank, leerOverzicht } from '@qbicle/assistent';
@@ -354,6 +364,12 @@ const schemas = {
     bewaardagen: z.coerce.number().int().optional(),
   }),
   dealInvite: z.object({ email, rol: z.enum(DEAL_ROLLEN) }),
+  // Platte velden uit het formulier; dealvragenlijst.ts houdt alleen bekende velden met geldige waarden over.
+  // Bewijs in de kluis: documenten (≤5 MB) en lijsten met bibliotheken (≤3 MB), als base64.
+  dealDocument: z.object({ onderwerp: z.string().max(40), bestand: z.string().max(7_100_000), bestandnaam: z.string().max(200).nullish() }),
+  dealBibliotheek: z.object({ applicatie: z.string().max(80), bestand: z.string().max(4_200_000), bestandnaam: z.string().max(200).nullish(), osv: vink.optional() }),
+  dealGoogle: z.object({ beheerder: z.string().max(254) }),
+  dealVragenlijst: z.record(z.string().max(40), z.union([z.string().max(300), z.number()])).refine((o) => Object.keys(o).length <= 200),
   dealDelete: z.object({ bevestiging: z.string().max(80) }),
   billingDetails: z.object({
     naam: z.string().max(200).nullish(),
@@ -395,6 +411,8 @@ const schemas = {
   }),
   ontvangerToken: z.object({ token: z.string().trim().min(20).max(64) }),
   datalekAdres: z.object({ adres: z.string().trim().min(3).max(320) }),
+  datalekInstelling: z.object({ ritme: z.enum(DATALEK_RITMES as [string, ...string[]]), bijNieuwLek: vink }),
+  datalekAanvraag: z.object({ domein: id }),
   dkimSelector: z.object({ selector: z.string().min(1).max(200) }),
   dmarcOordeel: z.object({ domainId: z.string().uuid(), sleutel: z.string().min(1).max(300), oordeel: z.enum(['van_ons', 'niet_van_ons', 'terug']) }),
   zelfopgave: z.object({ vraag: z.string().max(20), antwoord: z.string().max(10), toelichting: z.string().max(300).optional() }),
@@ -471,6 +489,68 @@ async function wpJson(c: Context): Promise<Record<string, unknown>> {
     throw new PlatformError('ongeldige_invoer', 'De aanvraag is geen geldige JSON.');
   }
 }
+
+/**
+ * Hooguit een paar grote uploads tegelijk per proces (lezen, base64, uitpakken kosten geheugen en CPU),
+ * en per gebruiker en per deal één tegelijk; elke poging telt mee in een limiet per uur. Duurt een aanvraag langer dan UPLOAD_PLEK_MS (bijvoorbeeld heel
+ * langzaam versturen), dan breken we de verbinding af; de plek komt pas vrij als de aanvraag echt
+ * klaar is. Alleen als vangnet komt de plek in de procesteller na UPLOAD_VANGNET_MS toch vrij.
+ * Rechten worden vóór het nemen van een plek gecontroleerd.
+ */
+const MAX_UPLOADS_TEGELIJK = 3;
+const UPLOAD_PLEK_MS = 30_000;
+const UPLOAD_VANGNET_MS = 120_000;
+let uploadsBezig = 0;
+const uploadsPerGebruiker = new Set<string>();
+const uploadsPerDeal = new Set<string>();
+export function neemUploadPlek(userId: string, dealId: string, afbreken: () => void, ms = { plek: UPLOAD_PLEK_MS, vangnet: UPLOAD_VANGNET_MS }): (() => void) | null {
+  // Eén tegelijk per gebruiker én per deal: één deal (met zelf uitgenodigde accounts) krijgt nooit alle plekken.
+  if (uploadsBezig >= MAX_UPLOADS_TEGELIJK || uploadsPerGebruiker.has(userId) || uploadsPerDeal.has(dealId)) return null;
+  uploadsBezig++;
+  uploadsPerGebruiker.add(userId);
+  uploadsPerDeal.add(dealId);
+  let telVrij = false;
+  const procesVrij = () => {
+    if (telVrij) return;
+    telVrij = true;
+    uploadsBezig--;
+  };
+  const teLang = setTimeout(afbreken, ms.plek);
+  const vangnet = setTimeout(procesVrij, ms.vangnet);
+  teLang.unref?.();
+  vangnet.unref?.();
+  return () => {
+    clearTimeout(teLang);
+    clearTimeout(vangnet);
+    procesVrij();
+    uploadsPerGebruiker.delete(userId);
+    uploadsPerDeal.delete(dealId);
+  };
+}
+
+/**
+ * Minimumsnelheid: is er na UPLOAD_TRAAG_MS minder dan UPLOAD_TRAAG_BYTES binnen (en loopt de aanvraag nog),
+ * dan breken we af. Zo houdt wie bijna niets verstuurt een plek geen 30 seconden vast.
+ */
+const UPLOAD_TRAAG_MS = 10_000;
+const UPLOAD_TRAAG_BYTES = 100_000;
+export function minimumSnelheid(
+  incoming: { complete?: boolean; socket?: { bytesRead?: number } } | undefined,
+  afbreken: () => void,
+  ms = UPLOAD_TRAAG_MS,
+  minBytes = UPLOAD_TRAAG_BYTES,
+) {
+  const start = incoming?.socket?.bytesRead ?? 0;
+  const t = setTimeout(() => {
+    // Al helemaal binnen (bijvoorbeeld een kleine lijst die nog bij OSV wordt getoetst): niet afbreken.
+    if (incoming?.socket && !incoming.complete && (incoming.socket.bytesRead ?? 0) - start < minBytes) afbreken();
+  }, ms);
+  t.unref?.();
+  return t;
+}
+
+/** Grens op de grootte van de aanvraag, vóórdat we iets in het geheugen lezen. */
+const grens = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ fout: 'te_groot', bericht: 'Het bestand is te groot.' }, 413) });
 
 async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
   let raw: unknown = {};
@@ -754,6 +834,12 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.put('/organisaties/:org/bedrijfsprofiel', requireUser, async (c) => {
     const input = await body(c, z.object({ branche: z.string().max(40).optional(), medewerkers: z.string().max(10).optional() }));
     return c.json(await zetBedrijfsprofiel(p, user(c), param(c, 'org'), input));
+  });
+
+  // NIS2 / Cyberbeveiligingswet: de klant zegt zelf of het geldt (optioneel).
+  v1.put('/organisaties/:org/nis2', requireUser, async (c) => {
+    const input = await body(c, z.object({ keuze: z.string().max(20) }));
+    return c.json(await zetNis2(p, user(c), param(c, 'org'), input.keuze));
   });
 
   // Lege organisatie verwijderen: alleen de eigenaar, alleen zonder gegevens, betaalgeschiedenis
@@ -1168,6 +1254,68 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     await removeFromDeal(p, user(c), param(c, 'deal'), { inviteId: param(c, 'inv') });
     return c.body(null, 204);
   });
+  v1.post('/audit/deals/:deal/vragenlijst', requireUser, async (c) => {
+    const input = await body(c, schemas.dealVragenlijst);
+    const indienen = input.actie === 'indienen';
+    await saveDealVragenlijst(p, user(c), param(c, 'deal'), input, { indienen });
+    return c.json({ bericht: indienen ? 'Ingediend. De koperskant ziet je antwoorden nu in het rapport.' : 'Opgeslagen.' });
+  });
+  v1.post('/audit/deals/:deal/koperplan', requireUser, async (c) => {
+    await saveDealKoperPlan(p, user(c), param(c, 'deal'), await body(c, schemas.dealVragenlijst));
+    return c.json({ bericht: 'Opgeslagen.' });
+  });
+  // Uploads naar de kluis: eerst goedkoop de rechten (deal, rol, vlag), dan een plek, dan pas inlezen.
+  /** Eerst de rechten (deal, rol, NDA, betaald), dan de limiet, dan pas een plek en inlezen. */
+  const uploadPlek: MiddlewareHandler<Env> = async (c, next) => {
+    const kant = await magBewijsToevoegen(p, user(c).userId, param(c, 'deal'));
+    // Te lang of te traag: verbinding dicht, zodat het lezen stopt en het geheugen vrijkomt (alleen onder de echte server).
+    const incoming = (c.env as { incoming?: { destroy?: (e?: Error) => void; complete?: boolean; socket?: { bytesRead?: number } } } | undefined)?.incoming;
+    const afbreken = (reden: string) => incoming?.destroy?.(new Error(reden));
+    // Elke poging telt mee vóór het lezen, zodat steeds opnieuw beginnen na het afbreken ook ophoudt.
+    await hit(p.pool, LIMITS.auditUploadPerGebruiker, user(c).userId);
+    await hit(p.pool, LIMITS.auditUploadPerDeal, param(c, 'deal'));
+    // Eén plek per deal per kant: een verkoper die traag uploadt, houdt de koperskant niet tegen (en andersom).
+    const geefVrij = neemUploadPlek(user(c).userId, `${param(c, 'deal')}:${kant}`, () => {
+      if (!incoming?.complete) afbreken('upload te langzaam');
+    });
+    if (!geefVrij) return c.json({ fout: 'druk', bericht: 'Er loopt al een upload, of het is even druk. Probeer het over een minuut opnieuw.' }, 503);
+    const traag = minimumSnelheid(incoming, () => afbreken('upload te traag'));
+    try {
+      await next();
+    } finally {
+      clearTimeout(traag);
+      geefVrij();
+    }
+  };
+  v1.post('/audit/deals/:deal/documenten', requireUser, uploadPlek, grens(7_200_000), async (c) => {
+    const input = await body(c, schemas.dealDocument);
+    const r = await uploadDealDocument(p, user(c), param(c, 'deal'), { onderwerp: input.onderwerp, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null });
+    return c.json({ id: r.id, bericht: 'Document in de kluis gezet.' }, 201);
+  });
+  v1.delete('/audit/deals/:deal/documenten/:doc', requireUser, async (c) => {
+    await deleteDealDocument(p, user(c), param(c, 'deal'), param(c, 'doc'));
+    return c.body(null, 204);
+  });
+  v1.post('/audit/deals/:deal/bibliotheken', requireUser, uploadPlek, grens(4_300_000), async (c) => {
+    const input = await body(c, schemas.dealBibliotheek);
+    const r = await uploadDealBibliotheek(p, user(c), param(c, 'deal'), { applicatie: input.applicatie, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null, osv: Boolean(input.osv) });
+    return c.json({ id: r.id, bericht: `Gelezen: ${r.oordeel.zin}` }, 201);
+  });
+  v1.delete('/audit/deals/:deal/bibliotheken/:id', requireUser, async (c) => {
+    await deleteDealBibliotheek(p, user(c), param(c, 'deal'), param(c, 'id'));
+    return c.body(null, 204);
+  });
+  v1.post('/audit/deals/:deal/koppelingen/google', requireUser, async (c) => {
+    const { beheerder } = await body(c, schemas.dealGoogle);
+    const k = await verbindDealGoogle(p, user(c), param(c, 'deal'), beheerder);
+    return c.json({ status: k.status, bericht: k.status === 'gelezen' ? 'Google Workspace gelezen (alleen-lezen).' : (k.melding ?? 'Lezen is niet gelukt.') }, k.status === 'gelezen' ? 200 : 422);
+  });
+  v1.delete('/audit/deals/:deal/koppelingen/:bron', requireUser, async (c) => {
+    const bron = c.req.param('bron');
+    if (bron !== 'microsoft365' && bron !== 'google') throw new PlatformError('ongeldige_invoer', 'Onbekende koppeling.');
+    await stopDealKoppeling(p, user(c), param(c, 'deal'), bron);
+    return c.body(null, 204);
+  });
   v1.post('/audit/deals/:deal/verwijderen', requireUser, async (c) => {
     const { bevestiging } = await body(c, schemas.dealDelete);
     if (bevestiging.trim().toLowerCase() !== 'verwijder') throw new PlatformError('ongeldige_invoer', 'Typ "verwijder" om te bevestigen.');
@@ -1409,11 +1557,14 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   // Interesse in een integratie die nog komt (Jira, Linear, ...): telt mee bij het kiezen wat eerst komt.
   v1.post('/organisaties/:org/integraties/:integratie/interesse', requireUser, async (c) => {
     const org = param(c, 'org');
-    const i = vindIntegratie(param(c, 'integratie'));
-    if (!i || i.fase === 'nu') throw new PlatformError('niet_gevonden', 'Deze integratie bestaat niet.');
+    // Integraties hebben een korte naam als id (azure-devops, jira), geen uuid: dus niet via param(),
+    // dat alleen uuid's toelaat en hier altijd "bestaat niet" gaf.
+    const ruw = c.req.param('integratie') ?? '';
+    const i = /^[a-z0-9-]{1,40}$/.test(ruw) ? vindIntegratie(ruw) : undefined;
+    if (!i || i.fase === 'nu') throw new PlatformError('niet_gevonden', 'Deze koppeling kennen we niet. Herlaad de pagina en probeer het opnieuw.');
     await authorize(p.pool, user(c).userId, org, 'org:lezen');
     await audit(p.pool, user(c), { organizationId: org, action: 'integratie.interesse', subject: i.id });
-    return c.json({ ok: true, bericht: 'Genoteerd, dank je. Dit telt mee bij wat we eerst bouwen.' });
+    return c.json({ ok: true, bericht: 'Genoteerd, we laten het je weten zodra het er is.' });
   });
   // Ontvanger van een e-mailkanaal: bevestigen of afmelden. Openbaar; de code uit de mail is de toegang.
   v1.post('/meldingen/bevestigen', async (c) => {
@@ -1914,10 +2065,58 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   // Datalekcheck (achter vlag QBICLE_DATALEK, standaard uit; zie docs/datalekcheck.md).
   v1.get('/organisaties/:org/datalekken', requireUser, async (c) => {
     if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    await eisDatalekcheck(p, p.pool, param(c, 'org'));
     return c.json(await getDatalekken(p, user(c).userId, param(c, 'org'), datalekBronFromEnv()));
+  });
+  // Gratis wachtwoordcheck (k-anonimiteit, vlag QBICLE_DATALEK_GRATIS): alleen de eerste 5 tekens van de SHA-1-hash
+  // komen binnen; we geven het bereik van Pwned Passwords ongewijzigd door en loggen niets.
+  v1.get('/wachtwoordcheck/:begin', requireUser, async (c) => {
+    if (!datalekGratisAan()) throw new PlatformError('niet_gevonden', 'De wachtwoordcheck staat nog niet aan.');
+    const begin = (c.req.param('begin') ?? '').toUpperCase();
+    if (!geldigHashBegin(begin)) throw new PlatformError('ongeldige_invoer', 'Ongeldig begin van de hash.');
+    await hit(p.pool, LIMITS.wachtwoordcheckPerGebruiker, user(c).userId);
+    const soort = (process.env.QBICLE_DATALEK_BRON ?? '').trim().toLowerCase();
+    const nep = (soort === 'nep-hibp' || soort === 'test') && process.env.NODE_ENV !== 'production';
+    const tekst = await pwnedPasswordsBereik(begin, nep ? { fetch: nepPwnedFetch } : {});
+    return c.text(tekst, 200, { 'cache-control': 'no-store' });
+  });
+
+  // Losse adressen (buiten een domein met TXT-record): bevestigingslink naar het adres zelf.
+  v1.get('/organisaties/:org/datalekken/adressen', requireUser, async (c) => {
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    return c.json(await getLosseAdressen(p, user(c).userId, param(c, 'org')));
+  });
+  v1.post('/organisaties/:org/datalekken/adressen', requireUser, async (c) => {
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    const { adres } = await body(c, schemas.datalekAdres);
+    return c.json(await voegDatalekAdresToe(p, user(c), param(c, 'org'), adres));
+  });
+  v1.delete('/organisaties/:org/datalekken/adressen/:id', requireUser, async (c) => {
+    return c.json(await verwijderDatalekAdres(p, user(c), param(c, 'org'), param(c, 'id')));
+  });
+  v1.post('/datalek-adres/bevestigen', async (c) => {
+    const { token } = await body(c, schemas.token);
+    return c.json(await bevestigDatalekAdres(p, token, c.get('actor')));
+  });
+
+  // Planning: instellen mag al tijdens de aankondiging ("kies alvast"); er gebeurt dan nog niets.
+  v1.get('/organisaties/:org/datalekken/instelling', requireUser, async (c) => {
+    if (!datalekAankondiging() && !(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    return c.json(await getDatalekInstelling(p, user(c).userId, param(c, 'org')));
+  });
+  v1.post('/organisaties/:org/datalekken/instelling', requireUser, async (c) => {
+    if (!datalekAankondiging() && !(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    const b = await body(c, schemas.datalekInstelling);
+    return c.json(await setDatalekInstelling(p, user(c), param(c, 'org'), { ritme: b.ritme as (typeof DATALEK_RITMES)[number], bijNieuwLek: b.bijNieuwLek }));
+  });
+  v1.post('/organisaties/:org/datalekken/aanvragen', requireUser, async (c) => {
+    if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    const { domein } = await body(c, schemas.datalekAanvraag);
+    return c.json(await vraagDatalekControleAan(p, user(c), param(c, 'org'), domein));
   });
   v1.post('/organisaties/:org/datalekken/afgehandeld', requireUser, async (c) => {
     if (!(await datalekZichtbaar(p.pool, param(c, 'org')))) throw new PlatformError('niet_gevonden', 'De datalekcheck staat nog niet aan.');
+    await eisDatalekcheck(p, p.pool, param(c, 'org'));
     const { adres } = await body(c, schemas.datalekAdres);
     return c.json(await handelDatalekAf(p, user(c), param(c, 'org'), adres));
   });

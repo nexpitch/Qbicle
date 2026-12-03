@@ -29,6 +29,7 @@ export const STAP_KEYS = [
   'eerste-actie',
   'team-uitnodigen',
   'bedrijfsprofiel',
+  'nis2-check',
   'lek-contact',
   'scanadressen',
 ] as const;
@@ -131,6 +132,8 @@ export interface GidsInput {
    * klant al koos. Weg of zonder voorstel: geen stap.
    */
   bedrijfskern?: { voorstel: string[]; bevestigd: boolean };
+  /** NIS2-check: alleen als het kan gelden en de klant nog niet koos (nis2Stand). */
+  nis2?: { vragen: boolean; gekozen: boolean; zin: string };
 }
 
 const uitlegHref = (base: string, a: Dashboard['actions'][number]) =>
@@ -260,6 +263,18 @@ export function bouwStartgids(i: GidsInput): Startgids {
       uitleg: 'Branche en aantal medewerkers. Twee keuzes, zodat onze adviezen beter bij jullie passen.',
       status: auto(i.bedrijfsprofiel),
       knop: { label: 'Invullen', href: `${base}/account#bedrijfsprofiel` },
+      automatisch: true,
+      overslaan: 'Niet nu',
+    });
+  }
+
+  if (i.nis2 && (i.nis2.vragen || i.nis2.gekozen)) {
+    stappen.push({
+      key: 'nis2-check',
+      titel: 'Check of NIS2 voor jullie geldt',
+      uitleg: i.nis2.gekozen ? 'Je hebt aangegeven of NIS2 (de Cyberbeveiligingswet) voor jullie geldt.' : i.nis2.zin,
+      status: auto(i.nis2.gekozen),
+      knop: { label: 'Check het', href: `${base}/account#nis2` },
       automatisch: true,
       overslaan: 'Niet nu',
     });

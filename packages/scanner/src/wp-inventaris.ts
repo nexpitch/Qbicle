@@ -28,7 +28,13 @@ export interface WpInventaris {
    * hostingpartij die verbergt, bijv. nginx met server_tokens off), besturingssysteem uit /etc/os-release
    * (als open_basedir dat toelaat), OpenSSL uit PHP. Wat niet leesbaar is, ontbreekt gewoon.
    */
-  server?: { webserver?: string; webserverVersie?: string; os?: string; osVersie?: string; openssl?: string };
+  server?: {
+    webserver?: string; webserverVersie?: string; os?: string; osVersie?: string; openssl?: string;
+    /** Plug-in 0.5+: soort besturingssysteem (PHP_OS_FAMILY, bijv. "linux") en kernelversie (php_uname), ook op gedeelde hosting. */
+    osFamilie?: string; kernel?: string;
+    /** Plug-in 0.5+: beheerde WordPress-hosting, herkend aan wat die hoster zelf in WordPress zet. */
+    hosting?: WpBeheerdeHosting;
+  };
   /** Automatische updates voor WordPress zelf (kleine versies) aan of uit. */
   autoUpdatesKern?: boolean;
   plugins: WpOnderdeelIn[];
@@ -63,6 +69,12 @@ export interface WpLekIn {
   bron: Source;
 }
 
+export const WP_BEHEERDE_HOSTING = { wpengine: 'WP Engine', kinsta: 'Kinsta', pantheon: 'Pantheon', pressable: 'Pressable', wpcom: 'WordPress.com' } as const;
+export type WpBeheerdeHosting = keyof typeof WP_BEHEERDE_HOSTING;
+
+/** Wat de klant de hoster kan vragen als we een serveronderdeel niet kunnen beoordelen. */
+export const VRAAG_HOSTER = 'Dit beheert je hostingpartij; je kunt het niet zelf bijwerken. Vraag je hoster: "Krijgen de webserver en het besturingssysteem van mijn website nog beveiligingsupdates, en hoe snel installeren jullie die?"';
+
 export type WpVeilig = 'lek' | 'geen-bekend-lek' | 'onbekend';
 export type WpUpdate = 'einde' | 'nodig' | 'actueel' | 'onbekend';
 
@@ -81,6 +93,11 @@ export interface WpRegel {
   /** Laatste dag met beveiligingsupdates (PHP, WordPress), als bekend. */
   ondersteundTot?: string;
   wie: 'webbouwer' | 'hosting';
+  /**
+   * 'hoster': de versie is niet te zien en de klant kan dit niet zelf bijwerken (server, besturingssysteem bij
+   * gedeelde of beheerde hosting). Niet te beoordelen en geen open actie, maar ook nooit "in orde".
+   */
+  beheer?: 'hoster';
   uitleg: string;
   bronnen: Source[];
 }
@@ -206,13 +223,15 @@ export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = s
   const srv = inv.server ?? {};
   const os = srv.os ? PRODUCTS.find((p) => p.key === srv.os!.toLowerCase() || p.match.test(srv.os!)) : undefined;
   const distro = os && ['ubuntu', 'debian', 'rhel', 'centos'].includes(os.key) ? os.name : null;
+  const hoster = srv.hosting ? WP_BEHEERDE_HOSTING[srv.hosting] : undefined;
+  const beheerder = hoster ? `Je website draait bij ${hoster}, hosting speciaal voor WordPress: zij werken de server en het besturingssysteem bij. ` : '';
   const serverRegel = (soort: 'webserver' | 'besturingssysteem' | 'openssl', ruw: string, versie: string | undefined) => {
     const product = PRODUCTS.find((p) => p.key === ruw.toLowerCase() || p.match.test(ruw)) ?? null;
     const naam = product?.name ?? ruw;
     if (!versie) {
       regels.push({
-        soort, ...(product ? { key: product.key } : {}), naam, versie: '', veilig: 'onbekend', lekken: [], update: 'onbekend', wie: 'hosting',
-        uitleg: `Ook de plug-in ziet de versie niet: de server geeft hem niet door aan WordPress. Vraag het je hostingpartij.`,
+        soort, ...(product ? { key: product.key } : {}), naam, versie: '', veilig: 'onbekend', lekken: [], update: 'onbekend', wie: 'hosting', beheer: 'hoster',
+        uitleg: `${beheerder}Ook de plug-in ziet de versie niet: de server geeft hem niet door aan WordPress. Of hij bijgewerkt is, kunnen we dus niet zeggen. ${VRAAG_HOSTER}`,
         bronnen: [],
       });
       return;
@@ -244,6 +263,15 @@ export function beoordeelInventaris(inv: WpInventaris, now: Date, db: VulnDb = s
     if (update === 'einde') nodig.push({ volgorde: 1, ernst: 'hoog', wie: 'hosting', tekst: `Laat je hostingpartij ${naam} ${versie} vervangen of bijwerken: deze versie krijgt geen beveiligingsupdates meer.` });
   };
   if (srv.os) serverRegel('besturingssysteem', srv.os, srv.osVersie);
+  else if (srv.osFamilie) {
+    // /etc/os-release niet leesbaar (gebruikelijk bij gedeelde hosting). Alleen wat gemeten is; uit de kernel leiden we geen distributie af.
+    const familie = ({ linux: 'Linux', windows: 'Windows', bsd: 'BSD', darwin: 'macOS', solaris: 'Solaris' } as Record<string, string>)[srv.osFamilie] ?? srv.osFamilie;
+    regels.push({
+      soort: 'besturingssysteem', naam: familie, versie: '', veilig: 'onbekend', lekken: [], update: 'onbekend', wie: 'hosting', beheer: 'hoster',
+      uitleg: `${beheerder}De server draait op ${familie}${srv.kernel ? ` (kernel ${srv.kernel})` : ''}. Welke versie (bijvoorbeeld Ubuntu 22.04) mag WordPress niet lezen; dat is gebruikelijk bij gedeelde hosting. Of hij nog beveiligingsupdates krijgt, kunnen we dus niet zeggen. ${VRAAG_HOSTER}`,
+      bronnen: [],
+    });
+  }
   if (srv.webserver) serverRegel('webserver', srv.webserver, srv.webserverVersie);
   if (srv.openssl) serverRegel('openssl', 'OpenSSL', srv.openssl);
 

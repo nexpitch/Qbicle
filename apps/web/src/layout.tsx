@@ -1,8 +1,8 @@
 /** @jsxImportSource hono/jsx */
-import type { Child } from 'hono/jsx';
+import { createContext, useContext, type Child } from 'hono/jsx';
 import { poortscanAan } from '@qbicle/poortscan';
 import { shodanAan } from '@qbicle/shodan';
-import { backupAan, datalekAan, dmarcAan } from '@qbicle/platform';
+import { backupAan, datalekAan, datalekAankondiging, datalekGratisAan, dmarcAan } from '@qbicle/platform';
 import { STATIC_VERSION } from './static-version.ts';
 
 const euroFmt = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
@@ -38,8 +38,28 @@ export interface PageUser {
 export interface NavOrg {
   id: string;
   name: string;
-  /** Systemen als eigen menu-item: Business-pakket of vanaf 51 medewerkers (systemenTonen). */
+  /** Systemen als eigen menu-item: NIS2 geldt volgens de klant, of Business/Corporate zonder keuze (nis2Stand). */
   systemen?: boolean;
+}
+
+/** Partnerportaal in de kop: Commissie en Account alleen voor de eigenaar. */
+export type NavPartner = NavOrg & { eigenaar?: boolean };
+
+/**
+ * Openbare pagina's (status, help) tonen het menu van een organisatie of partnerportaal alleen
+ * als ?org= of ?partner= meegaat. Zonder die parameter viel het hoofdmenu weg zodra je op het
+ * vinkje of een "Waarom?"-link klikte (2-12-2026). Layout zet de parameter in een context,
+ * zodat Waarom en het helpcentrum hem overal meegeven zonder dat elke pagina dat hoeft te doen.
+ */
+export function kopQuery(org: NavOrg | undefined, partner?: NavPartner | undefined): string {
+  if (org) return `?org=${encodeURIComponent(org.id)}`;
+  if (partner) return `?partner=${encodeURIComponent(partner.id)}`;
+  return '';
+}
+const KopContext = createContext('');
+/** De ?org=/?partner= van de pagina waarin je rendert ('' buiten een organisatie of partner). */
+export function useKopQuery(): string {
+  return useContext(KopContext);
 }
 
 export function Layout(props: {
@@ -48,7 +68,7 @@ export function Layout(props: {
   user?: PageUser | undefined;
   org?: NavOrg | undefined;
   /** Partnerportaal: de IT-partner waarvoor je werkt (alleen als er geen klant open staat). Commissie en Account alleen voor de eigenaar. */
-  partner?: (NavOrg & { eigenaar?: boolean }) | undefined;
+  partner?: NavPartner | undefined;
   active?: string;
   /** Minimale kop (registreren, betalen). */
   minimal?: boolean;
@@ -58,6 +78,7 @@ export function Layout(props: {
   bron?: Child;
 }) {
   const { user, org } = props;
+  const kq = kopQuery(org, props.partner);
   const link = (href: string, label: string, key: string, cls?: string) => (
     <a href={href} class={cls} aria-current={props.active === key ? 'page' : undefined}>
       {label}
@@ -80,6 +101,7 @@ export function Layout(props: {
         ) : null}
       </head>
       <body>
+        <KopContext.Provider value={kq}>
         <header class="top">
           <div class="top-in">
             <a class="logo" href={user ? '/overzicht' : '/aanmelden'} aria-label="Qbicle, naar de start">
@@ -96,7 +118,7 @@ export function Layout(props: {
                 {org ? link(`/o/${org.id}/koppelingen`, 'Koppelingen', 'koppelingen') : null}
                 {org && poortscanAan() ? link(`/o/${org.id}/poortscan`, 'Poorten', 'poortscan') : null}
                 {org && shodanAan() ? link(`/o/${org.id}/shodan`, 'Van buiten', 'shodan') : null}
-                {org && datalekAan() ? link(`/o/${org.id}/datalekken`, 'Datalekken', 'datalekken') : null}
+                {org && (datalekAan() || datalekAankondiging() || datalekGratisAan()) ? link(`/o/${org.id}/datalekken`, 'Datalekken', 'datalekken') : null}
                 {org && dmarcAan() ? link(`/o/${org.id}/mail-namens-jou`, 'Mail namens jou', 'mail-namens-jou') : null}
                 {org && backupAan(org.id) ? link(`/o/${org.id}/backup`, 'Back-up', 'backup') : null}
                 {!org && props.partner ? <span class="org-name hide-sm">{props.partner.name}</span> : null}
@@ -110,15 +132,16 @@ export function Layout(props: {
                 {link('/inloggen', 'Inloggen', 'inloggen')}
               </nav>
             )}
-            {props.minimal ? null : <TopHulp user={user} org={org} active={props.active} />}
+            {props.minimal ? null : <TopHulp user={user} org={org} kq={kq} active={props.active} />}
           </div>
         </header>
         <main class="wrap">{props.children}</main>
         <footer class="foot">
-          Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw · <a href="/help">Help</a> · <a href="/status">Systeemstatus</a> · <a href="/privacy">Privacybeleid</a> · <a href="/voorwaarden">Algemene voorwaarden</a> · <a href="/bronnen">Bronnen</a>
+          Qbicle · gegevens opgeslagen in de EU · prijzen exclusief btw · <a href={`/help${kq}`}>Help</a> · <a href={`/status${kq}`}>Systeemstatus</a> · <a href="/privacy">Privacybeleid</a> · <a href="/voorwaarden">Algemene voorwaarden</a> · <a href="/bronnen">Bronnen</a>
           {props.bron ? <div class="foot-bron">{props.bron}</div> : null}
         </footer>
         {user && org && !props.minimal ? <AssistentPaneel orgId={org.id} plek={plekVoor(props.active)} /> : null}
+        </KopContext.Provider>
       </body>
     </html>
   );
@@ -129,18 +152,25 @@ export function Layout(props: {
  * meldingen (belletje met puntje) en je profiel. Zonder JavaScript werken het alle vier als
  * gewone links; app.js vult alleen het puntje en de kleur van het vinkje in.
  */
-function TopHulp(props: { user?: PageUser | undefined; org?: NavOrg | undefined; active?: string | undefined }) {
+function TopHulp(props: { user?: PageUser | undefined; org?: NavOrg | undefined; kq: string; active?: string | undefined }) {
   const { user, org } = props;
   return (
     <div class="top-hulp">
-      <a class="top-icoon" href="/status" data-status-bron="/status.json" aria-label="Systeemstatus van Qbicle" title="Systeemstatus">
+      <a
+        class="top-icoon"
+        href={`/status${props.kq}`}
+        data-status-bron="/status.json"
+        aria-label="Systeemstatus van Qbicle"
+        title="Systeemstatus"
+        aria-current={props.active === 'status' ? 'page' : undefined}
+      >
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
           <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
           <path d="M8 12.4l2.6 2.6L16 9.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <span class="status-stip" data-status-stip hidden></span>
       </a>
-      <a class="top-icoon" href={org ? `/help?org=${org.id}` : '/help'} aria-label="Helpcentrum" title="Helpcentrum" aria-current={props.active === 'help' ? 'page' : undefined}>
+      <a class="top-icoon" href={`/help${props.kq}`} aria-label="Helpcentrum" title="Helpcentrum" aria-current={props.active === 'help' ? 'page' : undefined}>
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
           <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
           <path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
@@ -191,7 +221,7 @@ function TopHulp(props: { user?: PageUser | undefined; org?: NavOrg | undefined;
  */
 export function Waarom(props: { artikel: string; anker?: string; children?: Child }) {
   return (
-    <a class="waarom" href={`/help/${props.artikel}${props.anker ? `#${props.anker}` : ''}`}>
+    <a class="waarom" href={`/help/${props.artikel}${useKopQuery()}${props.anker ? `#${props.anker}` : ''}`}>
       {props.children ?? 'Waarom?'}
     </a>
   );

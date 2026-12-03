@@ -1,6 +1,6 @@
 # Toegankelijkheidscheck (eerste versie, bèta)
 
-Controleert van buitenaf de voorpagina van elke website op veelvoorkomende toegankelijkheidsproblemen
+Controleert van buitenaf de voorpagina en een paar belangrijke pagina's van elke website op veelvoorkomende toegankelijkheidsproblemen
 (een deel van WCAG 2.1 niveau AA, de norm achter EN 301 549 en de Nederlandse toegankelijkheidsverklaring).
 
 ## Hoe het werkt
@@ -12,6 +12,27 @@ Controleert van buitenaf de voorpagina van elke website op veelvoorkomende toega
 - De worker bewaart het rapport bij de website (`asset_attribute` `web.toegankelijkheid`).
 - De klantomgeving toont het in het tabblad **Toegankelijkheid** op de websitepagina
   (`apps/web/src/pages/toegankelijkheid.tsx`): één zin, één knop (bericht naar de webbouwer), daaronder de punten.
+
+## Welke pagina's (sinds 2-12-2026)
+
+- Eerst de voorpagina (dezelfde die de andere websitechecks al ophalen).
+- Daarna hooguit **5 extra pagina's** die op de voorpagina gelinkt zijn (`kiesPaginas`): contact, offerte/aanvragen,
+  afspraak/bestellen, inloggen/account, webwinkel, diensten, over ons, daarna de rest van het menu. Alleen dezelfde host,
+  geen zoekopdrachten (`?`), geen bestanden, geen `wp-admin`/uitloggen. Eén voor één, met een gewoon GET-bezoek
+  (zelfde spelregels als de voorpagina), samen hooguit 25 s; daarna eerlijk "niet gecontroleerd: de tijd was op".
+- Vlag `QBICLE_TOEGANKELIJKHEID_PAGINAS`: aantal extra pagina's (standaard 5, `0` = alleen de voorpagina, hooguit 9).
+- Het rapport (`combineerPaginas`) houdt per punt bij op welke pagina's het speelt (`punten[].paginas`) en welke pagina's
+  geprobeerd zijn (`paginas`, met reden als het niet lukte). Oudere rapporten zonder die velden: alles geldt voor de voorpagina.
+- Toegankelijkheidsverklaring is sitebreed: één link op één van de pagina's is genoeg.
+- Contrast meten we (nog) alleen op de voorpagina; dat staat er bij.
+
+## Rapport
+
+- Tab: bovenaan "Gecontroleerd: n pagina's" met de volledige adressen, per punt "Waar" (pagina's met link, aantal,
+  voorbeeld) en "Zo los je het op" (`A11Y_OPLOSSING`).
+- Webpagina `/o/:org/assets/:asset/toegankelijkheid` en pdf `/o/:org/assets/:asset/toegankelijkheid.pdf`
+  (`apps/web/src/a11ypdf.ts`, zelfde patroon als "Mijn stand"): meetmoment, wat we controleerden, bevindingen per pagina,
+  per WCAG-criterium, wat we niet controleerden, en een kopieerbare tekst voor de webbouwer.
 
 ## Wat we controleren
 
@@ -67,4 +88,4 @@ Aan/uit: `QBICLE_BROWSER_CHECKS=aan` (in docker-compose standaard aan; het image
 
 ## Later
 
-Meer pagina's dan alleen de voorpagina, inhoud van de verklaring lezen, hover/focus-kleuren.
+Contrast ook op de extra pagina's, een deelbare link zonder inloggen voor de webbouwer, inhoud van de verklaring lezen, hover/focus-kleuren.

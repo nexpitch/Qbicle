@@ -18,6 +18,7 @@ export * from './contacts.ts';
 export * from './partners.ts';
 export * from './partnersoort.ts';
 export * from './partnerportaal.ts';
+export * from './slimme-hulp.ts';
 export * from './partnercommissie.ts';
 export * from './partnerportaal-vlag.ts';
 export * from './partneromgeving.ts';
@@ -53,8 +54,68 @@ export * from './voorwaarden.ts';
 export * from './oidc.ts';
 export * from './startgids.ts';
 export * from './meldingen.ts';
-export * from './deals.ts';
+// Expliciet: functies zonder rechtencontrole (dealToegangIntern) blijven binnen het pakket.
+export {
+  AUDIT_NDA_VERSIE,
+  AUDIT_BEWAARDAGEN_STANDAARD,
+  DEAL_ROLLEN,
+  auditOrigin,
+  registerAuditSignup,
+  listAuditAccounts,
+  createAuditAccount,
+  createDeal,
+  getDeal,
+  listDeals,
+  acceptDealNda,
+  listDealMembers,
+  inviteToDeal,
+  acceptDealInvite,
+  removeFromDeal,
+  getDealVoortgang,
+  getDealRapport,
+  deleteDeal,
+  purgeExpiredDeals,
+  listDealsForStaff,
+  getDealRapportForStaff,
+  approveDeal,
+  getDealBetaling,
+  dealVoorBetaling,
+  getDealVragenlijst,
+  saveDealVragenlijst,
+  saveDealKoperPlan,
+} from './deals.ts';
+export type { DealRol, DealStatus, Deal, DealToegang, DealDeelnemer, DealVoortgang, DealVoorReview, DealVragenlijst } from './deals.ts';
 export * from './dealrapport.ts';
+export * from './dealchecklist.ts';
+export * from './dealvragenlijst.ts';
+export * from './dealbewijs.ts';
+// Expliciet: functies zonder rechtencontrole (dealBewijsIntern, onthoudLezing, toestemmingNietVoor) blijven binnen het pakket.
+export {
+  magBewijsToevoegen,
+  uploadDealDocument,
+  downloadDealDocument,
+  deleteDealDocument,
+  kluisKoppelModus,
+  KLUIS_TXT_LABEL,
+  kluisDomeinRecord,
+  bewezenDealDomeinen,
+  KOPPELING_MISLUKT,
+  tenantVanDomein,
+  M365_STATE_MINUTEN,
+  kluisM365State,
+  kluisM365StateOk,
+  AUDIT_M365_EXTRA_RECHTEN,
+  toestemmingNaAanmaken,
+  delegatieNaAanmaken,
+  verbindDealM365,
+  kluisGoogleClientId,
+  verbindDealGoogle,
+  stopDealKoppeling,
+  uploadDealBibliotheek,
+  deleteDealBibliotheek,
+  getDealBewijs,
+} from './dealkluis.ts';
+export type { DealDocument, KluisBron, KoppelModus, DealKoppeling, DealBibliotheek, DealBewijs } from './dealkluis.ts';
 export * from './bewaking.ts';
 export * from './dreigingsnieuws.ts';
 export * from './kluis.ts';
@@ -68,6 +129,9 @@ export * from './aansluiting.ts';
 export * from './gratischeck.ts';
 export * from './basis.ts';
 export * from './datalek.ts';
+export * from './datalek-planning.ts';
+export * from './datalek-gratis.ts';
+export * from './datalek-adressen.ts';
 export * from './weekmail.ts';
 export * from './stand.ts';
 export * from './pakketfuncties.ts';
@@ -82,3 +146,4 @@ export * from './dkimselector.ts';
 export * from './bedrijfscontext.ts';
 export * from './bedrijfsprofiel.ts';
 export * from './offerte.ts';
+export * from './nis2.ts';

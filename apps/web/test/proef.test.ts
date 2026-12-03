@@ -49,7 +49,7 @@ describe.skipIf(!hasDb)('proef met betaalmethode in de web-app', () => {
 
     const html = await (await page(`/o/${org}/proef`)).text();
     expect(html).toMatch(/Geen kosten als je opzegt vóór \d+ \w+ 2026|Geen kosten als je opzegt vóór \d+ \w+ 2027/);
-    expect(html).toContain('Qbicle MKB · 14 dagen gratis');
+    expect(html).toContain('Qbicle MKB · 7 dagen gratis');
     expect(html).toMatch(/€\s?0,01 om je rekening te bevestigen/);
     expect(html).toMatch(/€\s?59,00 excl. btw per maand/);
     expect(html).toContain('Kies je betaalmethode');

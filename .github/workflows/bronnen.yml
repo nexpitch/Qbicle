@@ -1,0 +1,110 @@
+name: Bronnen bijwerken
+
+# Wekelijks: ververst de datalijsten uit config/bronnen.json (Open Cookie Database,
+# endoflife.date, WordPress.org), valideert ze (licentie, diff-grenzen, steekproef,
+# gevoelige wijzigingen, typecheck en tests) en werkt één vaste PR bij met een korte
+# samenvatting. Werkwijze en wie wat goedkeurt: docs/bronnen.md.
+#
+# Nodig: Settings → Actions → General → "Allow GitHub Actions to create and approve
+# pull requests". Automatisch samenvoegen alleen als repository-variabele
+# QBICLE_BRONNEN_AUTOMERGE = 1 én de uitkomst 'automatisch' is.
+# Draait alleen op schema of met de hand, nooit op pull requests.
+
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bronnen-bijwerken
+  cancel-in-progress: false
+
+jobs:
+  bijwerken:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: bronnen/wekelijks
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Bronnen ophalen en valideren
+        id: controle
+        run: |
+          npm run -s bronnen:bijwerken -- --samenvatting "$RUNNER_TEMP/samenvatting.md" --uitkomst "$RUNNER_TEMP/uitkomst.json"
+          cat "$RUNNER_TEMP/samenvatting.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "klasse=$(jq -r .klasse "$RUNNER_TEMP/uitkomst.json")" >> "$GITHUB_OUTPUT"
+          echo "fout=$(jq '[.bronnen[] | select(.klasse == "fout")] | length' "$RUNNER_TEMP/uitkomst.json")" >> "$GITHUB_OUTPUT"
+          if git diff --quiet; then echo "gewijzigd=0" >> "$GITHUB_OUTPUT"; else echo "gewijzigd=1" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Alleen toegestane bestanden gewijzigd
+        if: steps.controle.outputs.gewijzigd == '1'
+        run: |
+          toegestaan='^(config/bronnen\.json|packages/compliance/data/open-cookie-database\.json|packages/scanner/src/kennis/eol-snapshot\.json|packages/scanner/src/kennis/wordpress-org-snapshot\.json)$'
+          if git diff --name-only | grep -Ev "$toegestaan"; then
+            echo "::error::Onverwachte bestanden gewijzigd; niets doorgezet."
+            exit 1
+          fi
+
+      # De gewone CI start niet op een PR van GITHUB_TOKEN; daarom hier typecheck en tests.
+      - name: Chromium installeren
+        if: steps.controle.outputs.gewijzigd == '1'
+        run: npx playwright-core install --with-deps chromium
+      - name: Typecheck
+        if: steps.controle.outputs.gewijzigd == '1'
+        run: npm run typecheck
+      - name: Tests
+        if: steps.controle.outputs.gewijzigd == '1'
+        run: npm test
+        env:
+          QBICLE_REQUIRE_BROWSER: '1'
+
+      - name: PR bijwerken
+        if: steps.controle.outputs.gewijzigd == '1'
+        id: pr
+        run: |
+          klasse='${{ steps.controle.outputs.klasse }}'
+          [ "$klasse" = "geen" ] && klasse=automatisch   # alleen controledatums
+          label="bronnen:$([ "$klasse" = "mens" ] && echo mens-valideren || echo automatisch)"
+          git config user.name 'qbicle-bronnen[bot]'
+          git config user.email 'qbicle-bronnen@users.noreply.github.com'
+          git checkout -B "$BRANCH"
+          git commit -am "Bronnen bijgewerkt $(date -u +%F) ($label)"
+          git push --force origin "$BRANCH"
+          gh label create 'bronnen:automatisch' --color 0e8a16 --description 'Verversing haalt alle validaties (docs/bronnen.md)' --force
+          gh label create 'bronnen:mens-valideren' --color d93f0b --description 'Bronverversing vraagt menselijke validatie (docs/bronnen.md)' --force
+          body="$RUNNER_TEMP/samenvatting.md"
+          nr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if [ -z "$nr" ]; then
+            gh pr create --head "$BRANCH" --base main --title "Bronnen bijgewerkt (wekelijks)" --body-file "$body"
+            nr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          else
+            gh pr edit "$nr" --body-file "$body"
+          fi
+          gh pr edit "$nr" --remove-label 'bronnen:automatisch' --remove-label 'bronnen:mens-valideren' || true
+          gh pr edit "$nr" --add-label "$label"
+          echo "nr=$nr" >> "$GITHUB_OUTPUT"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+
+      - name: Automatisch samenvoegen (alleen als ingesteld)
+        if: steps.pr.outputs.label == 'bronnen:automatisch' && vars.QBICLE_BRONNEN_AUTOMERGE == '1'
+        run: gh pr merge "${{ steps.pr.outputs.nr }}" --squash --delete-branch
+
+      - name: Mislukte bronnen melden
+        if: steps.controle.outputs.fout != '0'
+        run: |
+          echo "::error::Minstens één bron kon niet worden opgehaald of gevalideerd; zie de samenvatting."
+          exit 1

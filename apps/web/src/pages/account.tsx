@@ -15,7 +15,7 @@ import {
 import { datum, FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { AccountNav } from './abonnement-beheer.tsx';
 import { LANDEN } from '../landen.ts';
-import { BRANCHES, MEDEWERKERS, type Bedrijfsprofiel } from '@qbicle/platform';
+import { BRANCHES, MEDEWERKERS, NIS2_BRON, type Bedrijfsprofiel, type Nis2Stand } from '@qbicle/platform';
 
 type Ctx = { user: PageUser & { id: string }; org: NavOrg };
 
@@ -40,6 +40,8 @@ export interface AccountData {
   magVerwijderen?: boolean;
   /** Branche en aantal medewerkers (optioneel). */
   profiel?: Bedrijfsprofiel;
+  /** Geldt NIS2 / de Cyberbeveiligingswet? Indicatie plus de keuze van de klant (optioneel). */
+  nis2?: Nis2Stand;
 }
 
 /** Wat ontbreekt er nog voor een correcte factuur? */
@@ -126,6 +128,7 @@ function Bedrijfsgegevens(props: Ctx & { a: AccountData; magNaam: boolean; magFa
       )}
 
       {a.profiel ? <ProfielForm orgId={org.id} profiel={a.profiel} mag={props.magNaam} /> : null}
+      {a.nis2 ? <Nis2Vraag orgId={org.id} n={a.nis2} mag={props.magNaam} /> : null}
 
       {d && props.magFactuur ? (
         <form class="stack" data-api={`/api/v1/organisaties/${org.id}/factuurgegevens`} data-method="PUT">
@@ -501,6 +504,59 @@ function ProfielForm(props: { orgId: string; profiel: Bedrijfsprofiel; mag: bool
           Opslaan
         </button>
       </div>
+    </form>
+  );
+}
+
+const NIS2_GEKOZEN: Record<string, string> = {
+  geldt: 'Je hebt aangegeven dat NIS2 voor jullie geldt. Daarom staat Systemen in het menu: het overzicht van kritieke systemen dat de wet vraagt.',
+  'geldt-niet': 'Je hebt aangegeven dat NIS2 niet voor jullie geldt.',
+  elders: 'Je hebt aangegeven dat jullie NIS2 al elders regelen. We herinneren je er niet meer aan.',
+};
+
+/**
+ * Geldt NIS2 (de Cyberbeveiligingswet) voor jullie? Eén zin met onze indicatie, één vraag, drie
+ * knoppen. Optioneel, en nooit een juridisch oordeel: de klant beslist (nis2.ts).
+ */
+function Nis2Vraag(props: { orgId: string; n: Nis2Stand; mag: boolean }) {
+  const { n } = props;
+  const api = `/api/v1/organisaties/${props.orgId}/nis2`;
+  return (
+    <form class="stack-sm" id="nis2" data-api={api} data-method="PUT">
+      <FormError />
+      <h3>NIS2 en de Cyberbeveiligingswet</h3>
+      {n.keuze ? <p>{NIS2_GEKOZEN[n.keuze]}</p> : <p>{n.indicatie.zin}</p>}
+      {props.mag ? (
+        n.keuze ? (
+          <div>
+            <button class="linkbtn small" type="submit" name="keuze" value="">
+              Wijzigen
+            </button>
+          </div>
+        ) : (
+          <>
+            <p class="small">Geldt NIS2 voor jullie?</p>
+            <div class="row">
+              <button class="btn secondary klein" type="submit" name="keuze" value="geldt">
+                Ja, dit geldt voor ons
+              </button>
+              <button class="btn secondary klein" type="submit" name="keuze" value="geldt-niet">
+                Nee
+              </button>
+              <button class="linkbtn small" type="submit" name="keuze" value="elders">
+                We regelen dit al elders
+              </button>
+            </div>
+          </>
+        )
+      ) : null}
+      <p class="small muted">
+        Een indicatie op branche en grootte, geen juridisch oordeel. Twijfel je?{' '}
+        <a href={NIS2_BRON.url} rel="noopener noreferrer" target="_blank">
+          Lees de uitleg van het NCSC
+        </a>
+        .
+      </p>
     </form>
   );
 }

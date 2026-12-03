@@ -26,7 +26,7 @@ import { LijstBediening, LijstGroep } from './lijstbediening.tsx';
 import { ASSET_INDELINGEN, ASSET_SORTERINGEN, ASSET_STATUS, ASSET_STATUSSEN, filterAssets, groepeerAssets, groepZin, heeftLijstFilter, sorteerAssets, statusVan, telPerStatus, type LijstFilter } from '@qbicle/platform';
 import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, tijd, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { DomeinScanBlok } from './scan.tsx';
-import { OplosBlok } from './oplossen.tsx';
+import { Gemeten, OplosBlok } from './oplossen.tsx';
 import { ChecklistVoortgang } from './acties.tsx';
 import type { Checklist, Pakketgrens, Startgids } from '@qbicle/platform';
 import { StartgidsKaart } from './startgids.tsx';
@@ -1495,8 +1495,19 @@ export function AssetPage(
       <section class="card stack" aria-labelledby="bev-kop">
         <h2 id="bev-kop">Te doen</h2>
         {props.opl?.netOpgelost.map((o) => (
-          <p class="melding ok" role="status">
-            ✓ Opgelost: {o.title}. Goed gedaan!
+          <p class="melding ok hercontrole" role="status">
+            <span class="stack-xs">
+              {o.volgendeStap ? (
+                <span>
+                  ✓ <b>Stap klaar: {o.klaar}.</b> Volgende stap: {o.volgendeStap.charAt(0).toLowerCase() + o.volgendeStap.slice(1)}. Dat staat hieronder.
+                </span>
+              ) : (
+                <span>
+                  ✓ <b>Opgelost: {o.klaar}.</b> Goed gedaan!
+                </span>
+              )}
+              {o.gemeten ? <Gemeten regels={o.gemeten} /> : null}
+            </span>
           </p>
         ))}
         {n ? (
@@ -1676,7 +1687,7 @@ export function AssetPage(
       key: 'toegankelijkheid',
       titel: 'Toegankelijkheid',
       ...toegankelijkheidTab(a.toegankelijkheid),
-      inhoud: <ToegankelijkheidSectie r={a.toegankelijkheid} site={a.asset.label} />,
+      inhoud: <ToegankelijkheidSectie r={a.toegankelijkheid} site={a.asset.label} rapportHref={a.toegankelijkheid ? `${pagina}/toegankelijkheid` : undefined} />,
     });
   }
 
@@ -2089,6 +2100,29 @@ export function DomeinenBeheer(
           {d.verified ? (
             <>
               <p class="small">Bevestigd op {datumTijd(d.verifiedAt)} via {d.verificationMethod === 'email' ? 'e-mail' : 'DNS'}.</p>
+              {props.magBeheren ? (
+                // Via mail bevestigd: voor de datalekcheck is het TXT-record nodig (Erik 2-12-2026). Via DNS: de regel terugvinden.
+                <details class="small" id={`txt-${d.name}`} data-txt-record>
+                  <summary>{d.verificationMethod === 'email' ? 'TXT-record zetten (nodig voor de datalekcheck)' : 'Jullie TXT-record'}</summary>
+                  <div class="stack-sm">
+                    <p class="small">
+                      {d.verificationMethod === 'email'
+                        ? 'Je bevestigde dit domein via e-mail. Voor de datalekcheck vragen we ook deze TXT-regel: die bewijst dat jullie de DNS beheren.'
+                        : 'Laat deze regel staan. We kijken elke dag of hij er nog is; zonder deze regel stopt onder meer de datalekcheck.'}
+                    </p>
+                    <DnsRecord name={d.instructions.dns.name} value={d.instructions.dns.value} withType />
+                    {d.verificationMethod === 'email' ? (
+                      <form class="stack-sm" data-api={`${api}/${d.id}/verificatie/dns`} data-controle="Bezig met controleren…">
+                        <div class="row">
+                          <button class="btn secondary" type="submit">
+                            Controleer de DNS-regel
+                          </button>
+                        </div>
+                      </form>
+                    ) : null}
+                  </div>
+                </details>
+              ) : null}
               {(() => {
                 const sm = ov.summaries.get(d.id);
                 return sm ? (

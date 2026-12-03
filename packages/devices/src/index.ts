@@ -17,3 +17,4 @@ export * from './lokaal.ts';
 export * from './rapport.ts';
 export * from './scanopdracht.ts';
 export * from './connector-overzicht.ts';
+export * from './beheerpoorten.ts';

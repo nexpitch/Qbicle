@@ -34,6 +34,11 @@ export const LIMITS = {
   offertePerEmail: { bucket: 'offerte-email', max: 3, windowSeconds: 86400 },
   offerteTotaal: { bucket: 'offerte-totaal', max: 60, windowSeconds: 3600 },
   supportVraagPerGebruiker: { bucket: 'support-gebruiker', max: 10, windowSeconds: 3600 },
+  datalekAdresmailPerOrg: { bucket: 'datalekadres-org', max: 10, windowSeconds: 86400 },
+  wachtwoordcheckPerGebruiker: { bucket: 'wachtwoordcheck-gebruiker', max: 30, windowSeconds: 3600 },
+  // Audit-kluis: elke poging een uploadplek te nemen telt, vóór het lezen (ook afgebroken pogingen).
+  auditUploadPerGebruiker: { bucket: 'audit-upload-gebruiker', max: 60, windowSeconds: 3600 },
+  auditUploadPerDeal: { bucket: 'audit-upload-deal', max: 100, windowSeconds: 3600 },
 } as const satisfies Record<string, Limit>;
 
 /**
