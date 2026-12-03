@@ -50,7 +50,7 @@ for wf in ai-pr-review.yml ai-securityreview.yml helpagent.yml; do
     aantal="$(jq '.workflow_runs | length' "$TMP/runs.json")"
     (( aantal > 0 )) || break
     # Nooit runs van een fork: daar draait code van buitenstaanders die zelf regels kan schrijven.
-    jq -c '.workflow_runs[] | select(.conclusion != "skipped") | select(.head_repository.full_name == .repository.full_name) | {id, attempt: .run_attempt, url: .html_url, pr: (.pull_requests[0].number // null)}' "$TMP/runs.json" > "$TMP/lijst.jsonl"
+    jq -c '.workflow_runs[] | select(.conclusion != "skipped") | select(.head_repository.full_name == .repository.full_name) | {id, attempt: .run_attempt, url: .html_url, event, pr: (.pull_requests[0].number // null)}' "$TMP/runs.json" > "$TMP/lijst.jsonl"
     while IFS= read -r run; do
       id="$(jq -r .id <<<"$run")"
       gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" > "$TMP/jobs.json"
@@ -64,6 +64,10 @@ for wf in ai-pr-review.yml ai-securityreview.yml helpagent.yml; do
         regel="$(awk '/^##\[group\]Run # api-kosten-stap/{m=NR} {l[NR]=$0}
                       END{ if (m) { for (i = m + 1; i <= NR; i++) { if (l[i] ~ /^##\[group\]/) break; if (l[i] ~ /^API-KOSTEN \{/) r = l[i] } print r } }' \
                   "$TMP/schoon.txt" | sed 's/^API-KOSTEN //')"
+        # Alleen als de kostenstap volgens GitHub zelf echt gedraaid heeft en geslaagd is; anders kan
+        # PR-code een nep-groep met een eigen regel hebben geprint.
+        stap_ok="$(jq --argjson j "$job" '[.jobs[] | select(.id == $j) | .steps[]? | select(.name | startswith("Kosten van")) | .conclusion] | any(. == "success")' "$TMP/jobs.json")"
+        [[ "$stap_ok" == true ]] || regel=""
         if [[ -z "$regel" && "$taak" == helpagent ]]; then continue; fi
         if [[ -z "$regel" ]]; then
           # Eindblok (alleen review en securityreview: daar draait geen PR-code na de action) van claude-code-action: van '"type": "result"' tot de afsluitende '}'.
@@ -94,7 +98,7 @@ for wf in ai-pr-review.yml ai-securityreview.yml helpagent.yml; do
            plafond_usd: (if .plafond_usd == null then null else (.plafond_usd | getal) end),
            beurten: (if (.beurten | type) == "number" and .beurten >= 0 then (.beurten | floor) else 0 end),
            fout: (.fout == true),
-           bron: (if .bron == "berekend" then "berekend" else "gemeten" end),
+           bron: (if .bron != "berekend" then "gemeten" elif ($taak == "helpagent" and $run.event == "pull_request") then "berekend-pr" else "berekend" end),
            pr: (if ($run.pr | type) == "number" then $run.pr else null end), run_url: $run.url}' <<<"$regel" >> "$TMP/rijen.jsonl" 2>/dev/null; then
           echo "Overgeslagen: ongeldige kostenregel in run $id ($naam)." >&2
         fi

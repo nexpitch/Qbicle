@@ -4,8 +4,7 @@ Vastgesteld 3-12-2026 (Erik: "dagelijkse kosten voor de API standaard in de cock
 welke taken veel geld kosten"). Doel: per dag, per taak en per model zien wat de Claude API kost,
 dure uitschieters vinden en dat naast het tegoed en de budgetplafonds leggen.
 
-Waar: ontwikkelcockpit, tabblad **API-kosten**
-(https://claude.ai/artifact/Suy5rKT71dCusTkdk7n35n#apikosten). Regels en model per taak:
+Waar: ontwikkelcockpit, tabblad **API-kosten**. Regels en model per taak:
 `docs/modelkeuze.md`.
 
 ## Wat er technisch kan (nagekeken 3-12-2026 in de officiële docs)
@@ -34,7 +33,9 @@ Bronnen: [Usage and Cost API](https://platform.claude.com/docs/en/manage-claude/
    hij uit het eindblok van claude-code-action in het logboek; zo staan de runs vanaf 3-12 er ook in.
    Hij slaat runs van een fork over en leest een `API-KOSTEN`-regel alleen uit de loggroep van de
    kostenstap (PR-code die zelf zo'n regel print, telt niet; de helpagent heeft geen terugval op
-   het eindblok). Hij controleert elk veld (bedrag 0 tot 1000,
+   het eindblok). De regel telt alleen als de jobs-API zegt dat de stap "Kosten van …" geslaagd is.
+   Bij een helpagent-run op een pull request komt het bedrag uit een rapport dat de PR-code zelf
+   schrijft; die rijen heten `berekend-pr` (opgave, niet gemeten). Hij controleert elk veld (bedrag 0 tot 1000,
    inspanning uit een vaste lijst, tekst hooguit 40 tekens) en slaat een ongeldige regel over.
    De cockpit toont alles als tekst, nooit als HTML.
 3. De cockpit krijgt de rijen in de database `data/team/apikosten` (één document per run, id =
