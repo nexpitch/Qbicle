@@ -73,6 +73,11 @@ jobs:
             echo "Deze PR zet bestanden in review/. Dat is gereserveerd voor de review zelf." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          if git diff --name-only "$basis...HEAD" | grep -qE '(^|/)CLAUDE(\.local)?\.md$|(^|/)\.mcp\.json$|(^|/)\.claude/' && \
+             git diff --name-only "$basis...HEAD" | grep -vE '^\.claude/(agents|hooks|rules)/|^\.claude/settings\.json$|^CLAUDE\.md$' | grep -qE '(^|/)CLAUDE(\.local)?\.md$|(^|/)\.mcp\.json$|(^|/)\.claude/'; then
+            echo "Deze PR voegt instructie- of MCP-bestanden toe buiten de vaste plekken. Handmatige review nodig." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           rm -rf review && mkdir -p review
           git diff "$basis...HEAD" > review/pr.diff
           git show "$basis:.claude/agents/architect.md" > review/architect.md
@@ -85,7 +90,7 @@ jobs:
           rm -rf .claude CLAUDE.md
           git checkout "$basis" -- .claude CLAUDE.md
           # Momentopname: na de review mag alleen review/ veranderd zijn.
-          git status --porcelain --untracked-files=all | grep -v ' review/' | sort > /tmp/voor.txt
+          git status --porcelain --untracked-files=all --ignored | cut -c4- | grep -vE '^"?review/' | sort > "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"; chmod 444 "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"
       - uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -110,10 +115,10 @@ jobs:
             "Geen bevindingen." en dan "Mergen: ja".
       - name: Alleen review/ gewijzigd
         run: |
-          git status --porcelain --untracked-files=all | grep -v ' review/' | sort > /tmp/na.txt
-          if ! diff -q /tmp/voor.txt /tmp/na.txt >/dev/null; then
+          git status --porcelain --untracked-files=all --ignored | cut -c4- | grep -vE '^"?review/' | sort > /tmp/na.txt
+          if ! diff -q "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt" /tmp/na.txt >/dev/null; then
             echo "De agent heeft bestanden buiten review/ gewijzigd; review ongeldig." | tee -a "$GITHUB_STEP_SUMMARY"
-            diff /tmp/voor.txt /tmp/na.txt | head -20
+            diff "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt" /tmp/na.txt | head -20
             exit 1
           fi
       - name: Uitkomst op geheimen controleren
