@@ -76,9 +76,10 @@ async function magToevoegen(q: Queryable, actor: UserActor, dealId: string) {
 }
 
 /** Goedkope rechtencontrole vóór een upload (deal, rol, NDA, vlag), zonder iets te lezen of op te slaan. */
-export async function magBewijsToevoegen(p: Platform, userId: string, dealId: string): Promise<void> {
+export async function magBewijsToevoegen(p: Platform, userId: string, dealId: string): Promise<'verkoper' | 'koper'> {
   if (!isUuid(dealId)) throw notFound('Deze deal');
-  await magToevoegen(p.pool, { userId } as UserActor, dealId);
+  const d = await magToevoegen(p.pool, { userId } as UserActor, dealId);
+  return d.toegang.rol === 'verkoper' ? 'verkoper' : 'koper';
 }
 
 async function magLezen(q: Queryable, userId: string, dealId: string) {
@@ -226,6 +227,19 @@ async function slotGebruiker(q: Queryable, userId: string) {
 async function perUur(q: Queryable, userId: string, acties: string[], max: number, wat: string) {
   const r = await one<{ n: number }>(q, `SELECT count(*)::int AS n FROM audit_log WHERE actor_user_id = $1 AND action = ANY($2) AND at > now() - interval '1 hour'`, [userId, acties]);
   if ((r?.n ?? 0) >= max) throw new PlatformError('conflict', `Je hebt het afgelopen uur al ${max} keer ${wat}. Probeer het later opnieuw.`);
+}
+
+/**
+ * Een plek voor een echte koppelpoging, vóór DNS en vóór elke aanvraag bij Microsoft of Google:
+ * in één transactie met een slot per gebruiker, zodat aanvragen die tegelijk binnenkomen ook meetellen
+ * (10 per uur).
+ */
+async function reserveerKoppeling(p: Platform, actor: UserActor, organizationId: string, dealId: string, bron: KluisBron) {
+  await withTransaction(p.pool, async (q) => {
+    await slotGebruiker(q, actor.userId);
+    await perUur(q, actor.userId, ['deal.koppeling_aanvraag'], 10, 'een koppeling geprobeerd');
+    await audit(q, actor, { organizationId, action: 'deal.koppeling_aanvraag', subject: dealId, detail: { bron } });
+  });
 }
 
 /** Eén melding voor elke mislukte eigendoms- of rechtencontrole: verschillen zouden verraden of een bedrijf de Audit-app ooit toeliet. */
@@ -441,7 +455,7 @@ export async function verbindDealM365(p: Platform, actor: UserActor, dealId: str
   } else {
     try {
       alleenVerkoper(d.toegang.rol);
-      await perUur(p.pool, actor.userId, ['deal.koppeling_gelezen', 'deal.koppeling_mislukt'], 10, 'een koppeling geprobeerd');
+      await reserveerKoppeling(p, actor, d.organizationId, dealId, 'microsoft365');
       await eigenKoppeling(p.pool, actor, dealId, 'microsoft365');
       const domeinen = await gelogd(p, actor, d.organizationId, dealId, 'microsoft365', () => echteDomeinen(p, dealId, d.domeinen));
       const tenants = await Promise.all(domeinen.map((x) => tenantVanDomein(x, { fetch: opts.fetch })));
@@ -490,22 +504,23 @@ function googleSleutel() {
 export async function verbindDealGoogle(p: Platform, actor: UserActor, dealId: string, beheerder: string, opts: { modus?: KoppelModus; client?: GoogleClient; clientId?: string | null } = {}): Promise<DealKoppeling> {
   const adres = beheerder.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adres) || adres.length > 254) throw new PlatformError('ongeldige_invoer', 'Vul het mailadres van een Google-beheerder in.');
+  // Alleen het domein van de beheerder bewaren, nooit het mailadres (dataminimalisatie).
+  const beheerderDomein = adres.split('@')[1]!;
   const d = await magToevoegen(p.pool, actor, dealId);
   const modus = opts.modus ?? kluisKoppelModus('google');
   if (modus === 'uit') throw new PlatformError('conflict', 'De koppeling met Google Workspace is in Audit nog niet beschikbaar.');
   let k: Parameters<typeof bewaarKoppeling>[5];
   let gelezenDomeinen: string[] = [];
   if (modus === 'test') {
-    k = { tenant: adres, tenantNaam: 'voorbeeld.nl (nagebootst)', status: 'gelezen', melding: 'Testomgeving: nagebootste gegevens, geen echte Workspace.', controles: kluisControlesGoogle(beoordeelWorkspace(testRuwWorkspace(), GOOGLE_TEST_NU)), test: true };
+    k = { tenant: beheerderDomein, tenantNaam: 'voorbeeld.nl (nagebootst)', status: 'gelezen', melding: 'Testomgeving: nagebootste gegevens, geen echte Workspace.', controles: kluisControlesGoogle(beoordeelWorkspace(testRuwWorkspace(), GOOGLE_TEST_NU)), test: true };
   } else {
     try {
       alleenVerkoper(d.toegang.rol);
-      await perUur(p.pool, actor.userId, ['deal.koppeling_gelezen', 'deal.koppeling_mislukt'], 10, 'een koppeling geprobeerd');
+      await reserveerKoppeling(p, actor, d.organizationId, dealId, 'google');
       await eigenKoppeling(p.pool, actor, dealId, 'google');
       const domeinen = await gelogd(p, actor, d.organizationId, dealId, 'google', async () => {
         const bewezen = await echteDomeinen(p, dealId, d.domeinen);
         // Alleen een beheerder van een bewezen domein; anders vragen we Google niets.
-        const beheerderDomein = adres.split('@')[1]!;
         if (!bewezen.some((x) => beheerderDomein === x || beheerderDomein.endsWith(`.${x}`))) {
           throw new PlatformError('ongeldige_invoer', `Gebruik het adres van een beheerder op ${bewezen.join(' of ')} (het domein met het TXT-record).`);
         }
@@ -516,10 +531,10 @@ export async function verbindDealGoogle(p: Platform, actor: UserActor, dealId: s
       await delegatieNaAanmaken(client, opts.clientId !== undefined ? opts.clientId : kluisGoogleClientId(), await toestemmingNietVoor(p.pool, 'google', domeinen, dealId, d.aangemaaktOp), domeinen);
       gelezenDomeinen = domeinen;
       const r = await leesWorkspaceVoorOrganisatie(client, domeinen);
-      k = { tenant: adres, tenantNaam: r.hoofddomein, status: 'gelezen', melding: `Workspace hoort bij ${r.hoofddomein}.`, controles: kluisControlesGoogle(beoordeelWorkspace(r)), test: false };
+      k = { tenant: beheerderDomein, tenantNaam: r.hoofddomein, status: 'gelezen', melding: `Workspace hoort bij ${r.hoofddomein}.`, controles: kluisControlesGoogle(beoordeelWorkspace(r)), test: false };
     } catch (e) {
       if (!(e instanceof GoogleFout)) throw e;
-      k = { tenant: adres, tenantNaam: null, status: 'mislukt', melding: KOPPELING_MISLUKT, controles: [], test: false };
+      k = { tenant: beheerderDomein, tenantNaam: null, status: 'mislukt', melding: KOPPELING_MISLUKT, controles: [], test: false };
     }
   }
   await bewaarKoppeling(p.pool, actor, d.organizationId, dealId, 'google', k, d.toegang.rol);

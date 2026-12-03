@@ -451,6 +451,19 @@ describe('controle van uploads blijft snel bij kwaadwillige bestanden', () => {
     expect(pdfRisico(Buffer.from('%PDF-1.7\n1 0 obj << /AcroForm << /X#46A 12 0 R >> >> endobj'))).toBeTruthy();
   });
 
+  it('kapotte %-code in een purl: pakket overslaan, geen serverfout', () => {
+    const sbom = (purls: string[]) => JSON.stringify({ bomFormat: 'CycloneDX', components: purls.map((purl) => ({ purl })) });
+    expect(leesManifest('bom.json', sbom(['pkg:npm/%E0%A4%A', 'pkg:npm/lodash@4.17.21'])).pakketten.map((x) => x.naam)).toEqual(['lodash']);
+    expect(leesManifest('bom.json', sbom(['pkg:npm/lodash@%E0%A4%A', 'pkg:npm/%40scope/naam@1.0.0'])).pakketten.map((x) => x.naam)).toEqual(['@scope/naam']);
+    expect(() => leesManifest('bom.json', sbom(['pkg:npm/%E0%A4%A']))).toThrow(/geen bibliotheken/);
+  });
+
+  it('functies zonder rechtencontrole zijn niet openbaar in het pakket', async () => {
+    const pakket = await import('../src/index.ts');
+    for (const naam of ['dealToegangIntern', 'dealBewijsIntern', 'onthoudLezing', 'toestemmingNietVoor']) expect(naam in pakket).toBe(false);
+    expect('getDealBewijs' in pakket).toBe(true);
+  });
+
   it('pdf met duizenden lege streams zonder obj is binnen de tijd', () => {
     const pdf = Buffer.from('%PDF-1.7\n' + 'stream\nendstream\n'.repeat(200_000) + '%%EOF', 'latin1');
     const t = Date.now();

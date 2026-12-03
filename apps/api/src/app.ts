@@ -528,6 +528,27 @@ export function neemUploadPlek(userId: string, dealId: string, afbreken: () => v
   };
 }
 
+/**
+ * Minimumsnelheid: is er na UPLOAD_TRAAG_MS minder dan UPLOAD_TRAAG_BYTES binnen (en loopt de aanvraag nog),
+ * dan breken we af. Zo houdt wie bijna niets verstuurt een plek geen 30 seconden vast.
+ */
+const UPLOAD_TRAAG_MS = 10_000;
+const UPLOAD_TRAAG_BYTES = 100_000;
+export function minimumSnelheid(
+  incoming: { complete?: boolean; socket?: { bytesRead?: number } } | undefined,
+  afbreken: () => void,
+  ms = UPLOAD_TRAAG_MS,
+  minBytes = UPLOAD_TRAAG_BYTES,
+) {
+  const start = incoming?.socket?.bytesRead ?? 0;
+  const t = setTimeout(() => {
+    // Al helemaal binnen (bijvoorbeeld een kleine lijst die nog bij OSV wordt getoetst): niet afbreken.
+    if (incoming?.socket && !incoming.complete && (incoming.socket.bytesRead ?? 0) - start < minBytes) afbreken();
+  }, ms);
+  t.unref?.();
+  return t;
+}
+
 /** Grens op de grootte van de aanvraag, vóórdat we iets in het geheugen lezen. */
 const grens = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ fout: 'te_groot', bericht: 'Het bestand is te groot.' }, 413) });
 
@@ -1244,25 +1265,29 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     return c.json({ bericht: 'Opgeslagen.' });
   });
   // Uploads naar de kluis: eerst goedkoop de rechten (deal, rol, vlag), dan een plek, dan pas inlezen.
-  const magUploaden: MiddlewareHandler<Env> = async (c, next) => {
-    await magBewijsToevoegen(p, user(c).userId, param(c, 'deal'));
-    await next();
-  };
+  /** Eerst de rechten (deal, rol, NDA, betaald), dan de limiet, dan pas een plek en inlezen. */
   const uploadPlek: MiddlewareHandler<Env> = async (c, next) => {
-    // Te lang bezig: verbinding dicht, zodat het lezen stopt en het geheugen vrijkomt (alleen onder de echte server).
-    const incoming = (c.env as { incoming?: { destroy?: (e?: Error) => void } } | undefined)?.incoming;
+    const kant = await magBewijsToevoegen(p, user(c).userId, param(c, 'deal'));
+    // Te lang of te traag: verbinding dicht, zodat het lezen stopt en het geheugen vrijkomt (alleen onder de echte server).
+    const incoming = (c.env as { incoming?: { destroy?: (e?: Error) => void; complete?: boolean; socket?: { bytesRead?: number } } } | undefined)?.incoming;
+    const afbreken = (reden: string) => incoming?.destroy?.(new Error(reden));
     // Elke poging telt mee vóór het lezen, zodat steeds opnieuw beginnen na het afbreken ook ophoudt.
     await hit(p.pool, LIMITS.auditUploadPerGebruiker, user(c).userId);
     await hit(p.pool, LIMITS.auditUploadPerDeal, param(c, 'deal'));
-    const geefVrij = neemUploadPlek(user(c).userId, param(c, 'deal'), () => incoming?.destroy?.(new Error('upload te langzaam')));
+    // Eén plek per deal per kant: een verkoper die traag uploadt, houdt de koperskant niet tegen (en andersom).
+    const geefVrij = neemUploadPlek(user(c).userId, `${param(c, 'deal')}:${kant}`, () => {
+      if (!incoming?.complete) afbreken('upload te langzaam');
+    });
     if (!geefVrij) return c.json({ fout: 'druk', bericht: 'Er loopt al een upload, of het is even druk. Probeer het over een minuut opnieuw.' }, 503);
+    const traag = minimumSnelheid(incoming, () => afbreken('upload te traag'));
     try {
       await next();
     } finally {
+      clearTimeout(traag);
       geefVrij();
     }
   };
-  v1.post('/audit/deals/:deal/documenten', requireUser, magUploaden, uploadPlek, grens(7_200_000), async (c) => {
+  v1.post('/audit/deals/:deal/documenten', requireUser, uploadPlek, grens(7_200_000), async (c) => {
     const input = await body(c, schemas.dealDocument);
     const r = await uploadDealDocument(p, user(c), param(c, 'deal'), { onderwerp: input.onderwerp, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null });
     return c.json({ id: r.id, bericht: 'Document in de kluis gezet.' }, 201);
@@ -1271,7 +1296,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     await deleteDealDocument(p, user(c), param(c, 'deal'), param(c, 'doc'));
     return c.body(null, 204);
   });
-  v1.post('/audit/deals/:deal/bibliotheken', requireUser, magUploaden, uploadPlek, grens(4_300_000), async (c) => {
+  v1.post('/audit/deals/:deal/bibliotheken', requireUser, uploadPlek, grens(4_300_000), async (c) => {
     const input = await body(c, schemas.dealBibliotheek);
     const r = await uploadDealBibliotheek(p, user(c), param(c, 'deal'), { applicatie: input.applicatie, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null, osv: Boolean(input.osv) });
     return c.json({ id: r.id, bericht: `Gelezen: ${r.oordeel.zin}` }, 201);
