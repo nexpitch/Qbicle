@@ -388,6 +388,9 @@ function toScoreFinding(f: FindingRow, a: AssetRow, vulns: VulnRow[], kritiek = 
   };
 }
 
+/** Volgorde van acties: urgentie eerst. "Nog niet zeker" (telt niet mee) na "Mag wachten". */
+const ACTIE_VOLGORDE: Record<Level, number> = { crit: 0, warn: 1, info: 2, unk: 3, ok: 4 };
+
 function levelFromWeight(weight: number, kev: boolean): Level {
   if (kev || weight >= CRIT_WEIGHT) return 'crit';
   return weight > 0 ? 'warn' : 'unk';
@@ -729,7 +732,10 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
         ...(kritiek ? { kritiek } : {}),
       };
     })
-    .sort((x, y) => y.weight - x.weight);
+    // Eerst op urgentie (Nu doen, Binnenkort, Mag wachten, Nog niet zeker), dan op gewicht
+    // (Erik 3-12-2026). Alleen op gewicht kon een "Mag wachten" boven een "Nu doen" staan,
+    // bijvoorbeeld een lek dat actief misbruikt wordt maar weinig weegt.
+    .sort((x, y) => ACTIE_VOLGORDE[x.level] - ACTIE_VOLGORDE[y.level] || y.weight - x.weight);
 
   // Stand per domein: zwaarste actie die over een asset van dat domein gaat.
   const domeinRijen = await many<{ id: string; name: string; verified_at: Date | null }>(

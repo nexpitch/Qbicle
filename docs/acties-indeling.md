@@ -66,4 +66,4 @@ van de actie; bij lichte punten (niveau `info`) ontbrak het door een fout. Erik 
 - **Rustiger kaart**: één rij knoppen (Afvinken, Ik pak het op of Terugzetten, link "Zo los je het
   op"), daaronder één dunne regel met Uitstellen, Notitie of toewijzen en Bekijk in logboek. Wat je
   openklapt krijgt de hele breedte. Voor/na in `/mnt/project-files/actie-urgentie/`.
-- Nog open (besluit Erik): sorteren op niveau en dan gewicht, in plaats van alleen gewicht.
+- **Volgorde**: acties eerst op urgentie (Nu doen, Binnenkort, Mag wachten, Nog niet zeker), dan op gewicht (`ACTIE_VOLGORDE` in dashboard.ts). Daardoor staat een "Nu doen" ook bovenaan het overzicht als hij weinig weegt.
