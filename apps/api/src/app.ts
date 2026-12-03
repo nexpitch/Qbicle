@@ -157,7 +157,7 @@ import {
   DEAL_ROLLEN,
 } from '@qbicle/platform';
 import { createNodeNet, type Net } from '@qbicle/scanner';
-import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetBedrijfskern, zetKritiek } from '@qbicle/platform';
+import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetBedrijfskern, zetKritiek, zetNis2 } from '@qbicle/platform';
 import { blokkeerLid, deblokkeerLid, listGeblokkeerd, verwijderGeblokkeerdLid } from '@qbicle/platform';
 import { vraagOfferteAan } from '@qbicle/platform';
 import { accepteerPartnervoorwaarden, bevestigItPartner, getJeItPartners, getPartnerAccount, getTeDoen, slaPartnerProfielOp } from '@qbicle/platform';
@@ -754,6 +754,12 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.put('/organisaties/:org/bedrijfsprofiel', requireUser, async (c) => {
     const input = await body(c, z.object({ branche: z.string().max(40).optional(), medewerkers: z.string().max(10).optional() }));
     return c.json(await zetBedrijfsprofiel(p, user(c), param(c, 'org'), input));
+  });
+
+  // NIS2 / Cyberbeveiligingswet: de klant zegt zelf of het geldt (optioneel).
+  v1.put('/organisaties/:org/nis2', requireUser, async (c) => {
+    const input = await body(c, z.object({ keuze: z.string().max(20) }));
+    return c.json(await zetNis2(p, user(c), param(c, 'org'), input.keuze));
   });
 
   // Lege organisatie verwijderen: alleen de eigenaar, alleen zonder gegevens, betaalgeschiedenis

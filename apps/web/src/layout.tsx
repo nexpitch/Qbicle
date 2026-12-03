@@ -38,7 +38,7 @@ export interface PageUser {
 export interface NavOrg {
   id: string;
   name: string;
-  /** Systemen als eigen menu-item: Business-pakket of vanaf 51 medewerkers (systemenTonen). */
+  /** Systemen als eigen menu-item: NIS2 geldt volgens de klant, of Business/Corporate zonder keuze (nis2Stand). */
   systemen?: boolean;
 }
 

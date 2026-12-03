@@ -15,6 +15,8 @@ const BRONNEN: { naam: string; url: string; waarvoor: string }[] = [
   { naam: 'endoflife.date', url: 'https://endoflife.date', waarvoor: 'tot wanneer software updates krijgt' },
   { naam: 'WordPress.org', url: 'https://wordpress.org', waarvoor: 'actuele versies van WordPress, plug-ins en thema’s' },
   { naam: 'Certificate Transparency (crt.sh)', url: 'https://crt.sh', waarvoor: 'certificaten en subdomeinen van je domeinen' },
+  { naam: 'NIS2-richtlijn (EUR-Lex)', url: 'https://eur-lex.europa.eu/eli/dir/2022/2555/oj', waarvoor: 'welke sectoren en welke grootte onder NIS2 vallen, voor de indicatie bij "Geldt NIS2 voor jullie?"' },
+  { naam: 'NCSC: Cyberbeveiligingswet', url: 'https://www.ncsc.nl/api/media/sites/default/files/Informatiebrochure%20Cyberbeveiligingswet.pdf', waarvoor: 'de Nederlandse uitwerking van NIS2' },
   {
     naam: 'Open Cookie Database',
     url: 'https://github.com/jkwakman/Open-Cookie-Database',

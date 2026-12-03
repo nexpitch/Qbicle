@@ -28,7 +28,8 @@ import {
   sterkBevestigdeDomeinen,
   getKantooraansluiting,
   listSystemen,
-  systemenAlsOnderdeel,
+  nis2VoorMenu,
+  getNis2,
   getBedrijfskern,
   listCloudPartijen,
   getBilling,
@@ -584,7 +585,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     // Voor "Kies een organisatie": de laatst geopende staat bovenaan. De verwijderpagina telt
     // niet mee, anders lijkt een lege organisatie ineens de actieve.
     if (opts.telAlsGebruik !== false) await markOrganizationUsed(p, s.user.id, org.id).catch(() => undefined);
-    const systemen = await systemenAlsOnderdeel(p, org.id).catch(() => false);
+    const systemen = await nis2VoorMenu(p, org.id).then((n) => n.systemenInMenu, () => false);
     return { s, org: { id: org.id, name: org.name, systemen }, user: s.user, access: org.access };
   };
 
@@ -612,7 +613,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const magWijzigen = Boolean(access && can(access, 'org:wijzigen'));
     // Websites waarop de scan zelf gehoste WordPress zag: dan meteen de stap "Verbind WordPress".
     const wpSites = d.assets.filter((a) => a.type === 'website' && a.platform?.status === 'herkend' && a.platform.naam === 'WordPress');
-    const [leden, uitnodigingen, contacten, keuzes, wpGekoppeld, wpGrens, profiel, kern] = await Promise.all([
+    const [leden, uitnodigingen, contacten, keuzes, wpGekoppeld, wpGrens, profiel, kern, nis2] = await Promise.all([
       listMembers(p, ctx.s.user.id, ctx.org.id).catch(() => []),
       magWijzigen ? listInvitations(p, ctx.s.user.id, ctx.org.id).catch(() => []) : Promise.resolve([]),
       listContacts(p, ctx.s.user.id, ctx.org.id).catch(() => []),
@@ -621,6 +622,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       wpSites.length ? pakketgrens(p, ctx.org.id, 'wordpress') : Promise.resolve(null),
       getBedrijfsprofiel(p, ctx.s.user.id, ctx.org.id),
       getBedrijfskern(p, ctx.s.user.id, ctx.org.id),
+      getNis2(p, ctx.s.user.id, ctx.org.id),
     ]);
     const gids = bouwStartgids({
       base: `/o/${ctx.org.id}`,
@@ -631,6 +633,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       uitnodigingen: uitnodigingen.length,
       lekContact: contacten.some((x) => x.kind === 'security'),
       bedrijfsprofiel: profielCompleet(profiel),
+      nis2: { vragen: nis2.checkVragen, gekozen: nis2.keuze !== null, zin: nis2.indicatie.zin },
       handmatig: keuzes,
       scanAdressen,
       wordpress: wpGrens ? [] : wpSites.map((a) => ({ assetId: a.id, site: a.label, gekoppeld: wpGekoppeld.has(a.id) })),
@@ -902,6 +905,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
           pakketNaam: pakket ? pakket.naam : null,
           magVerwijderen,
           profiel,
+          nis2: await getNis2(p, uid, ctx.org.id),
         }}
       />,
     );
