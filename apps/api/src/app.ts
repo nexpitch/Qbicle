@@ -856,7 +856,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/organisaties/:org/samenvoegen', requireUser, async (c) => {
     const input = await body(
       c,
-      z.object({ naar: z.string().max(40), bevestigd: z.union([z.literal('ja'), z.literal(true)]).optional(), toegang: z.string().max(2000).optional() }),
+      z.object({ naar: z.string().max(40), bevestigd: z.union([z.literal('ja'), z.literal(true)]).optional(), toegang: z.string().max(64) }),
     );
     const r = await mergeOrganizations(p, user(c), param(c, 'org'), input.naar, { bevestigd: input.bevestigd !== undefined, toegang: input.toegang });
     return c.json(r);

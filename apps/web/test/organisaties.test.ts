@@ -141,11 +141,14 @@ describe.skipIf(!hasDb)('organisatiekeuze in de web-app', () => {
       expect(pagina).toContain('Wissel om');
       // Ongeldige ids geven "niet gevonden", geen foutpagina met details.
       expect((await web.request('/organisaties/samenvoegen?van=x&naar=y', { headers: { cookie } })).status).toBe(404);
-      expect(pagina).toContain('name="toegang" value="0|"');
+      const toegang = /name="toegang" value="([0-9a-f]{32})"/.exec(pagina)?.[1];
+      expect(toegang).toBeTruthy();
 
-      expect((await req(`/api/v1/organisaties/${kopie}/samenvoegen`, 'POST', { naar: blijft }, cookie)).status).toBe(400);
+      expect((await req(`/api/v1/organisaties/${kopie}/samenvoegen`, 'POST', { naar: blijft, toegang }, cookie)).status).toBe(400);
+      // Zonder vingerafdruk van wie erbij kan: geweigerd (de pagina moet getoond zijn).
+      expect((await req(`/api/v1/organisaties/${kopie}/samenvoegen`, 'POST', { naar: blijft, bevestigd: 'ja' }, cookie)).status).toBe(400);
       expect((await p.pool.query('SELECT 1 FROM organization WHERE id = $1', [kopie])).rowCount).toBe(1);
-      const ok = await req(`/api/v1/organisaties/${kopie}/samenvoegen`, 'POST', { naar: blijft, bevestigd: 'ja' }, cookie);
+      const ok = await req(`/api/v1/organisaties/${kopie}/samenvoegen`, 'POST', { naar: blijft, bevestigd: 'ja', toegang }, cookie);
       expect(ok.status, await ok.clone().text()).toBe(200);
       expect((await p.pool.query('SELECT 1 FROM organization WHERE id = $1', [kopie])).rowCount).toBe(0);
       expect((await p.pool.query("SELECT organization_id FROM domain WHERE name = 'samen-bv.nl'")).rows[0].organization_id).toBe(blijft);

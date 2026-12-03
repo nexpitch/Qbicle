@@ -22,7 +22,7 @@ import { loginAs } from './support/users.ts';
 
 describe('vlag QBICLE_ORG_SAMENVOEGEN', () => {
   it('standaard uit, aan voor iedereen of voor een lijst gebruikers', () => {
-    expect(samenvoegenAan('u1', {})).toBe(false);
+    expect(samenvoegenAan('u1', { toegang: '' })).toBe(false);
     expect(samenvoegenAan('u1', { QBICLE_ORG_SAMENVOEGEN: 'uit' })).toBe(false);
     expect(samenvoegenAan('u1', { QBICLE_ORG_SAMENVOEGEN: 'aan' })).toBe(true);
     expect(samenvoegenAan('u1', { QBICLE_ORG_SAMENVOEGEN: 'u2, u1' })).toBe(true);
@@ -90,6 +90,8 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
     await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')", [id, eigenaar.userId]);
     return id;
   }
+  const vinger = async (van = kopie, naar = blijft) =>
+    (await organizationMergeInfo(p, erik.userId, van, naar).catch(() => ({ naarToegang: { vingerafdruk: 'x' } }))).naarToegang.vingerafdruk;
   const tel = async (sql: string, args: unknown[]) => (await p.pool.query(sql, args)).rows[0].n as number;
 
   beforeAll(async () => {
@@ -130,7 +132,7 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
     expect(info.van.domeinen).toEqual([`nexpitch${n}.com`, `nexpitch${n}.nl`]);
     expect(info.van.scans).toBe(1);
 
-    const r = await mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true });
+    const r = await mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: await vinger() });
     expect(r).toMatchObject({ naar: blijft, domeinen: 2 });
 
     // De kopie is weg; er is nog één nexpitch, met alle drie de domeinen en de scan.
@@ -164,25 +166,25 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
 
   it('zonder aangevinkte bevestiging verandert er niets', async () => {
     await p.pool.query("INSERT INTO domain (organization_id, name, verification_token) VALUES ($1, $2, 'x')", [kopie, `zonder${n}.nl`]);
-    await expect(mergeOrganizations(p, erik, kopie, blijft, {})).rejects.toMatchObject({ code: 'ongeldige_invoer' });
-    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: false })).rejects.toMatchObject({ code: 'ongeldige_invoer' });
+    await expect(mergeOrganizations(p, erik, kopie, blijft, { toegang: '' })).rejects.toMatchObject({ code: 'ongeldige_invoer' });
+    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: false, toegang: '' })).rejects.toMatchObject({ code: 'ongeldige_invoer' });
     expect((await listOrganizationsForUser(p, erik.userId)).map((o) => o.id).sort()).toEqual([blijft, kopie].sort());
     expect(await tel('SELECT count(*)::int AS n FROM domain WHERE organization_id = $1', [kopie])).toBe(1);
   });
 
   it('een lege kopie samenvoegen kan ook', async () => {
-    await mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true });
+    await mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: await vinger() });
     expect((await listOrganizationsForUser(p, erik.userId)).map((o) => o.id)).toEqual([blijft]);
   });
 
   it('niet bij een andere naam, één organisatie, of als de vlag uit staat', async () => {
     const ander = (await createOrganization(p, erik, { name: 'Ander bedrijf', kind: 'klant' })).id;
     expect((await organizationMergeInfo(p, erik.userId, ander, blijft)).blokkades.join(' ')).toMatch(/dezelfde naam/);
-    await expect(mergeOrganizations(p, erik, ander, blijft, { bevestigd: true })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(mergeOrganizations(p, erik, ander, blijft, { bevestigd: true, toegang: await vinger() })).rejects.toMatchObject({ code: 'conflict' });
     await expect(organizationMergeInfo(p, erik.userId, blijft, blijft)).rejects.toMatchObject({ code: 'ongeldige_invoer' });
     process.env.QBICLE_ORG_SAMENVOEGEN = 'iemand-anders';
     try {
-      await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/staat nog niet aan/) });
+      await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: await vinger() })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/staat nog niet aan/) });
     } finally {
       process.env.QBICLE_ORG_SAMENVOEGEN = 'aan';
     }
@@ -192,7 +194,7 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
     await p.pool.query("INSERT INTO domain (organization_id, name, verification_token) VALUES ($1, $3, 'x'), ($2, $3, 'y')", [blijft, kopie, `beide${n}.nl`]);
     const info = await organizationMergeInfo(p, erik.userId, kopie, blijft);
     expect(info.blokkades.join(' ')).toMatch(new RegExp(`beide${n}\\.nl staat in allebei`));
-    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: await vinger() })).rejects.toMatchObject({ code: 'conflict' });
   });
 
   it('niet als de kopie betaald heeft of een lopend abonnement heeft', async () => {
@@ -200,7 +202,7 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
     await checkoutSubscription(p, erik, kopie);
     const info = await organizationMergeInfo(p, erik.userId, kopie, blijft);
     expect(info.blokkades.join(' ')).toMatch(/betalingen/);
-    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: await vinger() })).rejects.toMatchObject({ code: 'conflict' });
     expect(await tel('SELECT count(*)::int AS n FROM organization WHERE id = $1', [kopie])).toBe(1);
   });
 
@@ -209,11 +211,11 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
     await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $3, 'beheerder'), ($2, $3, 'beheerder')", [blijft, kopie, collega.userId]);
     // Een beheerder (of lezer, of IT-partner) ziet de pagina niet eens: de blokkades verraden abonnement en betalingen.
     await expect(organizationMergeInfo(p, collega.userId, kopie, blijft)).rejects.toMatchObject({ code: 'geen_toegang' });
-    await expect(mergeOrganizations(p, collega, kopie, blijft, { bevestigd: true })).rejects.toMatchObject({ code: 'geen_toegang' });
+    await expect(mergeOrganizations(p, collega, kopie, blijft, { bevestigd: true, toegang: await vinger() })).rejects.toMatchObject({ code: 'geen_toegang' });
     // Voor Erik zelf blokkeert de collega in de kopie ook: die zou zijn toegang verliezen.
     expect((await organizationMergeInfo(p, erik.userId, kopie, blijft)).blokkades.join(' ')).toMatch(/andere gebruiker/);
     const vreemde = await loginAs(p, `vreemde${n}@elders.nl`);
-    await expect(mergeOrganizations(p, vreemde, kopie, blijft, { bevestigd: true })).rejects.toMatchObject({ code: 'niet_gevonden' });
+    await expect(mergeOrganizations(p, vreemde, kopie, blijft, { bevestigd: true, toegang: await vinger() })).rejects.toMatchObject({ code: 'niet_gevonden' });
   });
 
   it('een botsing die niet rij voor rij te ontdubbelen is: niets veranderd, geen tabel kwijt', async () => {
@@ -222,7 +224,7 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
       "INSERT INTO cloud_partij (organization_id, eigen_naam, soort) VALUES ($1, 'Mijn NAS', 'nas'), ($2, 'mijn nas', 'nas'), ($2, 'Eigen server', 'hosting')",
       [blijft, kopie],
     );
-    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/niets veranderd/) });
+    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: await vinger() })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/niets veranderd/) });
     expect(await tel('SELECT count(*)::int AS n FROM cloud_partij WHERE organization_id = $1', [kopie])).toBe(2);
     expect(await tel('SELECT count(*)::int AS n FROM domain WHERE organization_id = $1', [kopie])).toBe(1);
     expect(await tel('SELECT count(*)::int AS n FROM organization WHERE id = $1', [kopie])).toBe(1);
@@ -250,7 +252,7 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
       [kopie],
     );
     expect((await organizationMergeInfo(p, erik.userId, kopie, blijft)).blokkades.join(' ')).toMatch(/meldkanalen/);
-    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: await vinger() })).rejects.toMatchObject({ code: 'conflict' });
   });
 
   it('laat zien wie er daarna bij de gegevens kan (gebruikers van de organisatie die blijft)', async () => {
@@ -258,7 +260,7 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
     await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'lezer')", [blijft, collega.userId]);
     const info = await organizationMergeInfo(p, erik.userId, kopie, blijft);
     expect(info.blokkades).toEqual([]);
-    expect(info.naarToegang).toEqual({ gebruikers: 1, itPartners: [] });
+    expect(info.naarToegang).toMatchObject({ gebruikers: 1, itPartners: [] });
   });
 
   it('een lezer of IT-partner van de klant krijgt geen samenvoeginfo (ook niet met dezelfde id twee keer)', async () => {
@@ -277,11 +279,11 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
   });
 
   it('is de toegang veranderd sinds de pagina werd getoond, dan eerst opnieuw laten zien', async () => {
-    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: '3|Iemand' })).rejects.toMatchObject({
+    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: 'oud' })).rejects.toMatchObject({
       code: 'conflict',
       message: expect.stringMatching(/Ververs de pagina/),
     });
     expect(await tel('SELECT count(*)::int AS n FROM organization WHERE id = $1', [kopie])).toBe(1);
-    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: '0|' })).resolves.toMatchObject({ naar: blijft });
+    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: await vinger() })).resolves.toMatchObject({ naar: blijft });
   });
 });

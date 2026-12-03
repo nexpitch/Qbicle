@@ -303,7 +303,7 @@ export interface SamenvoegInfo {
   /** De kopie heeft een proefperiode die stopt (het pakket van `naar` blijft gelden). */
   proefStopt: boolean;
   /** Wie na het samenvoegen ook bij de gegevens van de kopie kan (via de organisatie die blijft). */
-  naarToegang: { gebruikers: number; itPartners: string[] };
+  naarToegang: { gebruikers: number; itPartners: string[]; vingerafdruk: string };
 }
 
 /**
@@ -496,11 +496,14 @@ async function mergeInfo(q: Queryable, userId: string, vanId: string, naarId: st
   }
   const r = await samenvoegBlokkades(q, userId, vanId, naarId);
   blokkades.push(...r.blokkades);
-  const toegang = await one<{ gebruikers: number; partners: string[] | null }>(
+  const toegang = await one<{ gebruikers: number; partners: string[] | null; vingerafdruk: string }>(
     q,
     `SELECT (SELECT count(*)::int FROM membership WHERE organization_id = $1 AND user_id <> $2) AS gebruikers,
             (SELECT array_agg(o.name ORDER BY o.name) FROM partner_access pa JOIN organization o ON o.id = pa.partner_org_id
-              WHERE pa.client_org_id = $1 AND pa.revoked_at IS NULL) AS partners`,
+              WHERE pa.client_org_id = $1 AND pa.revoked_at IS NULL) AS partners,
+            md5(coalesce((SELECT string_agg(user_id::text, ',' ORDER BY user_id) FROM membership WHERE organization_id = $1), '') || '|' ||
+                coalesce((SELECT string_agg(partner_org_id::text, ',' ORDER BY partner_org_id) FROM partner_access
+                           WHERE client_org_id = $1 AND revoked_at IS NULL), '')) AS vingerafdruk`,
     [naarId, userId],
   );
   const strip = ({ kind: _k, ...k }: SamenvoegKant & { kind: string }): SamenvoegKant => k;
@@ -509,13 +512,13 @@ async function mergeInfo(q: Queryable, userId: string, vanId: string, naarId: st
     naar: strip(naar),
     blokkades,
     proefStopt: r.proef,
-    naarToegang: { gebruikers: toegang!.gebruikers, itPartners: toegang!.partners ?? [] },
+    naarToegang: { gebruikers: toegang!.gebruikers, itPartners: toegang!.partners ?? [], vingerafdruk: toegang!.vingerafdruk },
   };
 }
 
-/** Korte vingerafdruk van wie er na het samenvoegen bij de gegevens kan (meegestuurd door de pagina). */
+/** Vingerafdruk van wie er na het samenvoegen bij de gegevens kan (ids van gebruikers en partners). */
 export function toegangVingerafdruk(t: SamenvoegInfo['naarToegang']): string {
-  return `${t.gebruikers}|${t.itPartners.join(',')}`;
+  return t.vingerafdruk;
 }
 
 /** Unieke sleutels (alleen gewone kolommen) per tabel die organization_id bevatten. */
@@ -555,7 +558,7 @@ export async function mergeOrganizations(
   actor: UserActor,
   vanId: string,
   naarId: string,
-  bevestiging: { bevestigd?: boolean; toegang?: string },
+  bevestiging: { bevestigd?: boolean; toegang: string },
 ): Promise<SamenvoegResultaat> {
   const info = await organizationMergeInfo(p, actor.userId, vanId, naarId);
   if (info.blokkades.length) throw new PlatformError('conflict', info.blokkades[0]!);
@@ -568,7 +571,7 @@ export async function mergeOrganizations(
     // Alle controles opnieuw, nu beide op slot staan (rol, naam, soort, vlag, domeinen, geld).
     const opnieuw = await mergeInfo(q, actor.userId, vanId, naarId);
     // De pagina toonde wie er daarna bij de gegevens kan; is dat intussen veranderd, dan eerst opnieuw laten zien.
-    const toegangGewijzigd = bevestiging.toegang !== undefined && bevestiging.toegang !== toegangVingerafdruk(opnieuw.naarToegang);
+    const toegangGewijzigd = bevestiging.toegang !== toegangVingerafdruk(opnieuw.naarToegang);
     if (opnieuw.blokkades.length || toegangGewijzigd) {
       throw new PlatformError('conflict', 'Er is net iets veranderd aan deze organisaties. Ververs de pagina. Er is niets samengevoegd.');
     }
@@ -647,7 +650,11 @@ export async function mergeOrganizations(
 
     // Ingetrokken partnertoegang is geschiedenis (wie had wanneer toegang): die gaat mee.
     // Lopende partnertoegang blokkeert het samenvoegen al.
-    await q.query('UPDATE partner_access SET client_org_id = $2 WHERE client_org_id = $1 AND revoked_at IS NOT NULL', [vanId, naarId]);
+    const oudePartners = await many<{ id: string }>(
+      q,
+      'UPDATE partner_access SET client_org_id = $2 WHERE client_org_id = $1 AND revoked_at IS NOT NULL RETURNING id',
+      [vanId, naarId],
+    );
 
     // 3b. Verwijzingen naar een dubbele asset die in de kopie achterbleef: naar dezelfde asset
     //     in de organisatie die blijft (bijv. een WordPress-koppeling op dezelfde website).
@@ -717,6 +724,8 @@ export async function mergeOrganizations(
       domeinen: info.van.domeinen,
       assets,
       verplaatst,
+      // Ingetrokken partnertoegang uit de kopie (geschiedenis), zodat duidelijk is waar die vandaan komt.
+      partnertoegang_uit_kopie: oudePartners.map((r) => r.id),
       // Wat in de kopie bleef omdat de organisatie die blijft het al had; verdwijnt met de kopie.
       achtergebleven,
       proef_gestopt: info.proefStopt,
