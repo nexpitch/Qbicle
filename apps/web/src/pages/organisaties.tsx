@@ -320,7 +320,8 @@ export function OrganisatiesSamenvoegenPage(props: { user: PageUser; info: Samen
         <section class="card stack-sm" aria-labelledby="samen-kop">
           <h2 id="samen-kop">Weet je het zeker?</h2>
           <p>
-            Domeinen, scans, bevindingen, acties en instellingen gaan mee. Staat iets al in de organisatie die blijft, dan houden we die versie.
+            Domeinen, scans, bevindingen, acties en instellingen gaan mee. Staat iets al in de organisatie die blijft, dan houden we die versie. Wie bij de organisatie die blijft kan,
+            ziet daarna ook deze gegevens.
             {info.proefStopt ? ' De proefperiode van de kopie stopt; het pakket van de organisatie die blijft, blijft gelden.' : ''} Er komt een regel
             in het logboek.
           </p>

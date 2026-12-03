@@ -324,9 +324,6 @@ const NIET_VERPLAATSEN = new Set([
   'partner_commissie',
   'audit_order',
   'agent_proposal',
-  'usage_daily',
-  'usage_limit_override',
-  'ai_call',
   'deal',
   // Apart en eerst, met ontdubbeling:
   'domain',
@@ -360,9 +357,14 @@ async function samenvoegBlokkades(q: Queryable, userId: string, vanId: string): 
     audits: number;
     voorstellen: number;
     proef: number;
+    deals: number;
+    incasso: number;
   }>(
     q,
     `SELECT
+       (SELECT count(*)::int FROM deal WHERE organization_id = $1) AS deals,
+       ((SELECT count(*) FROM payment_customer WHERE organization_id = $1) + (SELECT count(*) FROM collection_item WHERE organization_id = $1)
+        + (SELECT count(*) FROM collection_followup WHERE organization_id = $1))::int AS incasso,
        (SELECT count(*)::int FROM membership WHERE organization_id = $1 AND user_id <> $2) AS leden,
        (SELECT count(*)::int FROM partner_access WHERE (client_org_id = $1 OR partner_org_id = $1) AND revoked_at IS NULL) AS partners,
        ((SELECT count(*) FROM payment WHERE organization_id = $1) + (SELECT count(*) FROM invoice WHERE organization_id = $1)
@@ -375,6 +377,8 @@ async function samenvoegBlokkades(q: Queryable, userId: string, vanId: string): 
   );
   const b: string[] = [];
   if (c!.betaald) b.push('Op de organisatie die verdwijnt loopt een abonnement. Zeg dat eerst op bij Abonnement, of vraag support om te helpen.');
+  if (c!.incasso) b.push('Bij de organisatie die verdwijnt horen betaal- of incassogegevens. Die moeten we bewaren; neem contact op met support.');
+  if (c!.deals) b.push('Bij de organisatie die verdwijnt hoort een Qbicle Audit-dossier; neem contact op met support.');
   if (c!.geld) b.push('Bij de organisatie die verdwijnt horen betalingen, facturen of een machtiging. Die moeten we bewaren; neem contact op met support.');
   if (c!.audits) b.push('Voor de organisatie die verdwijnt is een Qbicle Audit besteld; neem contact op met support.');
   if (c!.leden) b.push(`Bij de organisatie die verdwijnt ${c!.leden === 1 ? 'kan nog 1 andere gebruiker' : `kunnen nog ${c!.leden} andere gebruikers`}. Haal ${c!.leden === 1 ? 'die' : 'hen'} daar eerst weg bij Account.`);
@@ -384,12 +388,18 @@ async function samenvoegBlokkades(q: Queryable, userId: string, vanId: string): 
 }
 
 export async function organizationMergeInfo(p: Platform, userId: string, vanId: string, naarId: string): Promise<SamenvoegInfo> {
+  return mergeInfo(p.pool, userId, vanId, naarId);
+}
+
+/** Ook binnen de transactie opnieuw gebruikt, met beide organisaties op slot. */
+async function mergeInfo(q: Queryable, userId: string, vanId: string, naarId: string): Promise<SamenvoegInfo> {
   if (!isUuid(vanId) || !isUuid(naarId)) throw notFound('Deze organisatie');
-  await authorize(p.pool, userId, vanId, 'org:lezen');
-  await authorize(p.pool, userId, naarId, 'org:lezen');
-  const [van, naar] = await Promise.all([kant(p.pool, userId, vanId), kant(p.pool, userId, naarId)]);
+  await authorize(q, userId, vanId, 'org:lezen');
+  await authorize(q, userId, naarId, 'org:lezen');
+  const van = await kant(q, userId, vanId);
+  const naar = await kant(q, userId, naarId);
   const rollen = await many<{ organization_id: string; role: string }>(
-    p.pool,
+    q,
     'SELECT organization_id, role FROM membership WHERE user_id = $1 AND organization_id = ANY($2::uuid[])',
     [userId, [vanId, naarId]],
   );
@@ -404,7 +414,7 @@ export async function organizationMergeInfo(p: Platform, userId: string, vanId: 
   if (dubbel.length) {
     blokkades.push(`${dubbel.join(', ')} staat in allebei. Verwijder het eerst uit de organisatie die verdwijnt; daarna kun je samenvoegen.`);
   }
-  const r = await samenvoegBlokkades(p.pool, userId, vanId);
+  const r = await samenvoegBlokkades(q, userId, vanId);
   blokkades.push(...r.blokkades);
   const strip = ({ kind: _k, ...k }: SamenvoegKant & { kind: string }): SamenvoegKant => k;
   return { van: strip(van), naar: strip(naar), blokkades, proefStopt: r.proef };
@@ -457,13 +467,9 @@ export async function mergeOrganizations(
   return withTransaction(p.pool, async (q) => {
     // Beide op slot, altijd in dezelfde volgorde (geen deadlock bij twee tegelijk).
     await q.query('SELECT 1 FROM organization WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [[vanId, naarId]]);
-    const opnieuw = await samenvoegBlokkades(q, actor.userId, vanId);
-    const botsing = await one<{ n: number }>(
-      q,
-      'SELECT count(*)::int AS n FROM domain a JOIN domain b ON b.name = a.name WHERE a.organization_id = $1 AND b.organization_id = $2',
-      [vanId, naarId],
-    );
-    if (opnieuw.blokkades.length || botsing!.n > 0) {
+    // Alle controles opnieuw, nu beide op slot staan (rol, naam, soort, vlag, domeinen, geld).
+    const opnieuw = await mergeInfo(q, actor.userId, vanId, naarId);
+    if (opnieuw.blokkades.length) {
       throw new PlatformError('conflict', 'Er is net iets veranderd aan deze organisaties. Ververs de pagina. Er is niets samengevoegd.');
     }
 
@@ -493,13 +499,15 @@ export async function mergeOrganizations(
     assets += losIds.length;
 
     // 3. Al het andere dat naar de organisatie verwijst. De lijst komt uit de database zelf,
-    //    zodat een nieuwe tabel automatisch meegaat. Per tabel een savepoint: kan iets niet
-    //    mee (dubbel, of een tabel die niet gewijzigd mag worden), dan blijft het in de kopie.
+    //    zodat een nieuwe tabel automatisch meegaat. Wat de organisatie die blijft al heeft
+    //    (zelfde unieke sleutel), blijft in de kopie en verdwijnt met haar: dat was dubbel.
     const tabellen = await many<{ tabel: string }>(
       q,
-      `SELECT DISTINCT c.conrelid::regclass::text AS tabel
+      `SELECT DISTINCT t.relname AS tabel
          FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+         JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
         WHERE c.contype = 'f' AND c.confrelid = 'organization'::regclass AND a.attname = 'organization_id'
+          AND n.nspname = current_schema()
         ORDER BY 1`,
     );
     const sleutels = await uniekeSleutels(q);
@@ -513,21 +521,29 @@ export async function mergeOrganizations(
             ` AND NOT EXISTS (SELECT 1 FROM ${ident(tabel)} x WHERE x.organization_id = $2${kol.map((k) => ` AND x.${ident(k)} IS NOT DISTINCT FROM t.${ident(k)}`).join('')})`,
         )
         .join('');
-      await q.query('SAVEPOINT samenvoegen_tabel');
       try {
         const r = await q.query(`UPDATE ${ident(tabel)} t SET organization_id = $2 WHERE t.organization_id = $1${nietDubbel}`, [vanId, naarId]);
-        await q.query('RELEASE SAVEPOINT samenvoegen_tabel');
         if (r.rowCount) verplaatst[tabel] = r.rowCount;
       } catch (err) {
-        await q.query('ROLLBACK TO SAVEPOINT samenvoegen_tabel');
-        // Alleen een botsing met wat er al is (23505) of een tabel die niet gewijzigd mag worden
-        // (P0001, trigger) is verwacht. Al het andere: alles terugdraaien, er verandert niets.
+        // Een botsing die we niet rij voor rij kunnen ontdubbelen (bijv. een cloudpartij met
+        // dezelfde naam in allebei), of een tabel die niet gewijzigd mag worden: dan liever
+        // niets doen dan een hele tabel kwijtraken. De transactie draait alles terug.
         const code = (err as { code?: string }).code;
-        if (code !== '23505' && code !== 'P0001') throw err;
+        if (code === '23505' || code === 'P0001') {
+          throw new PlatformError(
+            'conflict',
+            'Een deel van de gegevens staat in allebei en kan niet vanzelf samen. Er is niets veranderd. Neem contact op met support, dan doen wij het.',
+          );
+        }
+        throw err;
       }
       const rest = await one<{ n: number }>(q, `SELECT count(*)::int AS n FROM ${ident(tabel)} WHERE organization_id = $1`, [vanId]);
       if (rest!.n) achtergebleven[tabel] = rest!.n;
     }
+
+    // Ingetrokken partnertoegang is geschiedenis (wie had wanneer toegang): die gaat mee.
+    // Lopende partnertoegang blokkeert het samenvoegen al.
+    await q.query('UPDATE partner_access SET client_org_id = $2 WHERE client_org_id = $1 AND revoked_at IS NOT NULL', [vanId, naarId]);
 
     // 4. Het actielogboek is alleen-toevoegen: kopiëren naar de organisatie die blijft.
     const logKolommen = await many<{ column_name: string }>(

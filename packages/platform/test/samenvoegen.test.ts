@@ -212,4 +212,21 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
     const vreemde = await loginAs(p, `vreemde${n}@elders.nl`);
     await expect(mergeOrganizations(p, vreemde, kopie, blijft, { bevestigd: true })).rejects.toMatchObject({ code: 'niet_gevonden' });
   });
+
+  it('een botsing die niet rij voor rij te ontdubbelen is: niets veranderd, geen tabel kwijt', async () => {
+    await p.pool.query("INSERT INTO domain (organization_id, name, verification_token) VALUES ($1, $2, 'x')", [kopie, `botsing${n}.nl`]);
+    await p.pool.query(
+      "INSERT INTO cloud_partij (organization_id, eigen_naam, soort) VALUES ($1, 'Mijn NAS', 'nas'), ($2, 'mijn nas', 'nas'), ($2, 'Eigen server', 'hosting')",
+      [blijft, kopie],
+    );
+    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true })).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/niets veranderd/) });
+    expect(await tel('SELECT count(*)::int AS n FROM cloud_partij WHERE organization_id = $1', [kopie])).toBe(2);
+    expect(await tel('SELECT count(*)::int AS n FROM domain WHERE organization_id = $1', [kopie])).toBe(1);
+    expect(await tel('SELECT count(*)::int AS n FROM organization WHERE id = $1', [kopie])).toBe(1);
+  });
+
+  it('niet bij betaal- of incassogegevens zonder factuur (die zouden anders met de kopie verdwijnen)', async () => {
+    await p.pool.query("INSERT INTO payment_customer (organization_id, provider, provider_customer_id) VALUES ($1, 'mollie', 'cst_test')", [kopie]);
+    expect((await organizationMergeInfo(p, erik.userId, kopie, blijft)).blokkades.join(' ')).toMatch(/incassogegevens/);
+  });
 });

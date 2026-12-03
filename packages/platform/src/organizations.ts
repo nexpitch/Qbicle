@@ -96,15 +96,16 @@ const NAAM_SQL = "lower(regexp_replace(btrim(o.name), '\\s+', ' ', 'g'))";
  * deal) vallen erbuiten.
  */
 async function assertGeenEigenNaam(q: Queryable, userId: string, name: string, kind: OrgKind, behalve: string | null): Promise<void> {
-  const sleutel = name.replace(/\s+/g, ' ').trim().toLocaleLowerCase('nl');
-  await q.query("SELECT pg_advisory_xact_lock(hashtext('org-naam:' || $1::text || ':' || $2::text))", [userId, sleutel]);
+  // Normaliseren in de database, zodat slot en vergelijking precies dezelfde sleutel gebruiken.
+  // Het slot is per naam (niet per gebruiker): ook eigenaar en beheerder tegelijk maken er één.
+  await q.query(`SELECT pg_advisory_xact_lock(hashtext('org-naam:' || ${NAAM_SQL.replace('o.name', '$1::text')}))`, [name]);
   const dubbel = await one<{ name: string }>(
     q,
     `SELECT o.name FROM membership m JOIN organization o ON o.id = m.organization_id
       WHERE m.user_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND o.kind = $3
-        AND ${NAAM_SQL} = lower($2) AND ($4::uuid IS NULL OR o.id <> $4::uuid)
+        AND ${NAAM_SQL} = ${NAAM_SQL.replace('o.name', '$2::text')} AND ($4::uuid IS NULL OR o.id <> $4::uuid)
       LIMIT 1`,
-    [userId, sleutel, kind, behalve],
+    [userId, name, kind, behalve],
   );
   if (dubbel) {
     throw new PlatformError('conflict', `Je hebt al een organisatie met de naam "${dubbel.name}". Open die, of kies een andere naam.`);
