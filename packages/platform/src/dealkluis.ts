@@ -342,6 +342,9 @@ function alleenVerkoper(rol: string) {
  * Microsoft: de app-toestemming (appRoleAssignment) in de tenant moet van na het aanmaken van de deal zijn.
  * Niet te lezen of ouder: niet lezen (zelfde algemene melding).
  */
+/** Extra recht alleen voor de app 'Qbicle Audit': de eigen app-toestemming lezen (alleen-lezen). */
+export const AUDIT_M365_EXTRA_RECHTEN = ['Application.Read.All'] as const;
+
 export async function toestemmingNaAanmaken(graph: Pick<GraphClient, 'alles'>, clientId: string, aangemaaktOp: Date): Promise<void> {
   if (!/^[0-9a-f-]{36}$/i.test(clientId)) throw new GraphFout('geen_recht', KOPPELING_MISLUKT);
   const toewijzingen = await graph.alles<{ createdDateTime?: string | null }>(`/servicePrincipals(appId='${clientId}')/appRoleAssignments?$select=createdDateTime`, 200);
@@ -390,7 +393,8 @@ export async function verbindDealM365(p: Platform, actor: UserActor, dealId: str
       // De toestemming moet voor déze deal gegeven zijn: niet een oude toestemming die nooit is ingetrokken.
       await toestemmingNaAanmaken(graph, clientId, d.aangemaaktOp);
       const r = await leesM365VoorOrganisatie(graph, domeinen);
-      const teVeel = r.uitkomst.teVeelRechten.length ? ` Let op: de app heeft meer rechten dan nodig (${r.uitkomst.teVeelRechten.join(', ')}); die gebruiken we niet.` : '';
+      const overbodig = r.uitkomst.teVeelRechten.filter((x) => !(AUDIT_M365_EXTRA_RECHTEN as readonly string[]).includes(x));
+      const teVeel = overbodig.length ? ` Let op: de app heeft meer rechten dan nodig (${overbodig.join(', ')}); die gebruiken we niet.` : '';
       k = { tenant, tenantNaam: r.tenantNaam || null, status: 'gelezen', melding: `Tenant hoort bij ${r.gedeeldeDomeinen.join(', ')}.${teVeel}`.slice(0, 500), controles: kluisControlesM365(r.uitkomst), test: false };
     } catch (e) {
       if (!(e instanceof GraphFout)) throw e;

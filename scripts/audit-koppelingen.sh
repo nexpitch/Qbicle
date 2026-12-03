@@ -53,7 +53,8 @@ status() {
     echo "  $origin/audit/koppeling/microsoft365/terug"
   else
     echo "Microsoft 365: QBICLE_AUDIT_M365_CLIENT_ID en/of QBICLE_AUDIT_M365_CLIENT_SECRET ontbreken in .env."
-    echo "  Maak in Azure een aparte app 'Qbicle Audit' met dezelfde alleen-lezen rechten als de app 'Qbicle' (docs/microsoft365.md)."
+    echo "  Maak in Azure een aparte app 'Qbicle Audit' met dezelfde alleen-lezen rechten als de app 'Qbicle' (docs/microsoft365.md),"
+    echo "  plus Application.Read.All (alleen-lezen: daarmee controleren we dat de toestemming voor deze deal is gegeven)."
   fi
   if [[ -n "$(waarde QBICLE_AUDIT_GOOGLE_SLEUTEL)" && -f geheim/audit-google-sleutel.json ]]; then
     echo "Google Workspace: Audit-sleutel gevonden (geheim/audit-google-sleutel.json)."
