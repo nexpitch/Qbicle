@@ -17,11 +17,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  label-weg:
+    # Nieuwe commits na het nalezen: label weg, Erik leest opnieuw. Geen checkout van PR-code.
+    name: Label weghalen na nieuwe commits
+    if: github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'controles-nagelezen')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X DELETE "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels/controles-nagelezen" >/dev/null || true
+          echo "Nieuwe commits: label 'controles-nagelezen' weggehaald." >> "$GITHUB_STEP_SUMMARY"
+
   controle-paden:
     name: Controles gewijzigd
     if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,7 +48,10 @@ jobs:
       - name: Raakt deze PR de controles?
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-          NAGELEZEN: ${{ contains(github.event.pull_request.labels.*.name, 'controles-nagelezen') }}
+          # Bij een nieuwe push telt het label niet (het wordt hierboven weggehaald).
+          NAGELEZEN: ${{ github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, 'controles-nagelezen') }}
+          GH_TOKEN: ${{ github.token }}
+          EIGENAAR: ${{ github.repository_owner }}
         run: |
           grep -vE '^\s*(#|$)' config/controle-paden.txt > /tmp/paden.txt
           geraakt="$(git -c core.quotePath=false diff --name-only "$BASE" HEAD | grep -Ef /tmp/paden.txt || true)"
@@ -46,8 +67,15 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "$geraakt"
           if [[ "$NAGELEZEN" == "true" ]]; then
-            echo "Label 'controles-nagelezen' staat: door Erik nagelezen." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
+            # Alleen geldig als de eigenaar het label zelf zette (geen bot of token uit een workflow).
+            door="$(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/events?per_page=100" \
+              --jq '[.[] | select(.event == "labeled" and .label.name == "controles-nagelezen")] | last | .actor.login // ""')"
+            if [[ "$door" == "$EIGENAAR" ]]; then
+              echo "Label 'controles-nagelezen' gezet door $door: nagelezen." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error title=Label niet door de eigenaar gezet::Het label 'controles-nagelezen' is gezet door '${door:-onbekend}', niet door $EIGENAAR. Haal het weg; alleen $EIGENAAR mag het zetten."
+            exit 1
           fi
           echo "::error title=Controles gewijzigd::Deze PR wijzigt bestanden die bepalen wat de checks controleren. Lees ze zelf na en zet dan het label 'controles-nagelezen'."
           exit 1

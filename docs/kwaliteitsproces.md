@@ -105,8 +105,9 @@ het testcommando in `package.json` of een workflow), kan dus zijn eigen checks g
 
 Daarom faalt de check `Controles gewijzigd` als een PR een pad uit
 `config/controle-paden.txt` raakt (dat is de enige lijst). Erik leest die bestanden zelf na en
-zet dan het label **controles-nagelezen** op de PR; de check wordt dan groen. Agents zetten dat
-label nooit zelf. Ook deze check staat in `.github/`: een PR die hem uitzet, valt dus zelf onder
+zet dan het label **controles-nagelezen** op de PR; de check wordt dan groen. Het telt alleen
+als de eigenaar van de repository het zelf zette (niet een bot of een workflow), en het gaat er
+automatisch af bij elke nieuwe push: nieuwe commits betekent opnieuw nalezen. Ook deze check staat in `.github/`: een PR die hem uitzet, valt dus zelf onder
 de lijst en hoort in de PR-tekst te zeggen waarom.
 
 ## Als een agent niet verder kan (API-tegoed, sleutel, limiet)
@@ -115,9 +116,10 @@ Erik waardeert het API-tegoed zelf op (geen automatisch opwaarderen). Daarom zeg
 die de Claude-API gebruikt duidelijk wanneer hij niet verder kan, en is het niet te verwarren
 met een fout in de code. Logica: `scripts/api-fout.sh`.
 
-- **Herkennen**: na een mislukte aanroep leest het script de uitvoer en bepaalt de soort:
-  tegoed op of limiet bereikt, sleutel geweigerd, te veel verzoeken, API overbelast, of een
-  API-fout zonder één betaald token.
+- **Herkennen**: alleen gestructureerde API-fouten tellen: bij de agents het eindresultaat met
+  een fout en $0 kosten (de agent deed niets), bij de helpagent een foutregel van de API in vaste
+  vorm. Vrije tekst van de agent telt nooit mee en komt ook niet in het (openbare) log. In de
+  architect-review draait het script uit de basisbranch, niet uit de PR.
 - **In de check**: foutmelding met de titel "Claude-API niet beschikbaar (geen fout in deze
   PR)" en uitleg in gewone taal, bijvoorbeeld "kijk bij console.anthropic.com → Billing".
 - **Bij de PR**: één opmerking per PR per soort fout.

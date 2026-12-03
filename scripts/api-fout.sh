@@ -22,41 +22,33 @@ LABEL=api-melding
 EIGENAAR="${QBICLE_API_MELDING_AAN:-nexpitch}"
 
 herken() {
-  local tekst ruw
-  # Uitvoer van claude-code-action is een JSON-lijst met berichten. Alleen de antwoorden en
-  # het eindresultaat tellen; het startbericht (lijst met tools en skills) bevat woorden als
-  # "billing" of "permission" en gaf zo een valse melding.
+  # Alleen gestructureerde API-fouten tellen, nooit vrije tekst van de agent of het hele log:
+  # die tekst kan uit de diff komen (prompt injection) en hoort niet in een openbaar log.
+  #  - claude-code-action (JSON-lijst): alleen het result-bericht met is_error en $0 kosten.
+  #    Dan heeft de agent niets gedaan en is result de foutmelding van de API zelf.
+  #  - andere uitvoer (helpagent, Node-SDK): alleen regels in de vorm
+  #    '<status> {"type":"error","error":{"type":"<soort>_error",...}}' of 'API-FOUT: <soort>'.
+  # In de log komt alleen de soort, plus bij $0 kosten de API-melding (max. 200 tekens).
+  local fouttekst=""
   if command -v jq >/dev/null 2>&1 && jq -e 'type == "array"' "$1" >/dev/null 2>&1; then
-    ruw="$(jq -r '.[] | select(.type == "result" or .type == "assistant" or .type == "error") | tostring' "$@" 2>/dev/null || true)"
-    # Voor in de log: de teksten zelf (foutmelding van de API), niet de hele berichten.
-    jq -r '.[] | select(.type == "assistant") | .message.content[]? | .text? // empty' "$@" 2>/dev/null \
-      | sed -E 's/sk-ant-[A-Za-z0-9_-]+/[sleutel]/g' | head -n 5 | cut -c1-400 | sed 's/^/API-antwoord: /' >&2 || true
-    jq -r '.[] | select(.type == "result") | "Resultaat: " + ((.result // "") | tostring)' "$@" 2>/dev/null \
-      | sed -E 's/sk-ant-[A-Za-z0-9_-]+/[sleutel]/g' | head -n 2 | cut -c1-400 >&2 || true
+    fouttekst="$(jq -r '[.[] | select(.type == "result" and .is_error == true and ((.total_cost_usd // 1) == 0))][0]
+      | if . == null then empty else "api-weigering: " + ((.result // "") | tostring) end' "$@" 2>/dev/null || true)"
   else
-    ruw="$(cat "$@" 2>/dev/null || true)"
+    fouttekst="$(grep -hoE '([0-9]{3} )?\{"type": ?"error", ?"error": ?\{"type": ?"[a-z_]+"[^}]{0,200}|API-FOUT: [a-z]+' "$@" 2>/dev/null | head -n 3 || true)"
   fi
-  tekst="$(tr '[:upper:]' '[:lower:]' <<<"$ruw")"
-  local soort=""
-  if grep -qE 'credit balance|insufficient.?credit|billing|purchase credits|spend(ing)? limit|usage limit' <<<"$tekst"; then
+  [[ -z "$fouttekst" ]] && { echo ""; return 0; }
+  local tekst soort=api
+  tekst="$(tr '[:upper:]' '[:lower:]' <<<"$fouttekst")"
+  if grep -qE 'credit balance|billing_error|api-fout: tegoed|spend(ing)? limit' <<<"$tekst"; then
     soort=tegoed
-  elif grep -qE 'authentication_error|invalid x-api-key|invalid api key|api key not valid|"status": ?401|status code 401|permission_error|"status": ?403' <<<"$tekst"; then
+  elif grep -qE 'authentication_error|permission_error|invalid x-api-key|invalid api key|api-fout: sleutel' <<<"$tekst"; then
     soort=sleutel
-  elif grep -qE 'rate_limit_error|rate limit|"status": ?429|status code 429|too many requests' <<<"$tekst"; then
+  elif grep -qE 'rate_limit_error|api-fout: limiet' <<<"$tekst"; then
     soort=limiet
-  elif grep -qE 'overloaded_error|overloaded|"status": ?529|status code 529' <<<"$tekst"; then
+  elif grep -qE 'overloaded_error|api-fout: overbelast' <<<"$tekst"; then
     soort=overbelast
-  elif grep -qE 'api_error|internal server error|"status": ?5[0-9][0-9]|status code 5[0-9][0-9]' <<<"$tekst"; then
-    soort=api
-  elif grep -qE '"is_error": ?true' <<<"$tekst" && grep -qE '"total_cost_usd": ?0([,}[:space:]]|$)' <<<"$tekst"; then
-    # Fout zonder één betaald token: de API weigerde meteen (zo zag "tegoed op" er op 3-12 uit).
-    soort=api
   fi
-  # De regel die de doorslag gaf, voor in de log (sleutels weggepoetst).
-  if [[ -n "$soort" ]]; then
-    grep -iE 'credit|billing|limit|authentication|api.?key|permission|rate|overloaded|error' <<<"$ruw" \
-      | sed -E 's/sk-ant-[A-Za-z0-9_-]+/[sleutel]/g' | head -n 3 | cut -c1-400 >&2 || true
-  fi
+  echo "API-fout herkend: $soort ($(sed -E 's/sk-ant-[A-Za-z0-9_-]+/[sleutel]/g' <<<"$fouttekst" | head -n1 | cut -c1-200))" >&2
   echo "$soort"
 }
 
@@ -73,8 +65,14 @@ tekst() {
 
 gh_api() { gh api "$@"; }
 
+# Alleen bekende soorten; alles anders wordt "api" (de waarde komt in een opmerking).
+veilig_soort() { case "$1" in tegoed|sleutel|limiet|overbelast|api) echo "$1" ;; *) echo api ;; esac; }
+
 meld() {
   local soort="$1" onderdeel="$2" geheim="$3" pr="${4:-}"
+  soort="$(veilig_soort "$soort")"
+  [[ "$geheim" =~ ^[A-Z0-9_]+$ ]] || geheim=ONBEKEND
+  [[ -z "$pr" || "$pr" =~ ^[0-9]+$ ]] || pr=""
   : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY ontbreekt}"
   local uitleg titel
   uitleg="$(tekst "$soort" "$onderdeel")"

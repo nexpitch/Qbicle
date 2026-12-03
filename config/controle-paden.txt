@@ -19,3 +19,6 @@
 ^config/pentest-scope\.json$
 ^config/controle-paden\.txt$
 ^packages/pentest/
+^scripts/api-fout\.sh$
+^packages/assistent/testset/basislijn\.json$
+^package-lock\.json$

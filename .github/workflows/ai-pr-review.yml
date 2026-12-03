@@ -125,10 +125,16 @@ jobs:
         id: apifout
         if: failure() && steps.agent.outcome == 'failure'
         run: |
-          soort="$(bash scripts/api-fout.sh herken "$RUNNER_TEMP/claude-execution-output.json")"
+          # Het script uit de basisbranch, niet uit de PR: een PR mag niet bepalen wat als
+          # "geen fout in deze PR" geldt.
+          if ! git show "origin/${{ github.base_ref }}:scripts/api-fout.sh" > "$RUNNER_TEMP/api-fout.sh" 2>/dev/null; then
+            echo "scripts/api-fout.sh staat nog niet op de basisbranch; API-fout niet herkend."
+            exit 0
+          fi
+          soort="$(bash "$RUNNER_TEMP/api-fout.sh" herken "$RUNNER_TEMP/claude-execution-output.json")"
           echo "soort=$soort" >> "$GITHUB_OUTPUT"
           if [[ -n "$soort" ]]; then
-            uitleg="$(bash scripts/api-fout.sh tekst "$soort" Architect-review)"
+            uitleg="$(bash "$RUNNER_TEMP/api-fout.sh" tekst "$soort" Architect-review)"
             echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
             echo "::error title=Claude-API niet beschikbaar (geen fout in deze PR)::$uitleg"
           fi
@@ -182,6 +188,8 @@ jobs:
           SOORT: ${{ needs.review.outputs.api_fout }}
           PR: ${{ github.event.pull_request.number }}
         run: |
+          # Alleen bekende waarden doorlaten; de waarde komt uit een andere job.
+          case "$SOORT" in tegoed|sleutel|limiet|overbelast|api) ;; *) SOORT=api ;; esac
           if [[ -f basis/scripts/api-fout.sh ]]; then
             uitleg="$(bash basis/scripts/api-fout.sh tekst "$SOORT" Architect-review)"
             bash basis/scripts/api-fout.sh meld "$SOORT" Architect-review ANTHROPIC_API_KEY "$PR" || echo "Melding plaatsen lukte niet."
