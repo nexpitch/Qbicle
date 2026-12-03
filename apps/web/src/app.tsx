@@ -94,7 +94,7 @@ import {
 import { Layout, NietInPakketPage, euro } from './layout.tsx';
 import { BasisAanmeldenPage, GratisCheckPage, GratisCheckResultaatPage } from './pages/gratischeck.tsx';
 import { WP_PLUGIN_DOWNLOAD } from './pages/wpplugin.tsx';
-import { zipMap } from './zip.ts';
+import { wpPluginVersie, wpPluginZip } from './wpzip.ts';
 import { isTestProvider, wpGekoppeldeWebsites, wpKoppeling, type WpKoppeling } from '@qbicle/platform';
 import {
   getDeal,
@@ -261,12 +261,14 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.all('/api/*', (c) => api.fetch(c.req.raw, c.env));
 
   // De Qbicle-plug-in voor WordPress als zip (openbaar: ook de webbouwer moet hem kunnen downloaden).
-  let wpZip: Uint8Array | undefined;
+  // Altijd gebouwd uit de bron in wordpress-plugin/qbicle, dus nooit een oude zip. De bestandsnaam draagt de versie.
+  let wpZip: { data: Uint8Array; versie: string } | undefined;
   app.get(WP_PLUGIN_DOWNLOAD, (c) => {
-    wpZip ??= zipMap(join(here, '../../../wordpress-plugin/qbicle'), 'qbicle');
-    return c.body(wpZip as Uint8Array<ArrayBuffer>, 200, {
+    const map = join(here, '../../../wordpress-plugin/qbicle');
+    wpZip ??= { data: wpPluginZip(map), versie: wpPluginVersie(map) };
+    return c.body(wpZip.data as Uint8Array<ArrayBuffer>, 200, {
       'content-type': 'application/zip',
-      'content-disposition': 'attachment; filename="qbicle-wordpress.zip"',
+      'content-disposition': `attachment; filename="qbicle-wordpress-${wpZip.versie}.zip"`,
       'cache-control': 'public, max-age=3600',
       'x-content-type-options': 'nosniff',
     });

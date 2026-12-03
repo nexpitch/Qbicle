@@ -2,9 +2,9 @@
 Contributors: qbicle
 Tags: security, updates, onderhoud
 Requires at least: 5.8
-Tested up to: 6.8
+Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.4.0
+Stable tag: 0.5.0
 License: GPLv2 or later
 
 Laat in Qbicle zien welke updates je WordPress-website nodig heeft. Alleen-lezen.
@@ -29,7 +29,32 @@ en kan op afstand niets uitvoeren. Onder Extra > Qbicle zie je precies wat er ve
 
 Ontkoppelen kan op dezelfde pagina of in Qbicle. Bij verwijderen ruimt de plug-in alles op.
 
+== Frequently Asked Questions ==
+
+= Welk verkeer maakt de plug-in? =
+
+Alleen uitgaand, over https, naar Qbicle (app.qbicle.nl): één keer per dag en als je op "Nu versturen" drukt.
+Daarnaast een HEAD-verzoek naar je eigen website (staan er back-upbestanden openbaar?) en DNS-opzoekingen om echte
+zoekmachinebezoeken te herkennen. Er komt niets binnen: Qbicle kan de plug-in niets laten uitvoeren.
+
+= Wat slaat de plug-in op in WordPress? =
+
+Alleen een paar opties (qbicle_sleutel, qbicle_status, qbicle_botbezoeken), één tijdelijke cache en een dagelijkse taak.
+Geen eigen tabellen. Verwijderen ruimt alles op.
+
+= Testen op een test- of stagingsite =
+
+Een koppelcode werkt alleen voor de website waarvoor hij gemaakt is. Zet op een testsite in wp-config.php het adres
+van de echte website: define('QBICLE_SITE', 'https://www.voorbeeld.nl'); en voor een testomgeving van Qbicle zelf
+ook define('QBICLE_API', 'http://.../api/v1');
+
 == Changelog ==
+
+= 0.5.0 =
+* Besturingssysteem: ook op gedeelde hosting de soort (bijv. Linux) en de kernelversie, als /etc/os-release niet leesbaar is.
+* Herkent beheerde WordPress-hosting (WP Engine, Kinsta, Pantheon, Pressable, WordPress.com): daar werkt de hoster de server bij.
+* Testsites: QBICLE_SITE in wp-config.php om een test- of stagingsite te koppelen aan de echte website.
+* Getest met WordPress 7.1.
 
 = 0.4.0 =
 * Vindbaarheid: de instelling "Zoekmachines ontmoedigen" en wanneer Googlebot, Bingbot en Applebot de site echt bezochten (gecontroleerd via DNS). Geen IP-adressen of andere bezoekers.

@@ -51,6 +51,7 @@ describe.skipIf(!hasDb)('web-app', () => {
     const tekst = buf.toString('latin1');
     for (const f of ['qbicle/qbicle.php', 'qbicle/readme.txt', 'qbicle/uninstall.php']) expect(tekst).toContain(f);
     expect(tekst).toContain('Plugin Name:       Qbicle');
+    expect(res.headers.get('content-disposition')).toMatch(/filename="qbicle-wordpress-\d+\.\d+\.\d+\.zip"/);
   });
 
   it('zonder inloggen naar de inlogpagina; onbekende pagina 404', async () => {

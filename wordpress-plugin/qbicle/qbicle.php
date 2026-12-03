@@ -3,7 +3,7 @@
  * Plugin Name:       Qbicle
  * Plugin URI:        https://qbicle.nl
  * Description:       Geeft Qbicle één keer per dag door welke versies van WordPress, PHP, plug-ins en thema's je gebruikt, zodat je ziet wat bijgewerkt moet worden. Alleen-lezen: leest nooit inhoud, gebruikers of wachtwoorden en verandert niets.
- * Version:           0.4.0
+ * Version:           0.5.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Qbicle (Nexpitch BV)
@@ -26,10 +26,20 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
-define('QBICLE_PLUGIN_VERSIE', '0.4.0');
+define('QBICLE_PLUGIN_VERSIE', '0.5.0');
 if (!defined('QBICLE_API')) {
 	// Te overschrijven in wp-config.php, bijvoorbeeld voor een testomgeving.
 	define('QBICLE_API', 'https://app.qbicle.nl/api/v1');
+}
+
+/**
+ * Het adres waarmee de plug-in zich bij Qbicle meldt. Normaal het adres van de site zelf. Voor een test- of
+ * stagingsite (bijv. lokaal in Docker) kun je in wp-config.php het adres van de echte website zetten:
+ *   define('QBICLE_SITE', 'https://www.voorbeeld.nl');
+ * De koppelcode blijft het bewijs; Qbicle accepteert hem alleen voor de website waarvoor hij gemaakt is.
+ */
+function qbicle_site(): string {
+	return defined('QBICLE_SITE') && is_string(QBICLE_SITE) && QBICLE_SITE !== '' ? QBICLE_SITE : home_url('/');
 }
 
 const QBICLE_OPTIE_SLEUTEL = 'qbicle_sleutel';
@@ -59,8 +69,42 @@ function qbicle_webserver(): array {
 	return array();
 }
 
-/** Besturingssysteem uit /etc/os-release, alleen als de hosting dat toelaat. Leest verder geen bestanden. */
+/** Besturingssysteem: soort en kernel (bijna altijd), plus naam en versie uit /etc/os-release (als dat mag). */
 function qbicle_besturingssysteem(): array {
+	$uit = array_merge(qbicle_os_familie(), qbicle_os_releasebestand());
+	return $uit;
+}
+
+/** Of een PHP-functie bestaat en niet door de hosting is uitgezet (disable_functions). */
+function qbicle_functie_mag(string $naam): bool {
+	if (!function_exists($naam)) {
+		return false;
+	}
+	$uit = array_map('trim', explode(',', (string) ini_get('disable_functions')));
+	return !in_array($naam, $uit, true);
+}
+
+/**
+ * Soort besturingssysteem (PHP_OS_FAMILY, bijv. "Linux") en de kernelversie (php_uname('r')). Lukt ook op gedeelde
+ * hosting, waar /etc/os-release vaak niet leesbaar is. De kernelversie is ter informatie: welke distributie en of die
+ * nog updates krijgt, leiden we daar niet uit af.
+ */
+function qbicle_os_familie(): array {
+	$uit = array();
+	if (defined('PHP_OS_FAMILY') && PHP_OS_FAMILY !== 'Unknown') {
+		$uit['osFamilie'] = strtolower(PHP_OS_FAMILY);
+	}
+	if (qbicle_functie_mag('php_uname')) {
+		$r = (string) @php_uname('r');
+		if (preg_match('/^[0-9][0-9A-Za-z.+_~-]{0,60}$/', $r)) {
+			$uit['kernel'] = $r;
+		}
+	}
+	return $uit;
+}
+
+/** /etc/os-release, alleen als de hosting dat toelaat. Leest verder geen bestanden. */
+function qbicle_os_releasebestand(): array {
 	if (ini_get('open_basedir')) {
 		return array();
 	}
@@ -87,6 +131,26 @@ function qbicle_besturingssysteem(): array {
 function qbicle_openssl(): array {
 	if (defined('OPENSSL_VERSION_TEXT') && preg_match('/OpenSSL\s+([0-9][0-9A-Za-z.]*)/', OPENSSL_VERSION_TEXT, $m)) {
 		return array('openssl' => $m[1]);
+	}
+	return array();
+}
+
+/**
+ * Beheerde WordPress-hosting, herkend aan wat die hosting zelf in WordPress zet. Bij deze partijen werkt de hoster
+ * server en besturingssysteem bij. Onbekend = niets doorgeven (we gokken niet).
+ */
+function qbicle_beheerde_hosting(): array {
+	$kenmerken = array(
+		'wpengine'  => defined('WPE_APIKEY') || class_exists('WpeCommon'),
+		'kinsta'    => defined('KINSTAMU_VERSION'),
+		'pantheon'  => !empty($_ENV['PANTHEON_ENVIRONMENT']) || getenv('PANTHEON_ENVIRONMENT'),
+		'pressable' => defined('IS_PRESSABLE') && IS_PRESSABLE,
+		'wpcom'     => defined('IS_ATOMIC') && IS_ATOMIC,
+	);
+	foreach ($kenmerken as $slug => $ja) {
+		if ($ja) {
+			return array('hosting' => $slug);
+		}
 	}
 	return array();
 }
@@ -164,7 +228,7 @@ function qbicle_inventaris(bool $vers = false): array {
 	$uit = array(
 		'wordpress'       => get_bloginfo('version'),
 		'php'             => PHP_VERSION,
-		'server'          => array_merge(qbicle_webserver(), qbicle_besturingssysteem(), qbicle_openssl()),
+		'server'          => array_merge(qbicle_webserver(), qbicle_besturingssysteem(), qbicle_openssl(), qbicle_beheerde_hosting()),
 		'autoUpdatesKern' => qbicle_auto_updates_kern(),
 		'plugins'         => $plugins,
 		'themas'          => $themas,
@@ -267,7 +331,7 @@ add_action('admin_post_qbicle_koppel', function () {
 	}
 	check_admin_referer('qbicle_koppel');
 	$code = isset($_POST['code']) ? strtoupper(sanitize_text_field(wp_unslash($_POST['code']))) : '';
-	$r    = qbicle_post('/wp/koppelen', array('code' => $code, 'site' => home_url('/'), 'pluginVersie' => QBICLE_PLUGIN_VERSIE));
+	$r    = qbicle_post('/wp/koppelen', array('code' => $code, 'site' => qbicle_site(), 'pluginVersie' => QBICLE_PLUGIN_VERSIE));
 	if ($r['ok'] && !empty($r['data']['sleutel'])) {
 		update_option(QBICLE_OPTIE_SLEUTEL, (string) $r['data']['sleutel'], false);
 		qbicle_zet_status(array('gekoppeldOp' => time(), 'website' => (string) ($r['data']['website'] ?? ''), 'fout' => ''));
@@ -355,7 +419,7 @@ function qbicle_pagina(): void {
 			<h2>Koppelen</h2>
 			<ol>
 				<li>Open in Qbicle je website en kies <em>WordPress koppelen</em>. Je krijgt een koppelcode, bijvoorbeeld <code>QB-7KQ2M-X9PDA</code>.</li>
-				<li>Vul de code hieronder in. De code werkt één keer en alleen voor <strong><?php echo esc_html(wp_parse_url(home_url(), PHP_URL_HOST)); ?></strong>.</li>
+				<li>Vul de code hieronder in. De code werkt één keer en alleen voor <strong><?php echo esc_html((string) wp_parse_url(qbicle_site(), PHP_URL_HOST)); ?></strong>.</li>
 			</ol>
 			<form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
 				<input type="hidden" name="action" value="qbicle_koppel">
