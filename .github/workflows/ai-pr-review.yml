@@ -90,8 +90,15 @@ jobs:
           git diff "$basis...HEAD" > review/pr.diff
           git show "$basis:.claude/agents/architect.md" > review/architect.md
           wc -l < review/pr.diff
-          gevoelig=nee
-          if git -c core.quotePath=false diff --name-only "$basis...HEAD" | grep -qE '^(apps/api|apps/cockpit|packages/(koppelingen|scanner|worker|poortscan|platform|ontvangst|connector))/|^db/|^\.github/|^\.claude/|auth|sessie|betal|mollie|webhook'; then gevoelig=ja; fi
+          # Faalt veilig: standaard zwaar (Opus, high). Alleen als ELK gewijzigd bestand tekst,
+          # documentatie, een test of een afbeelding is, licht (Sonnet, medium). Nieuwe pakketten
+          # vallen zo vanzelf onder zwaar. Instructiebestanden (.claude/, CLAUDE.md) zijn nooit licht.
+          gevoelig=ja
+          if ! git -c core.quotePath=false diff --name-only "$basis...HEAD" \
+               | grep -qvE '^docs/.*\.(md|png|jpe?g|svg)$|^[^/]+\.md$|^packages/help/artikelen/[a-z0-9-]+\.md$|\.test\.ts$'; then
+            gevoelig=nee
+          fi
+          if git -c core.quotePath=false diff --name-only "$basis...HEAD" | grep -qE '(^|/)CLAUDE(\.local)?\.md$|(^|/)AGENTS\.md$'; then gevoelig=ja; fi
           echo "gevoelig=$gevoelig" >> "$GITHUB_OUTPUT"
           # Claude Code laadt projectinstellingen, hooks en instructies uit de werkmap. Zet die
           # terug op de basisbranch, zodat een PR geen eigen hooks of regels laat meedraaien.
