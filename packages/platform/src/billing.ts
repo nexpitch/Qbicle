@@ -29,7 +29,7 @@ import { checkVatNumber, normalizeVatNumber, refreshVatCheck, validateVatFormat,
  * Abonnementen, betalingen en facturen.
  *
  * Levensloop van een abonnement:
- *   registreren → betaalmethode geven (iDEAL-machtiging of kaart, €0,01) → proef (14 dagen)
+ *   registreren → betaalmethode geven (iDEAL-machtiging of kaart, €0,01) → proef (7 dagen, catalog.proefDagen)
  *   → eerste incasso op de einddatum van de proef → actief
  *   → verlengen (volgende betaling) of opzeggen (loopt door tot het einde van de periode).
  *
