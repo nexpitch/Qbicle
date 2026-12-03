@@ -39,3 +39,13 @@ Aanvulling op CLAUDE.md. Staat los daarvan zodat het niet botst met andere PR's.
 ## Plugins en koppelingen
 - Installeer of verwijder nooit zelf een plugin, skill of MCP-server. Advies gaat via de
   architect-agent (`.claude/agents/architect.md`, `docs/architect-agent.md`) naar Erik.
+
+## Opleveren (sinds 3-12-2026, zie `docs/kwaliteitsproces.md`)
+- Elke PR-tekst volgt `.github/pull_request_template.md`: Review, Tests, Validatie en
+  Security aangevinkt, en "Op echte omgeving getest: ja / nee / n.v.t." met toelichting.
+  De check `PR-kwaliteitscheck` faalt zonder.
+- Test in de omgeving waar het echt draait. Een script voor de Mac draait in CI op een
+  echte macOS-runner; het Docker-deel test je op Eriks Mac via Remote Control (met zijn
+  akkoord) of je schrijft eerlijk "nee" en wie het nog test. Erik is niet de tester.
+- Nieuwe of gewijzigde scripts: `bash scripts/scripts-check.sh` groen (set -Eeuo pipefail,
+  ERR-trap, shellcheck). Een script stopt nooit stil.
