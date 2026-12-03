@@ -1,0 +1,53 @@
+name: Controles gewijzigd
+
+# Wijzigt een PR iets wat bepaalt wat de checks controleren (lijst: config/controle-paden.txt),
+# dan faalt deze check tot Erik het label 'controles-nagelezen' zet. Zo kan een PR niet
+# ongezien zijn eigen checks groen maken. Agents zetten dat label nooit zelf.
+# Kost een paar seconden Linux-tijd. Dependabot-PR's slaan over (alleen versies).
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: controle-paden-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  controle-paden:
+    name: Controles gewijzigd
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Raakt deze PR de controles?
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          NAGELEZEN: ${{ contains(github.event.pull_request.labels.*.name, 'controles-nagelezen') }}
+        run: |
+          grep -vE '^\s*(#|$)' config/controle-paden.txt > /tmp/paden.txt
+          geraakt="$(git -c core.quotePath=false diff --name-only "$BASE" HEAD | grep -Ef /tmp/paden.txt || true)"
+          if [[ -z "$geraakt" ]]; then
+            echo "Deze PR raakt geen controles." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "### Deze PR wijzigt wat de checks controleren"
+            echo '```'
+            echo "$geraakt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$geraakt"
+          if [[ "$NAGELEZEN" == "true" ]]; then
+            echo "Label 'controles-nagelezen' staat: door Erik nagelezen." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error title=Controles gewijzigd::Deze PR wijzigt bestanden die bepalen wat de checks controleren. Lees ze zelf na en zet dan het label 'controles-nagelezen'."
+          exit 1

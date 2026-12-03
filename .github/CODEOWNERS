@@ -1,8 +1,0 @@
-# Paden die de controles zelf bepalen. Een PR die deze wijzigt, kan zijn eigen checks
-# groen maken; Erik leest die PR's zelf na (zie docs/kwaliteitsproces.md).
-/.github/                       @nexpitch
-/.claude/                       @nexpitch
-/CLAUDE.md                      @nexpitch
-/scripts/scripts-check.sh       @nexpitch
-/scripts/pr-kwaliteitscheck.sh  @nexpitch
-/scripts/tests/                 @nexpitch

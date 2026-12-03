@@ -79,11 +79,10 @@ GitHub → Settings → Branches → Add branch ruleset (of "Add rule") voor `ma
 
 - Require a pull request before merging. **Geen** verplichte goedkeuring: de PR's staan op
   Eriks account en je kunt je eigen PR niet goedkeuren. De architect-check vervangt dat.
-  Zet ook "Require review from Code Owners" **niet** aan, om dezelfde reden.
 - Require status checks to pass, en "Require branches to be up to date". Verplichte checks:
   `test`, `database`, `docker`, `SAST (Semgrep)`, `Afhankelijkheden (npm audit)`,
   `Geheimen (gitleaks)`, `Container (Trivy)`, `DAST (eigen beveiligingstest + ZAP)`,
-  `Scripts controleren`, `Rooktest op echte Mac`, `PR-kwaliteitscheck`, de migratiecheck uit CI,
+  `Scripts controleren`, `Rooktest op echte Mac`, `PR-kwaliteitscheck`, `Controles gewijzigd`, de migratiecheck uit CI,
   en `Architect-review` (faalt bij "Mergen: nee", "ja na fix", geen oordeel of ontbrekende
   sleutel; PR 183).
 - Block force pushes; restrict deletions.
@@ -100,8 +99,12 @@ zo zwaar als Linux; de Mac-rooktest draait daarom alleen als een Mac-script vera
 
 ## Grens: groene checks bewijzen niet alles
 
-Alle checks draaien op `pull_request`, met de workflows en scripts uit de PR zelf. Een PR die
-de controles aanpast, kan dus zijn eigen checks groen maken. Daarom: PR's die `.github/`,
-`.claude/`, `CLAUDE.md`, `scripts/scripts-check.sh`, `scripts/pr-kwaliteitscheck.sh` of
-`scripts/tests/` wijzigen, leest Erik zelf na, ook als alles groen is. `.github/CODEOWNERS`
-markeert die paden, zodat GitHub bij zo'n PR laat zien dat ze geraakt worden.
+Alle checks draaien op `pull_request`, met de workflows, scripts en instellingen uit de PR
+zelf. Een PR die de controles aanpast (bijvoorbeeld een gitleaks-allowlist, een Semgrep-regel,
+het testcommando in `package.json` of een workflow), kan dus zijn eigen checks groen maken.
+
+Daarom faalt de check `Controles gewijzigd` als een PR een pad uit
+`config/controle-paden.txt` raakt (dat is de enige lijst). Erik leest die bestanden zelf na en
+zet dan het label **controles-nagelezen** op de PR; de check wordt dan groen. Agents zetten dat
+label nooit zelf. Ook deze check staat in `.github/`: een PR die hem uitzet, valt dus zelf onder
+de lijst en hoort in de PR-tekst te zeggen waarom.

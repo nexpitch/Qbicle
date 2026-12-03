@@ -49,3 +49,5 @@ Aanvulling op CLAUDE.md. Staat los daarvan zodat het niet botst met andere PR's.
   akkoord) of je schrijft eerlijk "nee" en wie het nog test. Erik is niet de tester.
 - Nieuwe of gewijzigde scripts: `bash scripts/scripts-check.sh` groen (set -Eeuo pipefail,
   ERR-trap, shellcheck). Een script stopt nooit stil.
+- Raakt je PR een pad uit `config/controle-paden.txt`, dan faalt `Controles gewijzigd` tot
+  Erik het label `controles-nagelezen` zet. Zet dat label nooit zelf.

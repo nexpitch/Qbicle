@@ -1,0 +1,21 @@
+# Paden die bepalen wat de checks controleren (één regex per regel, vanaf de repo-root).
+# Een PR die een van deze paden wijzigt, kan zijn eigen checks groen maken. De check
+# "Controles gewijzigd" faalt dan tot Erik het label 'controles-nagelezen' zet.
+# Zie docs/kwaliteitsproces.md. Dit is de enige lijst; pas hem alleen hier aan.
+^\.github/
+^\.claude/
+^CLAUDE(\.local)?\.md$
+^\.mcp\.json$
+^\.gitleaks\.toml$
+^\.semgrep/
+^package\.json$
+^vitest\.config\.ts$
+^tsconfig(\..*)?\.json$
+^scripts/scripts-check\.sh$
+^scripts/pr-kwaliteitscheck\.sh$
+^scripts/migraties-check\.sh$
+^scripts/db-migrate\.sh$
+^scripts/tests/
+^config/pentest-scope\.json$
+^config/controle-paden\.txt$
+^packages/pentest/
