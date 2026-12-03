@@ -66,7 +66,7 @@ export const SHODAN_UITLEG: Record<Soort, (partij: string | null) => string> = {
   hosting: (p) =>
     `Dit adres hoort bij ${p ?? 'een hostingpartij'}. Op gewone webhosting delen veel klanten één adres; dan zie je ook wat van anderen is. Alleen bij een eigen server of VPS nemen we het mee.`,
   provider: (p) => `Dit lijkt een internetaansluiting bij ${p ?? 'een provider'}. Bevestig dat het het vaste adres van jullie eigen aansluiting is.`,
-  cdn: (p) => `Dit adres is van ${p ?? 'een CDN of beveiligingsdienst'}. Wat daar van buiten te zien is, is van hen, niet van jou. Dit adres nemen we niet mee.`,
+  cdn: (p) => `Dit adres is van ${p ?? 'een gedeelde dienst (CDN of websitebouwer)'}. Wat daar van buiten te zien is, is van hen, niet van jou. Dit adres nemen we niet mee.`,
   onbekend: () => 'We konden niet vaststellen van wie dit adres is. Laat met een bewijs zien dat het bij jouw domein hoort.',
 };
 

@@ -1,6 +1,7 @@
 import {
   AdresFout,
   deelIn,
+  gedeeldeDienst,
   isOpenbaar,
   mailOpDomein,
   parseAdressen,
@@ -151,7 +152,7 @@ export interface ShodanOverzicht {
 }
 
 function wachtOp(r: AdresRow, heeftSterkDomein: boolean): string | null {
-  if (r.regel === 'uitsluiten') return 'Niet meegenomen: dit adres is van een CDN of beveiligingsdienst.';
+  if (r.regel === 'uitsluiten') return 'Niet meegenomen: dit adres is van een gedeelde dienst, zoals een CDN of websitebouwer.';
   if (!heeftSterkDomein) return 'Bevestig eerst je domein via DNS of een beheermailbox (admin@, postmaster@).';
   if (!r.klant_bevestigd_at) return 'Bevestig dat dit adres van jullie is.';
   if (r.regel === 'bevestiging' && !r.eigen_adres_bevestigd) return 'Bevestig dat dit een vast adres is dat alleen jullie gebruiken.';
@@ -249,7 +250,9 @@ async function automatischBewijs(
     const mail = g.rdap?.contactMails.find((m) => mailOpDomein(m, domeinen));
     if (mail) return { methode: 'ripe-domein', detail: { contact: mail, domein: mailOpDomein(mail, domeinen) } };
   }
-  if (methodes.includes('dns')) {
+  // "Je domein wijst hierheen" bewijst niets als we niet weten van wie het adres is: dat kan een
+  // gedeelde dienst zijn die we niet herkennen omdat RDAP niet antwoordde.
+  if (methodes.includes('dns') && !(soort === 'onbekend' && !g.rdap)) {
     for (const [naam, adressen] of kaart) {
       if (adressen.includes(l)) return { methode: 'dns', detail: { naam, domein: onderDomein(naam, domeinen) } };
     }
@@ -324,10 +327,24 @@ export async function shodanSuggesties(p: Platform, userId: string, organization
   const domeinen = await sterkBevestigdeDomeinen(p.pool, organizationId);
   if (!domeinen.length) return [];
   const al = new Set((await many<{ adres: string }>(p.pool, `SELECT host(adres) AS adres FROM shodan_adres WHERE organization_id = $1`, [organizationId])).map((r) => r.adres));
-  const kaart = await dnsKaart(bron(p), domeinen.flatMap((d) => [d, `www.${d}`]).slice(0, 20));
+  const ib = bron(p);
+  const kaart = await dnsKaart(ib, domeinen.flatMap((d) => [d, `www.${d}`]).slice(0, 20));
   const uit = new Set<string>();
   for (const adressen of kaart.values()) for (const a of adressen) if (isOpenbaar(a) && !al.has(a)) uit.add(a);
-  return [...uit].slice(0, 16);
+  // Alleen adressen voorstellen die echt van de klant kunnen zijn. Een website achter Cloudflare,
+  // Wix e.d. wijst naar een gedeeld adres: dat stellen we nooit voor. Weten we niet van wie
+  // een adres is (RDAP antwoordt niet), dan stellen we het ook niet voor.
+  const kandidaten = [...uit].slice(0, 16);
+  const ingedeeld = await Promise.all(
+    kandidaten.map(async (ip) => {
+      if (gedeeldeDienst(ip)) return null;
+      const rdap = await ib.rdap(ip).catch(() => null);
+      if (!rdap) return null;
+      const ptr = await ib.ptr(ip).catch(() => []);
+      return deelIn({ rdap, ptr, ip }).soort === 'cdn' ? null : ip;
+    }),
+  );
+  return ingedeeld.filter((ip): ip is string => ip !== null);
 }
 
 // --- Toevoegen, bevestigen, bewijzen, verwijderen ----------------------------------------
@@ -370,7 +387,7 @@ export async function voegShodanAdressenToe(
   const ingedeeld = await Promise.all(
     adressen.map(async (ip) => {
       const [rdap, ptr] = await Promise.all([ib.rdap(ip).catch(() => null), ib.ptr(ip).catch(() => [])]);
-      const g: IpGegevens = { rdap, ptr };
+      const g: IpGegevens = { rdap, ptr, ip };
       const indeling = deelIn(g, [org?.name ?? '', ...domeinen.map((d) => d.split('.')[0] ?? '')]);
       const regel = shodanRegel(indeling.soort);
       const bewijs = regel === 'uitsluiten' ? null : await automatischBewijs(ib, ip, indeling.soort, g, domeinen, kaart);
@@ -473,7 +490,14 @@ export async function controleerShodanBewijs(
     if (!webbestandKlopt(inhoud, r.bewijs_code)) return { ok: false, melding: 'Het bestand staat er, maar de code klopt niet. Kopieer de regel precies.' };
     gevonden = { methode, detail: { url: `http://${r.adres}${WEBBESTAND_PAD}` } };
   } else {
-    const g: IpGegevens = { rdap: methode === 'ripe-domein' ? await ib.rdap(r.adres).catch(() => null) : null, ptr: methode === 'ptr' ? await ib.ptr(r.adres).catch(() => []) : [] };
+    const g: IpGegevens = {
+      rdap: methode === 'ripe-domein' || methode === 'dns' ? await ib.rdap(r.adres).catch(() => null) : null,
+      ptr: methode === 'ptr' ? await ib.ptr(r.adres).catch(() => []) : [],
+      ip: r.adres,
+    };
+    // Een adres dat bij het toevoegen niet herkend werd (RDAP gaf geen antwoord), kan nu wel een
+    // gedeelde dienst blijken. Dan telt "je domein wijst hierheen" nooit als bewijs.
+    if (deelIn(g).soort === 'cdn') return { ok: false, melding: 'Dit adres is van een gedeelde dienst, zoals een CDN of websitebouwer. Dit adres nemen we niet mee.' };
     const kaart = methode === 'dns' ? await dnsKaart(ib, await bekendeNamen(p.pool, organizationId, domeinen)) : new Map<string, string[]>();
     const b = await automatischBewijs(ib, r.adres, r.soort, g, domeinen, kaart);
     if (b?.methode === methode) gevonden = b;

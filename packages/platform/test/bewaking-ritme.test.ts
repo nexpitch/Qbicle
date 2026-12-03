@@ -54,7 +54,7 @@ describe('ritme van de bewaking', () => {
 });
 
 const ib: IpBron = {
-  rdap: async () => null,
+  rdap: async () => ({ netnaam: 'NOORDNET', organisatie: 'Netwerkbedrijf Noord B.V.', bereik: null, contactMails: [] }), // zonder RDAP telt dns niet als bewijs
   ptr: async () => [],
   adressenVan: async (n) => (n === 'www.bakkerij.nl' || n === 'bakkerij.nl' ? ['81.204.1.10'] : []),
   webbestand: async () => null,

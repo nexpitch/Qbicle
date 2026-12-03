@@ -19,7 +19,8 @@ import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 
 const ib: IpBron = {
-  rdap: async () => null,
+  // Zonder RDAP-antwoord telt dns niet als bewijs; daarom een bekend netwerk.
+  rdap: async () => ({ netnaam: 'NOORDNET', organisatie: 'Netwerkbedrijf Noord B.V.', bereik: null, contactMails: [] }),
   ptr: async () => [],
   adressenVan: async (n) => (n === 'www.bakkerij.nl' || n === 'bakkerij.nl' ? ['81.204.1.10'] : []),
   webbestand: async () => null,

@@ -93,6 +93,7 @@ describe.skipIf(!hasDb)('Shodan-koppeling', () => {
     // 37.97.1.1: TransIP; vpn.bakkerij.nl wijst ernaar.
     ib.rdaps.set('37.97.1.1', rdap('TRANSIP-NET', 'TransIP B.V.'));
     ib.namen.set('vpn.bakkerij.nl', ['37.97.1.1']);
+    ib.rdaps.set('81.204.1.10', rdap('NOORDNET', 'Netwerkbedrijf Noord B.V.'));
     // 5.5.5.5: onbekend, geen bewijs.
     ib.rdaps.set('5.5.5.5', rdap('SOMENET', 'Some Network Ltd'));
   });
@@ -120,6 +121,36 @@ describe.skipIf(!hasDb)('Shodan-koppeling', () => {
 
   it('stelt de adressen voor waar het domein naar wijst', async () => {
     expect(await shodanSuggesties(p, anna.userId, org)).toEqual(['81.204.1.10']);
+  });
+
+  it('stelt nooit gedeelde adressen voor, en ook geen adres waarvan we niet weten van wie het is', async () => {
+    // Website achter Cloudflare (adres uit Eriks voorbeeld, geen RDAP nodig), op Wix, en een adres zonder RDAP-antwoord.
+    ib.namen.set('bakkerij.nl', ['81.204.1.10', '172.66.3.8', '185.230.63.107', '9.9.9.200']);
+    ib.rdaps.set('185.230.63.107', rdap('WIX-NET', 'Wix.com Ltd.'));
+    try {
+      expect(await shodanSuggesties(p, anna.userId, org)).toEqual(['81.204.1.10']);
+    } finally {
+      ib.namen.set('bakkerij.nl', ['81.204.1.10']);
+    }
+  });
+
+  it('zonder RDAP-antwoord telt "domein wijst hierheen" niet als bewijs, Cloudflare blijft uitgesloten', async () => {
+    const o3 = (await createOrganization(p, anna, { name: 'Bakkerij Twee', kind: 'klant' })).id;
+    const d = await addDomain(p, anna, o3, { name: 'bakkerij2.nl' });
+    p.dns.set(`_qbicle-verificatie.bakkerij2.nl`, [d.instructions.dns.value]);
+    expect((await verifyDomainByDns(p, anna, o3, d.id)).verified).toBe(true);
+    ib.namen.set('bakkerij2.nl', ['172.66.3.8', '9.9.9.201']);
+    const r = await voegShodanAdressenToe(p, anna, o3, { adressen: '172.66.3.8 9.9.9.201', bevestigd: true });
+    expect(r).toEqual({ toegevoegd: 2, actief: 0, uitgesloten: 1 });
+    const per = Object.fromEntries((await shodanOverzicht(p, anna.userId, o3)).adressen.map((a) => [a.adres, a]));
+    expect(per['172.66.3.8']).toMatchObject({ soort: 'cdn', regel: 'uitsluiten', actief: false });
+    expect(per['9.9.9.201']).toMatchObject({ soort: 'onbekend', actief: false, bewijsNodig: true });
+    // Achteraf blijkt het Wix: dns telt dan nooit.
+    ib.rdaps.set('9.9.9.201', rdap('WIX-NET', 'Wix.com Ltd.'));
+    expect(await controleerShodanBewijs(p, anna, o3, per['9.9.9.201']!.id, 'dns')).toMatchObject({ ok: false, melding: expect.stringMatching(/gedeelde dienst/) });
+    // Opruimen: deze adressen tellen anders mee in de limiettest verderop.
+    for (const a of Object.values(per)) await verwijderShodanAdres(p, anna, o3, a.id);
+    ib.rdaps.delete('9.9.9.201');
   });
 
   it('deelt in: dns-bewijs automatisch, CDN uitgesloten, hosting wacht op bevestiging, onbekend wacht op bewijs', async () => {

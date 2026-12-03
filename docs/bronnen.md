@@ -106,6 +106,7 @@ Handmatig: `npm run bronnen:bijwerken -- --samenvatting s.md --uitkomst u.json`.
 | `wordpress-plugins-kennis` | Kennisbasis WordPress-plug-ins | eigen lijst | kwartaal | nee |
 | `dns-providers` | Instructies per DNS-partij | eigen lijst | kwartaal | nee |
 | `cloud-partijen` | Catalogus cloudpartijen | eigen lijst | kwartaal | nee |
+| `gedeelde-diensten` | Adresbereiken gedeelde diensten (Cloudflare) + websitebouwers | eigen lijst | maandelijks | nee |
 | `regels-cookies-privacy` | Wet- en regelgeving cookies en privacy | regels | kwartaal | nee |
 | `regels-toegankelijkheid` | WCAG en EAA | regels | kwartaal | nee |
 | `anthropic-prijzen` | Prijzen en modellen Claude API | live | maandelijks | nee |

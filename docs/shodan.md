@@ -43,6 +43,8 @@ Geen zoekfunctie. We vragen alleen adressen op die bij de klant horen. Alle drie
 | `webbestand` | `http://<adres>/.well-known/qbicle-scanopdracht.txt` bevat de code | alle soorten behalve CDN |
 
 - **CDN-adressen** (Cloudflare, Akamai, ...) nemen we nooit mee: wat Shodan daar ziet is van de CDN.
+- **Gedeelde diensten** herkennen we op twee manieren: aan het adres zelf (vaste bereiken van Cloudflare, `packages/poortscan/src/gedeeld.ts`, registerregel `gedeelde-diensten`) en aan de RDAP-naam (ook websitebouwers als Wix, Squarespace, Shopify, Vercel, Netlify, GitHub Pages). Zulke adressen stellen we niet voor in het formulier.
+- **Geen RDAP-antwoord**: dan weten we niet van wie een adres is. We stellen het niet voor, en "een naam onder je domein wijst hierheen" telt dan niet als bewijs (een onbekende gedeelde dienst zou anders als 'van jou' gelden).
 - `dns` en `ptr` controleert de worker vóór elke verversing opnieuw. Klopt het niet meer: bewijs vervalt, niets ophalen,
   regel in het audit-log. De bewaarde historie blijft voor de klant zichtbaar.
 - Bewijs vervalt na 30 dagen als het niet opnieuw bevestigd is.
