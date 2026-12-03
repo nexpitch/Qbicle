@@ -21,7 +21,7 @@ const klein = (s: string) => (/^[A-Z0-9]{2}/.test(s) ? s : s.charAt(0).toLowerCa
  * 1. urgent, hoogste urgentie eerst, met de zwaarste actie;
  * 2. eerder gecontroleerd maar nu niet meer (niet gecontroleerd is nooit in orde);
  * 3. aandacht, meeste open acties eerst.
- * Klanten waar de partner alleen meekijkt of rustige klanten komen er nooit in.
+ * Klanten zonder toegang (geen_toegang) of rustige klanten komen er nooit in.
  */
 export function beginVandaag(klanten: K[], max = 3): BeginHier[] {
   const uit: BeginHier[] = [];
