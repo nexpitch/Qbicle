@@ -26,7 +26,7 @@ melding. De fout zat er al in sinds PR 7 en is pas door Erik zelf gevonden.
 | 2. Echt testen | bouwende agent | draaien in de omgeving waar het echt draait (zie onder) | PR-tekst: "Op echte omgeving getest" |
 | 3. Kwaliteitscheck in PR-tekst | bouwende agent | Review, Tests, Validatie, Security aangevinkt + echt getest ja/nee/n.v.t. met toelichting | `PR-kwaliteitscheck` |
 | 4. Security | CI | Semgrep, npm audit, gitleaks, Trivy, DAST/ZAP | `Beveiliging` |
-| 5. Review door de lead | architect-agent | leest de diff, oordeel "Mergen: ja / ja na fix / nee" | `AI-securityreview per PR` |
+| 5. Review door de lead | architect-agent | leest de diff, oordeel "Mergen: ja / ja na fix / nee" | `Architect-review` (PR 183) |
 | 6. Mergen | Erik | alleen als alles groen is | branch protection |
 
 **Echt testen per soort werk**
@@ -64,8 +64,10 @@ voordat Erik merget. Nodig:
 2. Repository-secret `ANTHROPIC_API_KEY` (Settings → Secrets and variables → Actions → Secrets).
    Zonder sleutel slaat de review over met een melding in de samenvatting.
 3. Variabele `QBICLE_PR_REVIEW=aan` (staat sinds 3-12-2026).
-4. Vervolgstap: de review laten falen bij "Mergen: nee" of "ja na fix", zodat hij als verplichte
-   check werkt in branch protection.
+4. PR 183: de job `Architect-review` faalt bij "Mergen: nee" of "ja na fix", zodat hij als
+   verplichte check werkt in branch protection.
+
+Stand 3-12-2026: de review draaide op PR 182, maar sloeg over met "ANTHROPIC_API_KEY ontbreekt".
 
 Kosten: API-gebruik per PR, met Sonnet voor gewone en Opus voor gevoelige PR's (API, cockpit,
 koppelingen, scanner, database, betalen). Reken op enkele tientallen centen tot een paar euro per
@@ -81,7 +83,8 @@ GitHub → Settings → Branches → Add branch ruleset (of "Add rule") voor `ma
   `test`, `database`, `docker`, `SAST (Semgrep)`, `Afhankelijkheden (npm audit)`,
   `Geheimen (gitleaks)`, `Container (Trivy)`, `DAST (eigen beveiligingstest + ZAP)`,
   `Scripts controleren`, `Rooktest op echte Mac`, `PR-kwaliteitscheck`, de migratiecheck uit CI,
-  en `review` (architect-agent) zodra die faalt bij "Mergen: nee" of "ja na fix".
+  en `Architect-review` (faalt bij "Mergen: nee", "ja na fix", geen oordeel of ontbrekende
+  sleutel; PR 183).
 - Block force pushes; restrict deletions.
 
 Een check die overgeslagen wordt (bijv. de Mac-rooktest als er geen Mac-script verandert) telt
