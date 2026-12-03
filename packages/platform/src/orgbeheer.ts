@@ -498,10 +498,13 @@ async function mergeInfo(q: Queryable, userId: string, vanId: string, naarId: st
   blokkades.push(...r.blokkades);
   const toegang = await one<{ gebruikers: number; partners: string[] | null; vingerafdruk: string }>(
     q,
-    `SELECT (SELECT count(*)::int FROM membership WHERE organization_id = $1 AND user_id <> $2) AS gebruikers,
+    `SELECT ((SELECT count(*) FROM membership WHERE organization_id = $1 AND user_id <> $2)
+             + (SELECT count(*) FROM invitation WHERE organization_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()))::int AS gebruikers,
             (SELECT array_agg(o.name ORDER BY o.name) FROM partner_access pa JOIN organization o ON o.id = pa.partner_org_id
               WHERE pa.client_org_id = $1 AND pa.revoked_at IS NULL) AS partners,
             md5(coalesce((SELECT string_agg(user_id::text, ',' ORDER BY user_id) FROM membership WHERE organization_id = $1), '') || '|' ||
+                coalesce((SELECT string_agg(id::text, ',' ORDER BY id) FROM invitation
+                           WHERE organization_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()), '') || '|' ||
                 coalesce((SELECT string_agg(partner_org_id::text, ',' ORDER BY partner_org_id) FROM partner_access
                            WHERE client_org_id = $1 AND revoked_at IS NULL), '')) AS vingerafdruk`,
     [naarId, userId],
@@ -535,7 +538,7 @@ async function uniekeSleutels(q: Queryable): Promise<Map<string, string[][]>> {
   for (const r of rows) {
     if (!r.kolommen.includes('organization_id')) continue;
     // Een expressie-index (bijv. lower(naam)) of een index met WHERE kunnen we niet netjes
-    // vergelijken: dan vangt het savepoint een botsing op en blijft die tabel in de kopie.
+    // vergelijken: een botsing daarop breekt de hele transactie af (er verandert niets).
     if (r.expressie) continue;
     m.set(r.tabel, [...(m.get(r.tabel) ?? []), r.kolommen.filter((k) => k !== 'organization_id')]);
   }
@@ -648,13 +651,9 @@ export async function mergeOrganizations(
       if (rest!.n) achtergebleven[tabel] = rest!.n;
     }
 
-    // Ingetrokken partnertoegang is geschiedenis (wie had wanneer toegang): die gaat mee.
-    // Lopende partnertoegang blokkeert het samenvoegen al.
-    const oudePartners = await many<{ id: string }>(
-      q,
-      'UPDATE partner_access SET client_org_id = $2 WHERE client_org_id = $1 AND revoked_at IS NOT NULL RETURNING id',
-      [vanId, naarId],
-    );
+    // Ingetrokken partnertoegang van de kopie hoort bij de kopie (die partner had hier nooit
+    // toegang): die verdwijnt met de kopie; de ids staan in de logboekregel.
+    const oudePartners = await many<{ id: string }>(q, 'SELECT id FROM partner_access WHERE client_org_id = $1 AND revoked_at IS NOT NULL', [vanId]);
 
     // 3b. Verwijzingen naar een dubbele asset die in de kopie achterbleef: naar dezelfde asset
     //     in de organisatie die blijft (bijv. een WordPress-koppeling op dezelfde website).
@@ -724,7 +723,7 @@ export async function mergeOrganizations(
       domeinen: info.van.domeinen,
       assets,
       verplaatst,
-      // Ingetrokken partnertoegang uit de kopie (geschiedenis), zodat duidelijk is waar die vandaan komt.
+      // Ingetrokken partnertoegang van de kopie (verdwijnt met de kopie).
       partnertoegang_uit_kopie: oudePartners.map((r) => r.id),
       // Wat in de kopie bleef omdat de organisatie die blijft het al had; verdwijnt met de kopie.
       achtergebleven,

@@ -261,6 +261,14 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
     const info = await organizationMergeInfo(p, erik.userId, kopie, blijft);
     expect(info.blokkades).toEqual([]);
     expect(info.naarToegang).toMatchObject({ gebruikers: 1, itPartners: [] });
+    // Een openstaande uitnodiging telt mee: die persoon ziet straks ook alles.
+    await p.pool.query(
+      "INSERT INTO invitation (organization_id, email, role, token_hash, invited_by, expires_at) VALUES ($1, $2, 'lezer', $3, $4, now() + interval '7 days')",
+      [blijft, `extern${n}@elders.nl`, `hash${n}`, erik.userId],
+    );
+    const na = await organizationMergeInfo(p, erik.userId, kopie, blijft);
+    expect(na.naarToegang.gebruikers).toBe(2);
+    expect(na.naarToegang.vingerafdruk).not.toBe(info.naarToegang.vingerafdruk);
   });
 
   it('een lezer of IT-partner van de klant krijgt geen samenvoeginfo (ook niet met dezelfde id twee keer)', async () => {
