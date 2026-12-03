@@ -22,7 +22,10 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     p = await createTestPlatform();
     web = createWeb(p, { secureCookies: true, trustProxy: false });
   });
-  afterAll(async () => p?.close());
+  afterAll(async () => {
+    delete process.env.QBICLE_AUDIT_KLUIS;
+    await p?.close();
+  });
 
   it('startpagina met pakketten; de gewone aanmelding noemt Audit niet', async () => {
     const start = await (await web.request('/audit')).text();
@@ -101,8 +104,17 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     // De jurist is geen lid van het koperbedrijf: geen factuur.
     expect(await (await web.request(`/audit/d/${dealId}`, { headers: { cookie: jurist } })).text()).not.toContain('Factuur downloaden');
 
+    // Zonder vlag QBICLE_AUDIT_KLUIS: geen vragenlijst, geen rol verkoper en geen bewijs.
+    expect(rapport).not.toContain('Bewijs in de kluis');
+    expect(rapport).not.toContain(`/audit/d/${dealId}/bewijs`);
+    expect((await web.request(`/audit/d/${dealId}/bewijs`, { headers: { cookie } })).status).toBe(404);
+    expect((await web.request(`/audit/d/${dealId}/vragenlijst`, { headers: { cookie } })).status).toBe(404);
+    expect((await post(`/api/v1/audit/deals/${dealId}/deelnemers`, { email: 'dga@doel.nl', rol: 'verkoper' }, cookie)).status).toBe(409);
+    expect((await post(`/api/v1/audit/deals/${dealId}/vragenlijst`, {}, cookie)).status).toBe(409);
+    process.env.QBICLE_AUDIT_KLUIS = 'aan';
+
     // Vragenlijst: zonder antwoorden is alles "niet gecontroleerd".
-    expect(rapport).toContain('De verkoper heeft de vragenlijst nog niet ingediend');
+    expect(await (await web.request(`/audit/d/${dealId}`, { headers: { cookie } })).text()).toContain('De verkoper heeft de vragenlijst nog niet ingediend');
 
     // De verkoper: vult alleen de vragenlijst in en ziet het rapport en het koperplan niet.
     expect((await post(`/api/v1/audit/deals/${dealId}/deelnemers`, { email: 'dga@doel.nl', rol: 'verkoper' }, cookie)).status).toBe(201);
@@ -212,6 +224,14 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     expect((await web.request(`/api/v1/audit/deals/${dealId}/documenten/${docId}`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie } })).status).toBe(403);
     expect((await web.request(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie } })).status).toBe(403);
     expect(metBewijs).toContain('dga@doel.nl (verkoper)');
+    // De verkoper ziet niet wie er aan de koperskant meekijkt, en geen eigen stukken van de koper.
+    expect((await post(`/api/v1/audit/deals/${dealId}/documenten`, { onderwerp: 'verzekering', bestand: pdfB64, bestandnaam: 'notitie koper.pdf' }, cookie)).status).toBe(201);
+    const verkoperZiet = await (await web.request(`/audit/d/${dealId}/bewijs`, { headers: { cookie: verkoper } })).text();
+    expect(verkoperZiet).toContain('polis cyber.pdf');
+    expect(verkoperZiet).not.toContain('notitie koper.pdf');
+    expect(verkoperZiet).not.toContain('koper@fonds.nl');
+    expect(verkoperZiet).not.toContain('jurist@kantoor.nl');
+    expect(await (await web.request(`/audit/d/${dealId}/bewijs`, { headers: { cookie } })).text()).toContain('notitie koper.pdf');
     // De verkoper ziet de deelnemers en voortgang van de koperskant ook via de API niet.
     expect((await web.request(`/api/v1/audit/deals/${dealId}/voortgang`, { headers: { cookie: verkoper } })).status).toBe(403);
 
@@ -225,6 +245,9 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
       const waarde = stap.match(/qbicle-audit=[0-9a-f]{32}/)![0];
       expect(stap).toContain('_qbicle-audit.doel.nl');
       p.dns.set('_qbicle-audit.doel.nl', [waarde]);
+      // Geen orakel: een beheerder van een ander bedrijf proberen we niet eens.
+      const ander = await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@ander.nl' }, verkoper);
+      expect(ander.status).toBe(400);
       // Met record komen we langs het bewijs; daarna faalt hier de (nep)sleutel, dus "niet gelukt", geen gegevens.
       expect((await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, verkoper)).status).toBe(422);
     } finally {

@@ -1,7 +1,10 @@
+import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { beoordeelM365, beoordeelWorkspace, M365_TEST_NU, TEST_NU, testRuwM365, testRuwWorkspace } from '@qbicle/koppelingen';
 import {
+  auditKluisAan,
   interneWoorden,
+  officeRisico,
   beoordeelBibliotheken,
   controleerDocument,
   kluisControlesGoogle,
@@ -14,10 +17,47 @@ import {
   type KluisControle,
 } from '../src/dealbewijs.ts';
 import { bouwDealRapport } from '../src/dealrapport.ts';
-import { bewezenDealDomeinen, kluisDomeinRecord, kluisKoppelModus, kluisM365State, kluisM365StateOk } from '../src/dealkluis.ts';
+import { bewezenDealDomeinen, tenantVanDomein, kluisDomeinRecord, kluisKoppelModus, kluisM365State, kluisM365StateOk } from '../src/dealkluis.ts';
 import { beoordeelVolwassenheid, beoordeelVragenlijst, leesVragenlijst } from '../src/dealvragenlijst.ts';
 
 const b64 = (s: string | Buffer) => Buffer.from(s).toString('base64');
+
+/** Minimaal zip-bestand (zoals een .docx), met optioneel gecomprimeerde onderdelen. */
+function zip(onderdelen: { naam: string; inhoud: string; deflate?: boolean }[]): Buffer {
+  const lokaal: Buffer[] = [];
+  const centraal: Buffer[] = [];
+  let pos = 0;
+  for (const o of onderdelen) {
+    const ruw = Buffer.from(o.inhoud);
+    const data = o.deflate ? deflateRawSync(ruw) : ruw;
+    const naam = Buffer.from(o.naam);
+    const l = Buffer.alloc(30);
+    l.writeUInt32LE(0x04034b50, 0);
+    l.writeUInt16LE(o.deflate ? 8 : 0, 8);
+    l.writeUInt32LE(data.length, 18);
+    l.writeUInt32LE(ruw.length, 22);
+    l.writeUInt16LE(naam.length, 26);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0);
+    c.writeUInt16LE(o.deflate ? 8 : 0, 10);
+    c.writeUInt32LE(data.length, 20);
+    c.writeUInt32LE(ruw.length, 24);
+    c.writeUInt16LE(naam.length, 28);
+    c.writeUInt32LE(pos, 42);
+    lokaal.push(l, naam, data);
+    centraal.push(c, naam);
+    pos += 30 + naam.length + data.length;
+  }
+  const cd = Buffer.concat(centraal);
+  const e = Buffer.alloc(22);
+  e.writeUInt32LE(0x06054b50, 0);
+  e.writeUInt16LE(onderdelen.length, 8);
+  e.writeUInt16LE(onderdelen.length, 10);
+  e.writeUInt32LE(cd.length, 12);
+  e.writeUInt32LE(pos, 16);
+  return Buffer.concat([...lokaal, cd, e]);
+}
+const DOCX_RELS = '<Relationships><Relationship Id="rId1" Target="styles.xml"/></Relationships>';
 const DEAL = '11111111-2222-4333-8444-555555555555';
 const USER = '99999999-2222-4333-8444-555555555555';
 
@@ -28,7 +68,37 @@ describe('bewijs: documenten', () => {
     expect(d.naam).toBe('Polis 2026.pdf');
     expect(d.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(controleerDocument(b64(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])), 'scherm.png').mime).toBe('image/png');
-    expect(controleerDocument(b64(Buffer.from([0x50, 0x4b, 0x03, 0x04, 1])), 'beleid.docx').mime).toContain('wordprocessingml');
+    const docx = zip([{ naam: '[Content_Types].xml', inhoud: '<Types/>' }, { naam: 'word/_rels/document.xml.rels', inhoud: DOCX_RELS, deflate: true }, { naam: 'word/document.xml', inhoud: '<w:document/>' }]);
+    expect(controleerDocument(b64(docx), 'beleid.docx').mime).toContain('wordprocessingml');
+  });
+
+  it('weigert Word en Excel met macro’s, ingesloten objecten of externe links', () => {
+    expect(officeRisico(zip([{ naam: 'word/document.xml', inhoud: '<w:document/>' }]))).toBeNull();
+    expect(officeRisico(zip([{ naam: 'word/vbaProject.bin', inhoud: 'x' }]))).toMatch(/macro/);
+    expect(officeRisico(zip([{ naam: 'xl/embeddings/oleObject1.bin', inhoud: 'x' }]))).toMatch(/ingesloten/);
+    const extern = '<Relationships><Relationship Id="rId1" Type="attachedTemplate" Target="https://x.example/s.dotm" TargetMode="External"/></Relationships>';
+    expect(officeRisico(zip([{ naam: 'word/_rels/settings.xml.rels', inhoud: extern, deflate: true }]))).toMatch(/internet/);
+    expect(officeRisico(zip([{ naam: 'word/_rels/settings.xml.rels', inhoud: extern }]))).toMatch(/internet/);
+    expect(officeRisico(Buffer.from('PK\x03\x04 kapot'))).toMatch(/geen geldig/);
+    expect(() => controleerDocument(b64(zip([{ naam: 'xl/vbaProject.bin', inhoud: 'x' }])), 'cijfers.xlsx')).toThrow(/macro/);
+  });
+
+  it('vlag QBICLE_AUDIT_KLUIS: standaard uit, aan of per organisatie', () => {
+    expect(auditKluisAan(DEAL, {})).toBe(false);
+    expect(auditKluisAan(DEAL, { QBICLE_AUDIT_KLUIS: 'aan' })).toBe(true);
+    expect(auditKluisAan(DEAL, { QBICLE_AUDIT_KLUIS: `x, ${DEAL}` })).toBe(true);
+    expect(auditKluisAan(DEAL, { QBICLE_AUDIT_KLUIS: 'x' })).toBe(false);
+  });
+
+  it('Microsoft: tenant van een domein uit de openbare configuratie, fout = onbekend', async () => {
+    const goed = (async () => new Response(JSON.stringify({ issuer: 'https://login.microsoftonline.com/AAAAAAAA-2222-4333-8444-555555555555/v2.0' }))) as unknown as typeof fetch;
+    expect(await tenantVanDomein('doel.nl', { fetch: goed })).toBe('aaaaaaaa-2222-4333-8444-555555555555');
+    const fout = (async () => new Response('nee', { status: 400 })) as unknown as typeof fetch;
+    expect(await tenantVanDomein('doel.nl', { fetch: fout })).toBeNull();
+    const kapot = (async () => {
+      throw new Error('net');
+    }) as unknown as typeof fetch;
+    expect(await tenantVanDomein('doel.nl', { fetch: kapot })).toBeNull();
   });
 
   it('weigert vermomde bestanden, macro’s, leeg en te groot', () => {

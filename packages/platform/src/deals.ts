@@ -7,6 +7,7 @@ import { findAuditPackage } from './catalog.ts';
 import type { Platform } from './context.ts';
 import { isUniqueViolation, many, one, withTransaction, type Queryable } from './db.ts';
 import { bouwDealRapport, type DealDomeinInvoer, type DealRapport } from './dealrapport.ts';
+import { auditKluisAan } from './dealbewijs.ts';
 import { dealBewijsIntern } from './dealkluis.ts';
 import { ddPakketVoor } from './dealchecklist.ts';
 import { leesKoperPlan, leesVragenlijst, VRAGENLIJST_VERSIE, type KoperPlan, type VragenlijstInvoer } from './dealvragenlijst.ts';
@@ -286,6 +287,7 @@ export async function inviteToDeal(p: Platform, actor: UserActor, dealId: string
   const { token, hash } = newToken('uitnodiging');
   const codenaam = await withTransaction(p.pool, async (q) => {
     const row = await requireOwner(q, actor.userId, dealId);
+    if (input.rol === 'verkoper' && !auditKluisAan(row.organization_id)) throw new PlatformError('conflict', 'De vragenlijst voor de verkoper staat nog niet aan voor dit account.');
     await hit(q, LIMITS.uitnodigingPerOrg, `deal:${dealId}`);
     const al = await one(q, 'SELECT 1 FROM deal_member m JOIN app_user u ON u.id = m.user_id WHERE m.deal_id = $1 AND u.email = $2', [dealId, email]);
     if (al) throw new PlatformError('conflict', 'Deze persoon zit al in de deal.');
@@ -399,8 +401,7 @@ export async function getDealRapport(p: Platform, userId: string, dealId: string
     now: row.delivered_at ?? new Date(),
     doelNaam: row.target_name,
     pakket: ddPakketVoor(row.package),
-    vragenlijst: await ingediendeVragenlijst(p.pool, dealId),
-    bewijs: await dealBewijsIntern(p.pool, dealId),
+    ...(auditKluisAan(row.organization_id) ? { vragenlijst: await ingediendeVragenlijst(p.pool, dealId), bewijs: await dealBewijsIntern(p.pool, dealId) } : {}),
   });
 }
 
@@ -498,7 +499,7 @@ export async function getDealRapportForStaff(p: Platform, dealId: string): Promi
     [dealId],
   );
   if (!row) throw notFound('Deze deal');
-  return { deal: toDeal(p, row, true), rapport: bouwDealRapport(await dealScans(p.pool, dealId), { doelNaam: row.target_name, pakket: ddPakketVoor(row.package), vragenlijst: await ingediendeVragenlijst(p.pool, dealId), bewijs: await dealBewijsIntern(p.pool, dealId) }), bedrijf: row.name };
+  return { deal: toDeal(p, row, true), rapport: bouwDealRapport(await dealScans(p.pool, dealId), { doelNaam: row.target_name, pakket: ddPakketVoor(row.package), ...(auditKluisAan(row.organization_id) ? { vragenlijst: await ingediendeVragenlijst(p.pool, dealId), bewijs: await dealBewijsIntern(p.pool, dealId) } : {}) }), bedrijf: row.name };
 }
 
 /**
@@ -644,6 +645,7 @@ export async function getDealVragenlijst(p: Platform, userId: string, dealId: st
 export async function saveDealVragenlijst(p: Platform, actor: UserActor, dealId: string, body: Record<string, unknown>, opts: { indienen: boolean }): Promise<void> {
   await withTransaction(p.pool, async (q) => {
     const { row, toegang } = await dealAccess(q, actor.userId, dealId);
+    if (!auditKluisAan(row.organization_id)) throw new PlatformError('conflict', 'De vragenlijst staat nog niet aan voor dit account.');
     if (!toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
     if (toegang.rol !== 'eigenaar' && toegang.rol !== 'verkoper') throw new PlatformError('geen_toegang', 'Alleen de verkoper of de eigenaar van de deal vult de vragenlijst in.');
     const schoon = schoonFormulier(body);

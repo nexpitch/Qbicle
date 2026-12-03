@@ -1,4 +1,4 @@
-import type { Deal, DealRapport, Kleur } from '@qbicle/platform';
+import { auditKluisAan, type Deal, type DealRapport, type Kleur } from '@qbicle/platform';
 import { pdfDocument, pdfText, wrap } from './pdf.ts';
 
 /**
@@ -102,9 +102,12 @@ export function dealPdf(deal: Deal, r: DealRapport): Uint8Array {
     );
   }
 
+  const kluis = auditKluisAan(deal.organizationId);
   const u = r.vragenlijst;
-  kop('Volwassenheid, software en integratie');
-  if (!u) {
+  if (kluis) kop('Volwassenheid, software en integratie');
+  if (!kluis) {
+    // Vragenlijst en Bewijs staan uit (vlag QBICLE_AUDIT_KLUIS): geen lege secties in het rapport.
+  } else if (!u) {
     tekst('Niet gecontroleerd: de verkoper heeft de vragenlijst nog niet ingediend.', { size: 9 });
   } else {
     tekst(`Ingediend op ${u.ingediendOp?.slice(0, 10) ?? '-'}${u.ingediendDoor ? ` door ${u.ingediendDoor}` : ''}${u.gewijzigdOp ? `; daarna gewijzigd op ${u.gewijzigdOp.slice(0, 10)}` : ''}.`, { size: 8, kleur: '0.31 0.41 0.46' });
@@ -124,9 +127,11 @@ export function dealPdf(deal: Deal, r: DealRapport): Uint8Array {
     if (u.integratie.onbekend.length) tekst(`Nog onbekend: ${u.integratie.onbekend.join(' ')}`, { size: 8, kleur: '0.31 0.41 0.46' });
   }
 
-  kop('Bewijs in de kluis');
   const b = r.bewijs;
-  if (!b) {
+  if (kluis) kop('Bewijs in de kluis');
+  if (!kluis) {
+    // uit
+  } else if (!b) {
     tekst('Niet gecontroleerd: de verkoper heeft nog geen bewijs aangeleverd. Antwoorden blijven claims.', { size: 9 });
   } else {
     for (const c of b.claims) tekst(`${c.uitkomst}: ${c.tekst}`, { size: 9, bold: c.uitkomst === 'tegengesproken' });

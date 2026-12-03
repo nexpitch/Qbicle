@@ -1,6 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import type { AuditPackage, Deal, DealBewijs, DealDeelnemer, DealRapport, DealToegang, DealVoortgang, DealVragenlijst, KluisStand, KoppelModus, Kleur } from '@qbicle/platform';
-import { DD_PUNTEN, APP_OORDEEL_NAAM, APP_SOORT_NAAM, DOMEIN_NAAM, MAX_APPLICATIES, NIVEAU_NAAM, VRAGEN, vragenlijstVoortgang, type Domein } from '@qbicle/platform';
+import { auditKluisAan, DD_PUNTEN, APP_OORDEEL_NAAM, APP_SOORT_NAAM, DOMEIN_NAAM, MAX_APPLICATIES, NIVEAU_NAAM, VRAGEN, vragenlijstVoortgang, type Domein } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { GOOGLE_WORKSPACE_SCOPES_REGEL } from '@qbicle/koppelingen';
 import { LANDEN } from '../landen.ts';
@@ -407,12 +407,16 @@ function DealKop(props: { deal: Deal; toegang: DealToegang; actief: 'rapport' | 
             Rapport
           </a>
         ) : null}
-        <a href={`/audit/d/${deal.id}/vragenlijst`} aria-current={props.actief === 'vragenlijst' ? 'page' : undefined}>
-          Vragenlijst
-        </a>
-        <a href={`/audit/d/${deal.id}/bewijs`} aria-current={props.actief === 'bewijs' ? 'page' : undefined}>
-          Bewijs
-        </a>
+        {auditKluisAan(deal.organizationId) ? (
+          <>
+            <a href={`/audit/d/${deal.id}/vragenlijst`} aria-current={props.actief === 'vragenlijst' ? 'page' : undefined}>
+              Vragenlijst
+            </a>
+            <a href={`/audit/d/${deal.id}/bewijs`} aria-current={props.actief === 'bewijs' ? 'page' : undefined}>
+              Bewijs
+            </a>
+          </>
+        ) : null}
         {props.toegang.rol !== 'verkoper' ? (
           <a href={`/audit/d/${deal.id}/deelnemers`} aria-current={props.actief === 'deelnemers' ? 'page' : undefined}>
             Deelnemers
@@ -622,8 +626,12 @@ function RapportWeergave(props: { deal: Deal; rapport: DealRapport }) {
         </ul>
       </section>
 
-      <VragenlijstRapport r={r} dealId={deal.id} />
-      <BewijsRapport r={r} dealId={deal.id} />
+      {auditKluisAan(deal.organizationId) ? (
+        <>
+          <VragenlijstRapport r={r} dealId={deal.id} />
+          <BewijsRapport r={r} dealId={deal.id} />
+        </>
+      ) : null}
 
       {r.leveranciers?.length ? (
         <section class="card stack">
@@ -755,7 +763,7 @@ export function AuditDeelnemersPage(props: { user: PageUser; deal: Deal; toegang
             <select name="rol">
               <option value="meelezer">Meelezer: leest het rapport en downloadt het</option>
               <option value="eigenaar">Eigenaar: kan ook uitnodigen en verwijderen</option>
-              <option value="verkoper">Verkoper: vult alleen de vragenlijst in, ziet het rapport niet</option>
+              {auditKluisAan(props.deal.organizationId) ? <option value="verkoper">Verkoper: vult alleen de vragenlijst in, ziet het rapport niet</option> : null}
             </select>
           </label>
           <button class="btn wide" type="submit">
@@ -1407,6 +1415,9 @@ export function AuditBewijsPage(props: {
             <label>
               Bestand
               <input name="bestand" type="file" required data-base64 accept=".json,.lock,.txt,.mod" />
+            </label>
+            <label class="small">
+              <input type="checkbox" name="osv" value="on" /> Ook toetsen op bekende kwetsbaarheden. Daarvoor sturen we alleen de namen en versies van de bibliotheken naar de openbare database OSV.dev (van Google). Namen die op het bedrijf lijken, sturen we niet mee.
             </label>
             <button class="btn" type="submit">
               Lijst toetsen

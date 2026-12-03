@@ -20,6 +20,7 @@ import {
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import {
+  auditKluisAan,
   beoordeelBibliotheken,
   controleerDocument,
   interneWoorden,
@@ -58,6 +59,7 @@ const DOOR_SQL = (kolom: string, tabel: string) => `(SELECT u.email::text || ' (
 
 async function magToevoegen(q: Queryable, actor: UserActor, dealId: string) {
   const d = await dealToegangIntern(q, actor.userId, dealId);
+  if (!auditKluisAan(d.organizationId)) throw new PlatformError('conflict', 'Bewijs in de kluis staat nog niet aan voor dit account.');
   if (!d.toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
   if (d.toegang.rol !== 'eigenaar' && d.toegang.rol !== 'verkoper') throw new PlatformError('geen_toegang', 'Alleen de verkoper of de eigenaar van de deal voegt bewijs toe.');
   return d;
@@ -65,6 +67,7 @@ async function magToevoegen(q: Queryable, actor: UserActor, dealId: string) {
 
 async function magLezen(q: Queryable, userId: string, dealId: string) {
   const d = await dealToegangIntern(q, userId, dealId);
+  if (!auditKluisAan(d.organizationId)) throw new PlatformError('conflict', 'Bewijs in de kluis staat nog niet aan voor dit account.');
   if (!d.toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
   return d;
 }
@@ -189,6 +192,31 @@ export async function bewezenDealDomeinen(p: Pick<Platform, 'dns'>, dealId: stri
   return uit;
 }
 
+/** Hooguit `max` keer per uur per gebruiker (tegen uitproberen en onnodige externe aanvragen). */
+async function perUur(q: Queryable, userId: string, acties: string[], max: number, wat: string) {
+  const r = await one<{ n: number }>(q, `SELECT count(*)::int AS n FROM audit_log WHERE actor_user_id = $1 AND action = ANY($2) AND at > now() - interval '1 hour'`, [userId, acties]);
+  if ((r?.n ?? 0) >= max) throw new PlatformError('conflict', `Je hebt het afgelopen uur al ${max} keer ${wat}. Probeer het later opnieuw.`);
+}
+
+/** Eén melding voor elke mislukte eigendoms- of rechtencontrole: verschillen zouden verraden of een bedrijf de Audit-app ooit toeliet. */
+export const KOPPELING_MISLUKT = 'Lezen is niet gelukt. Controleer of een beheerder van het bedrijf toestemming gaf en of het TXT-record op het domein staat.';
+
+/**
+ * Microsoft: het tenant-ID van een domein staat in de openbare OpenID-configuratie. We lezen
+ * alleen als de tenant uit de terugkeer daarbij hoort, en vragen pas daarna een token aan.
+ */
+export async function tenantVanDomein(domein: string, opts: { fetch?: typeof fetch } = {}): Promise<string | null> {
+  try {
+    const res = await (opts.fetch ?? fetch)(`https://login.microsoftonline.com/${encodeURIComponent(domein)}/v2.0/.well-known/openid-configuration`, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const j = (await res.json()) as { issuer?: unknown };
+    const m = typeof j.issuer === 'string' ? j.issuer.match(/\/([0-9a-f-]{36})\//i) : null;
+    return m ? m[1]!.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
 async function echteDomeinen(p: Platform, dealId: string, domeinen: string[]): Promise<string[]> {
   const bewezen = await bewezenDealDomeinen(p, dealId, domeinen);
   if (!bewezen.length) {
@@ -250,7 +278,7 @@ async function bewaarKoppeling(
  * Microsoft 365 na de toestemming van een beheerder van de verkoper. We lezen
  * alleen als de tenant aantoonbaar bij de domeinen van de deal hoort.
  */
-export async function verbindDealM365(p: Platform, actor: UserActor, dealId: string, tenant: string, opts: { modus?: KoppelModus; client?: GraphClient } = {}): Promise<DealKoppeling> {
+export async function verbindDealM365(p: Platform, actor: UserActor, dealId: string, tenant: string, opts: { modus?: KoppelModus; client?: GraphClient; fetch?: typeof fetch } = {}): Promise<DealKoppeling> {
   if (!/^[0-9a-f-]{36}$/i.test(tenant)) throw new PlatformError('ongeldige_invoer', 'Microsoft gaf geen geldige tenant terug.');
   const d = await magToevoegen(p.pool, actor, dealId);
   const modus = opts.modus ?? kluisKoppelModus('microsoft365');
@@ -260,14 +288,18 @@ export async function verbindDealM365(p: Platform, actor: UserActor, dealId: str
     k = { tenant, tenantNaam: 'Voorbeeld BV (nagebootst)', status: 'gelezen', melding: 'Testomgeving: nagebootste gegevens, geen echte tenant.', controles: kluisControlesM365(beoordeelM365(testRuwM365('normaal'), M365_TEST_NU)), test: true };
   } else {
     try {
+      await perUur(p.pool, actor.userId, ['deal.koppeling_gelezen', 'deal.koppeling_mislukt'], 10, 'een koppeling geprobeerd');
       const domeinen = await echteDomeinen(p, dealId, d.domeinen);
+      const tenants = await Promise.all(domeinen.map((x) => tenantVanDomein(x, { fetch: opts.fetch })));
+      if (!tenants.includes(tenant.toLowerCase())) throw new GraphFout('geen_recht', KOPPELING_MISLUKT);
       const graph = opts.client ?? new GraphClient({ tenantId: tenant, clientId: process.env.QBICLE_AUDIT_M365_CLIENT_ID!, clientSecret: process.env.QBICLE_AUDIT_M365_CLIENT_SECRET! });
       const r = await leesM365VoorOrganisatie(graph, domeinen);
       const teVeel = r.uitkomst.teVeelRechten.length ? ` Let op: de app heeft meer rechten dan nodig (${r.uitkomst.teVeelRechten.join(', ')}); die gebruiken we niet.` : '';
       k = { tenant, tenantNaam: r.tenantNaam || null, status: 'gelezen', melding: `Tenant hoort bij ${r.gedeeldeDomeinen.join(', ')}.${teVeel}`.slice(0, 500), controles: kluisControlesM365(r.uitkomst), test: false };
     } catch (e) {
       if (!(e instanceof GraphFout)) throw e;
-      k = { tenant, tenantNaam: null, status: 'mislukt', melding: e.message.slice(0, 500), controles: [], test: false };
+      // Geen technische melding bewaren of tonen: die verraadt of de tenant de app ooit toeliet.
+      k = { tenant, tenantNaam: null, status: 'mislukt', melding: KOPPELING_MISLUKT, controles: [], test: false };
     }
   }
   await bewaarKoppeling(p.pool, actor, d.organizationId, dealId, 'microsoft365', k);
@@ -306,13 +338,19 @@ export async function verbindDealGoogle(p: Platform, actor: UserActor, dealId: s
     k = { tenant: adres, tenantNaam: 'voorbeeld.nl (nagebootst)', status: 'gelezen', melding: 'Testomgeving: nagebootste gegevens, geen echte Workspace.', controles: kluisControlesGoogle(beoordeelWorkspace(testRuwWorkspace(), GOOGLE_TEST_NU)), test: true };
   } else {
     try {
+      await perUur(p.pool, actor.userId, ['deal.koppeling_gelezen', 'deal.koppeling_mislukt'], 10, 'een koppeling geprobeerd');
       const domeinen = await echteDomeinen(p, dealId, d.domeinen);
+      // Alleen een beheerder van een bewezen domein; anders vragen we Google niets.
+      const beheerderDomein = adres.split('@')[1]!;
+      if (!domeinen.some((x) => beheerderDomein === x || beheerderDomein.endsWith(`.${x}`))) {
+        throw new PlatformError('ongeldige_invoer', `Gebruik het adres van een beheerder op ${domeinen.join(' of ')} (het domein met het TXT-record).`);
+      }
       const client = opts.client ?? new GoogleClient({ sleutel: googleSleutel(), scopes: WORKSPACE_SCOPES, namens: adres });
       const r = await leesWorkspaceVoorOrganisatie(client, domeinen);
       k = { tenant: adres, tenantNaam: r.hoofddomein, status: 'gelezen', melding: `Workspace hoort bij ${r.hoofddomein}.`, controles: kluisControlesGoogle(beoordeelWorkspace(r)), test: false };
     } catch (e) {
       if (!(e instanceof GoogleFout)) throw e;
-      k = { tenant: adres, tenantNaam: null, status: 'mislukt', melding: e.message.slice(0, 500), controles: [], test: false };
+      k = { tenant: adres, tenantNaam: null, status: 'mislukt', melding: KOPPELING_MISLUKT, controles: [], test: false };
     }
   }
   await bewaarKoppeling(p.pool, actor, d.organizationId, dealId, 'google', k);
@@ -370,7 +408,7 @@ export async function uploadDealBibliotheek(
   p: Platform,
   actor: UserActor,
   dealId: string,
-  input: { applicatie: string; bestand: unknown; bestandnaam: unknown },
+  input: { applicatie: string; bestand: unknown; bestandnaam: unknown; osv?: boolean },
   opts: { fetch?: typeof fetch } = {},
 ): Promise<DealBibliotheek> {
   const applicatie = (input.applicatie ?? '').trim().slice(0, 80);
@@ -384,7 +422,12 @@ export async function uploadDealBibliotheek(
   const toegang = await magToevoegen(p.pool, actor, dealId);
   const doel = await one<{ target_name: string | null }>(p.pool, 'SELECT target_name FROM deal WHERE id = $1', [dealId]);
   const m = leesManifest(naam, buf.toString('utf8'));
-  const kwetsbaar = process.env.QBICLE_OSV === 'uit' ? null : await zoekKwetsbaarheden(m.pakketten, { fetch: opts.fetch, intern: interneWoorden(toegang.domeinen, doel?.target_name ?? null) });
+  // Eerst de limieten, dan pas een externe aanvraag.
+  const aantal = await one<{ n: number }>(p.pool, 'SELECT count(*)::int AS n FROM deal_bibliotheek WHERE deal_id = $1', [dealId]);
+  if ((aantal?.n ?? 0) >= MAX_BIBLIOTHEKEN_PER_DEAL) throw new PlatformError('conflict', `Er staan al ${MAX_BIBLIOTHEKEN_PER_DEAL} lijsten in deze kluis. Verwijder er eerst een.`);
+  await perUur(p.pool, actor.userId, ['deal.bibliotheken_toegevoegd'], 20, 'een lijst getoetst');
+  // OSV alleen als de uploader dat zelf aanzet: pakketnamen gaan dan naar een externe partij.
+  const kwetsbaar = process.env.QBICLE_OSV === 'uit' || !input.osv ? null : await zoekKwetsbaarheden(m.pakketten, { fetch: opts.fetch, intern: interneWoorden(toegang.domeinen, doel?.target_name ?? null) });
   return withTransaction(p.pool, async (q) => {
     const d = await magToevoegen(q, actor, dealId);
     await q.query('SELECT 1 FROM deal WHERE id = $1 FOR UPDATE', [dealId]);
@@ -432,8 +475,18 @@ export interface DealBewijs {
 }
 
 export async function getDealBewijs(p: Platform, userId: string, dealId: string): Promise<DealBewijs> {
-  await magLezen(p.pool, userId, dealId);
-  return dealBewijsIntern(p.pool, dealId);
+  const d = await magLezen(p.pool, userId, dealId);
+  const b = await dealBewijsIntern(p.pool, dealId);
+  if (d.toegang.rol !== 'verkoper') return b;
+  // De verkoper ziet niet wie er aan de koperskant meekijkt, en ook geen documenten die de koperskant zelf in de kluis zette.
+  const vanVerkoper = (door: string | null | undefined) => Boolean(door?.endsWith('(verkoper)'));
+  const masker = <T extends { door?: string | null; doorId?: string | null }>(x: T): T => (vanVerkoper(x.door) ? x : { ...x, door: 'koperskant', doorId: null });
+  return {
+    documenten: b.documenten.filter((x) => vanVerkoper(x.door)),
+    koppelingen: b.koppelingen.map(masker),
+    bibliotheken: b.bibliotheken.map(masker),
+    verwijderd: b.verwijderd,
+  };
 }
 
 /** Zonder rechtencontrole: alleen voor functies die de toegang al hebben gecontroleerd. */

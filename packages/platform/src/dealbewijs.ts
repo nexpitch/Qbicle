@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { inflateRawSync } from 'node:zlib';
 import type { GoogleUitkomst, M365Uitkomst } from '@qbicle/koppelingen';
 import { PlatformError } from './errors.ts';
 
@@ -16,6 +17,16 @@ import { PlatformError } from './errors.ts';
  * bibliotheken bewaren we alleen naam, versie en licentie; het bestand zelf niet.
  * Pure functies: geen database, geen netwerk (OSV-aanroep krijgt fetch mee).
  */
+
+/**
+ * Vragenlijst en Bewijs staan achter een vlag (werkregel: nieuwe functies standaard uit):
+ * QBICLE_AUDIT_KLUIS=aan, of een lijst organisatie-id's (bèta), kommagescheiden.
+ */
+export function auditKluisAan(organizationId: string, env: Record<string, string | undefined> = process.env): boolean {
+  const v = (env.QBICLE_AUDIT_KLUIS ?? '').trim();
+  if (v === 'aan') return true;
+  return v.split(',').map((x) => x.trim()).filter(Boolean).includes(organizationId);
+}
 
 export const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 export const MAX_DOCUMENTEN_PER_DEAL = 50;
@@ -46,6 +57,51 @@ export function veiligeBestandsnaam(naam: string | null | undefined, standaard: 
   return n || standaard;
 }
 
+/**
+ * Office-bestanden zijn zip-archieven. We weigeren archieven met macro's (vbaProject.bin),
+ * ingesloten objecten of ActiveX, en verwijzingen naar bestanden of sjablonen op internet
+ * (TargetMode="External"): die kunnen iets uitvoeren of ophalen zodra de koper het opent.
+ */
+export function officeRisico(buf: Buffer): string | null {
+  // Einde van de centrale map zoeken (laatste 64 kB).
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) return 'Het bestand is geen geldig Office-bestand.';
+  const aantal = buf.readUInt16LE(eocd + 10);
+  let pos = buf.readUInt32LE(eocd + 16);
+  if (aantal > 5000) return 'Het bestand is geen geldig Office-bestand.';
+  for (let n = 0; n < aantal; n++) {
+    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) return 'Het bestand is geen geldig Office-bestand.';
+    const methode = buf.readUInt16LE(pos + 10);
+    const gecomprimeerd = buf.readUInt32LE(pos + 20);
+    const ongecomprimeerd = buf.readUInt32LE(pos + 24);
+    const naamLen = buf.readUInt16LE(pos + 28);
+    const extraLen = buf.readUInt16LE(pos + 30);
+    const commentLen = buf.readUInt16LE(pos + 32);
+    const lokaal = buf.readUInt32LE(pos + 42);
+    const naam = buf.subarray(pos + 46, pos + 46 + naamLen).toString('utf8').toLowerCase();
+    if (/vbaproject\.bin$|vbadata\.xml$|\/embeddings\/|oleobject|\/activex\//.test(naam)) return 'Upload Word- of Excel-bestanden zonder macro’s of ingesloten objecten (sla op als pdf als je twijfelt).';
+    if (naam.endsWith('.rels') && ongecomprimeerd < 1_000_000 && lokaal + 30 <= buf.length && buf.readUInt32LE(lokaal) === 0x04034b50) {
+      const start = lokaal + 30 + buf.readUInt16LE(lokaal + 26) + buf.readUInt16LE(lokaal + 28);
+      const data = buf.subarray(start, start + gecomprimeerd);
+      let xml = '';
+      try {
+        xml = methode === 0 ? data.toString('utf8') : methode === 8 ? inflateRawSync(data, { maxOutputLength: 1_000_000 }).toString('utf8') : '';
+      } catch {
+        return 'Het bestand is geen geldig Office-bestand.';
+      }
+      if (/TargetMode\s*=\s*["']External["']/i.test(xml)) return 'Dit bestand verwijst naar iets op internet (bijvoorbeeld een sjabloon). Sla het op als pdf en upload dat.';
+    }
+    pos += 46 + naamLen + extraLen + commentLen;
+  }
+  return null;
+}
+
 /** Controleert soort (op inhoud én extensie) en grootte. Gooit een fout in gewone taal. */
 export function controleerDocument(base64: unknown, bestandsnaam: unknown): GecontroleerdDocument {
   if (typeof base64 !== 'string' || !/^[A-Za-z0-9+/=\s]+$/.test(base64)) throw new PlatformError('ongeldige_invoer', 'Kies een bestand.');
@@ -55,6 +111,10 @@ export function controleerDocument(base64: unknown, bestandsnaam: unknown): Geco
   const naam = veiligeBestandsnaam(typeof bestandsnaam === 'string' ? bestandsnaam : null, 'document');
   const soort = SOORTEN.find((s) => s.ext.test(naam));
   if (!soort || !soort.magic(buf)) throw new PlatformError('ongeldige_invoer', 'Upload een pdf, afbeelding (png of jpg), Word- of Excel-bestand zonder macro’s.');
+  if (soort.ext.source.includes('x$')) {
+    const risico = officeRisico(buf);
+    if (risico) throw new PlatformError('ongeldige_invoer', risico);
+  }
   return { bestand: buf, mime: soort.mime, naam, sha256: createHash('sha256').update(buf).digest('hex') };
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Qbicle Audit, tabblad Bewijs: echte koppelingen alleen-lezen (Microsoft 365 / Google) aan- of uitzetten
-# in je LOKALE klantomgeving. Zonder deze vlag gebruikt het tabblad nagebootste gegevens.
+# in je LOKALE klantomgeving. "aan" zet ook de vragenlijst en het tabblad Bewijs aan (QBICLE_AUDIT_KLUIS). Zonder deze vlag gebruikt het tabblad nagebootste gegevens.
 #
 #   bash scripts/audit-koppelingen.sh aan      vlag aan in .env (maakt eerst een reservekopie .env.bak)
 #   bash scripts/audit-koppelingen.sh uit      vlag weer uit
@@ -43,6 +43,7 @@ voeg_toe_aan_lijst() {
 
 status() {
   local origin; origin="$(waarde QBICLE_WEB_ORIGIN)"; origin="${origin:-http://localhost:3000}"
+  echo "QBICLE_AUDIT_KLUIS             = $(waarde QBICLE_AUDIT_KLUIS)"
   echo "QBICLE_AUDIT_ECHTE_KOPPELINGEN = $(waarde QBICLE_AUDIT_ECHTE_KOPPELINGEN)"
   echo "QBICLE_ECHTE_KOPPELINGEN       = $(waarde QBICLE_ECHTE_KOPPELINGEN)"
   echo
@@ -67,6 +68,7 @@ status() {
 case "${1:-}" in
   aan)
     cp .env .env.bak
+    zet QBICLE_AUDIT_KLUIS aan
     zet QBICLE_AUDIT_ECHTE_KOPPELINGEN aan
     voeg_toe_aan_lijst microsoft365
     if [[ -f geheim/audit-google-sleutel.json ]]; then

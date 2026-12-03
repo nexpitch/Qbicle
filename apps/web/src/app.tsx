@@ -109,6 +109,7 @@ import {
   kluisM365State,
   kluisM365StateOk,
   kluisGoogleClientId,
+  auditKluisAan,
   bewezenDealDomeinen,
   kluisDomeinRecord,
   getDealVoortgang,
@@ -1692,6 +1693,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const s = needUser(c);
     if (!s) return c.redirect('/audit/inloggen');
     const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!auditKluisAan(deal.organizationId)) return c.html(<NietGevonden user={s.user} />, 404);
     if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
     return c.html(<AuditVragenlijstPage user={s.user} deal={deal} toegang={toegang} v={await getDealVragenlijst(p, s.user.id, deal.id)} />);
   });
@@ -1700,6 +1702,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const s = needUser(c);
     if (!s) return c.redirect('/audit/inloggen');
     const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!auditKluisAan(deal.organizationId)) return c.html(<NietGevonden user={s.user} />, 404);
     if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
     const [bewijs, v] = await Promise.all([getDealBewijs(p, s.user.id, deal.id), getDealVragenlijst(p, s.user.id, deal.id)]);
     const m365 = kluisKoppelModus('microsoft365');
