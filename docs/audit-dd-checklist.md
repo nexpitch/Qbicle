@@ -73,3 +73,20 @@ Wat de koper eruit krijgt:
 - **Integratie bij de koper**: de koperskant geeft aan wat ze willen (zelfstandig, deels, volledig) en welke systemen ze gebruiken. Daaruit volgt een schatting in weken per fase, met wat het kan vertragen (maatwerk, eigen servers, opzegtermijnen, domeinhouder).
 
 Antwoorden van de verkoper zijn claims: in de DD-checklist staan ze als "beantwoord door verkoper", nooit als "gecontroleerd".
+
+## Bewijs in de kluis (3-12-2026)
+
+Een antwoord in de vragenlijst is een claim. Op het tabblad **Bewijs** maakt de verkoper (of de eigenaar van de deal) er een feit van, zonder broncode, wachtwoorden of inhoud van mail:
+
+| Bewijs | Wat Qbicle doet | Wat we bewaren | Effect in het rapport |
+|---|---|---|---|
+| Documenten per DD-onderwerp (pdf, png/jpg, docx/xlsx zonder macro's, ≤5 MB, ≤50 per deal) | Soort controleren op inhoud én extensie, SHA-256 vastleggen | Het bestand (bytea), naam, vingerafdruk, wie en wanneer | DD-punt wordt "bewijs aangeleverd"; inhoud leest de koper zelf |
+| Koppeling alleen-lezen Microsoft 365 (beheerderstoestemming) of Google Workspace (domeinbrede delegatie, 4 readonly-scopes) | Alleen lezen als de tenant aantoonbaar bij de dealdomeinen hoort | Per controle één uitkomst + zin, zonder namen of mailadressen | Antwoorden over MFA, beheerders en vertrek: bevestigd / tegengesproken / niet te toetsen. Tegengesproken claim → onderwerp Toegang hooguit niveau 2. DD "Wie van buiten heeft toegang" → deels |
+| Bibliotheken van maatwerk (CycloneDX/SPDX JSON, package-lock, package.json, composer.lock, requirements.txt, go.mod, Gemfile.lock; ≤3 MB) | Pakketten lezen, licenties beoordelen, bekende kwetsbaarheden opvragen bij OSV.dev (alleen naam + versie) | Naam, versie, licentie; het bestand zelf niet | Tegel "Code en licenties" krijgt een kleur; maatwerk met kwetsbare of AGPL-achtige bibliotheek is geen "bezit" meer maar "aandacht" |
+
+Rechten: eigenaar en verkoper voegen toe en verwijderen; meelezers lezen en downloaden; elke download staat in het logboek (`deal.document_gedownload`).
+
+Aanzetten van echte koppelingen (anders nagebootst buiten productie, uit in productie):
+- `QBICLE_AUDIT_ECHTE_KOPPELINGEN=aan` plus de bron in `QBICLE_ECHTE_KOPPELINGEN` en de sleutels (`QBICLE_M365_CLIENT_ID/SECRET`, `QBICLE_GOOGLE_SLEUTEL`).
+- Microsoft: redirect-URI `<audit-adres>/audit/koppeling/microsoft365/terug` toevoegen aan de app-registratie.
+- OSV: uitgaand verkeer naar `api.osv.dev` toestaan; `QBICLE_OSV=uit` zet het uit (dan "niet gecontroleerd").

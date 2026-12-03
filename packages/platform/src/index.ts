@@ -57,6 +57,8 @@ export * from './deals.ts';
 export * from './dealrapport.ts';
 export * from './dealchecklist.ts';
 export * from './dealvragenlijst.ts';
+export * from './dealbewijs.ts';
+export * from './dealkluis.ts';
 export * from './bewaking.ts';
 export * from './dreigingsnieuws.ts';
 export * from './kluis.ts';

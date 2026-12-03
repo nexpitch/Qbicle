@@ -1,6 +1,8 @@
 import { buildWebProfiles, type RdapInfo, type ScanReport, type WebProfiel } from '@qbicle/scanner';
 import { bouwDdChecklist, leveranciersVanBuitenaf, type DdPakket, type DdRegel, type Leverancier } from './dealchecklist.ts';
 import { beoordeelVragenlijst, type KoperPlan, type VragenlijstInvoer, type VragenlijstUitkomst } from './dealvragenlijst.ts';
+import { toetsClaims, type BibliotheekOordeel, type ClaimToets, type KluisControle } from './dealbewijs.ts';
+import type { DealBewijs } from './dealkluis.ts';
 import { ACTIONS, MODEL_VERSION, score, WEIGHTS, type Finding, type Outcome, type Source } from '@qbicle/score';
 
 /**
@@ -85,6 +87,16 @@ export interface DealRapport {
   leveranciers: Leverancier[];
   /** Uitkomst van de vragenlijst van de verkoper; null zolang die niet is ingediend. */
   vragenlijst: VragenlijstUitkomst | null;
+  /** Bewijs dat de verkoper in de kluis zette; null als er niets is. */
+  bewijs: RapportBewijs | null;
+}
+
+export interface RapportBewijs {
+  documenten: { id: string; onderwerp: string; onderwerpNaam: string; bestandsnaam: string; bytes: number; sha256: string; op: string }[];
+  koppelingen: { bron: 'microsoft365' | 'google'; status: 'toestemming' | 'gelezen' | 'mislukt'; tenantNaam: string | null; melding: string | null; controles: KluisControle[]; test: boolean; gelezenOp: string | null }[];
+  /** Antwoorden van de verkoper naast wat de koppeling zag. */
+  claims: ClaimToets[];
+  bibliotheken: { applicatie: string; soort: string; bestandsnaam: string; oordeel: BibliotheekOordeel; op: string }[];
 }
 
 /** Uren (laag, hoog) per actie uit het scoremodel. Extra assets met dezelfde actie: +50% per stuk. */
@@ -148,8 +160,21 @@ function tegelVoorFindings(
 
 const euro = (uren: number) => Math.round((uren * HERSTEL_UURTARIEF_EURO) / 50) * 50;
 
-export function bouwDealRapport(domeinen: DealDomeinInvoer[], opts: { now?: Date; doelNaam?: string | null; pakket?: DdPakket; vragenlijst?: { invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date } | null } = {}): DealRapport {
+export function bouwDealRapport(
+  domeinen: DealDomeinInvoer[],
+  opts: {
+    now?: Date;
+    doelNaam?: string | null;
+    pakket?: DdPakket;
+    vragenlijst?: { invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date } | null;
+    bewijs?: DealBewijs | null;
+  } = {},
+): DealRapport {
   const klaar = domeinen.filter((d) => d.status === 'klaar' && d.report);
+  const b = opts.bewijs ?? { documenten: [], koppelingen: [], bibliotheken: [] };
+  const gelezen = b.koppelingen.filter((k) => k.status === 'gelezen');
+  const bibliotheken = b.bibliotheken.map((x) => ({ applicatie: x.applicatie, soort: x.soort, bestandsnaam: x.bestandsnaam, oordeel: x.oordeel, op: x.op.toISOString() }));
+  const claims = opts.vragenlijst ? toetsClaims(opts.vragenlijst.invoer.antwoorden, gelezen.flatMap((k) => k.controles)) : [];
   const reports = klaar.map((d) => d.report!);
   const findings = reports.flatMap((r) => r.findings);
   const checks = reports.flatMap((r) => r.checks);
@@ -261,7 +286,7 @@ export function bouwDealRapport(domeinen: DealDomeinInvoer[], opts: { now?: Date
         ? `Websites draaien bij ${hostingNamen.join(', ')}. Contracten, back-ups en sleutelpersonen beoordelen we in de Deal Scan.`
         : 'Niet beoordeeld in de Quick Scan. Contracten, back-ups en sleutelpersonen zitten in de Deal Scan.',
     },
-    { key: 'code', titel: 'Code en licenties', kleur: 'grijs', zin: 'Niet gecontroleerd in de Quick Scan. Open-source-licenties, end-of-life en SBOM zitten in Deal Scan en Plus.' },
+    codeTegel(bibliotheken),
   ];
 
   const rood = redFlags.filter((f) => f.kleur === 'rood');
@@ -320,6 +345,14 @@ export function bouwDealRapport(domeinen: DealDomeinInvoer[], opts: { now?: Date
             : null,
         domeinHouderOnbekend: domeinen.some((d) => !d.rdap?.houder),
         ingediendOp: opts.vragenlijst.ingediendOp,
+        koppeling: claims,
+        bibliotheken: bibliotheken.map((x) => ({
+          applicatie: x.applicatie,
+          zin: x.oordeel.zin,
+          kwetsbaar: x.oordeel.kwetsbaar.length,
+          sterkCopyleft: x.oordeel.sterkCopyleft.length,
+          kwetsbaarGecontroleerd: x.oordeel.kwetsbaarGecontroleerd,
+        })),
       })
     : null;
 
@@ -346,16 +379,55 @@ export function bouwDealRapport(domeinen: DealDomeinInvoer[], opts: { now?: Date
     })),
     nietGecontroleerd: [
       ...(mislukt ? [`${mislukt} ${mislukt === 1 ? 'domein kon' : 'domeinen konden'} niet gescand worden`] : []),
-      'Eigen software, broncode-afhankelijkheden en open-source-licenties (Deal Scan, Plus)',
+      ...(bibliotheken.length ? [] : ['Eigen software, broncode-afhankelijkheden en open-source-licenties (Deal Scan, Plus)']),
       'Cookietoestemming, privacyverklaring en AVG-verwerkers (Deal Scan)',
       'NIS2-relevantie en ISO-ready-indicatie (Deal Scan)',
-      'Microsoft 365 of Google Workspace: beheerders, MFA en oude accounts (Deal Scan, met toestemming verkoper)',
+      ...(gelezen.length ? [] : ['Microsoft 365 of Google Workspace: beheerders, MFA en oude accounts (Deal Scan, met toestemming verkoper)']),
+      'Inhoud van documenten in de kluis: we controleren of een bestand echt een pdf, afbeelding of Office-bestand is, niet wat erin staat',
       'Contracten met IT-leveranciers, back-ups en sleutelpersonen (Deal Scan)',
       'Interne netwerken en apparaten: we kijken alleen van buitenaf en proberen niets uit',
     ],
     websites,
-    ddChecklist: bouwDdChecklist(checks, { pakket: opts.pakket ?? 'quick', beantwoord: vragenlijst?.beantwoordePunten }),
+    ddChecklist: bouwDdChecklist(checks, {
+      pakket: opts.pakket ?? 'quick',
+      beantwoord: vragenlijst?.beantwoordePunten,
+      bewijs: {
+        documenten: b.documenten.reduce<Record<string, number>>((t, d) => ({ ...t, [d.onderwerp]: (t[d.onderwerp] ?? 0) + 1 }), {}),
+        koppeling: gelezen.length > 0,
+        bibliotheken: bibliotheken.length > 0,
+      },
+    }),
     leveranciers: leveranciersVanBuitenaf(reports, domeinen.map((d) => d.rdap), profielen),
     vragenlijst,
+    bewijs:
+      b.documenten.length || b.koppelingen.length || bibliotheken.length
+        ? {
+            documenten: b.documenten.map((d) => ({ id: d.id, onderwerp: d.onderwerp, onderwerpNaam: d.onderwerpNaam, bestandsnaam: d.bestandsnaam, bytes: d.bytes, sha256: d.sha256, op: d.op.toISOString() })),
+            koppelingen: b.koppelingen.map((k) => ({ bron: k.bron, status: k.status, tenantNaam: k.tenantNaam, melding: k.melding, controles: k.controles, test: k.test, gelezenOp: k.gelezenOp?.toISOString() ?? null })),
+            claims,
+            bibliotheken,
+          }
+        : null,
+  };
+}
+
+/** Tegel "Code en licenties": grijs zonder lijst met bibliotheken, anders op basis van kwetsbaarheden en licenties. */
+function codeTegel(lijsten: { applicatie: string; oordeel: BibliotheekOordeel }[]): Tegel {
+  const titel = 'Code en licenties';
+  if (lijsten.length === 0) return { key: 'code', titel, kleur: 'grijs', zin: 'Niet gecontroleerd. De verkoper kan per maatwerkapplicatie een lijst met bibliotheken (SBOM of lockbestand) in de kluis zetten, zonder broncode.' };
+  const kwetsbaar = lijsten.reduce((t, l) => t + l.oordeel.kwetsbaar.length, 0);
+  const sterk = lijsten.reduce((t, l) => t + l.oordeel.sterkCopyleft.length, 0);
+  const nietGetoetst = lijsten.filter((l) => !l.oordeel.kwetsbaarGecontroleerd).length;
+  const totaal = lijsten.reduce((t, l) => t + l.oordeel.aantal, 0);
+  if (kwetsbaar || sterk) {
+    const delen = [kwetsbaar ? `${kwetsbaar} met een bekende kwetsbaarheid` : null, sterk ? `${sterk} met een licentie die kan verplichten eigen code te delen` : null].filter(Boolean);
+    return { key: 'code', titel, kleur: 'oranje', zin: `Van ${totaal} bibliotheken: ${delen.join(' en ')}. Herstel is meestal bijwerken; licenties met de jurist bespreken.` };
+  }
+  if (nietGetoetst === lijsten.length) return { key: 'code', titel, kleur: 'grijs', zin: `${totaal} bibliotheken aangeleverd, maar bekende kwetsbaarheden konden we niet controleren (geen versies of de database antwoordde niet).` };
+  return {
+    key: 'code',
+    titel,
+    kleur: 'groen',
+    zin: `${totaal} bibliotheken: geen bekende kwetsbaarheden en geen licenties die verplichten eigen code te delen${nietGetoetst ? `; van ${nietGetoetst} ${nietGetoetst === 1 ? 'lijst' : 'lijsten'} niet getoetst` : ''}. Gaat over de aangeleverde lijst, niet over de code zelf.`,
   };
 }

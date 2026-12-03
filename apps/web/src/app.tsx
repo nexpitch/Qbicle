@@ -101,6 +101,13 @@ import {
   getDealBetaling,
   getDealRapport,
   getDealVragenlijst,
+  getDealBewijs,
+  downloadDealDocument,
+  verbindDealM365,
+  kluisKoppelModus,
+  kluisM365State,
+  kluisM365StateOk,
+  kluisGoogleClientId,
   getDealVoortgang,
   dealVoorBetaling,
   listAuditAccounts,
@@ -119,6 +126,7 @@ import {
   AuditStartPage,
   AuditTokenPage,
   AuditVragenlijstPage,
+  AuditBewijsPage,
 } from './pages/audit.tsx';
 import { dealPdf } from './dealpdf.ts';
 import { invoicePdf } from './pdf.ts';
@@ -1644,6 +1652,66 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
     if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
     return c.html(<AuditVragenlijstPage user={s.user} deal={deal} toegang={toegang} v={await getDealVragenlijst(p, s.user.id, deal.id)} />);
+  });
+  // Bewijs in de kluis: documenten, koppeling alleen-lezen en bibliotheken.
+  app.get('/audit/d/:deal/bewijs', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
+    const [bewijs, v] = await Promise.all([getDealBewijs(p, s.user.id, deal.id), getDealVragenlijst(p, s.user.id, deal.id)]);
+    const m365 = kluisKoppelModus('microsoft365');
+    const state = kluisM365State(deal.id, s.user.id);
+    const terug = `${p.config.auditOrigin ?? p.config.appOrigin}/audit/koppeling/microsoft365/terug`;
+    const m365Link =
+      m365 === 'echt'
+        ? azureToestemmingsLink(process.env.QBICLE_M365_CLIENT_ID, terug, state)
+        : m365 === 'test'
+          ? `/audit/koppeling/microsoft365/terug?test=1&admin_consent=True&tenant=11111111-2222-4333-8444-555555555555&state=${encodeURIComponent(state)}`
+          : null;
+    const koppeling = c.req.query('koppeling');
+    return c.html(
+      <AuditBewijsPage
+        user={s.user}
+        deal={deal}
+        toegang={toegang}
+        bewijs={bewijs}
+        maatwerk={v.invoer.apps.filter((a) => a.soort === 'maatwerk' || a.soort === 'standaard-aangepast').map((a) => a.naam)}
+        m365={{ modus: m365, link: m365Link }}
+        google={{ modus: kluisKoppelModus('google'), clientId: kluisGoogleClientId() }}
+        melding={koppeling === 'mislukt' ? 'De toestemming in Microsoft is niet gelukt of afgebroken. Probeer het opnieuw met een beheerdersaccount.' : null}
+      />,
+    );
+  });
+  app.get('/audit/d/:deal/documenten/:doc', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const d = await downloadDealDocument(p, { userId: s.user.id, email: s.user.email, ip: clientIp(c, opts.trustProxy) }, c.req.param('deal'), c.req.param('doc'));
+    return c.body(new Uint8Array(d.bestand) as Uint8Array<ArrayBuffer>, 200, {
+      'content-type': d.mime,
+      'content-disposition': `attachment; filename="${d.naam.replace(/"/g, '')}"`,
+      'x-content-type-options': 'nosniff',
+    });
+  });
+  // Terugkeer na de toestemming van een Microsoft-beheerder van de verkoper. De tenant komt alleen
+  // via deze terugkeer binnen; de state is gebonden aan deal en gebruiker.
+  app.get('/audit/koppeling/microsoft365/terug', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const dealId = kluisM365StateOk(c.req.query('state') ?? '', s.user.id);
+    if (!dealId) return c.redirect('/audit');
+    const modus = kluisKoppelModus('microsoft365');
+    const tenant = c.req.query('tenant') ?? '';
+    if (modus === 'uit' || (modus === 'echt' && c.req.query('test')) || c.req.query('admin_consent') !== 'True' || !/^[0-9a-f-]{36}$/i.test(tenant)) {
+      return c.redirect(`/audit/d/${dealId}/bewijs?koppeling=mislukt`);
+    }
+    try {
+      await verbindDealM365(p, { userId: s.user.id, email: s.user.email, ip: clientIp(c, opts.trustProxy) }, dealId, tenant, { modus });
+    } catch (err) {
+      if (!(err instanceof PlatformError)) throw err;
+      return c.redirect(`/audit/d/${dealId}/bewijs?koppeling=mislukt`);
+    }
+    return c.redirect(`/audit/d/${dealId}/bewijs#koppeling`);
   });
   app.get('/audit/d/:deal/deelnemers', async (c) => {
     const s = needUser(c);

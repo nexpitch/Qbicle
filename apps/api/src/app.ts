@@ -151,6 +151,12 @@ import {
   acceptDealNda,
   inviteToDeal,
   saveDealKoperPlan,
+  uploadDealDocument,
+  deleteDealDocument,
+  uploadDealBibliotheek,
+  deleteDealBibliotheek,
+  verbindDealGoogle,
+  stopDealKoppeling,
   saveDealVragenlijst,
   acceptDealInvite,
   removeFromDeal,
@@ -357,6 +363,10 @@ const schemas = {
   }),
   dealInvite: z.object({ email, rol: z.enum(DEAL_ROLLEN) }),
   // Platte velden uit het formulier; dealvragenlijst.ts houdt alleen bekende velden met geldige waarden over.
+  // Bewijs in de kluis: documenten (≤5 MB) en lijsten met bibliotheken (≤3 MB), als base64.
+  dealDocument: z.object({ onderwerp: z.string().max(40), bestand: z.string().max(7_100_000), bestandnaam: z.string().max(200).nullish() }),
+  dealBibliotheek: z.object({ applicatie: z.string().max(80), bestand: z.string().max(4_200_000), bestandnaam: z.string().max(200).nullish() }),
+  dealGoogle: z.object({ beheerder: z.string().max(254) }),
   dealVragenlijst: z.record(z.string().max(40), z.union([z.string().max(300), z.number()])).refine((o) => Object.keys(o).length <= 200),
   dealDelete: z.object({ bevestiging: z.string().max(80) }),
   billingDetails: z.object({
@@ -1181,6 +1191,35 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/audit/deals/:deal/koperplan', requireUser, async (c) => {
     await saveDealKoperPlan(p, user(c), param(c, 'deal'), await body(c, schemas.dealVragenlijst));
     return c.json({ bericht: 'Opgeslagen.' });
+  });
+  v1.post('/audit/deals/:deal/documenten', requireUser, async (c) => {
+    const input = await body(c, schemas.dealDocument);
+    const r = await uploadDealDocument(p, user(c), param(c, 'deal'), { onderwerp: input.onderwerp, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null });
+    return c.json({ id: r.id, bericht: 'Document in de kluis gezet.' }, 201);
+  });
+  v1.delete('/audit/deals/:deal/documenten/:doc', requireUser, async (c) => {
+    await deleteDealDocument(p, user(c), param(c, 'deal'), param(c, 'doc'));
+    return c.body(null, 204);
+  });
+  v1.post('/audit/deals/:deal/bibliotheken', requireUser, async (c) => {
+    const input = await body(c, schemas.dealBibliotheek);
+    const r = await uploadDealBibliotheek(p, user(c), param(c, 'deal'), { applicatie: input.applicatie, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null });
+    return c.json({ id: r.id, bericht: `Gelezen: ${r.oordeel.zin}` }, 201);
+  });
+  v1.delete('/audit/deals/:deal/bibliotheken/:id', requireUser, async (c) => {
+    await deleteDealBibliotheek(p, user(c), param(c, 'deal'), param(c, 'id'));
+    return c.body(null, 204);
+  });
+  v1.post('/audit/deals/:deal/koppelingen/google', requireUser, async (c) => {
+    const { beheerder } = await body(c, schemas.dealGoogle);
+    const k = await verbindDealGoogle(p, user(c), param(c, 'deal'), beheerder);
+    return c.json({ status: k.status, bericht: k.status === 'gelezen' ? 'Google Workspace gelezen (alleen-lezen).' : (k.melding ?? 'Lezen is niet gelukt.') }, k.status === 'gelezen' ? 200 : 422);
+  });
+  v1.delete('/audit/deals/:deal/koppelingen/:bron', requireUser, async (c) => {
+    const bron = c.req.param('bron');
+    if (bron !== 'microsoft365' && bron !== 'google') throw new PlatformError('ongeldige_invoer', 'Onbekende koppeling.');
+    await stopDealKoppeling(p, user(c), param(c, 'deal'), bron);
+    return c.body(null, 204);
   });
   v1.post('/audit/deals/:deal/verwijderen', requireUser, async (c) => {
     const { bevestiging } = await body(c, schemas.dealDelete);

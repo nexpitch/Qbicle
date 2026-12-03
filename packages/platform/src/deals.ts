@@ -7,6 +7,7 @@ import { findAuditPackage } from './catalog.ts';
 import type { Platform } from './context.ts';
 import { isUniqueViolation, many, one, withTransaction, type Queryable } from './db.ts';
 import { bouwDealRapport, type DealDomeinInvoer, type DealRapport } from './dealrapport.ts';
+import { dealBewijsIntern } from './dealkluis.ts';
 import { ddPakketVoor } from './dealchecklist.ts';
 import { leesKoperPlan, leesVragenlijst, VRAGENLIJST_VERSIE, type KoperPlan, type VragenlijstInvoer } from './dealvragenlijst.ts';
 import { notFound, PlatformError } from './errors.ts';
@@ -185,6 +186,12 @@ export async function createDeal(
     await audit(q, actor, { organizationId: input.organizationId, action: 'deal.aangemaakt', subject: dealId, detail: { codenaam, domeinen: domains.length } });
   });
   return { dealId, payment: r.payment, checkoutUrl: r.checkoutUrl };
+}
+
+/** Toegang tot een deal, voor de andere Audit-modules (bewijs in de kluis). */
+export async function dealToegangIntern(q: Queryable, userId: string, dealId: string): Promise<{ organizationId: string; domeinen: string[]; toegang: DealToegang }> {
+  const { row, toegang } = await dealAccess(q, userId, dealId);
+  return { organizationId: row.organization_id, domeinen: row.target_domains, toegang };
 }
 
 async function dealAccess(q: Queryable, userId: string, dealId: string): Promise<{ row: DealRow; toegang: DealToegang }> {
@@ -390,12 +397,16 @@ export async function getDealRapport(p: Platform, userId: string, dealId: string
     doelNaam: row.target_name,
     pakket: ddPakketVoor(row.package),
     vragenlijst: await ingediendeVragenlijst(p.pool, dealId),
+    bewijs: await dealBewijsIntern(p.pool, dealId),
   });
 }
 
 /** Verwijdert scan, rapport, deelnemers en de naam van de doelonderneming. Facturen blijven (codenaam). */
 async function purgeDeal(q: Queryable, dealId: string): Promise<void> {
   await q.query('DELETE FROM deal_vragenlijst WHERE deal_id = $1', [dealId]);
+  await q.query('DELETE FROM deal_document WHERE deal_id = $1', [dealId]);
+  await q.query('DELETE FROM deal_koppeling WHERE deal_id = $1', [dealId]);
+  await q.query('DELETE FROM deal_bibliotheek WHERE deal_id = $1', [dealId]);
   await q.query('DELETE FROM deal_scan WHERE deal_id = $1', [dealId]);
   await q.query('DELETE FROM deal_invite WHERE deal_id = $1', [dealId]);
   await q.query('DELETE FROM deal_member WHERE deal_id = $1', [dealId]);
@@ -484,7 +495,7 @@ export async function getDealRapportForStaff(p: Platform, dealId: string): Promi
     [dealId],
   );
   if (!row) throw notFound('Deze deal');
-  return { deal: toDeal(p, row, true), rapport: bouwDealRapport(await dealScans(p.pool, dealId), { doelNaam: row.target_name, pakket: ddPakketVoor(row.package), vragenlijst: await ingediendeVragenlijst(p.pool, dealId) }), bedrijf: row.name };
+  return { deal: toDeal(p, row, true), rapport: bouwDealRapport(await dealScans(p.pool, dealId), { doelNaam: row.target_name, pakket: ddPakketVoor(row.package), vragenlijst: await ingediendeVragenlijst(p.pool, dealId), bewijs: await dealBewijsIntern(p.pool, dealId) }), bedrijf: row.name };
 }
 
 /**

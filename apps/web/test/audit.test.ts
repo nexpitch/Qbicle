@@ -160,6 +160,57 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     const pdf2 = Buffer.from(await (await web.request(`/audit/d/${dealId}/rapport.pdf`, { headers: { cookie } })).arrayBuffer()).toString('latin1');
     expect(pdf2).toContain('Software als bezit');
 
+    // Bewijs in de kluis: documenten, koppeling alleen-lezen (testomgeving) en bibliotheken.
+    process.env.QBICLE_OSV = 'uit';
+    const bewijsPagina = await (await web.request(`/audit/d/${dealId}/bewijs`, { headers: { cookie: verkoper } })).text();
+    expect(bewijsPagina).toContain('Bewijs bij de antwoorden');
+    expect(bewijsPagina).toContain('Toestemming geven (beheerder)');
+    const pdfB64 = Buffer.from('%PDF-1.4\n% polis\n').toString('base64');
+    const doc = await post(`/api/v1/audit/deals/${dealId}/documenten`, { onderwerp: 'verzekering', bestand: pdfB64, bestandnaam: 'polis cyber.pdf' }, verkoper);
+    expect(doc.status).toBe(201);
+    const docId = ((await doc.json()) as any).id as string;
+    // Een programma met een pdf-naam, of een document met macro's, gaat niet de kluis in.
+    expect((await post(`/api/v1/audit/deals/${dealId}/documenten`, { onderwerp: 'verzekering', bestand: Buffer.from('MZ\x90\x00').toString('base64'), bestandnaam: 'polis.pdf' }, verkoper)).status).toBe(400);
+    expect((await post(`/api/v1/audit/deals/${dealId}/documenten`, { onderwerp: 'verzekering', bestand: Buffer.from('PK\x03\x04').toString('base64'), bestandnaam: 'x.docm' }, verkoper)).status).toBe(400);
+    // Meelezers voegen niets toe en verwijderen niets, maar downloaden wel (en dat komt in het logboek).
+    expect((await post(`/api/v1/audit/deals/${dealId}/documenten`, { onderwerp: 'verzekering', bestand: pdfB64, bestandnaam: 'a.pdf' }, jurist)).status).toBe(403);
+    expect((await web.request(`/api/v1/audit/deals/${dealId}/documenten/${docId}`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: jurist } })).status).toBe(403);
+    const dl = await web.request(`/audit/d/${dealId}/documenten/${docId}`, { headers: { cookie: jurist } });
+    expect(dl.status).toBe(200);
+    expect(dl.headers.get('content-disposition')).toBe('attachment; filename="polis cyber.pdf"');
+    expect(dl.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(Buffer.from(await dl.arrayBuffer()).toString('latin1')).toContain('%PDF-1.4');
+    expect(await one(p.pool, `SELECT 1 FROM audit_log WHERE action = 'deal.document_gedownload' AND subject = $1`, [dealId])).toBeTruthy();
+
+    // Microsoft 365: de toestemmingslink is gebonden aan deal én gebruiker.
+    const m365Link = bewijsPagina.match(/href="(\/audit\/koppeling\/microsoft365\/terug\?[^"]+)"/)![1]!.replace(/&amp;/g, '&');
+    expect((await web.request(m365Link, { headers: { cookie: jurist } })).headers.get('location')).toBe('/audit');
+    const terug = await web.request(m365Link, { headers: { cookie: verkoper } });
+    expect(terug.headers.get('location')).toBe(`/audit/d/${dealId}/bewijs#koppeling`);
+    const google = await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, verkoper);
+    expect(google.status).toBe(200);
+    expect((await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, jurist)).status).toBe(403);
+    // Geen namen of mailadressen van medewerkers in de kluis.
+    const opgeslagen = await one<{ c: string }>(p.pool, `SELECT string_agg(controles::text, ' ') AS c FROM deal_koppeling WHERE deal_id = $1`, [dealId]);
+    expect(opgeslagen!.c).not.toMatch(/[a-z0-9.]+@[a-z0-9.]+\.[a-z]{2,}/i);
+
+    const lock = { name: 'portaal', lockfileVersion: 3, packages: { '': { name: 'portaal' }, 'node_modules/express': { version: '4.17.1', license: 'MIT' }, 'node_modules/ghostscript-js': { version: '1.0.0', license: 'AGPL-3.0' } } };
+    const bib = await post(`/api/v1/audit/deals/${dealId}/bibliotheken`, { applicatie: 'Klantportaal', bestand: Buffer.from(JSON.stringify(lock)).toString('base64'), bestandnaam: 'package-lock.json' }, verkoper);
+    expect(bib.status).toBe(201);
+    expect(((await bib.json()) as any).bericht).toContain('2 bibliotheken');
+    expect((await post(`/api/v1/audit/deals/${dealId}/bibliotheken`, { applicatie: 'Klantportaal', bestand: Buffer.from('<?php echo 1;').toString('base64'), bestandnaam: 'index.php' }, verkoper)).status).toBe(400);
+
+    const metBewijs = await (await web.request(`/audit/d/${dealId}`, { headers: { cookie } })).text();
+    expect(metBewijs).toContain('Bewijs in de kluis');
+    expect(metBewijs).toContain('Antwoorden getoetst met de koppeling');
+    expect(metBewijs).toContain('bewijs aangeleverd');
+    expect(metBewijs).toContain('ghostscript-js (AGPL-3.0)');
+    expect(metBewijs).toContain('polis cyber.pdf');
+    const pdf3 = Buffer.from(await (await web.request(`/audit/d/${dealId}/rapport.pdf`, { headers: { cookie } })).arrayBuffer()).toString('latin1');
+    expect(pdf3).toContain('Bewijs in de kluis');
+    expect((await web.request(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: verkoper } })).status).toBe(204);
+    delete process.env.QBICLE_OSV;
+
     const deelnemers = await (await web.request(`/audit/d/${dealId}/deelnemers`, { headers: { cookie } })).text();
     expect(deelnemers).toContain('jurist@kantoor.nl');
     expect((await post(`/api/v1/audit/deals/${dealId}/verwijderen`, { bevestiging: 'nee' }, cookie)).status).toBe(400);

@@ -1,0 +1,383 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import {
+  beoordeelM365,
+  beoordeelWorkspace,
+  GoogleClient,
+  GoogleFout,
+  GraphClient,
+  GraphFout,
+  koppelGeheim,
+  leesM365VoorOrganisatie,
+  leesSleutel,
+  leesWorkspaceVoorOrganisatie,
+  M365_TEST_NU,
+  TEST_NU as GOOGLE_TEST_NU,
+  testRuwM365,
+  testRuwWorkspace,
+  WORKSPACE_SCOPES,
+} from '@qbicle/koppelingen';
+import { audit, type Actor } from './audit.ts';
+import type { Platform } from './context.ts';
+import {
+  beoordeelBibliotheken,
+  controleerDocument,
+  kluisControlesGoogle,
+  kluisControlesM365,
+  leesManifest,
+  MAX_BIBLIOTHEKEN_PER_DEAL,
+  MAX_DOCUMENTEN_PER_DEAL,
+  MAX_MANIFEST_BYTES,
+  veiligeBestandsnaam,
+  zoekKwetsbaarheden,
+  type BibliotheekOordeel,
+  type KluisControle,
+  type Kwetsbaarheid,
+  type Pakket,
+} from './dealbewijs.ts';
+import { DD_PUNTEN } from './dealchecklist.ts';
+import { dealToegangIntern } from './deals.ts';
+import { many, one, withTransaction, type Queryable } from './db.ts';
+import { notFound, PlatformError } from './errors.ts';
+import { isUuid } from './organizations.ts';
+
+/**
+ * Bewijs in de kluis: opslag, rechten en de koppelingen alleen-lezen.
+ * Wie mag wat:
+ *  - eigenaar en verkoper: bewijs toevoegen en verwijderen, koppeling starten en stoppen;
+ *  - meelezer: alleen lezen en downloaden;
+ *  - elke download komt in het logboek.
+ */
+
+type UserActor = Actor & { userId: string };
+
+async function magToevoegen(q: Queryable, actor: UserActor, dealId: string) {
+  const d = await dealToegangIntern(q, actor.userId, dealId);
+  if (!d.toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
+  if (d.toegang.rol !== 'eigenaar' && d.toegang.rol !== 'verkoper') throw new PlatformError('geen_toegang', 'Alleen de verkoper of de eigenaar van de deal voegt bewijs toe.');
+  return d;
+}
+
+async function magLezen(q: Queryable, userId: string, dealId: string) {
+  const d = await dealToegangIntern(q, userId, dealId);
+  if (!d.toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
+  return d;
+}
+
+// --- Documenten -------------------------------------------------------------
+
+export interface DealDocument {
+  id: string;
+  onderwerp: string;
+  onderwerpNaam: string;
+  bestandsnaam: string;
+  bytes: number;
+  sha256: string;
+  door: string | null;
+  op: Date;
+}
+
+const onderwerpNaam = (id: string) => DD_PUNTEN.find((p) => p.id === id)?.onderwerp ?? 'Overig';
+
+export async function uploadDealDocument(p: Platform, actor: UserActor, dealId: string, input: { onderwerp: string; bestand: unknown; bestandnaam: unknown }): Promise<{ id: string }> {
+  const onderwerp = input.onderwerp === 'overig' || DD_PUNTEN.some((x) => x.id === input.onderwerp) ? input.onderwerp : null;
+  if (!onderwerp) throw new PlatformError('ongeldige_invoer', 'Kies bij welk onderwerp het document hoort.');
+  const doc = controleerDocument(input.bestand, input.bestandnaam);
+  return withTransaction(p.pool, async (q) => {
+    const d = await magToevoegen(q, actor, dealId);
+    await q.query('SELECT 1 FROM deal WHERE id = $1 FOR UPDATE', [dealId]);
+    const n = (await one<{ n: number }>(q, 'SELECT count(*)::int AS n FROM deal_document WHERE deal_id = $1', [dealId]))!.n;
+    if (n >= MAX_DOCUMENTEN_PER_DEAL) throw new PlatformError('conflict', `Er staan al ${MAX_DOCUMENTEN_PER_DEAL} documenten in deze kluis. Verwijder er eerst een.`);
+    const r = (await one<{ id: string }>(
+      q,
+      `INSERT INTO deal_document (deal_id, onderwerp, bestandsnaam, mime, bytes, sha256, bestand, geupload_door) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [dealId, onderwerp, doc.naam, doc.mime, doc.bestand.length, doc.sha256, doc.bestand, actor.userId],
+    ))!;
+    await audit(q, actor, { organizationId: d.organizationId, action: 'deal.document_toegevoegd', subject: dealId, detail: { onderwerp, sha256: doc.sha256, bytes: doc.bestand.length } });
+    return r;
+  });
+}
+
+export async function listDealDocumenten(p: Platform, userId: string, dealId: string): Promise<DealDocument[]> {
+  await magLezen(p.pool, userId, dealId);
+  return documentenVan(p.pool, dealId);
+}
+
+async function documentenVan(q: Queryable, dealId: string): Promise<DealDocument[]> {
+  const rows = await many<{ id: string; onderwerp: string; bestandsnaam: string; bytes: number; sha256: string; email: string | null; created_at: Date }>(
+    q,
+    `SELECT d.id, d.onderwerp, d.bestandsnaam, d.bytes, d.sha256, u.email::text AS email, d.created_at
+       FROM deal_document d LEFT JOIN app_user u ON u.id = d.geupload_door WHERE d.deal_id = $1 ORDER BY d.created_at`,
+    [dealId],
+  );
+  return rows.map((r) => ({ id: r.id, onderwerp: r.onderwerp, onderwerpNaam: onderwerpNaam(r.onderwerp), bestandsnaam: r.bestandsnaam, bytes: r.bytes, sha256: r.sha256, door: r.email, op: r.created_at }));
+}
+
+export async function downloadDealDocument(p: Platform, actor: UserActor, dealId: string, documentId: string): Promise<{ bestand: Buffer; mime: string; naam: string }> {
+  if (!isUuid(documentId)) throw notFound('Dit document');
+  const d = await magLezen(p.pool, actor.userId, dealId);
+  const r = await one<{ bestand: Buffer; mime: string; bestandsnaam: string; sha256: string }>(p.pool, 'SELECT bestand, mime, bestandsnaam, sha256 FROM deal_document WHERE id = $1 AND deal_id = $2', [documentId, dealId]);
+  if (!r) throw notFound('Dit document');
+  await audit(p.pool, actor, { organizationId: d.organizationId, action: 'deal.document_gedownload', subject: dealId, detail: { document: documentId, sha256: r.sha256 } });
+  return { bestand: r.bestand, mime: r.mime, naam: r.bestandsnaam };
+}
+
+export async function deleteDealDocument(p: Platform, actor: UserActor, dealId: string, documentId: string): Promise<void> {
+  if (!isUuid(documentId)) throw notFound('Dit document');
+  await withTransaction(p.pool, async (q) => {
+    const d = await magToevoegen(q, actor, dealId);
+    const r = await one<{ geupload_door: string | null }>(q, 'SELECT geupload_door FROM deal_document WHERE id = $1 AND deal_id = $2', [documentId, dealId]);
+    if (!r) throw notFound('Dit document');
+    if (d.toegang.rol !== 'eigenaar' && r.geupload_door !== actor.userId) throw new PlatformError('geen_toegang', 'Je kunt alleen je eigen documenten verwijderen.');
+    await q.query('DELETE FROM deal_document WHERE id = $1', [documentId]);
+    await audit(q, actor, { organizationId: d.organizationId, action: 'deal.document_verwijderd', subject: dealId, detail: { document: documentId } });
+  });
+}
+
+// --- Koppelingen alleen-lezen -------------------------------------------------
+
+export type KluisBron = 'microsoft365' | 'google';
+export type KoppelModus = 'echt' | 'test' | 'uit';
+
+/**
+ * Echt alleen als dat apart is aangezet voor Audit (QBICLE_AUDIT_ECHTE_KOPPELINGEN=aan),
+ * de koppeling in QBICLE_ECHTE_KOPPELINGEN staat en de sleutels er zijn. Anders een
+ * nagebootste omgeving, maar nooit in productie.
+ */
+export function kluisKoppelModus(bron: KluisBron, env: Record<string, string | undefined> = process.env): KoppelModus {
+  const lijst = (env.QBICLE_ECHTE_KOPPELINGEN ?? '').split(',').map((x) => x.trim());
+  const sleutels = bron === 'microsoft365' ? Boolean(env.QBICLE_M365_CLIENT_ID && env.QBICLE_M365_CLIENT_SECRET) : Boolean(env.QBICLE_GOOGLE_SLEUTEL);
+  if (env.QBICLE_AUDIT_ECHTE_KOPPELINGEN === 'aan' && lijst.includes(bron) && sleutels) return 'echt';
+  return env.NODE_ENV === 'production' ? 'uit' : 'test';
+}
+
+const STATE_LABEL = 'audit-kluis-m365';
+
+/** State voor de terugkeer van Microsoft: gebonden aan deal én gebruiker, met handtekening. */
+export function kluisM365State(dealId: string, userId: string, geheim: string = koppelGeheim()): string {
+  const sig = createHmac('sha256', geheim).update(`${STATE_LABEL}:${dealId}:${userId}`).digest('base64url').slice(0, 32);
+  return `${dealId}.${userId}.${sig}`;
+}
+
+export function kluisM365StateOk(state: string, userId: string, geheim: string = koppelGeheim()): string | null {
+  const [dealId, uid] = state.split('.');
+  if (!dealId || !uid || !isUuid(dealId) || uid !== userId) return null;
+  const a = Buffer.from(kluisM365State(dealId, userId, geheim));
+  const b = Buffer.from(state);
+  return a.length === b.length && timingSafeEqual(a, b) ? dealId : null;
+}
+
+export interface DealKoppeling {
+  bron: KluisBron;
+  status: 'toestemming' | 'gelezen' | 'mislukt';
+  tenantNaam: string | null;
+  melding: string | null;
+  controles: KluisControle[];
+  test: boolean;
+  gelezenOp: Date | null;
+}
+
+async function bewaarKoppeling(
+  q: Queryable,
+  actor: UserActor,
+  organizationId: string,
+  dealId: string,
+  bron: KluisBron,
+  k: { tenant: string; tenantNaam: string | null; status: DealKoppeling['status']; melding: string | null; controles: KluisControle[]; test: boolean },
+) {
+  await q.query(
+    `INSERT INTO deal_koppeling (deal_id, bron, tenant, tenant_naam, status, melding, controles, test, door, gelezen_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $5 = 'gelezen' THEN now() END)
+     ON CONFLICT (deal_id, bron) DO UPDATE SET tenant = EXCLUDED.tenant, tenant_naam = EXCLUDED.tenant_naam, status = EXCLUDED.status, melding = EXCLUDED.melding,
+       controles = EXCLUDED.controles, test = EXCLUDED.test, door = EXCLUDED.door, gelezen_at = EXCLUDED.gelezen_at`,
+    [dealId, bron, k.tenant, k.tenantNaam, k.status, k.melding, JSON.stringify(k.controles), k.test, actor.userId],
+  );
+  await audit(q, actor, {
+    organizationId,
+    action: k.status === 'gelezen' ? 'deal.koppeling_gelezen' : 'deal.koppeling_mislukt',
+    subject: dealId,
+    detail: { bron, test: k.test, controles: k.controles.map((c) => `${c.code}:${c.stand}`) },
+  });
+}
+
+/**
+ * Microsoft 365 na de toestemming van een beheerder van de verkoper. We lezen
+ * alleen als de tenant aantoonbaar bij de domeinen van de deal hoort.
+ */
+export async function verbindDealM365(p: Platform, actor: UserActor, dealId: string, tenant: string, opts: { modus?: KoppelModus; client?: GraphClient } = {}): Promise<DealKoppeling> {
+  if (!/^[0-9a-f-]{36}$/i.test(tenant)) throw new PlatformError('ongeldige_invoer', 'Microsoft gaf geen geldige tenant terug.');
+  const d = await magToevoegen(p.pool, actor, dealId);
+  const modus = opts.modus ?? kluisKoppelModus('microsoft365');
+  if (modus === 'uit') throw new PlatformError('conflict', 'De koppeling met Microsoft 365 is in Audit nog niet beschikbaar.');
+  let k: Parameters<typeof bewaarKoppeling>[5];
+  if (modus === 'test') {
+    k = { tenant, tenantNaam: 'Voorbeeld BV (nagebootst)', status: 'gelezen', melding: 'Testomgeving: nagebootste gegevens, geen echte tenant.', controles: kluisControlesM365(beoordeelM365(testRuwM365('normaal'), M365_TEST_NU)), test: true };
+  } else {
+    try {
+      const graph = opts.client ?? new GraphClient({ tenantId: tenant, clientId: process.env.QBICLE_M365_CLIENT_ID!, clientSecret: process.env.QBICLE_M365_CLIENT_SECRET! });
+      const r = await leesM365VoorOrganisatie(graph, d.domeinen);
+      const teVeel = r.uitkomst.teVeelRechten.length ? ` Let op: de app heeft meer rechten dan nodig (${r.uitkomst.teVeelRechten.join(', ')}); die gebruiken we niet.` : '';
+      k = { tenant, tenantNaam: r.tenantNaam || null, status: 'gelezen', melding: `Tenant hoort bij ${r.gedeeldeDomeinen.join(', ')}.${teVeel}`.slice(0, 500), controles: kluisControlesM365(r.uitkomst), test: false };
+    } catch (e) {
+      if (!(e instanceof GraphFout)) throw e;
+      k = { tenant, tenantNaam: null, status: 'mislukt', melding: e.message.slice(0, 500), controles: [], test: false };
+    }
+  }
+  await bewaarKoppeling(p.pool, actor, d.organizationId, dealId, 'microsoft365', k);
+  return koppelingUit({ bron: 'microsoft365', ...k, gelezen_at: k.status === 'gelezen' ? new Date() : null });
+}
+
+/** Het Client-ID van het serviceaccount dat de beheerder van de verkoper moet toelaten (niet geheim). */
+export function kluisGoogleClientId(env: Record<string, string | undefined> = process.env): string | null {
+  const raw = (env.QBICLE_GOOGLE_SLEUTEL ?? '').trim();
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw.startsWith('{') ? raw : readFileSync(raw, 'utf8')) as { client_id?: unknown };
+    return typeof j.client_id === 'string' && /^\d{5,30}$/.test(j.client_id) ? j.client_id : null;
+  } catch {
+    return null;
+  }
+}
+
+function googleSleutel() {
+  const raw = process.env.QBICLE_GOOGLE_SLEUTEL ?? '';
+  return leesSleutel(raw.trim().startsWith('{') ? raw : readFileSync(raw, 'utf8'));
+}
+
+/**
+ * Google Workspace via domeinbrede delegatie: een beheerder van de verkoper geeft
+ * het serviceaccount van Qbicle alleen-lezen rechten en vult zijn adres in.
+ */
+export async function verbindDealGoogle(p: Platform, actor: UserActor, dealId: string, beheerder: string, opts: { modus?: KoppelModus; client?: GoogleClient } = {}): Promise<DealKoppeling> {
+  const adres = beheerder.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adres) || adres.length > 254) throw new PlatformError('ongeldige_invoer', 'Vul het mailadres van een Google-beheerder in.');
+  const d = await magToevoegen(p.pool, actor, dealId);
+  const modus = opts.modus ?? kluisKoppelModus('google');
+  if (modus === 'uit') throw new PlatformError('conflict', 'De koppeling met Google Workspace is in Audit nog niet beschikbaar.');
+  let k: Parameters<typeof bewaarKoppeling>[5];
+  if (modus === 'test') {
+    k = { tenant: adres, tenantNaam: 'voorbeeld.nl (nagebootst)', status: 'gelezen', melding: 'Testomgeving: nagebootste gegevens, geen echte Workspace.', controles: kluisControlesGoogle(beoordeelWorkspace(testRuwWorkspace(), GOOGLE_TEST_NU)), test: true };
+  } else {
+    try {
+      const client = opts.client ?? new GoogleClient({ sleutel: googleSleutel(), scopes: WORKSPACE_SCOPES, namens: adres });
+      const r = await leesWorkspaceVoorOrganisatie(client, d.domeinen);
+      k = { tenant: adres, tenantNaam: r.hoofddomein, status: 'gelezen', melding: `Workspace hoort bij ${r.hoofddomein}.`, controles: kluisControlesGoogle(beoordeelWorkspace(r)), test: false };
+    } catch (e) {
+      if (!(e instanceof GoogleFout)) throw e;
+      k = { tenant: adres, tenantNaam: null, status: 'mislukt', melding: e.message.slice(0, 500), controles: [], test: false };
+    }
+  }
+  await bewaarKoppeling(p.pool, actor, d.organizationId, dealId, 'google', k);
+  return koppelingUit({ bron: 'google', ...k, gelezen_at: k.status === 'gelezen' ? new Date() : null });
+}
+
+export async function stopDealKoppeling(p: Platform, actor: UserActor, dealId: string, bron: KluisBron): Promise<void> {
+  await withTransaction(p.pool, async (q) => {
+    const d = await magToevoegen(q, actor, dealId);
+    await q.query('DELETE FROM deal_koppeling WHERE deal_id = $1 AND bron = $2', [dealId, bron]);
+    await audit(q, actor, { organizationId: d.organizationId, action: 'deal.koppeling_gestopt', subject: dealId, detail: { bron } });
+  });
+}
+
+function koppelingUit(r: { bron: KluisBron; status: DealKoppeling['status']; tenantNaam?: string | null; tenant_naam?: string | null; melding: string | null; controles: unknown; test: boolean; gelezen_at: Date | null }): DealKoppeling {
+  return {
+    bron: r.bron,
+    status: r.status,
+    tenantNaam: r.tenantNaam ?? r.tenant_naam ?? null,
+    melding: r.melding,
+    controles: Array.isArray(r.controles) ? (r.controles as KluisControle[]) : [],
+    test: r.test,
+    gelezenOp: r.gelezen_at,
+  };
+}
+
+async function koppelingenVan(q: Queryable, dealId: string): Promise<DealKoppeling[]> {
+  const rows = await many<{ bron: KluisBron; status: DealKoppeling['status']; tenant_naam: string | null; melding: string | null; controles: unknown; test: boolean; gelezen_at: Date | null }>(
+    q,
+    'SELECT bron, status, tenant_naam, melding, controles, test, gelezen_at FROM deal_koppeling WHERE deal_id = $1 ORDER BY bron',
+    [dealId],
+  );
+  return rows.map(koppelingUit);
+}
+
+// --- Bibliotheken --------------------------------------------------------------
+
+export interface DealBibliotheek {
+  id: string;
+  applicatie: string;
+  bestandsnaam: string;
+  soort: string;
+  oordeel: BibliotheekOordeel;
+  op: Date;
+}
+
+export async function uploadDealBibliotheek(
+  p: Platform,
+  actor: UserActor,
+  dealId: string,
+  input: { applicatie: string; bestand: unknown; bestandnaam: unknown },
+  opts: { fetch?: typeof fetch } = {},
+): Promise<DealBibliotheek> {
+  const applicatie = (input.applicatie ?? '').trim().slice(0, 80);
+  if (!applicatie) throw new PlatformError('ongeldige_invoer', 'Kies bij welke applicatie de lijst hoort.');
+  if (typeof input.bestand !== 'string' || !/^[A-Za-z0-9+/=\s]+$/.test(input.bestand)) throw new PlatformError('ongeldige_invoer', 'Kies een bestand.');
+  const buf = Buffer.from(input.bestand, 'base64');
+  if (buf.length === 0 || buf.length > MAX_MANIFEST_BYTES) throw new PlatformError('ongeldige_invoer', 'Het bestand is leeg of groter dan 3 MB.');
+  if (buf.includes(0)) throw new PlatformError('ongeldige_invoer', 'Upload een tekstbestand (SBOM of lockbestand).');
+  const naam = veiligeBestandsnaam(typeof input.bestandnaam === 'string' ? input.bestandnaam : null, 'bibliotheken.json');
+  // Rechten eerst controleren, dan pas het bestand lezen en OSV vragen.
+  await magToevoegen(p.pool, actor, dealId);
+  const m = leesManifest(naam, buf.toString('utf8'));
+  const kwetsbaar = process.env.QBICLE_OSV === 'uit' ? null : await zoekKwetsbaarheden(m.pakketten, { fetch: opts.fetch });
+  return withTransaction(p.pool, async (q) => {
+    const d = await magToevoegen(q, actor, dealId);
+    await q.query('SELECT 1 FROM deal WHERE id = $1 FOR UPDATE', [dealId]);
+    const n = (await one<{ n: number }>(q, 'SELECT count(*)::int AS n FROM deal_bibliotheek WHERE deal_id = $1', [dealId]))!.n;
+    if (n >= MAX_BIBLIOTHEKEN_PER_DEAL) throw new PlatformError('conflict', `Er staan al ${MAX_BIBLIOTHEKEN_PER_DEAL} lijsten in deze kluis. Verwijder er eerst een.`);
+    const r = (await one<{ id: string; created_at: Date }>(
+      q,
+      `INSERT INTO deal_bibliotheek (deal_id, applicatie, bestandsnaam, soort, pakketten, kwetsbaar, door) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, created_at`,
+      [dealId, applicatie, naam, m.soort, JSON.stringify(m.pakketten), kwetsbaar === null ? null : JSON.stringify(kwetsbaar), actor.userId],
+    ))!;
+    await audit(q, actor, { organizationId: d.organizationId, action: 'deal.bibliotheken_toegevoegd', subject: dealId, detail: { applicatie, pakketten: m.pakketten.length, kwetsbaar: kwetsbaar?.length ?? null } });
+    return { id: r.id, applicatie, bestandsnaam: naam, soort: m.soort, oordeel: beoordeelBibliotheken(m.pakketten, kwetsbaar), op: r.created_at };
+  });
+}
+
+export async function deleteDealBibliotheek(p: Platform, actor: UserActor, dealId: string, id: string): Promise<void> {
+  if (!isUuid(id)) throw notFound('Deze lijst');
+  await withTransaction(p.pool, async (q) => {
+    const d = await magToevoegen(q, actor, dealId);
+    const r = await q.query('DELETE FROM deal_bibliotheek WHERE id = $1 AND deal_id = $2', [id, dealId]);
+    if (!r.rowCount) throw notFound('Deze lijst');
+    await audit(q, actor, { organizationId: d.organizationId, action: 'deal.bibliotheken_verwijderd', subject: dealId, detail: { id } });
+  });
+}
+
+async function bibliothekenVan(q: Queryable, dealId: string): Promise<DealBibliotheek[]> {
+  const rows = await many<{ id: string; applicatie: string; bestandsnaam: string; soort: string; pakketten: Pakket[]; kwetsbaar: Kwetsbaarheid[] | null; created_at: Date }>(
+    q,
+    'SELECT id, applicatie, bestandsnaam, soort, pakketten, kwetsbaar, created_at FROM deal_bibliotheek WHERE deal_id = $1 ORDER BY created_at',
+    [dealId],
+  );
+  return rows.map((r) => ({ id: r.id, applicatie: r.applicatie, bestandsnaam: r.bestandsnaam, soort: r.soort, oordeel: beoordeelBibliotheken(r.pakketten, r.kwetsbaar), op: r.created_at }));
+}
+
+// --- Alles bij elkaar (voor de vragenlijst en het rapport) -------------------
+
+export interface DealBewijs {
+  documenten: DealDocument[];
+  koppelingen: DealKoppeling[];
+  bibliotheken: DealBibliotheek[];
+}
+
+export async function getDealBewijs(p: Platform, userId: string, dealId: string): Promise<DealBewijs> {
+  await magLezen(p.pool, userId, dealId);
+  return dealBewijsIntern(p.pool, dealId);
+}
+
+/** Zonder rechtencontrole: alleen voor functies die de toegang al hebben gecontroleerd. */
+export async function dealBewijsIntern(q: Queryable, dealId: string): Promise<DealBewijs> {
+  const [documenten, koppelingen, bibliotheken] = await Promise.all([documentenVan(q, dealId), koppelingenVan(q, dealId), bibliothekenVan(q, dealId)]);
+  return { documenten, koppelingen, bibliotheken };
+}

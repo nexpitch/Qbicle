@@ -324,6 +324,8 @@ export const APP_OORDEEL_NAAM: Record<AppOordeel, string> = {
 };
 
 export interface AppBeoordeling {
+  /** Uitkomst van de lijst met bibliotheken (alleen maatwerk), als de verkoper die aanleverde. */
+  bibliotheken?: string | null;
   app: Applicatie;
   oordeel: AppOordeel;
   redenen: string[];
@@ -462,11 +464,20 @@ export interface DomeinScore {
   niveau: number | null;
   beantwoord: number;
   vragen: number;
-  bron: 'verkoper' | 'verkoper, tegengesproken door scan';
+  bron: 'verkoper' | 'verkoper, tegengesproken door scan' | 'verkoper, tegengesproken door koppeling' | 'verkoper, bevestigd door koppeling';
 }
 
 export interface Tegenstrijdigheid {
   domein: Domein;
+  tekst: string;
+  bron?: 'scan' | 'koppeling';
+}
+
+/** Uitkomst van de koppeling alleen-lezen naast een antwoord (zie dealbewijs.toetsClaims). */
+export interface KoppelingToets {
+  vraag: string;
+  uitkomst: 'bevestigd' | 'tegengesproken' | 'niet te toetsen';
+  claimtGoed: boolean;
   tekst: string;
 }
 
@@ -486,16 +497,24 @@ export interface Volwassenheid {
 
 export type Antwoorden = Record<string, string>;
 
-export function beoordeelVolwassenheid(antwoorden: Antwoorden, opts: { heeftMaatwerk: boolean; scan: ScanSignalen | null }): Volwassenheid {
+export function beoordeelVolwassenheid(antwoorden: Antwoorden, opts: { heeftMaatwerk: boolean; scan: ScanSignalen | null; koppeling?: KoppelingToets[] }): Volwassenheid {
   const tegen: Tegenstrijdigheid[] = [];
   const s = opts.scan;
   const niveauVan = (id: string) => VRAGEN.find((v) => v.id === id)?.opties.find((o) => o.waarde === antwoorden[id])?.niveau ?? null;
   if (s?.softwareAchter && (niveauVan('beheer-updates') ?? 0) >= 4) {
-    tegen.push({ domein: 'beheer', tekst: 'De verkoper zegt dat updates automatisch gaan, maar de scan ziet software die achterloopt of geen updates meer krijgt.' });
+    tegen.push({ domein: 'beheer', bron: 'scan', tekst: 'De verkoper zegt dat updates automatisch gaan, maar de scan ziet software die achterloopt of geen updates meer krijgt.' });
   }
   if (s?.mailNaTeMaken && (niveauVan('beleid-eigenaar') ?? 0) >= 3) {
-    tegen.push({ domein: 'beleid', tekst: 'Er is een verantwoordelijke voor beveiliging, maar mail van het bedrijf is na te maken (SPF of DMARC ontbreekt). Dat is basiswerk.' });
+    tegen.push({ domein: 'beleid', bron: 'scan', tekst: 'Er is een verantwoordelijke voor beveiliging, maar mail van het bedrijf is na te maken (SPF of DMARC ontbreekt). Dat is basiswerk.' });
   }
+  // De koppeling alleen-lezen (Microsoft 365 of Google) weegt net als de scan zwaarder dan een claim.
+  const koppeling = opts.koppeling ?? [];
+  const domeinVan = (vraag: string) => VRAGEN.find((v) => v.id === vraag)?.domein ?? null;
+  for (const k of koppeling) {
+    const d = domeinVan(k.vraag);
+    if (d && k.uitkomst === 'tegengesproken' && k.claimtGoed) tegen.push({ domein: d, bron: 'koppeling', tekst: k.tekst });
+  }
+  const bevestigd = new Set(koppeling.filter((k) => k.uitkomst === 'bevestigd').map((k) => domeinVan(k.vraag)));
   const domeinen: DomeinScore[] = (Object.keys(DOMEIN_NAAM) as Domein[])
     .filter((d) => d !== 'ontwikkeling' || opts.heeftMaatwerk)
     .map((d) => {
@@ -503,10 +522,17 @@ export function beoordeelVolwassenheid(antwoorden: Antwoorden, opts: { heeftMaat
       const niveaus = vragen.map((v) => niveauVan(v.id)).filter((n): n is number => n !== null);
       const genoeg = niveaus.length > 0 && niveaus.length * 2 >= vragen.length;
       let niveau = genoeg ? Math.floor(niveaus.reduce((a, b) => a + b, 0) / niveaus.length) : null;
-      const tegengesproken = tegen.some((t) => t.domein === d);
+      const tegenD = tegen.filter((t) => t.domein === d);
       // De scan weegt zwaarder dan een claim: met een tegenstrijdigheid hooguit niveau 2.
-      if (niveau !== null && tegengesproken) niveau = Math.min(niveau, 2);
-      return { domein: d, naam: DOMEIN_NAAM[d], niveau, beantwoord: niveaus.length, vragen: vragen.length, bron: tegengesproken ? 'verkoper, tegengesproken door scan' : 'verkoper' };
+      if (niveau !== null && tegenD.length) niveau = Math.min(niveau, 2);
+      const bron: DomeinScore['bron'] = tegenD.some((t) => t.bron === 'koppeling')
+        ? 'verkoper, tegengesproken door koppeling'
+        : tegenD.length
+          ? 'verkoper, tegengesproken door scan'
+          : bevestigd.has(d)
+            ? 'verkoper, bevestigd door koppeling'
+            : 'verkoper';
+      return { domein: d, naam: DOMEIN_NAAM[d], niveau, beantwoord: niveaus.length, vragen: vragen.length, bron };
     });
   const bekend = domeinen.filter((d) => d.niveau !== null);
   // Het totaal is het zwakste onderwerp, afgerond naar boven op het gemiddelde als dat maar één niveau scheelt:
@@ -516,7 +542,7 @@ export function beoordeelVolwassenheid(antwoorden: Antwoorden, opts: { heeftMaat
   const zin =
     niveau === null
       ? 'Te weinig antwoorden om de volwassenheid te beoordelen. Wat niet is ingevuld telt niet als in orde.'
-      : `Niveau ${niveau} van 5 volgens de antwoorden van de verkoper${tegen.length ? `, met ${tegen.length} ${tegen.length === 1 ? 'punt' : 'punten'} waar de scan iets anders ziet` : ''}. Zwakste punt: ${zwakste.slice(0, 2).join(' en ')}.`;
+      : `Niveau ${niveau} van 5 volgens de antwoorden van de verkoper${tegen.length ? `, met ${tegen.length} ${tegen.length === 1 ? 'punt' : 'punten'} waar de scan of de koppeling iets anders ziet` : ''}. Zwakste punt: ${zwakste.slice(0, 2).join(' en ')}.`;
   return { niveau, zin, domeinen, tegenstrijdigheden: tegen };
 }
 
@@ -588,6 +614,25 @@ export function vragenlijstVoortgang(v: VragenlijstInvoer): { beantwoord: number
   return { beantwoord, totaal: vragen.length + 2 };
 }
 
+/**
+ * Bibliotheken naast het oordeel over een applicatie: een bekende kwetsbaarheid of
+ * een licentie die kan verplichten eigen code te delen maakt van "bezit" "aandacht".
+ */
+function metBibliotheken(
+  b: AppBeoordeling,
+  lijsten: { applicatie: string; zin: string; kwetsbaar: number; sterkCopyleft: number; kwetsbaarGecontroleerd: boolean }[],
+): AppBeoordeling {
+  if (b.app.soort !== 'maatwerk' && b.app.soort !== 'standaard-aangepast') return b;
+  const l = lijsten.find((x) => x.applicatie.trim().toLowerCase() === b.app.naam.trim().toLowerCase());
+  if (!l) return { ...b, bibliotheken: null };
+  const redenen = [...b.redenen];
+  if (l.kwetsbaar) redenen.push(`${l.kwetsbaar} ${l.kwetsbaar === 1 ? 'bibliotheek heeft' : 'bibliotheken hebben'} een bekende kwetsbaarheid: laat ze bijwerken.`);
+  if (l.sterkCopyleft) redenen.push(`${l.sterkCopyleft} ${l.sterkCopyleft === 1 ? 'bibliotheek heeft' : 'bibliotheken hebben'} een licentie die kan verplichten eigen code te delen: laat een jurist kijken.`);
+  const zwaar = l.kwetsbaar > 0 || l.sterkCopyleft > 0;
+  const oordeel: AppOordeel = zwaar && b.oordeel === 'bezit' ? 'aandacht' : b.oordeel;
+  return { ...b, oordeel, redenen: oordeel !== b.oordeel ? redenen.filter((r) => !r.startsWith('Van het bedrijf, gedocumenteerd')) : redenen, bibliotheken: l.zin };
+}
+
 export interface VragenlijstUitkomst {
   ingediendOp: string | null;
   volwassenheid: Volwassenheid;
@@ -600,15 +645,21 @@ export interface VragenlijstUitkomst {
 export function beoordeelVragenlijst(
   v: VragenlijstInvoer,
   plan: KoperPlan,
-  opts: { scan: ScanSignalen | null; domeinHouderOnbekend: boolean; ingediendOp: Date | null },
+  opts: {
+    scan: ScanSignalen | null;
+    domeinHouderOnbekend: boolean;
+    ingediendOp: Date | null;
+    koppeling?: KoppelingToets[];
+    bibliotheken?: { applicatie: string; zin: string; kwetsbaar: number; sterkCopyleft: number; kwetsbaarGecontroleerd: boolean }[];
+  },
 ): VragenlijstUitkomst {
-  const software = v.apps.map(beoordeelApplicatie);
+  const software = v.apps.map((a) => metBibliotheken(beoordeelApplicatie(a), opts.bibliotheken ?? []));
   const heeftMaatwerk = v.apps.some((a) => a.soort === 'maatwerk' || a.soort === 'standaard-aangepast');
   const beantwoordePunten = [...new Set(VRAGEN.filter((q) => q.ddPunt && v.antwoorden[q.id] && v.antwoorden[q.id] !== 'weet-niet').map((q) => q.ddPunt!))];
   if (v.apps.length) beantwoordePunten.push('it-architectuur', 'it-softwarecontracten', 'ip-eigen-software');
   return {
     ingediendOp: opts.ingediendOp?.toISOString() ?? null,
-    volwassenheid: beoordeelVolwassenheid(v.antwoorden, { heeftMaatwerk, scan: opts.scan }),
+    volwassenheid: beoordeelVolwassenheid(v.antwoorden, { heeftMaatwerk, scan: opts.scan, koppeling: opts.koppeling }),
     software,
     integratie: schatIntegratie(plan, v.verkoper, software, { domeinHouderOnbekend: opts.domeinHouderOnbekend }),
     beantwoordePunten: [...new Set(beantwoordePunten)],

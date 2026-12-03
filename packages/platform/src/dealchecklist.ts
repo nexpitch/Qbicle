@@ -364,7 +364,17 @@ export const DD_PUNTEN: DdPunt[] = [
   },
 ];
 
-export type DdStand = 'gecontroleerd' | 'deels' | 'beantwoord door verkoper' | 'niet gecontroleerd' | 'opvragen bij verkoper' | 'geregeld in de kluis';
+export type DdStand = 'gecontroleerd' | 'deels' | 'bewijs aangeleverd' | 'beantwoord door verkoper' | 'niet gecontroleerd' | 'opvragen bij verkoper' | 'geregeld in de kluis';
+
+/** Wat de verkoper als bewijs in de kluis zette (zie dealkluis.ts). */
+export interface DdBewijs {
+  /** Aantal documenten per DD-punt. */
+  documenten: Record<string, number>;
+  /** De koppeling alleen-lezen met Microsoft 365 of Google is gelezen. */
+  koppeling: boolean;
+  /** Er is minstens één lijst met bibliotheken van maatwerk. */
+  bibliotheken: boolean;
+}
 
 export interface DdRegel {
   id: string;
@@ -393,17 +403,34 @@ export function ddPakketVoor(packageId: string): DdPakket {
  * Zet de checklist tegen de scanresultaten van de deal. Een check telt alleen
  * als hij echt is uitgevoerd (uitkomst ok of bevinding).
  */
-export function bouwDdChecklist(checks: CheckResult[], opts: { pakket: DdPakket; beantwoord?: string[] }): DdRegel[] {
+export function bouwDdChecklist(checks: CheckResult[], opts: { pakket: DdPakket; beantwoord?: string[]; bewijs?: DdBewijs | null }): DdRegel[] {
   const regels = bouwDdChecklistScan(checks, opts);
   const beantwoord = new Set(opts.beantwoord ?? []);
+  const bewijs = opts.bewijs;
   // Een antwoord van de verkoper is een claim: "beantwoord", nooit "gecontroleerd".
-  return regels.map((r) =>
+  const metAntwoorden = regels.map((r) =>
     beantwoord.has(r.id) && (r.stand === 'opvragen bij verkoper' || r.stand === 'niet gecontroleerd')
       ? { ...r, stand: 'beantwoord door verkoper' as const, uitleg: 'De verkoper heeft deze vraag beantwoord in de vragenlijst; nog niet bevestigd met een document of de scan.' }
       : beantwoord.has(r.id) && r.stand === 'deels'
         ? { ...r, uitleg: `${r.uitleg} De verkoper heeft de vragenlijst hierover ingevuld.` }
         : r,
   );
+  if (!bewijs) return metAntwoorden;
+  const zwak = (s: DdStand) => s === 'opvragen bij verkoper' || s === 'niet gecontroleerd' || s === 'beantwoord door verkoper';
+  return metAntwoorden.map((r): DdRegel => {
+    // Koppeling en bibliotheken zijn metingen; nog steeds "deels", want het register of het eigendom zelf blijft een vraag.
+    if (r.id === 'toegang-externen' && bewijs.koppeling && r.stand !== 'gecontroleerd') {
+      return { ...r, stand: 'deels', uitleg: 'Beheerders, gasten, MFA en oude accounts gelezen met de koppeling alleen-lezen. Vraag het register van externe partijen zelf op.' };
+    }
+    if (r.id === 'ip-eigen-software' && bewijs.bibliotheken && zwak(r.stand)) {
+      return { ...r, stand: 'deels', uitleg: 'Lijst met gebruikte bibliotheken getoetst op bekende kwetsbaarheden en licenties, zonder broncode. Van wie de code is blijft een vraag aan de verkoper.' };
+    }
+    const n = bewijs.documenten[r.id] ?? 0;
+    if (n > 0 && zwak(r.stand)) {
+      return { ...r, stand: 'bewijs aangeleverd', uitleg: `${n === 1 ? 'Er staat een document' : `Er staan ${n} documenten`} in de kluis. Lees ${n === 1 ? 'het' : 'ze'} na: Qbicle controleert of het bestand echt is wat het lijkt, niet wat erin staat.` };
+    }
+    return r;
+  });
 }
 
 function bouwDdChecklistScan(checks: CheckResult[], opts: { pakket: DdPakket }): DdRegel[] {

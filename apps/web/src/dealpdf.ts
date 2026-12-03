@@ -109,11 +109,11 @@ export function dealPdf(deal: Deal, r: DealRapport): Uint8Array {
   } else {
     tekst(`Volwassenheid volgens de verkoper: ${u.volwassenheid.niveau === null ? 'onbekend' : `niveau ${u.volwassenheid.niveau} van 5`}. ${u.volwassenheid.zin}`, { size: 9, bold: true });
     for (const d of u.volwassenheid.domeinen) tekst(`${d.naam}: ${d.niveau === null ? 'onbekend' : `niveau ${d.niveau}`} (${d.bron}, ${d.beantwoord} van ${d.vragen} beantwoord)`, { size: 9 });
-    for (const t of u.volwassenheid.tegenstrijdigheden) tekst(`Scan ziet iets anders: ${t.tekst}`, { size: 9 });
+    for (const t of u.volwassenheid.tegenstrijdigheden) tekst(`${t.bron === 'koppeling' ? 'Koppeling' : 'Scan'} ziet iets anders: ${t.tekst}`, { size: 9 });
     y -= 6;
     tekst('Software als bezit', { size: 10, bold: true });
     if (!u.software.length) tekst('Geen applicaties ingevuld.', { size: 9 });
-    for (const a of u.software) tekst(`${a.app.naam}: ${a.oordeel}. ${a.redenen.join(' ')}`, { size: 9 });
+    for (const a of u.software) tekst(`${a.app.naam}: ${a.oordeel}. ${a.redenen.join(' ')}${a.bibliotheken ? ` Bibliotheken: ${a.bibliotheken}` : ''}`, { size: 9 });
     y -= 6;
     tekst(
       `Integratie bij de koper: ${u.integratie.totaalWeken ? `${u.integratie.totaalWeken.laag} tot ${u.integratie.totaalWeken.hoog} weken` : 'nog niet te schatten'}`,
@@ -121,6 +121,21 @@ export function dealPdf(deal: Deal, r: DealRapport): Uint8Array {
     );
     for (const f of u.integratie.fases) tekst(`${f.wanneer} (${f.wekenLaag}-${f.wekenHoog} weken): ${f.wat}${f.let_op.length ? ` Let op: ${f.let_op.join(' ')}` : ''}`, { size: 9 });
     if (u.integratie.onbekend.length) tekst(`Nog onbekend: ${u.integratie.onbekend.join(' ')}`, { size: 8, kleur: '0.31 0.41 0.46' });
+  }
+
+  kop('Bewijs in de kluis');
+  const b = r.bewijs;
+  if (!b) {
+    tekst('Niet gecontroleerd: de verkoper heeft nog geen bewijs aangeleverd. Antwoorden blijven claims.', { size: 9 });
+  } else {
+    for (const c of b.claims) tekst(`${c.uitkomst}: ${c.tekst}`, { size: 9, bold: c.uitkomst === 'tegengesproken' });
+    for (const k of b.koppelingen) {
+      tekst(`${k.bron === 'microsoft365' ? 'Microsoft 365' : 'Google Workspace'}${k.test ? ' (testomgeving, nagebootst)' : ''}: ${k.status}${k.gelezenOp ? `, gelezen ${k.gelezenOp.slice(0, 10)}` : ''}`, { size: 10, bold: true });
+      for (const c of k.controles) tekst(`${c.titel}: ${c.stand === 'in_orde' ? 'in orde' : c.stand === 'aandacht' ? 'aandacht' : 'niet gecontroleerd'}. ${c.zin}`, { size: 9 });
+    }
+    for (const x of b.bibliotheken) tekst(`Bibliotheken ${x.applicatie} (${x.soort}): ${x.oordeel.zin}`, { size: 9 });
+    for (const d of b.documenten) tekst(`Document bij ${d.onderwerpNaam}: ${d.bestandsnaam} (SHA-256 ${d.sha256.slice(0, 16)}, ${d.op.slice(0, 10)})`, { size: 9 });
+    if (b.documenten.length) tekst('Qbicle controleert of een bestand echt is wat het lijkt, niet wat erin staat.', { size: 8, kleur: '0.31 0.41 0.46' });
   }
 
   if (r.leveranciers?.length) {

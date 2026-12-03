@@ -1,0 +1,348 @@
+import { createHash } from 'node:crypto';
+import type { GoogleUitkomst, M365Uitkomst } from '@qbicle/koppelingen';
+import { PlatformError } from './errors.ts';
+
+/**
+ * Bewijs in de kluis van Qbicle Audit (Erik, 3-12-2026): antwoorden van de
+ * verkoper controleren met
+ *  1. documenten (pdf, afbeelding, Word, Excel) per onderwerp;
+ *  2. een koppeling alleen-lezen met Microsoft 365 of Google Workspace van de
+ *     verkoper (MFA, beheerders, vergeten accounts, doorsturen);
+ *  3. bij maatwerk: een lijst van gebruikte bibliotheken (SBOM of lockbestand),
+ *     zonder broncode, getoetst op bekende kwetsbaarheden en licenties.
+ *
+ * Regels: alleen lezen, nooit iets wijzigen. Van de koppeling bewaren we alleen
+ * de uitkomst per controle, zonder namen of mailadressen. Van een lijst met
+ * bibliotheken bewaren we alleen naam, versie en licentie; het bestand zelf niet.
+ * Pure functies: geen database, geen netwerk (OSV-aanroep krijgt fetch mee).
+ */
+
+export const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
+export const MAX_DOCUMENTEN_PER_DEAL = 50;
+export const MAX_MANIFEST_BYTES = 3 * 1024 * 1024;
+export const MAX_BIBLIOTHEKEN_PER_DEAL = 20;
+export const MAX_PAKKETTEN = 5000;
+
+// --- Documenten -------------------------------------------------------------
+
+export interface GecontroleerdDocument {
+  bestand: Buffer;
+  mime: string;
+  naam: string;
+  sha256: string;
+}
+
+const SOORTEN: { ext: RegExp; mime: string; magic: (b: Buffer) => boolean }[] = [
+  { ext: /\.pdf$/i, mime: 'application/pdf', magic: (b) => b.subarray(0, 5).toString('latin1') === '%PDF-' },
+  { ext: /\.png$/i, mime: 'image/png', magic: (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
+  { ext: /\.jpe?g$/i, mime: 'image/jpeg', magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  // Office zonder macro's (docx/xlsx zijn zip-bestanden; docm/xlsm weigeren we via de extensie).
+  { ext: /\.docx$/i, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', magic: (b) => b.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) },
+  { ext: /\.xlsx$/i, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', magic: (b) => b.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) },
+];
+
+export function veiligeBestandsnaam(naam: string | null | undefined, standaard: string): string {
+  const n = (naam ?? '').split(/[\\/]/).pop()!.replace(/[^\w .()-]+/g, '_').replace(/^\.+/, '').slice(0, 120);
+  return n || standaard;
+}
+
+/** Controleert soort (op inhoud én extensie) en grootte. Gooit een fout in gewone taal. */
+export function controleerDocument(base64: unknown, bestandsnaam: unknown): GecontroleerdDocument {
+  if (typeof base64 !== 'string' || !/^[A-Za-z0-9+/=\s]+$/.test(base64)) throw new PlatformError('ongeldige_invoer', 'Kies een bestand.');
+  const buf = Buffer.from(base64, 'base64');
+  if (buf.length === 0) throw new PlatformError('ongeldige_invoer', 'Het bestand is leeg.');
+  if (buf.length > MAX_DOCUMENT_BYTES) throw new PlatformError('ongeldige_invoer', 'Het bestand is groter dan 5 MB.');
+  const naam = veiligeBestandsnaam(typeof bestandsnaam === 'string' ? bestandsnaam : null, 'document');
+  const soort = SOORTEN.find((s) => s.ext.test(naam));
+  if (!soort || !soort.magic(buf)) throw new PlatformError('ongeldige_invoer', 'Upload een pdf, afbeelding (png of jpg), Word- of Excel-bestand zonder macro’s.');
+  return { bestand: buf, mime: soort.mime, naam, sha256: createHash('sha256').update(buf).digest('hex') };
+}
+
+// --- Koppeling: één taal voor Microsoft 365 en Google -----------------------
+
+export type KluisControleCode = 'mfa' | 'beheerders' | 'vergeten' | 'doorsturen' | 'oud.inloggen';
+export type KluisStand = 'in_orde' | 'aandacht' | 'niet_gecontroleerd';
+
+export const KLUIS_CONTROLE_TITEL: Record<KluisControleCode, string> = {
+  mfa: 'MFA voor iedereen',
+  beheerders: 'Beheerders: aantal en MFA',
+  vergeten: 'Gasten, oud-medewerkers en vergeten accounts',
+  doorsturen: 'Mail automatisch doorsturen naar buiten',
+  'oud.inloggen': 'Oude inlogmethoden zonder MFA',
+};
+
+export interface KluisControle {
+  code: KluisControleCode;
+  titel: string;
+  stand: KluisStand;
+  zin: string;
+}
+
+/** Mailadressen en accountnamen eruit: de koper krijgt aantallen, geen personen. */
+export function zonderPersonen(t: string): string {
+  return t.replace(/[^\s,;:()]+@[^\s,;:()]+/g, 'een account').replace(/\s+/g, ' ').trim().slice(0, 400);
+}
+
+const M365_CODE: Record<string, KluisControleCode> = {
+  'mfa.iedereen': 'mfa',
+  beheerders: 'beheerders',
+  'gasten.vergeten': 'vergeten',
+  doorsturen: 'doorsturen',
+  'oud.inloggen': 'oud.inloggen',
+};
+
+export function kluisControlesM365(u: Pick<M365Uitkomst, 'controles'>): KluisControle[] {
+  return u.controles
+    .filter((c) => M365_CODE[c.code])
+    .map((c) => {
+      const code = M365_CODE[c.code]!;
+      return { code, titel: KLUIS_CONTROLE_TITEL[code], stand: c.stand, zin: zonderPersonen(c.stand === 'niet_gecontroleerd' && c.reden ? `${c.zin} ${c.reden}` : c.zin) };
+    });
+}
+
+export function kluisControlesGoogle(u: Pick<GoogleUitkomst, 'bevindingen' | 'dekking'>): KluisControle[] {
+  const accountsGelezen = u.dekking.some((d) => d.onderdeel === 'accounts' && d.status === 'gecontroleerd');
+  const gmailGelezen = u.dekking.some((d) => /gmail|doorsturen/i.test(d.onderdeel) && d.status === 'gecontroleerd');
+  const heeft = (code: string) => u.bevindingen.find((b) => b.code === code);
+  const regel = (code: KluisControleCode, stand: KluisStand, zin: string): KluisControle => ({ code, titel: KLUIS_CONTROLE_TITEL[code], stand, zin: zonderPersonen(zin) });
+  const uit: KluisControle[] = [];
+  const nietGelezen = 'We konden de accounts niet lezen.';
+  const mfaFout = heeft('gw.2sv.accounts') ?? heeft('gw.2sv.beheerders');
+  uit.push(!accountsGelezen ? regel('mfa', 'niet_gecontroleerd', nietGelezen) : mfaFout ? regel('mfa', 'aandacht', mfaFout.titel) : heeft('gw.2sv.ok') ? regel('mfa', 'in_orde', heeft('gw.2sv.ok')!.titel) : regel('mfa', 'niet_gecontroleerd', 'Google gaf geen uitkomst over tweestapsverificatie.'));
+  const beh = heeft('gw.2sv.beheerders') ?? heeft('gw.beheerders.een');
+  uit.push(!accountsGelezen ? regel('beheerders', 'niet_gecontroleerd', nietGelezen) : beh ? regel('beheerders', 'aandacht', beh.titel) : regel('beheerders', 'in_orde', 'Meer dan één beheerder, allemaal met tweestapsverificatie.'));
+  const slapend = heeft('gw.accounts.slapend');
+  uit.push(!accountsGelezen ? regel('vergeten', 'niet_gecontroleerd', nietGelezen) : slapend ? regel('vergeten', 'aandacht', slapend.titel) : regel('vergeten', 'in_orde', 'Geen accounts die lang niet zijn gebruikt.'));
+  const door = heeft('gw.gmail.doorsturen');
+  uit.push(door ? regel('doorsturen', 'aandacht', door.titel) : gmailGelezen ? regel('doorsturen', 'in_orde', 'Automatisch doorsturen naar buiten is niet toegestaan.') : regel('doorsturen', 'niet_gecontroleerd', 'De Gmail-instellingen voor doorsturen konden we niet lezen.'));
+  return uit;
+}
+
+// --- Claims van de verkoper naast de koppeling ------------------------------
+
+/** Welke vraag (dealvragenlijst.ts) door welke controle wordt getoetst, en welk antwoord "goed" claimt. */
+export const CLAIM_TOETS: { vraag: string; controle: KluisControleCode; claimtGoed: string[]; domein: 'toegang' }[] = [
+  { vraag: 'toegang-mfa', controle: 'mfa', claimtGoed: ['iedereen-mail', 'iedereen-alles'], domein: 'toegang' },
+  { vraag: 'toegang-beheerders', controle: 'beheerders', claimtGoed: ['paar-persoonlijk', 'apart-account'], domein: 'toegang' },
+  { vraag: 'toegang-vertrek', controle: 'vergeten', claimtGoed: ['checklist', 'checklist-controle'], domein: 'toegang' },
+];
+
+export interface ClaimToets {
+  vraag: string;
+  controle: KluisControleCode;
+  uitkomst: 'bevestigd' | 'tegengesproken' | 'niet te toetsen';
+  /** true = de verkoper zei dat het op orde is. Alleen dan is "tegengesproken" een rode vlag. */
+  claimtGoed: boolean;
+  tekst: string;
+}
+
+export function toetsClaims(antwoorden: Record<string, string>, controles: KluisControle[]): ClaimToets[] {
+  const uit: ClaimToets[] = [];
+  for (const t of CLAIM_TOETS) {
+    const c = controles.find((x) => x.code === t.controle);
+    const antwoord = antwoorden[t.vraag];
+    if (!c || !antwoord || antwoord === 'weet-niet') continue;
+    const claimtGoed = t.claimtGoed.includes(antwoord);
+    if (c.stand === 'niet_gecontroleerd') {
+      uit.push({ vraag: t.vraag, controle: t.controle, claimtGoed, uitkomst: 'niet te toetsen', tekst: `${c.titel}: de koppeling kon dit niet lezen.` });
+    } else if (claimtGoed && c.stand === 'aandacht') {
+      uit.push({ vraag: t.vraag, controle: t.controle, claimtGoed, uitkomst: 'tegengesproken', tekst: `${c.titel}: de verkoper zegt dat dit op orde is, de koppeling ziet: ${c.zin}` });
+    } else if (claimtGoed && c.stand === 'in_orde') {
+      uit.push({ vraag: t.vraag, controle: t.controle, claimtGoed, uitkomst: 'bevestigd', tekst: `${c.titel}: bevestigd door de koppeling.` });
+    } else if (!claimtGoed) {
+      uit.push({ vraag: t.vraag, controle: t.controle, claimtGoed, uitkomst: c.stand === 'aandacht' ? 'bevestigd' : 'tegengesproken', tekst: c.stand === 'aandacht' ? `${c.titel}: de verkoper gaf dit eerlijk aan; de koppeling ziet hetzelfde.` : `${c.titel}: beter dan de verkoper zei; de koppeling ziet dat het op orde is.` });
+    }
+  }
+  return uit;
+}
+
+// --- Bibliotheken (SBOM of lockbestand, zonder broncode) ---------------------
+
+export type Ecosysteem = 'npm' | 'Packagist' | 'PyPI' | 'Go' | 'RubyGems' | 'Maven' | 'NuGet';
+
+export interface Pakket {
+  ecosysteem: Ecosysteem;
+  naam: string;
+  versie: string | null;
+  licentie: string | null;
+}
+
+export interface Manifest {
+  soort: string;
+  pakketten: Pakket[];
+}
+
+const PURL_ECO: Record<string, Ecosysteem> = { npm: 'npm', composer: 'Packagist', pypi: 'PyPI', golang: 'Go', gem: 'RubyGems', maven: 'Maven', nuget: 'NuGet' };
+
+function uitPurl(purl: unknown): { ecosysteem: Ecosysteem; naam: string; versie: string | null } | null {
+  if (typeof purl !== 'string') return null;
+  const m = purl.match(/^pkg:([a-z]+)\/(.+?)(?:@([^?#]+))?(?:[?#].*)?$/);
+  if (!m || !PURL_ECO[m[1]!]) return null;
+  const naam = decodeURIComponent(m[2]!).replace(/^%40/, '@');
+  const eco = PURL_ECO[m[1]!]!;
+  return { ecosysteem: eco, naam: eco === 'Maven' ? naam.replace('/', ':') : naam, versie: m[3] ? decodeURIComponent(m[3]) : null };
+}
+
+const licentieVan = (x: unknown): string | null => {
+  if (typeof x === 'string') return x.slice(0, 80);
+  if (Array.isArray(x)) {
+    const l = x
+      .map((y) => (typeof y === 'string' ? y : y?.license?.id ?? y?.license?.name ?? y?.expression ?? null))
+      .filter((y): y is string => typeof y === 'string');
+    return l.length ? l.join(' OR ').slice(0, 80) : null;
+  }
+  return null;
+};
+
+const schoneVersie = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim().replace(/^[v=]/, '').slice(0, 60) : null);
+
+/**
+ * Leest een SBOM (CycloneDX of SPDX, JSON) of een lockbestand. Bewust geen
+ * bestanden met broncode: alleen lijsten van wat er gebruikt wordt.
+ */
+export function leesManifest(naam: string, tekst: string): Manifest {
+  const n = naam.toLowerCase();
+  const pakketten: Pakket[] = [];
+  const zet = (p: Pakket) => {
+    if (pakketten.length < MAX_PAKKETTEN && p.naam && p.naam.length <= 200) pakketten.push(p);
+  };
+  const json = () => {
+    try {
+      return JSON.parse(tekst) as any;
+    } catch {
+      throw new PlatformError('ongeldige_invoer', `${naam} is geen geldig JSON-bestand.`);
+    }
+  };
+  let soort: string;
+  if (n.endsWith('.json') && /"bomFormat"\s*:\s*"CycloneDX"/.test(tekst)) {
+    soort = 'CycloneDX SBOM';
+    for (const c of json().components ?? []) {
+      const p = uitPurl(c?.purl);
+      if (p) zet({ ...p, versie: p.versie ?? schoneVersie(c?.version), licentie: licentieVan(c?.licenses) });
+    }
+  } else if (n.endsWith('.json') && /"spdxVersion"/.test(tekst)) {
+    soort = 'SPDX SBOM';
+    for (const pk of json().packages ?? []) {
+      const ref = (pk?.externalRefs ?? []).find((r: any) => r?.referenceType === 'purl');
+      const p = uitPurl(ref?.referenceLocator);
+      const lic = [pk?.licenseConcluded, pk?.licenseDeclared].find((x) => typeof x === 'string' && x !== 'NOASSERTION' && x !== 'NONE');
+      if (p) zet({ ...p, versie: p.versie ?? schoneVersie(pk?.versionInfo), licentie: lic ?? null });
+    }
+  } else if (n.endsWith('package-lock.json')) {
+    soort = 'npm (package-lock.json)';
+    const j = json();
+    for (const [pad, info] of Object.entries<any>(j.packages ?? {})) {
+      if (!pad) continue;
+      const naamPk = pad.split('node_modules/').pop()!;
+      zet({ ecosysteem: 'npm', naam: naamPk, versie: schoneVersie(info?.version), licentie: licentieVan(info?.license) });
+    }
+    if (!j.packages) for (const [naamPk, info] of Object.entries<any>(j.dependencies ?? {})) zet({ ecosysteem: 'npm', naam: naamPk, versie: schoneVersie(info?.version), licentie: null });
+  } else if (n.endsWith('package.json')) {
+    soort = 'npm (package.json, zonder vaste versies)';
+    const j = json();
+    for (const [naamPk, v] of Object.entries<any>({ ...(j.dependencies ?? {}), ...(j.devDependencies ?? {}) })) zet({ ecosysteem: 'npm', naam: naamPk, versie: schoneVersie(String(v).replace(/^[\^~>=<\s]+/, '')), licentie: null });
+  } else if (n.endsWith('composer.lock')) {
+    soort = 'PHP (composer.lock)';
+    const j = json();
+    for (const pk of [...(j.packages ?? []), ...(j['packages-dev'] ?? [])]) zet({ ecosysteem: 'Packagist', naam: String(pk?.name ?? ''), versie: schoneVersie(pk?.version), licentie: licentieVan(pk?.license) });
+  } else if (n.endsWith('requirements.txt')) {
+    soort = 'Python (requirements.txt)';
+    for (const regel of tekst.split(/\r?\n/)) {
+      const m = regel.trim().match(/^([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?\s*(?:==\s*([^\s;#]+))?/);
+      if (m && !regel.trim().startsWith('#') && !regel.trim().startsWith('-')) zet({ ecosysteem: 'PyPI', naam: m[1]!, versie: schoneVersie(m[2]), licentie: null });
+    }
+  } else if (n.endsWith('go.mod')) {
+    soort = 'Go (go.mod)';
+    for (const m of tekst.matchAll(/^\s*(?:require\s+)?([a-z0-9.-]+\.[a-z]{2,}\/[^\s]+)\s+(v[^\s]+)/gim)) zet({ ecosysteem: 'Go', naam: m[1]!, versie: schoneVersie(m[2]), licentie: null });
+  } else if (n.endsWith('gemfile.lock')) {
+    soort = 'Ruby (Gemfile.lock)';
+    for (const m of tekst.matchAll(/^ {4}([A-Za-z0-9_.-]+) \(([^)]+)\)$/gm)) zet({ ecosysteem: 'RubyGems', naam: m[1]!, versie: schoneVersie(m[2]), licentie: null });
+  } else {
+    throw new PlatformError(
+      'ongeldige_invoer',
+      'Upload een SBOM (CycloneDX of SPDX, JSON) of een lockbestand: package-lock.json, package.json, composer.lock, requirements.txt, go.mod of Gemfile.lock. Geen broncode.',
+    );
+  }
+  if (pakketten.length === 0) throw new PlatformError('ongeldige_invoer', `In ${naam} vonden we geen bibliotheken.`);
+  // Dubbele (zelfde naam en versie) eruit.
+  const uniek = new Map(pakketten.map((p) => [`${p.ecosysteem}|${p.naam}|${p.versie ?? ''}`, p]));
+  return { soort, pakketten: [...uniek.values()] };
+}
+
+/** Licenties die bij een overname vragen oproepen (verplichting om eigen code te delen). */
+export function licentieRisico(licentie: string | null): 'sterk-copyleft' | 'copyleft' | 'onbekend' | 'ruim' {
+  if (!licentie) return 'onbekend';
+  if (/AGPL|SSPL|EUPL|OSL/i.test(licentie)) return 'sterk-copyleft';
+  if (/\bGPL|LGPL|MPL|EPL|CDDL/i.test(licentie)) return 'copyleft';
+  return 'ruim';
+}
+
+export interface Kwetsbaarheid {
+  pakket: string;
+  versie: string | null;
+  ids: string[];
+}
+
+export interface BibliotheekOordeel {
+  aantal: number;
+  metVersie: number;
+  kwetsbaar: Kwetsbaarheid[];
+  /** null = niet kunnen controleren (geen versies, of de kwetsbaarhedendatabase antwoordde niet). */
+  kwetsbaarGecontroleerd: boolean;
+  sterkCopyleft: string[];
+  copyleft: string[];
+  licentieOnbekend: number;
+  zin: string;
+}
+
+export function beoordeelBibliotheken(pakketten: Pakket[], kwetsbaar: Kwetsbaarheid[] | null): BibliotheekOordeel {
+  const metVersie = pakketten.filter((p) => p.versie).length;
+  const sterk = pakketten.filter((p) => licentieRisico(p.licentie) === 'sterk-copyleft').map((p) => `${p.naam} (${p.licentie})`);
+  const copy = pakketten.filter((p) => licentieRisico(p.licentie) === 'copyleft').map((p) => `${p.naam} (${p.licentie})`);
+  const onbekend = pakketten.filter((p) => !p.licentie).length;
+  const delen: string[] = [`${pakketten.length} bibliotheken`];
+  if (kwetsbaar === null) delen.push('bekende kwetsbaarheden niet gecontroleerd');
+  else delen.push(kwetsbaar.length ? `${kwetsbaar.length} met een bekende kwetsbaarheid` : 'geen bekende kwetsbaarheden');
+  if (sterk.length) delen.push(`${sterk.length} met een licentie die kan verplichten eigen code te delen (AGPL of vergelijkbaar)`);
+  if (onbekend === pakketten.length) delen.push('licenties niet in het bestand');
+  return {
+    aantal: pakketten.length,
+    metVersie,
+    kwetsbaar: kwetsbaar ?? [],
+    kwetsbaarGecontroleerd: kwetsbaar !== null,
+    sterkCopyleft: sterk.slice(0, 20),
+    copyleft: copy.slice(0, 20),
+    licentieOnbekend: onbekend,
+    zin: delen.join(', ') + '.',
+  };
+}
+
+/**
+ * Vraagt bekende kwetsbaarheden op bij de openbare OSV-database (osv.dev, Google).
+ * We sturen alleen pakketnaam en versie, nooit de naam van de deal of het bedrijf.
+ * null = niet kunnen controleren.
+ */
+export async function zoekKwetsbaarheden(pakketten: Pakket[], opts: { fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<Kwetsbaarheid[] | null> {
+  const metVersie = pakketten.filter((p) => p.versie).slice(0, 1000);
+  if (metVersie.length === 0) return null;
+  const f = opts.fetch ?? fetch;
+  try {
+    const res = await f('https://api.osv.dev/v1/querybatch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ queries: metVersie.map((p) => ({ package: { ecosystem: p.ecosysteem, name: p.naam }, version: p.versie })) }),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
+    });
+    if (!res.ok) return null;
+    const j = (await res.json()) as { results?: { vulns?: { id: string }[] }[] };
+    if (!Array.isArray(j.results) || j.results.length !== metVersie.length) return null;
+    const uit: Kwetsbaarheid[] = [];
+    j.results.forEach((r, i) => {
+      const ids = (r.vulns ?? []).map((v) => v.id).filter((x) => typeof x === 'string');
+      if (ids.length) uit.push({ pakket: metVersie[i]!.naam, versie: metVersie[i]!.versie, ids: ids.slice(0, 10) });
+    });
+    return uit;
+  } catch {
+    return null;
+  }
+}

@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest';
+import { beoordeelM365, beoordeelWorkspace, M365_TEST_NU, TEST_NU, testRuwM365, testRuwWorkspace } from '@qbicle/koppelingen';
+import {
+  beoordeelBibliotheken,
+  controleerDocument,
+  kluisControlesGoogle,
+  kluisControlesM365,
+  leesManifest,
+  licentieRisico,
+  toetsClaims,
+  zonderPersonen,
+  zoekKwetsbaarheden,
+  type KluisControle,
+} from '../src/dealbewijs.ts';
+import { bouwDealRapport } from '../src/dealrapport.ts';
+import { kluisKoppelModus, kluisM365State, kluisM365StateOk } from '../src/dealkluis.ts';
+import { beoordeelVolwassenheid, beoordeelVragenlijst, leesVragenlijst } from '../src/dealvragenlijst.ts';
+
+const b64 = (s: string | Buffer) => Buffer.from(s).toString('base64');
+const DEAL = '11111111-2222-4333-8444-555555555555';
+const USER = '99999999-2222-4333-8444-555555555555';
+
+describe('bewijs: documenten', () => {
+  it('accepteert pdf, png en Office zonder macro’s; controleert inhoud én naam', () => {
+    const d = controleerDocument(b64('%PDF-1.7\n...'), '../../etc/Polis 2026.pdf');
+    expect(d.mime).toBe('application/pdf');
+    expect(d.naam).toBe('Polis 2026.pdf');
+    expect(d.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(controleerDocument(b64(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])), 'scherm.png').mime).toBe('image/png');
+    expect(controleerDocument(b64(Buffer.from([0x50, 0x4b, 0x03, 0x04, 1])), 'beleid.docx').mime).toContain('wordprocessingml');
+  });
+
+  it('weigert vermomde bestanden, macro’s, leeg en te groot', () => {
+    expect(() => controleerDocument(b64('MZ\x90\x00'), 'polis.pdf')).toThrow(/pdf/);
+    expect(() => controleerDocument(b64('%PDF-1.7'), 'polis.exe')).toThrow();
+    expect(() => controleerDocument(b64(Buffer.from([0x50, 0x4b, 0x03, 0x04])), 'x.xlsm')).toThrow();
+    expect(() => controleerDocument('', 'a.pdf')).toThrow();
+    expect(() => controleerDocument(b64(Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(5 * 1024 * 1024)])), 'a.pdf')).toThrow(/5 MB/);
+  });
+});
+
+describe('bewijs: koppeling alleen-lezen', () => {
+  it('Microsoft 365 en Google: vaste controles, zonder mailadressen', () => {
+    const m = kluisControlesM365(beoordeelM365(testRuwM365('normaal'), M365_TEST_NU));
+    expect(m.map((c) => c.code)).toEqual(expect.arrayContaining(['mfa', 'beheerders', 'vergeten']));
+    const g = kluisControlesGoogle(beoordeelWorkspace(testRuwWorkspace(), TEST_NU));
+    expect(g.map((c) => c.code)).toEqual(['mfa', 'beheerders', 'vergeten', 'doorsturen']);
+    for (const c of [...m, ...g]) expect(c.zin).not.toMatch(/@/);
+    expect(zonderPersonen('Account jan@doel.nl en piet@doel.nl zonder MFA')).toBe('Account een account en een account zonder MFA');
+  });
+
+  it('claims: bevestigd, tegengesproken (alleen als de verkoper "op orde" zei) of niet te toetsen', () => {
+    const c = (code: KluisControle['code'], stand: KluisControle['stand']): KluisControle => ({ code, titel: code, stand, zin: 'twee accounts zonder MFA' });
+    const t = toetsClaims({ 'toegang-mfa': 'iedereen-alles', 'toegang-beheerders': 'veel-mensen', 'toegang-vertrek': 'checklist' }, [c('mfa', 'aandacht'), c('beheerders', 'aandacht'), c('vergeten', 'niet_gecontroleerd')]);
+    expect(t.find((x) => x.vraag === 'toegang-mfa')).toMatchObject({ uitkomst: 'tegengesproken', claimtGoed: true });
+    expect(t.find((x) => x.vraag === 'toegang-beheerders')).toMatchObject({ uitkomst: 'bevestigd', claimtGoed: false });
+    expect(t.find((x) => x.vraag === 'toegang-vertrek')!.uitkomst).toBe('niet te toetsen');
+    expect(toetsClaims({ 'toegang-mfa': 'weet-niet' }, [c('mfa', 'in_orde')])).toEqual([]);
+  });
+
+  it('volwassenheid: een tegengesproken claim zet "toegang" op hooguit niveau 2', () => {
+    const a = { 'toegang-mfa': 'iedereen-alles', 'toegang-vertrek': 'checklist-controle', 'toegang-beheerders': 'apart-account' };
+    const zonder = beoordeelVolwassenheid(a, { heeftMaatwerk: false, scan: null });
+    expect(zonder.domeinen.find((d) => d.domein === 'toegang')!.niveau).toBeGreaterThanOrEqual(4);
+    const met = beoordeelVolwassenheid(a, { heeftMaatwerk: false, scan: null, koppeling: [{ vraag: 'toegang-mfa', uitkomst: 'tegengesproken', claimtGoed: true, tekst: 'MFA: de koppeling ziet 3 accounts zonder MFA.' }] });
+    const toegang = met.domeinen.find((d) => d.domein === 'toegang')!;
+    expect(toegang.niveau).toBe(2);
+    expect(toegang.bron).toBe('verkoper, tegengesproken door koppeling');
+    expect(met.tegenstrijdigheden[0]!.bron).toBe('koppeling');
+    // "Beter dan gezegd" is geen rode vlag.
+    const beter = beoordeelVolwassenheid(a, { heeftMaatwerk: false, scan: null, koppeling: [{ vraag: 'toegang-mfa', uitkomst: 'tegengesproken', claimtGoed: false, tekst: '' }] });
+    expect(beter.tegenstrijdigheden).toHaveLength(0);
+  });
+
+  it('state voor Microsoft is gebonden aan deal en gebruiker', () => {
+    const s = kluisM365State(DEAL, USER, 'geheim');
+    expect(kluisM365StateOk(s, USER, 'geheim')).toBe(DEAL);
+    expect(kluisM365StateOk(s, DEAL, 'geheim')).toBeNull();
+    expect(kluisM365StateOk(s.slice(0, -1) + (s.endsWith('A') ? 'B' : 'A'), USER, 'geheim')).toBeNull();
+    expect(kluisM365StateOk(s, USER, 'ander')).toBeNull();
+  });
+
+  it('echte koppeling alleen met aparte vlag voor Audit; nooit nagebootst in productie', () => {
+    const env = { QBICLE_ECHTE_KOPPELINGEN: 'microsoft365', QBICLE_M365_CLIENT_ID: 'x', QBICLE_M365_CLIENT_SECRET: 'y' };
+    expect(kluisKoppelModus('microsoft365', env)).toBe('test');
+    expect(kluisKoppelModus('microsoft365', { ...env, QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan' })).toBe('echt');
+    expect(kluisKoppelModus('microsoft365', { ...env, NODE_ENV: 'production' })).toBe('uit');
+    expect(kluisKoppelModus('google', { ...env, QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan', NODE_ENV: 'production' })).toBe('uit');
+  });
+});
+
+describe('bewijs: bibliotheken zonder broncode', () => {
+  it('leest CycloneDX, SPDX en lockbestanden; weigert broncode', () => {
+    const cdx = leesManifest('bom.json', JSON.stringify({ bomFormat: 'CycloneDX', components: [{ purl: 'pkg:npm/%40hono/node-server@1.2.0', licenses: [{ license: { id: 'MIT' } }] }, { purl: 'pkg:maven/org.apache/log4j-core@2.14.1' }] }));
+    expect(cdx.pakketten).toEqual([
+      { ecosysteem: 'npm', naam: '@hono/node-server', versie: '1.2.0', licentie: 'MIT' },
+      { ecosysteem: 'Maven', naam: 'org.apache:log4j-core', versie: '2.14.1', licentie: null },
+    ]);
+    const spdx = leesManifest('sbom.spdx.json', JSON.stringify({ spdxVersion: 'SPDX-2.3', packages: [{ versionInfo: '6.4', licenseConcluded: 'GPL-2.0-only', externalRefs: [{ referenceType: 'purl', referenceLocator: 'pkg:composer/wordpress/wordpress@6.4' }] }] }));
+    expect(spdx.pakketten[0]).toMatchObject({ ecosysteem: 'Packagist', naam: 'wordpress/wordpress', licentie: 'GPL-2.0-only' });
+    expect(leesManifest('composer.lock', JSON.stringify({ packages: [{ name: 'guzzlehttp/guzzle', version: 'v7.0.1', license: ['MIT'] }] })).pakketten[0]).toMatchObject({ versie: '7.0.1', licentie: 'MIT' });
+    expect(leesManifest('requirements.txt', '# test\nDjango==3.2.1\nrequests[socks]==2.25.0\n-r other.txt\n').pakketten.map((p) => p.naam)).toEqual(['Django', 'requests']);
+    expect(leesManifest('go.mod', 'module x\nrequire (\n\tgithub.com/gin-gonic/gin v1.7.0\n)\n').pakketten[0]).toMatchObject({ ecosysteem: 'Go', versie: '1.7.0' });
+    expect(() => leesManifest('index.php', '<?php echo 1;')).toThrow(/Geen broncode/);
+    expect(() => leesManifest('package-lock.json', '{')).toThrow(/JSON/);
+  });
+
+  it('licenties en oordeel', () => {
+    expect(licentieRisico('AGPL-3.0')).toBe('sterk-copyleft');
+    expect(licentieRisico('LGPL-2.1')).toBe('copyleft');
+    expect(licentieRisico('MIT')).toBe('ruim');
+    expect(licentieRisico(null)).toBe('onbekend');
+    const o = beoordeelBibliotheken([{ ecosysteem: 'npm', naam: 'a', versie: '1', licentie: 'AGPL-3.0' }], [{ pakket: 'a', versie: '1', ids: ['GHSA-x'] }]);
+    expect(o.zin).toContain('1 met een bekende kwetsbaarheid');
+    expect(o.sterkCopyleft).toEqual(['a (AGPL-3.0)']);
+    expect(beoordeelBibliotheken([{ ecosysteem: 'npm', naam: 'a', versie: null, licentie: null }], null).kwetsbaarGecontroleerd).toBe(false);
+  });
+
+  it('OSV: stuurt alleen naam en versie; bij een fout "niet gecontroleerd" (null)', async () => {
+    let verzonden = '';
+    const fake = (async (_url: string, init: RequestInit) => {
+      verzonden = String(init.body);
+      return new Response(JSON.stringify({ results: [{ vulns: [{ id: 'GHSA-1' }] }, {}] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const r = await zoekKwetsbaarheden(
+      [
+        { ecosysteem: 'npm', naam: 'lodash', versie: '4.17.15', licentie: 'MIT' },
+        { ecosysteem: 'npm', naam: 'hono', versie: '4.0.0', licentie: 'MIT' },
+        { ecosysteem: 'npm', naam: 'zonder-versie', versie: null, licentie: null },
+      ],
+      { fetch: fake },
+    );
+    expect(r).toEqual([{ pakket: 'lodash', versie: '4.17.15', ids: ['GHSA-1'] }]);
+    expect(JSON.parse(verzonden)).toEqual({ queries: [{ package: { ecosystem: 'npm', name: 'lodash' }, version: '4.17.15' }, { package: { ecosystem: 'npm', name: 'hono' }, version: '4.0.0' }] });
+    const kapot = (async () => new Response('nee', { status: 500 })) as unknown as typeof fetch;
+    expect(await zoekKwetsbaarheden([{ ecosysteem: 'npm', naam: 'a', versie: '1', licentie: null }], { fetch: kapot })).toBeNull();
+  });
+
+  it('maatwerk met kwetsbare bibliotheek is geen "bezit" meer', () => {
+    const v = leesVragenlijst({ app_1_naam: 'Klantportaal', app_1_soort: 'maatwerk', app_1_eigendom: 'bedrijf', app_1_kenners: '3', app_1_documentatie: 'goed', app_1_update: 'kwartaal' });
+    const plan = { ambitie: null, kantoor: null, kernsystemen: null };
+    const basis = { scan: null, domeinHouderOnbekend: false, ingediendOp: null };
+    expect(beoordeelVragenlijst(v, plan, basis).software[0]!.oordeel).toBe('bezit');
+    const met = beoordeelVragenlijst(v, plan, { ...basis, bibliotheken: [{ applicatie: 'klantportaal', zin: '40 bibliotheken, 2 met een bekende kwetsbaarheid.', kwetsbaar: 2, sterkCopyleft: 0, kwetsbaarGecontroleerd: true }] });
+    expect(met.software[0]!.oordeel).toBe('aandacht');
+    expect(met.software[0]!.redenen.join(' ')).toContain('2 bibliotheken hebben een bekende kwetsbaarheid');
+    expect(met.software[0]!.bibliotheken).toContain('40 bibliotheken');
+  });
+});
+
+describe('bewijs in het rapport', () => {
+  it('documenten, koppeling en bibliotheken veranderen DD-checklist, tegel en "niet gecontroleerd"', () => {
+    const leeg = bouwDealRapport([], { pakket: 'deal' });
+    expect(leeg.bewijs).toBeNull();
+    expect(leeg.tegels.find((t) => t.key === 'code')!.kleur).toBe('grijs');
+    const op = new Date('2026-12-03T10:00:00Z');
+    const r = bouwDealRapport([], {
+      pakket: 'deal',
+      bewijs: {
+        documenten: [{ id: DEAL, onderwerp: 'verzekering', onderwerpNaam: 'Verzekering', bestandsnaam: 'polis.pdf', bytes: 1000, sha256: 'a'.repeat(64), door: 'dga@doel.nl', op }],
+        koppelingen: [{ bron: 'microsoft365', status: 'gelezen', tenantNaam: 'Doel BV', melding: null, controles: [{ code: 'mfa', titel: 'MFA voor iedereen', stand: 'aandacht', zin: '3 accounts zonder MFA.' }], test: false, gelezenOp: op }],
+        bibliotheken: [{ id: USER, applicatie: 'Portaal', bestandsnaam: 'package-lock.json', soort: 'npm', oordeel: beoordeelBibliotheken([{ ecosysteem: 'npm', naam: 'x', versie: '1', licentie: 'AGPL-3.0' }], []), op }],
+      },
+    });
+    const dd = (id: string) => r.ddChecklist.find((x) => x.id === id)!;
+    expect(dd('verzekering').stand).toBe('bewijs aangeleverd');
+    expect(dd('toegang-externen').stand).toBe('deels');
+    expect(dd('ip-eigen-software').stand).toBe('deels');
+    expect(r.tegels.find((t) => t.key === 'code')!.kleur).toBe('oranje');
+    expect(r.nietGecontroleerd.join(' ')).not.toContain('Microsoft 365 of Google Workspace');
+    expect(r.bewijs!.documenten[0]).not.toHaveProperty('door');
+    // Zonder ingediende vragenlijst zijn er geen claims te toetsen.
+    expect(r.bewijs!.claims).toEqual([]);
+  });
+});
