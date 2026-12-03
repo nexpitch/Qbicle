@@ -28,6 +28,11 @@ herken() {
   # "billing" of "permission" en gaf zo een valse melding.
   if command -v jq >/dev/null 2>&1 && jq -e 'type == "array"' "$1" >/dev/null 2>&1; then
     ruw="$(jq -r '.[] | select(.type == "result" or .type == "assistant" or .type == "error") | tostring' "$@" 2>/dev/null || true)"
+    # Voor in de log: de teksten zelf (foutmelding van de API), niet de hele berichten.
+    jq -r '.[] | select(.type == "assistant") | .message.content[]? | .text? // empty' "$@" 2>/dev/null \
+      | sed -E 's/sk-ant-[A-Za-z0-9_-]+/[sleutel]/g' | head -n 5 | cut -c1-400 | sed 's/^/API-antwoord: /' >&2 || true
+    jq -r '.[] | select(.type == "result") | "Resultaat: " + ((.result // "") | tostring)' "$@" 2>/dev/null \
+      | sed -E 's/sk-ant-[A-Za-z0-9_-]+/[sleutel]/g' | head -n 2 | cut -c1-400 >&2 || true
   else
     ruw="$(cat "$@" 2>/dev/null || true)"
   fi
