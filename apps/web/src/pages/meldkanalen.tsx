@@ -1,7 +1,8 @@
 /** @jsxImportSource hono/jsx */
 import { INTEGRATIE_GROEPEN, INTEGRATIES, type Integratie } from '@qbicle/koppelingen';
-import { KANAAL_NAAM, MAX_PER_DAG, type KanaalSoort, type KanaalStatus, type Meldkanaal, type MeldkanalenInfo, type Pakketgrens } from '@qbicle/platform';
+import { KANAAL_NAAM, MAX_PER_DAG, type KanaalSoort, type KanaalStatus, type Meldkanaal, type MeldkanalenInfo, type Pakketgrens, type WebsiteMeldingInfo } from '@qbicle/platform';
 import { FormError, Layout, PakketgrensKaart, Status, type NavOrg, type PageUser } from '../layout.tsx';
+import { WebsiteMeldingKaart } from './websitemelding.tsx';
 
 type Ctx = { user: PageUser; org: NavOrg };
 
@@ -199,7 +200,7 @@ function ToevoegKaart(props: { soort: KanaalSoort; api: string; aan: boolean; ui
 const GROEP_NAAM = Object.fromEntries(INTEGRATIE_GROEPEN.map((g) => [g.id, g.naam])) as Record<Integratie['groep'], string>;
 const FASE: Record<Integratie['fase'], string> = { nu: 'Nu', na_1_0: 'Na versie 1.0', corporate: 'Corporate' };
 
-export function MeldkanalenPage(props: Ctx & { info: MeldkanalenInfo; grens?: Pakketgrens | null; interesse?: string[] }) {
+export function MeldkanalenPage(props: Ctx & { info: MeldkanalenInfo; grens?: Pakketgrens | null; interesse?: string[]; website?: WebsiteMeldingInfo | null }) {
   const { org, info } = props;
   const api = `/api/v1/organisaties/${org.id}/meldkanalen`;
   const werkend = info.kanalen.filter((c) => c.status === 'werkt' || c.status === 'nog_niet_gebruikt').length;
@@ -236,6 +237,8 @@ export function MeldkanalenPage(props: Ctx & { info: MeldkanalenInfo; grens?: Pa
           ) : null}
         </div>
       </section>
+
+      {props.website ? <WebsiteMeldingKaart orgId={org.id} info={props.website} /> : null}
 
       {info.kanalen.length ? (
         <section class="stack" aria-labelledby="kanalen-kop">

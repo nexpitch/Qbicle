@@ -6,3 +6,4 @@ export * from './dreigingsnieuws.ts';
 export * from './poortscan.ts';
 export * from './bereikbaarheid.ts';
 export * from './reputatie.ts';
+export * from './websitemelding.ts';

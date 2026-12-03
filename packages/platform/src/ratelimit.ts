@@ -16,6 +16,9 @@ export const LIMITS = {
   aanmeldenViaAccountPerIp: { bucket: 'oidc-ip', max: 30, windowSeconds: 900 },
   uitnodigingPerOrg: { bucket: 'uitnodiging-org', max: 50, windowSeconds: 86400 },
   domeinPerOrg: { bucket: 'domein-org', max: 20, windowSeconds: 86400 },
+  /** Mail bij websitestoring: testmails en bevestigingsmails aan contactpersonen (tegen spam via Qbicle). */
+  websiteTestmailPerOrg: { bucket: 'websitemelding-test-org', max: 5, windowSeconds: 3600 },
+  websiteUitnodigingPerOrg: { bucket: 'websitemelding-uitnodiging-org', max: 10, windowSeconds: 86400 },
   dnsCheckPerDomein: { bucket: 'dnscheck-domein', max: 10, windowSeconds: 3600 },
   verificatiemailPerDomein: { bucket: 'verificatiemail-domein', max: 5, windowSeconds: 86400 },
   scanPerDomein: { bucket: 'scan-domein', max: 6, windowSeconds: 86400 },

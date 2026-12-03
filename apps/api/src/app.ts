@@ -170,6 +170,7 @@ import { createNodeNet, type Net } from '@qbicle/scanner';
 import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetBedrijfskern, zetKritiek, zetNis2 } from '@qbicle/platform';
 import { blokkeerLid, deblokkeerLid, listGeblokkeerd, verwijderGeblokkeerdLid } from '@qbicle/platform';
 import { vraagOfferteAan } from '@qbicle/platform';
+import { afmeldenWebsiteContact, bevestigWebsiteContact, setWebsiteMelding, testWebsiteMelding } from '@qbicle/platform';
 import { accepteerPartnervoorwaarden, bevestigItPartner, getJeItPartners, getPartnerAccount, getTeDoen, slaPartnerProfielOp } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
 import { voegDkimSelectorToe } from '@qbicle/platform';
@@ -410,6 +411,11 @@ const schemas = {
     drempel: z.enum(['crit', 'warn']).optional(),
   }),
   ontvangerToken: z.object({ token: z.string().trim().min(20).max(64) }),
+  websiteMelding: z.object({
+    aan: z.array(z.enum(['plat', 'traag'])).max(2).default([]),
+    ontvangers: z.array(z.string().max(40)).max(50).default([]),
+    bewaakt: z.array(z.string().max(40)).max(500).optional(),
+  }),
   datalekAdres: z.object({ adres: z.string().trim().min(3).max(320) }),
   datalekInstelling: z.object({ ritme: z.enum(DATALEK_RITMES as [string, ...string[]]), bijNieuwLek: vink }),
   datalekAanvraag: z.object({ domein: id }),
@@ -1571,6 +1577,25 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const { token } = await body(c, schemas.ontvangerToken);
     const r = await bevestigEmailKanaal(p, token);
     if (!r) throw new PlatformError('niet_gevonden', 'Deze link is verlopen of al gebruikt.');
+    return c.json(r);
+  });
+  // Mail bij een websitestoring (vlag QBICLE_WEBSITE_MELDING) ------------------------
+  v1.put('/organisaties/:org/websitemelding', requireUser, async (c) => {
+    const input = await body(c, schemas.websiteMelding);
+    return c.json(await setWebsiteMelding(p, user(c), param(c, 'org'), input));
+  });
+  v1.post('/organisaties/:org/websitemelding/test', requireUser, async (c) => c.json(await testWebsiteMelding(p, user(c), param(c, 'org'))));
+  // Contactpersoon: bevestigen of afmelden. Openbaar; de code uit de mail is de toegang.
+  v1.post('/meldingen/website/bevestigen', async (c) => {
+    const { token } = await body(c, schemas.ontvangerToken);
+    const r = await bevestigWebsiteContact(p, token);
+    if (!r) throw new PlatformError('niet_gevonden', 'Deze link is verlopen of al gebruikt.');
+    return c.json(r);
+  });
+  v1.post('/meldingen/website/afmelden', async (c) => {
+    const { token } = await body(c, schemas.ontvangerToken);
+    const r = await afmeldenWebsiteContact(p, token);
+    if (!r) throw new PlatformError('niet_gevonden', 'Je bent al afgemeld, of de link is niet geldig.');
     return c.json(r);
   });
   v1.post('/meldingen/afmelden', async (c) => {

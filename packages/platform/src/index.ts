@@ -147,3 +147,5 @@ export * from './bedrijfscontext.ts';
 export * from './bedrijfsprofiel.ts';
 export * from './offerte.ts';
 export * from './nis2.ts';
+export * from './websitemelding-regels.ts';
+export * from './websitemelding.ts';

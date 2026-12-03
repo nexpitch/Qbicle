@@ -73,7 +73,13 @@ export async function setContact(
     `INSERT INTO org_contact (organization_id, kind, name, email, phone, updated_by)
      VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT (organization_id, kind) DO UPDATE
-       SET name = EXCLUDED.name, email = EXCLUDED.email, phone = EXCLUDED.phone, updated_at = now(), updated_by = EXCLUDED.updated_by
+       SET name = EXCLUDED.name, email = EXCLUDED.email, phone = EXCLUDED.phone, updated_at = now(), updated_by = EXCLUDED.updated_by,
+           -- Ander e-mailadres: de nieuwe ontvanger moet zelf weer bevestigen (mail bij websitestoring).
+           meldingen_bevestigd_at = CASE WHEN org_contact.email IS DISTINCT FROM EXCLUDED.email THEN NULL ELSE org_contact.meldingen_bevestigd_at END,
+           meldingen_afgemeld_at = CASE WHEN org_contact.email IS DISTINCT FROM EXCLUDED.email THEN NULL ELSE org_contact.meldingen_afgemeld_at END,
+           meldingen_token_hash = CASE WHEN org_contact.email IS DISTINCT FROM EXCLUDED.email THEN NULL ELSE org_contact.meldingen_token_hash END,
+           meldingen_token_verloopt = CASE WHEN org_contact.email IS DISTINCT FROM EXCLUDED.email THEN NULL ELSE org_contact.meldingen_token_verloopt END,
+           meldingen_afmeld_code = CASE WHEN org_contact.email IS DISTINCT FROM EXCLUDED.email THEN NULL ELSE org_contact.meldingen_afmeld_code END
      RETURNING updated_at`,
     [organizationId, kind, name, email, phone, actor.userId],
   );

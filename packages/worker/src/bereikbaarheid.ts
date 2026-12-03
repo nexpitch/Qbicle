@@ -1,6 +1,7 @@
 import type pg from 'pg';
-import { BEREIKBAAR_FOUTEN_VOOR_MELDING, BEREIKBAAR_MINUTEN, many, one } from '@qbicle/platform';
+import { BEREIKBAAR_FOUTEN_VOOR_MELDING, BEREIKBAAR_MINUTEN, BUSINESS_MINUTEN, isEigenFout, many, one, websiteMeldingStand } from '@qbicle/platform';
 import { meldSignalen, type WorkerContext } from './worker.ts';
+import { eigenInternetOk, meldEigenFout, meldWebsiteGebeurtenis, ruimWebsiteMeldingOp, verstuurSamenvattingen, verwerkMeting, type WebsiteGebeurtenis } from './websitemelding.ts';
 
 /**
  * Websites bereikbaar: elke 5 minuten één verzoek naar de homepage van elke website van
@@ -24,6 +25,8 @@ export interface BereikDoel {
   organizationId: string;
   url: string;
   domein: string;
+  /** Vlag QBICLE_WEBSITE_MELDING aan voor deze organisatie: de nieuwe regels (websitemelding.ts). */
+  nieuw?: boolean;
 }
 
 export interface BereikUitkomst {
@@ -33,27 +36,39 @@ export interface BereikUitkomst {
   fout: string | null;
 }
 
-/** Welke websites zijn aan de beurt (laatste controle langer dan `minuten` geleden of nooit). */
-export async function bereikDoelen(q: pg.Pool | pg.PoolClient, now = new Date(), minuten = BEREIKBAAR_MINUTEN, optOut?: Set<string>): Promise<BereikDoel[]> {
-  const rows = await many<{ asset_id: string; organization_id: string; value: string; domein: string }>(
+/**
+ * Welke websites zijn aan de beurt (laatste controle langer dan `minuten` geleden of nooit).
+ * Met de vlag QBICLE_WEBSITE_MELDING: Business elke minuut, en na een eerste mislukte meting na een minuut opnieuw.
+ */
+export async function bereikDoelen(
+  q: pg.Pool | pg.PoolClient,
+  now = new Date(),
+  minuten = BEREIKBAAR_MINUTEN,
+  optOut?: Set<string>,
+  stand: { alles: boolean; orgs: string[] } = websiteMeldingStand(),
+): Promise<BereikDoel[]> {
+  const rows = await many<{ asset_id: string; organization_id: string; value: string; domein: string; nieuw: boolean }>(
     q,
-    `SELECT a.id AS asset_id, a.organization_id, a.value, d.name AS domein
+    `SELECT a.id AS asset_id, a.organization_id, a.value, d.name AS domein, n.nieuw
        FROM asset a JOIN domain d ON d.id = a.domain_id
        LEFT JOIN website_bereikbaarheid b ON b.asset_id = a.id
+       CROSS JOIN LATERAL (SELECT ($3::boolean OR a.organization_id = ANY($4::uuid[])) AS nieuw) n
+       CROSS JOIN LATERAL (SELECT sub.plan FROM subscription sub WHERE sub.organization_id = a.organization_id
+                             AND sub.status IN ('proef', 'actief', 'achterstallig', 'opgezegd') LIMIT 1) s
       WHERE a.type = 'website' AND a.visibility <> 'alleen-ct'
         AND d.verified_at IS NOT NULL
         AND a.last_seen > $1::timestamptz - interval '14 days'
         AND NOT EXISTS (SELECT 1 FROM scan_opt_out o WHERE o.name = d.name)
-        AND EXISTS (SELECT 1 FROM subscription sub WHERE sub.organization_id = a.organization_id
-                     AND sub.status IN ('proef', 'actief', 'achterstallig', 'opgezegd'))
-        AND (b.laatst_at IS NULL OR b.laatst_at < $1::timestamptz - make_interval(secs => $2 * 60 - 20))
+        AND (b.laatst_at IS NULL
+             OR b.laatst_at < $1::timestamptz - make_interval(secs => (CASE WHEN n.nieuw AND s.plan = 'business' THEN $5::int ELSE $2::int END) * 60 - 20)
+             OR (n.nieuw AND b.herhaal_at <= $1::timestamptz))
       ORDER BY b.laatst_at NULLS FIRST
       LIMIT 2000`,
-    [now, minuten],
+    [now, minuten, stand.alles, stand.orgs, BUSINESS_MINUTEN],
   );
   return rows
     .filter((r) => /^https?:\/\//.test(r.value) && !optOut?.has(r.domein))
-    .map((r) => ({ assetId: r.asset_id, organizationId: r.organization_id, url: r.value, domein: r.domein }));
+    .map((r) => ({ assetId: r.asset_id, organizationId: r.organization_id, url: r.value, domein: r.domein, nieuw: r.nieuw }));
 }
 
 /** Eén controle: HEAD, en GET als de server HEAD niet kent. */
@@ -151,24 +166,34 @@ export function tijdNl(d: Date, now = new Date()): string {
 }
 
 /** Eén ronde: alle websites die aan de beurt zijn, met een paar tegelijk. */
-export async function runBereikbaarheid(ctx: WorkerContext, opts: { fetch?: typeof fetch; now?: Date } = {}): Promise<BereikRonde> {
+export async function runBereikbaarheid(
+  ctx: WorkerContext,
+  opts: { fetch?: typeof fetch; now?: Date; stand?: { alles: boolean; orgs: string[] }; env?: NodeJS.ProcessEnv } = {},
+): Promise<BereikRonde> {
   const client = await ctx.pool.connect();
   try {
     const lock = await one<{ ok: boolean }>(client, 'SELECT pg_try_advisory_lock($1) AS ok', [BEREIK_LOCK]);
     if (!lock?.ok) return { overgeslagen: true, gecontroleerd: 0, neer: 0, gemeld: 0, hersteld: 0 };
     try {
       const now = opts.now ?? new Date();
-      const doelen = await bereikDoelen(client, now, BEREIKBAAR_MINUTEN, ctx.optOut);
+      const stand = opts.stand ?? websiteMeldingStand(opts.env);
+      const doelen = await bereikDoelen(client, now, BEREIKBAAR_MINUTEN, ctx.optOut, stand);
       const res: BereikRonde = { gecontroleerd: 0, neer: 0, gemeld: 0, hersteld: 0 };
       const melden = new Map<string, { domein: string; m: { id: string; ernst: 'crit'; titel: string }[] }>();
+      const nieuw: { d: BereikDoel; u: BereikUitkomst }[] = [];
       let i = 0;
       const werker = async () => {
         while (i < doelen.length) {
           const d = doelen[i++]!;
           const u = await controleerBereikbaar(d.url, opts.fetch);
-          const b = await bewaarBereikbaarheid(ctx.pool, d, u, opts.now ?? new Date());
           res.gecontroleerd++;
           if (!u.ok) res.neer++;
+          // Vlag aan: eerst alle metingen, dan pas beslissen (zijn wij het zelf?).
+          if (d.nieuw) {
+            nieuw.push({ d, u });
+            continue;
+          }
+          const b = await bewaarBereikbaarheid(ctx.pool, d, u, opts.now ?? new Date());
           if (b.hersteld) res.hersteld++;
           if (b.melden) {
             res.gemeld++;
@@ -186,6 +211,7 @@ export async function runBereikbaarheid(ctx: WorkerContext, opts: { fetch?: type
           slot: 'Bel of mail je webbouwer of hostingpartij. Werkt het weer, dan zie je dat in Qbicle vanzelf.',
         });
       }
+      if (stand.alles || stand.orgs.length) await rondeNieuw(ctx, nieuw, res, now, stand, opts);
       if (res.neer || res.hersteld) ctx.log?.(`Bereikbaarheid: ${res.gecontroleerd} websites, ${res.neer} niet bereikbaar, ${res.gemeld} gemeld, ${res.hersteld} weer bereikbaar.`);
       return res;
     } finally {
@@ -194,4 +220,38 @@ export async function runBereikbaarheid(ctx: WorkerContext, opts: { fetch?: type
   } finally {
     client.release();
   }
+}
+
+/** De nieuwe regels (vlag QBICLE_WEBSITE_MELDING) voor de metingen van deze ronde. */
+async function rondeNieuw(
+  ctx: WorkerContext,
+  nieuw: { d: BereikDoel; u: BereikUitkomst }[],
+  res: BereikRonde,
+  now: Date,
+  stand: { alles: boolean; orgs: string[] },
+  opts: { fetch?: typeof fetch; env?: NodeJS.ProcessEnv },
+): Promise<void> {
+  const neer = nieuw.filter((x) => !x.u.ok).length;
+  let eigenFout = false;
+  if (neer) {
+    const eigen = await eigenInternetOk(opts.fetch, opts.env);
+    eigenFout = isEigenFout({ gecontroleerd: nieuw.length, neer }, eigen);
+    if (eigenFout) {
+      ctx.log?.(`Bereikbaarheid: ${neer} van ${nieuw.length} websites niet bereikbaar; dat ligt waarschijnlijk bij ons. Geen klantmails.`);
+      await meldEigenFout(ctx.pool, { gecontroleerd: nieuw.length, neer }, eigen);
+    }
+  }
+  const gebeurtenissen: WebsiteGebeurtenis[] = [];
+  for (const { d, u } of nieuw) {
+    // Ligt het bij ons, dan telt een mislukte meting niet: niet opslaan, volgende ronde opnieuw.
+    if (eigenFout && !u.ok) continue;
+    gebeurtenissen.push(...(await verwerkMeting(ctx.pool, d, u, now)));
+  }
+  for (const g of gebeurtenissen) {
+    const uitslag = await meldWebsiteGebeurtenis(ctx, g, now);
+    if (g.soort === 'hersteld') res.hersteld++;
+    else if (uitslag === 'verstuurd') res.gemeld++;
+  }
+  await verstuurSamenvattingen(ctx, stand, now);
+  await ruimWebsiteMeldingOp(ctx.pool, now);
 }
