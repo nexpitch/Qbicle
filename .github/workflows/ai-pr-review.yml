@@ -95,6 +95,8 @@ jobs:
           # terug op de basisbranch, zodat een PR geen eigen hooks of regels laat meedraaien.
           rm -rf .claude CLAUDE.md
           git checkout "$basis" -- .claude CLAUDE.md
+          # Meldscript uit de basisbranch al vóór de agent apart zetten, alleen-lezen.
+          if git show "$basis:scripts/api-fout.sh" > "$RUNNER_TEMP/api-fout.sh" 2>/dev/null; then chmod 444 "$RUNNER_TEMP/api-fout.sh"; else rm -f "$RUNNER_TEMP/api-fout.sh"; fi
           # Momentopname: na de review mag alleen review/ veranderd zijn.
           git -c core.quotePath=false status --porcelain --untracked-files=all --ignored | cut -c4- | grep -vE '^"?(review|\.claude-pr)/' | sort > "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"; chmod 444 "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"
       - uses: anthropics/claude-code-action@v1
@@ -127,7 +129,8 @@ jobs:
         run: |
           # Het script uit de basisbranch, niet uit de PR: een PR mag niet bepalen wat als
           # "geen fout in deze PR" geldt.
-          if ! git show "origin/${{ github.base_ref }}:scripts/api-fout.sh" > "$RUNNER_TEMP/api-fout.sh" 2>/dev/null; then
+          # (Vóór de agent apart gezet in de diff-stap.)
+          if [[ ! -f "$RUNNER_TEMP/api-fout.sh" ]]; then
             echo "scripts/api-fout.sh staat nog niet op de basisbranch; API-fout niet herkend."
             exit 0
           fi

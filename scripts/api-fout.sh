@@ -27,25 +27,25 @@ herken() {
   #  - claude-code-action (JSON-lijst): alleen het result-bericht met is_error en $0 kosten.
   #    Dan heeft de agent niets gedaan en is result de foutmelding van de API zelf.
   #  - andere uitvoer (helpagent, Node-SDK): alleen regels in de vorm
-  #    '<status> {"type":"error","error":{"type":"<soort>_error",...}}' of 'API-FOUT: <soort>'.
+  #    '<status> {"type":"error","error":{"type":"<soort>_error",...}}'.
   # In de log komt alleen de soort, plus bij $0 kosten de API-melding (max. 200 tekens).
   local fouttekst=""
   if command -v jq >/dev/null 2>&1 && jq -e 'type == "array"' "$1" >/dev/null 2>&1; then
     fouttekst="$(jq -r '[.[] | select(.type == "result" and .is_error == true and ((.total_cost_usd // 1) == 0))][0]
       | if . == null then empty else "api-weigering: " + ((.result // "") | tostring) end' "$@" 2>/dev/null || true)"
   else
-    fouttekst="$(grep -hoE '([0-9]{3} )?\{"type": ?"error", ?"error": ?\{"type": ?"[a-z_]+"[^}]{0,200}|API-FOUT: [a-z]+' "$@" 2>/dev/null | head -n 3 || true)"
+    fouttekst="$(grep -hoE '([0-9]{3} )?\{"type": ?"error", ?"error": ?\{"type": ?"[a-z_]+"[^}]{0,200}' "$@" 2>/dev/null | head -n 3 || true)"
   fi
   [[ -z "$fouttekst" ]] && { echo ""; return 0; }
   local tekst soort=api
   tekst="$(tr '[:upper:]' '[:lower:]' <<<"$fouttekst")"
-  if grep -qE 'credit balance|billing_error|api-fout: tegoed|spend(ing)? limit' <<<"$tekst"; then
+  if grep -qE 'credit balance|billing_error|spend(ing)? limit' <<<"$tekst"; then
     soort=tegoed
-  elif grep -qE 'authentication_error|permission_error|invalid x-api-key|invalid api key|api-fout: sleutel' <<<"$tekst"; then
+  elif grep -qE 'authentication_error|permission_error|invalid x-api-key|invalid api key' <<<"$tekst"; then
     soort=sleutel
-  elif grep -qE 'rate_limit_error|api-fout: limiet' <<<"$tekst"; then
+  elif grep -qE 'rate_limit_error' <<<"$tekst"; then
     soort=limiet
-  elif grep -qE 'overloaded_error|api-fout: overbelast' <<<"$tekst"; then
+  elif grep -qE 'overloaded_error' <<<"$tekst"; then
     soort=overbelast
   fi
   echo "API-fout herkend: $soort ($(sed -E 's/sk-ant-[A-Za-z0-9_-]+/[sleutel]/g' <<<"$fouttekst" | head -n1 | cut -c1-200))" >&2
@@ -81,7 +81,7 @@ meld() {
     -f description="Een agent kan niet verder door de Claude-API (tegoed, sleutel, limiet)" >/dev/null 2>&1 || true
   local open
   open="$(gh_api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=$LABEL&per_page=100" \
-    --jq ".[] | select(.title == \"$titel\") | .number" | head -n1 || true)"
+    | jq -r --arg t "$titel" '.[] | select(.title == $t) | .number' | head -n1 || true)"
   if [[ -z "$open" ]]; then
     local body
     body="$(printf '%s\n\nEerste keer gezien: %s (%s).\n\nDeze melding komt één keer. Volgende PR'"'"'s krijgen alleen een korte opmerking. Werkt het weer, dan sluit dit issue vanzelf.\n\n---\n_Automatische melding van Qbicle-CI._' \
@@ -106,9 +106,10 @@ meld() {
 opgelost() {
   local onderdeel="$1" geheim="$2"
   : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY ontbreekt}"
+  [[ "$geheim" =~ ^[A-Z0-9_]+$ ]] || { echo "Ongeldige naam van geheim." >&2; return 1; }
   local titel="Claude-API werkt niet voor geheim $geheim" nr
   for nr in $(gh_api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=$LABEL&per_page=100" \
-      --jq ".[] | select(.title == \"$titel\") | .number" || true); do
+      | jq -r --arg t "$titel" '.[] | select(.title == $t) | .number' || true); do
     gh_api -X POST "repos/$GITHUB_REPOSITORY/issues/$nr/comments" \
       -f body="Werkt weer: $onderdeel draaide op $(date -u '+%Y-%m-%d %H:%M UTC') zonder API-fout." >/dev/null
     gh_api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$nr" -f state=closed -f state_reason=completed >/dev/null
