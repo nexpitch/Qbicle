@@ -32,9 +32,6 @@ jobs:
         if: env.HAS_KEY == 'true'
         with:
           persist-credentials: false
-      - name: Kostenregel-script klaarzetten
-        if: env.HAS_KEY == 'true'
-        run: cp scripts/api-kosten-regel.sh "$RUNNER_TEMP/api-kosten-regel.sh"
       - uses: anthropics/claude-code-action@v1
         id: claude
         if: env.HAS_KEY == 'true'
@@ -61,7 +58,22 @@ jobs:
         continue-on-error: true
         env:
           UITVOER: ${{ steps.claude.outputs.execution_file }}
-        run: bash "$RUNNER_TEMP/api-kosten-regel.sh" claude "$UITVOER"
+        run: |
+          # Bewust inline (geen script uit de werkmap of $RUNNER_TEMP): de agent heeft Write en zou
+          # een bestand dat hierna draait kunnen aanpassen. Alleen getallen en de modelnaam.
+          if [ ! -f "$UITVOER" ]; then echo "Geen kostenregel: uitvoerbestand ontbreekt."; exit 0; fi
+          json="$(jq -c --arg i "" --arg p "" '
+            (if type == "array" then (map(select(.type? == "result")) | last) else . end) as $r
+            | if $r == null then empty else
+              ($r.modelUsage // {}) as $mu
+              | {kosten_usd: (($r.total_cost_usd // 0) | tonumber), beurten: (($r.num_turns // 0) | tonumber),
+                 fout: ($r.is_error == true),
+                 model: ([$mu | to_entries[] | select((.value.costUSD // 0) > 0)] | max_by(.value.costUSD) | .key // "onbekend"),
+                 inspanning: (if $i == "" then null else $i end),
+                 plafond_usd: (if $p == "" then null else ($p | tonumber) end), bron: "gemeten"} end' "$UITVOER" || true)"
+          if [ -z "$json" ]; then echo "Geen kostenregel: geen eindresultaat."; exit 0; fi
+          echo "API-KOSTEN $json"
+          jq -r '"API-kosten van deze run: $\(.kosten_usd * 100 | round / 100) (\(.model), \(.beurten) beurten)."' <<<"$json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: env.HAS_KEY == 'true' && always()
         with:

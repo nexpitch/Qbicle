@@ -23,13 +23,18 @@ Bronnen: [Usage and Cost API](https://platform.claude.com/docs/en/manage-claude/
 ## Hoe de cijfers ontstaan
 
 1. Elke workflow die de API gebruikt, schrijft na de run één regel `API-KOSTEN {json}` in zijn
-   logboek en in de samenvatting van de job (`scripts/api-kosten-regel.sh`): bedrag, beurten,
-   model, inspanning, budgetplafond. Nooit prompt, antwoord of andere inhoud.
+   logboek en in de samenvatting van de job: bedrag, beurten, model, inspanning, budgetplafond.
+   Nooit prompt, antwoord of andere inhoud. In de architect-review en de securityreview staat dat
+   als jq-regels in de workflow zelf (de agent kan met Write anders een script aanpassen dat daarna
+   draait); de helpagent gebruikt `scripts/api-kosten-regel.sh`.
    - Architect-review per PR en wekelijkse securityreview: **gemeten** door Claude Code.
    - Helpagent-testset: **berekend** uit tokens maal de prijzen in `config/gebruik.json`.
 2. `bash scripts/api-kosten.sh [dagen]` (of `npm run kosten:api -- 30`) haalt die regels op met
    `gh api` (alleen lezen) en schrijft `rapporten/api-kosten.json`. Oudere runs zonder regel leest
    hij uit het eindblok van claude-code-action in het logboek; zo staan de runs vanaf 3-12 er ook in.
+   Hij neemt de laatste `API-KOSTEN`-regel van een job, controleert elk veld (bedrag 0 tot 1000,
+   inspanning uit een vaste lijst, tekst hooguit 40 tekens) en slaat een ongeldige regel over.
+   De cockpit toont alles als tekst, nooit als HTML.
 3. De cockpit krijgt de rijen in de database `data/team/apikosten` (één document per run, id =
    run-poging-job, dus opnieuw inlezen geeft geen dubbele regels).
 

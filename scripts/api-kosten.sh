@@ -57,7 +57,8 @@ for wf in ai-pr-review.yml ai-securityreview.yml helpagent.yml; do
         gh api "repos/$REPO/actions/jobs/$job/logs" > "$TMP/log.txt" 2>/dev/null || continue
         # Tijdstempel aan het begin van elke regel weghalen.
         sed -E 's/^[0-9T:.-]+Z //' "$TMP/log.txt" > "$TMP/schoon.txt"
-        regel="$(grep -m1 '^API-KOSTEN {' "$TMP/schoon.txt" | sed 's/^API-KOSTEN //' || true)"
+        # De laatste regel telt (die van de kostenstap); een eerdere regel uit PR-code wint dan niet.
+        regel="$(grep '^API-KOSTEN {' "$TMP/schoon.txt" | tail -n1 | sed 's/^API-KOSTEN //' || true)"
         if [[ -z "$regel" ]]; then
           # Eindblok van claude-code-action: van '"type": "result"' tot de afsluitende '}'.
           kosten="$(awk '/"type": "result"/{b=1} b&&/"total_cost_usd"/{gsub(/[^0-9.eE-]/,"",$2); print $2; exit}' "$TMP/schoon.txt")"
@@ -72,17 +73,25 @@ for wf in ai-pr-review.yml ai-securityreview.yml helpagent.yml; do
                     --arg i "$inspanning" --arg p "$plafond" \
                     '{kosten_usd: ($k|tonumber), beurten: ($b|tonumber), fout: ($f == "true"), model: $m,
                       inspanning: (if $i == "" then null else $i end), plafond_usd: (if $p == "" then null else ($p|tonumber) end),
-                      bron: "gemeten"}')"
+                      bron: "gemeten"}' 2>/dev/null)" || { echo "Overgeslagen: onleesbaar eindblok in run $id ($naam)." >&2; continue; }
         fi
         start="$(jq -r --argjson j "$job" '.jobs[] | select(.id == $j) | .started_at' "$TMP/jobs.json")"
-        # Alleen bekende velden, getallen als getal: de cockpit toont niets anders.
-        jq -c --argjson run "$run" --arg taak "$taak" --arg job "$naam" --arg start "$start" --argjson jobid "$job" '
-          {id: "\($run.id)-\($run.attempt)-\($jobid)", datum: ($start[0:10]), tijd: ($start[11:16]), taak: $taak, job: $job,
-           model: ((.model // "onbekend") | tostring | .[0:40]), inspanning: (.inspanning // null),
-           kosten_usd: ((.kosten_usd // 0) | tonumber | (. * 10000 | round) / 10000),
-           plafond_usd: (.plafond_usd // null), beurten: ((.beurten // 0) | tonumber), fout: (.fout == true),
+        # Streng controleren: alleen bekende velden met het juiste type, anders de regel overslaan
+        # (nooit de hele verzameling laten stoppen door één kapotte of valse regel).
+        if ! jq -ec --argjson run "$run" --arg taak "$taak" --arg job "$naam" --arg start "$start" --argjson jobid "$job" '
+          def getal: if type == "number" and . >= 0 and . < 1000 then . else error("geen geldig bedrag") end;
+          def tekst: if type == "string" then .[0:40] else null end;
+          {id: "\($run.id)-\($run.attempt)-\($jobid)", datum: ($start[0:10]), tijd: ($start[11:16]), taak: $taak, job: ($job | .[0:40]),
+           model: ((.model | tekst) // "onbekend"),
+           inspanning: (if (.inspanning | IN("low", "medium", "high", "xhigh", "max")) then .inspanning else null end),
+           kosten_usd: (.kosten_usd | getal | (. * 10000 | round) / 10000),
+           plafond_usd: (if .plafond_usd == null then null else (.plafond_usd | getal) end),
+           beurten: (if (.beurten | type) == "number" and .beurten >= 0 then (.beurten | floor) else 0 end),
+           fout: (.fout == true),
            bron: (if .bron == "berekend" then "berekend" else "gemeten" end),
-           pr: $run.pr, run_url: $run.url}' <<<"$regel" >> "$TMP/rijen.jsonl"
+           pr: (if ($run.pr | type) == "number" then $run.pr else null end), run_url: $run.url}' <<<"$regel" >> "$TMP/rijen.jsonl" 2>/dev/null; then
+          echo "Overgeslagen: ongeldige kostenregel in run $id ($naam)." >&2
+        fi
       done < <(jq -r '.jobs[] | select(.conclusion != "skipped") | [.id, .name] | @tsv' "$TMP/jobs.json")
     done < "$TMP/lijst.jsonl"
     (( aantal == 100 )) || break

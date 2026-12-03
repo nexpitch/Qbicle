@@ -89,10 +89,6 @@ jobs:
           rm -rf review && mkdir -p review
           git diff "$basis...HEAD" > review/pr.diff
           git show "$basis:.claude/agents/architect.md" > review/architect.md
-          # Kostenregel-script vóór de agent buiten de werkmap zetten (versie van de basisbranch
-          # als die er is), zodat de agent het niet kan aanpassen voordat het draait.
-          git show "$basis:scripts/api-kosten-regel.sh" > "$RUNNER_TEMP/api-kosten-regel.sh" 2>/dev/null \
-            || cp scripts/api-kosten-regel.sh "$RUNNER_TEMP/api-kosten-regel.sh"
           wc -l < review/pr.diff
           # Faalt veilig: standaard zwaar (Opus, high). Alleen als ELK gewijzigd bestand tekst,
           # documentatie, een test of een afbeelding is, licht (Sonnet, medium). Nieuwe pakketten
@@ -139,14 +135,29 @@ jobs:
             "Geen bevindingen." en dan "Mergen: ja".
       - name: Kosten van deze run (docs/api-kosten.md)
         # Alleen bedrag, beurten en model naar het logboek; voor de cockpit (scripts/api-kosten.sh).
-        # Schrijft buiten de werkmap, dus de controle hieronder blijft gelijk.
+        # Schrijft niets in de werkmap, dus de controle hieronder blijft gelijk.
         if: always() && steps.claude.outputs.execution_file != ''
         continue-on-error: true
         env:
           UITVOER: ${{ steps.claude.outputs.execution_file }}
           INSPANNING: ${{ steps.diff.outputs.gevoelig == 'ja' && 'high' || 'medium' }}
           PLAFOND: ${{ steps.diff.outputs.gevoelig == 'ja' && '3' || '1.5' }}
-        run: bash "$RUNNER_TEMP/api-kosten-regel.sh" claude "$UITVOER" "$INSPANNING" "$PLAFOND"
+        run: |
+          # Bewust inline (geen script uit de werkmap of $RUNNER_TEMP): de agent heeft Write en zou
+          # een bestand dat hierna draait kunnen aanpassen. Alleen getallen en de modelnaam.
+          if [ ! -f "$UITVOER" ]; then echo "Geen kostenregel: uitvoerbestand ontbreekt."; exit 0; fi
+          json="$(jq -c --arg i "$INSPANNING" --arg p "$PLAFOND" '
+            (if type == "array" then (map(select(.type? == "result")) | last) else . end) as $r
+            | if $r == null then empty else
+              ($r.modelUsage // {}) as $mu
+              | {kosten_usd: (($r.total_cost_usd // 0) | tonumber), beurten: (($r.num_turns // 0) | tonumber),
+                 fout: ($r.is_error == true),
+                 model: ([$mu | to_entries[] | select((.value.costUSD // 0) > 0)] | max_by(.value.costUSD) | .key // "onbekend"),
+                 inspanning: (if $i == "" then null else $i end),
+                 plafond_usd: (if $p == "" then null else ($p | tonumber) end), bron: "gemeten"} end' "$UITVOER" || true)"
+          if [ -z "$json" ]; then echo "Geen kostenregel: geen eindresultaat."; exit 0; fi
+          echo "API-KOSTEN $json"
+          jq -r '"API-kosten van deze run: $\(.kosten_usd * 100 | round / 100) (\(.model), \(.beurten) beurten)."' <<<"$json" >> "$GITHUB_STEP_SUMMARY"
       - name: Alleen review/ gewijzigd
         run: |
           # .claude-pr/ maakt claude-code-action zelf aan als de PR .claude/ of CLAUDE.md raakt

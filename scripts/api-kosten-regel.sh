@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Schrijft één kostenregel voor een workflowrun die de Claude API gebruikt, zodat
+# Schrijft één kostenregel voor een workflowrun die de Claude API gebruikt (nu: helpagent; de
+# architect-review en securityreview doen hetzelfde inline, zie docs/api-kosten.md), zodat
 # scripts/api-kosten.sh hem later uit het logboek kan halen. Zie docs/api-kosten.md.
 #
 #   bash scripts/api-kosten-regel.sh claude <execution_file> [inspanning] [plafond_usd]
