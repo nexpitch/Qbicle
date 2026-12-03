@@ -8,7 +8,9 @@
 #
 # Daarna opnieuw starten: bash scripts/klantomgeving.sh
 # Sleutels zet je zelf in .env (nooit committen); dit script leest ze alleen om te controleren of ze er zijn.
-set -euo pipefail
+set -Eeuo pipefail
+# shellcheck disable=SC2154 # $code wordt in de trap zelf gezet
+trap 'code=$?; [[ ${BASH_SUBSHELL:-0} -eq 0 ]] && echo "Er ging iets mis in $0 (regel $LINENO, foutcode $code). Controleer je .env; bij aan of uit staat de oude versie in .env.bak." >&2; exit $code' ERR
 cd "$(dirname "$0")/.."
 
 if [[ ! -f .env ]]; then
