@@ -1319,17 +1319,17 @@ const KRITIEK_REDEN: Record<string, string> = {
  * "Draait jullie bedrijf hierop?" Eén zin en één knop. Bedrijfskritische assets wegen zwaarder
  * in het getal (scoremodel v0.9, alleen met QBICLE_SCORE_CONTEXT).
  */
-function KritiekVraag(props: { k: { aan: boolean; reden: string | null; klant: 'ja' | 'nee' | null }; api: string; terug: string }) {
+export function KritiekVraag(props: { k: { aan: boolean; reden: string | null; klant: 'ja' | 'nee' | null }; api: string; terug: string }) {
   const { k } = props;
   const knop = (waarde: 'ja' | 'nee' | 'automatisch', label: string) => (
-    <button class="btn secondary small-btn" type="submit" name="kritiek" value={waarde}>
+    <button class="btn secondary keuzeknop" type="submit" name="kritiek" value={waarde}>
       {label}
     </button>
   );
   return (
-    <form class="kritiek-vraag stack-sm" data-api={props.api} data-next={props.terug}>
+    <form class="keuzevraag keuzevraag-rij kritiek-vraag" data-api={props.api} data-next={props.terug}>
       <FormError />
-      <p class="small">
+      <span class="keuzevraag-tekst">
         {k.aan ? (
           <>
             <strong>Bedrijfskritisch.</strong> {KRITIEK_REDEN[k.reden ?? ''] ?? ''} Problemen hier wegen zwaarder in je getal.
@@ -1339,11 +1339,11 @@ function KritiekVraag(props: { k: { aan: boolean; reden: string | null; klant: '
         ) : (
           <>Draait jullie bedrijf hierop? Dan wegen problemen hier zwaarder in je getal.</>
         )}
-      </p>
-      <div class="row">
+      </span>
+      <span class="keuzevraag-knoppen">
         {k.aan ? knop('nee', 'Niet bedrijfskritisch') : knop('ja', 'Ja, we draaien hierop')}
         {k.klant ? knop('automatisch', 'Laat Qbicle het bepalen') : null}
-      </div>
+      </span>
     </form>
   );
 }
@@ -1354,13 +1354,14 @@ export function nagemaaktDomeinUitTitel(title: string): string | null {
 }
 
 /**
- * "Deze site draait op Wix. Klopt dat?" Eén zin, twee knoppen, een keuzelijst bij "Klopt niet".
+ * "Deze site draait op Wix. Klopt dat?" Eén regel: vraag en de knoppen Klopt / Klopt niet bij elkaar
+ * (patroon `keuzevraag`, docs/designsysteem.md). "Klopt niet" opent eronder een keuzelijst.
  * De keuze geldt per website en gaat voor op de herkenning. Daarna één regel met "Wijzigen".
  */
-function PlatformVraag(props: { w: WebsitePlatform; keuze: PlatformKeuze | null; api: string; terug: string }) {
+export function PlatformVraag(props: { w: WebsitePlatform; keuze: PlatformKeuze | null; api: string; terug: string }) {
   const { w, keuze } = props;
   const lijst = (
-    <form class="row" data-api={props.api} data-next={props.terug}>
+    <form class="row keuzevraag-form" data-api={props.api} data-next={props.terug}>
       <FormError />
       <input type="hidden" name="actie" value="keuze" />
       <label class="sr-only" for="platform-keuze">
@@ -1375,42 +1376,48 @@ function PlatformVraag(props: { w: WebsitePlatform; keuze: PlatformKeuze | null;
         ))}
         {keuze ? <option value="herkennen">Weet ik niet, laat Qbicle het herkennen</option> : null}
       </select>
-      <button class="btn secondary small-btn" type="submit">
+      <button class="btn secondary keuzeknop" type="submit">
         Opslaan
       </button>
     </form>
   );
   if (keuze) {
     return (
-      <details class="platform-vraag">
-        <summary class="small">Platform door jou opgegeven · Wijzigen</summary>
+      <details class="keuzevraag platform-vraag">
+        <summary class="keuzevraag-tekst">Platform door jou opgegeven · Wijzigen</summary>
         {lijst}
       </details>
     );
   }
   if (w.status !== 'herkend') {
     return (
-      <div class="platform-vraag stack-sm">
-        <p class="small">Weet jij op welk platform deze website draait? Dan weten we beter wat jij zelf kunt doen.</p>
+      <div class="keuzevraag platform-vraag">
+        <p class="keuzevraag-tekst">Weet jij op welk platform deze website draait? Dan weten we beter wat jij zelf kunt doen.</p>
         {lijst}
       </div>
     );
   }
   return (
-    <div class="platform-vraag stack-sm">
-      <form class="row" data-api={props.api} data-next={props.terug}>
+    <div class="keuzevraag platform-vraag">
+      <form class="keuzevraag-rij" data-api={props.api} data-next={props.terug}>
         <FormError />
-        <span class="small">
+        <span class="keuzevraag-tekst">
           Deze site draait {w.zekerheid === 'waarschijnlijk' ? 'waarschijnlijk ' : ''}op {w.naam}. Klopt dat?
         </span>
-        <button class="btn secondary small-btn" type="submit" name="actie" value="klopt">
-          Klopt
-        </button>
+        <span class="keuzevraag-knoppen">
+          <button class="btn secondary keuzeknop" type="submit" name="actie" value="klopt">
+            Klopt
+          </button>
+          <details class="keuzevraag-meer">
+            <summary class="btn secondary keuzeknop" aria-controls="platform-lijst">
+              Klopt niet
+            </summary>
+          </details>
+        </span>
       </form>
-      <details>
-        <summary class="btn secondary small-btn">Klopt niet</summary>
+      <div class="keuzevraag-lijst" id="platform-lijst">
         {lijst}
-      </details>
+      </div>
     </div>
   );
 }
@@ -1791,11 +1798,15 @@ export function AssetPage(
           <p class="small muted">
             {a.asset.platform ? `${platformZin(a.asset.platform)} ` : ''}Laatst bekeken {datumTijd(a.asset.lastSeen)}.
           </p>
-          {a.asset.platform && a.asset.platform.status !== 'niet-bekeken' ? (
-            <PlatformVraag w={a.asset.platform} keuze={a.platformKeuze} api={`/api/v1/organisaties/${org.id}/assets/${a.asset.id}/platform`} terug={`/o/${org.id}/assets/${a.asset.id}`} />
-          ) : null}
-          {a.bedrijfskritisch ? (
-            <KritiekVraag k={a.bedrijfskritisch} api={`/api/v1/organisaties/${org.id}/assets/${a.asset.id}/kritiek`} terug={`/o/${org.id}/assets/${a.asset.id}`} />
+          {(a.asset.platform && a.asset.platform.status !== 'niet-bekeken') || a.bedrijfskritisch ? (
+            <div class="keuzevragen">
+              {a.asset.platform && a.asset.platform.status !== 'niet-bekeken' ? (
+                <PlatformVraag w={a.asset.platform} keuze={a.platformKeuze} api={`/api/v1/organisaties/${org.id}/assets/${a.asset.id}/platform`} terug={`/o/${org.id}/assets/${a.asset.id}`} />
+              ) : null}
+              {a.bedrijfskritisch ? (
+                <KritiekVraag k={a.bedrijfskritisch} api={`/api/v1/organisaties/${org.id}/assets/${a.asset.id}/kritiek`} terug={`/o/${org.id}/assets/${a.asset.id}`} />
+              ) : null}
+            </div>
           ) : null}
         </div>
       </section>

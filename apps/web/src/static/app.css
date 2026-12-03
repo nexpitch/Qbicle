@@ -934,18 +934,8 @@ fieldset.kaal { border: 0; padding: 0; margin: 0; min-width: 0; }
   .bw-stand { grid-template-columns: auto minmax(0, 1fr); }
   .bw-stand > .btn { grid-column: 1 / -1; justify-self: stretch; text-align: center; }
 }
-/* "Deze site draait op Wix. Klopt dat?" */
-.platform-vraag { margin-top: 8px; }
-.kritiek-vraag { margin-top: 8px; }
 .bewijs > summary { cursor: pointer; width: max-content; max-width: 100%; }
 .bewijs-waarden code { white-space: pre-wrap; word-break: break-word; }
-.kritiek-vraag .row { gap: 8px; flex-wrap: wrap; }
-.platform-vraag form.row { align-items: center; gap: 8px; flex-wrap: wrap; }
-.platform-vraag > details > summary { cursor: pointer; width: max-content; }
-.platform-vraag select { max-width: 100%; }
-.platform-vraag select { width: auto; min-width: 14rem; }
-.platform-vraag > details > summary::-webkit-details-marker { display: none; }
-.platform-vraag > details[open] > form { margin-top: 8px; }
 
 /* Bewaartermijnen per onderdeel en per formulier (persoonsgegevens WordPress) */
 .pg-termijn { border: 0; padding: 0; margin: 0; min-width: 0; }
