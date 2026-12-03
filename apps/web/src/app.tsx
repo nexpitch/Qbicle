@@ -168,6 +168,8 @@ import { StandPage } from './pages/stand.tsx';
 import { BackupPage, BackupUitPage } from './pages/backup.tsx';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien } from '@qbicle/platform';
 import { standPdf } from './standpdf.ts';
+import { a11yPdf } from './a11ypdf.ts';
+import { ToegankelijkheidRapportPage } from './pages/toegankelijkheidrapport.tsx';
 import { StatusPage } from './pages/status.tsx';
 import { HelpArtikelPage, HelpContactPage, HelpPage } from './pages/help.tsx';
 import { artikel as helpArtikel, zoekHelp } from '@qbicle/help';
@@ -775,6 +777,31 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     // Partners die helpen met websites of vindbaarheid: alleen nodig als er iets na te kijken is.
     const webPartners = a.vindbaarheid?.punten.some((x) => x.stand === 'aandacht') ? await webPartnersVanKlant(p.pool, ctx.org.id) : undefined;
     return c.html(<AssetPage user={ctx.user} org={ctx.org} a={a} opl={opl} uitleg={c.req.query('uitleg')} tab={c.req.query('tab') ?? (c.req.query('pg') ? 'persoonsgegevens' : undefined)} nagemaakt={nagemaakt} wp={wp} webPartners={webPartners} />);
+  });
+
+  // Toegankelijkheidsrapport van één website: webpagina en pdf (zelfde inhoud).
+  app.get('/o/:org/assets/:asset/toegankelijkheid', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const a = await getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset'));
+    const terug = `/o/${ctx.org.id}/assets/${a.asset.id}?tab=toegankelijkheid`;
+    if (!a.toegankelijkheid) return c.redirect(terug);
+    return c.html(
+      <ToegankelijkheidRapportPage user={ctx.user} org={ctx.org} site={a.asset.label} terug={terug} pdf={`/o/${ctx.org.id}/assets/${a.asset.id}/toegankelijkheid.pdf`} r={a.toegankelijkheid} />,
+    );
+  });
+  app.get('/o/:org/assets/:asset/toegankelijkheid.pdf', async (c) => {
+    const ctx = await withOrg(c);
+    if (!ctx) return c.redirect('/inloggen');
+    const a = await getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset'));
+    if (!a.toegankelijkheid) return c.redirect(`/o/${ctx.org.id}/assets/${a.asset.id}?tab=toegankelijkheid`);
+    const naam = a.asset.label.replace(/^https?:\/\//, '').replace(/[^A-Za-z0-9.-]+/g, '-').replace(/^-|-$/g, '') || 'website';
+    const dag = new Date(a.toegankelijkheid.gezienOp).toISOString().slice(0, 10);
+    return c.body(a11yPdf(a.asset.label, a.toegankelijkheid) as Uint8Array<ArrayBuffer>, 200, {
+      'content-type': 'application/pdf',
+      'content-disposition': `attachment; filename="Qbicle-toegankelijkheid-${naam}-${dag}.pdf"`,
+      'cache-control': 'private, no-store',
+    });
   });
 
   app.get('/o/:org/domeinen', async (c) => {

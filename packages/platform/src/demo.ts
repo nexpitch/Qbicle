@@ -1,4 +1,4 @@
-import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, beoordeelContrast, beoordeelToegankelijkheid, bouwVindbaarheid, detectHosting, parseRobots, metContrast, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
+import { type PgBronIn, type PgBronKey, type WpInventaris, HEADER_MAATREGELEN, MAATREGEL_TEKST, beoordeelContrast, beoordeelToegankelijkheid, combineerPaginas, bouwVindbaarheid, detectHosting, parseRobots, metContrast, kennisStand, onderdelenUitAntwoord, wpSnapshot, wpStand, type WebProfiel } from '@qbicle/scanner';
 import type { Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { withTransaction } from './db.ts';
@@ -380,10 +380,36 @@ export function demoVindbaarheid(asset: string, value: string) {
   return null;
 }
 
+/** Extra pagina's voor de demo van www: contact met een offerteformulier, diensten, over ons; privacy gaf een fout. */
+const DEMO_A11Y_SUB: Record<string, Record<string, string>> = {
+  www: {
+    '/contact': `<!doctype html><html lang="nl"><head><title>Contact | Voorbeeldbedrijf</title></head><body>
+<header><a href="/"><img src="/wp-content/uploads/logo.png" alt="Voorbeeldbedrijf"></a></header>
+<main><h1>Contact</h1><p>Bel ons op werkdagen of vraag hieronder een vrijblijvende offerte aan. We reageren binnen één werkdag.</p>
+<h2>Offerte aanvragen</h2><form aria-label="Offerteformulier"><input name="bedrijfsnaam" placeholder="Bedrijfsnaam"><input type="tel" name="telefoon" placeholder="Telefoonnummer">
+<textarea name="omschrijving" placeholder="Wat wil je laten doen?"></textarea><button type="submit">Vraag offerte aan</button></form>
+<h4>Route</h4><iframe src="https://www.google.com/maps/embed?pb=y"></iframe><img src="/wp-content/uploads/2026/03/kantoor.jpg"></main></body></html>`,
+    '/diensten': `<!doctype html><html lang="nl"><head><title>Diensten | Voorbeeldbedrijf</title></head><body>
+<main><h1>Onze diensten</h1><p>Van advies tot onderhoud: wij regelen warmtepompen, zonnepanelen en laadpalen voor je bedrijf.</p>
+<h2>Warmtepompen</h2><img src="/wp-content/uploads/2026/02/warmtepomp-buiten.jpg"><h2>Zonnepanelen</h2><img src="/wp-content/uploads/2026/02/zonnepanelen.jpg" alt="Zonnepanelen op een bedrijfsdak">
+<h2>Laadpalen</h2><img src="/wp-content/uploads/2026/02/laadpaal.jpg"><img src="/wp-content/uploads/2026/02/laadpaal-2.jpg"></main></body></html>`,
+    '/over-ons': `<!doctype html><html lang="nl"><head><title>Over ons | Voorbeeldbedrijf</title></head><body>
+<main><h1>Over ons</h1><p>Sinds 1998 werken onze vakmensen aan duurzame installaties in de regio. We zijn erkend installateur.</p>
+<h2>Ons team</h2><img src="/wp-content/uploads/2026/01/team.jpg" alt="Het team voor de bedrijfsbus"></main></body></html>`,
+  },
+};
+
 export function demoToegankelijkheid(asset: string, value: string) {
   const html = DEMO_A11Y_HTML[asset];
   if (!html) return null;
-  const r = beoordeelToegankelijkheid(html, { website: value, pagina: `${value}/` });
+  const voor = beoordeelToegankelijkheid(html, { website: value, pagina: `${value}/` });
+  const sub = DEMO_A11Y_SUB[asset];
+  const r = sub
+    ? combineerPaginas(voor, [
+        ...Object.entries(sub).map(([pad, h]) => beoordeelToegankelijkheid(h, { website: value, pagina: `${value}${pad}` })),
+        { url: `${value}/privacy`, beoordeeld: false, reden: 'De website gaf foutcode 500 in plaats van de pagina.' },
+      ])
+    : voor;
   // Contrast zoals de browser het zou meten: www licht grijs in de voettekst, shop witte knoppen op lichtgroen.
   const zw = (h: string) => ({ r: parseInt(h.slice(1, 3), 16), g: parseInt(h.slice(3, 5), 16), b: parseInt(h.slice(5, 7), 16), a: 1 });
   const w = (tekst: string, element: string, fg: string, bg: string | null, px = 16, vet = false) => ({ tekst, element, voorgrond: zw(fg), achtergrond: bg ? zw(bg) : null, px, vet, ...(bg ? {} : { reden: 'afbeelding' as const }) });

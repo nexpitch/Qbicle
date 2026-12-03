@@ -521,6 +521,27 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(metPunten).toMatch(/href="mailto:\?subject=Toegankelijkheid/);
       expect(a11y.some((x) => x.includes('pas in de browser opgebouwd'))).toBe(true);
       expect(a11y.join('')).not.toMatch(/style="/);
+      // Per pagina (2-12-2026): bovenaan welke pagina's, per punt waar en hoe je het oplost, en een rapport + pdf.
+      const a11yWww = a11y.find((x) => x.includes('/contact'))!;
+      expect(a11yWww).toContain('Gecontroleerd: 4 pagina&#39;s');
+      expect(a11yWww).toContain('https://www.voorbeeldbedrijf.example/privacy');
+      expect(a11yWww).toContain('niet gecontroleerd: De website gaf foutcode 500');
+      expect(a11yWww).toContain('<b>Waar:</b>');
+      expect(a11yWww).toContain('Zo los je het op');
+      expect(a11yWww).toContain('Offerteformulier');
+      const rapportHref = a11yWww.match(/href="(\/o\/[^"]+\/toegankelijkheid)" data-a11y-rapport/)![1]!;
+      const rapport = await get(rapportHref);
+      expect(rapport.status).toBe(200);
+      const rt = await rapport.text();
+      for (const t of ['Wat we controleerden', 'Bevindingen per pagina', 'Voor de hele website', 'Per WCAG-criterium', 'Niet-tekstuele content', 'Wat we niet controleerden', 'Tekst voor je webbouwer', 'Gemeten op ']) expect(rt).toContain(t);
+      expect(rt).toContain('https://www.voorbeeldbedrijf.example/contact');
+      expect(rt).not.toMatch(/style="/);
+      const pdf = await get(`${rapportHref}.pdf`);
+      expect(pdf.headers.get('content-type')).toBe('application/pdf');
+      expect(pdf.headers.get('content-disposition')).toMatch(/Qbicle-toegankelijkheid-www\.voorbeeldbedrijf\.example-\d{4}-\d{2}-\d{2}\.pdf/);
+      expect(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString()).toBe('%PDF-');
+      // Een ander bedrijf komt er niet bij.
+      expect((await web.request(rapportHref)).status).toBe(302);
 
       // Vindbaarheid: eigen tabblad (voorbeelddata), één zin per punt, eerlijk wat we niet controleren.
       const vbPaginas = await Promise.all([...new Set(siteLinks)].map(async (l) => (await get(`${l}?tab=vindbaarheid`)).text()));

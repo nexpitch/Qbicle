@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import type { AssetDetail } from '@qbicle/platform';
+import { A11Y_OPLOSSING, A11Y_SITEBREED, a11yPaginas, a11yPlekken } from '@qbicle/scanner';
 import { Controle, controleTijd, Status } from '../layout.tsx';
 import type { AssetOnderdeel } from './assettabs.tsx';
 
@@ -27,33 +28,103 @@ export function toegankelijkheidTab(r: Rapport | null): Pick<AssetOnderdeel, 'st
   return t.aandacht ? { stand: 'warn', status: `${t.aandacht} ${t.aandacht === 1 ? 'punt' : 'punten'} om te verbeteren` } : { stand: 'ok', status: 'Geen punten gevonden' };
 }
 
-/** Kant-en-klaar bericht voor de webbouwer, met alleen de punten die aandacht vragen. */
+const meervoud = (n: number, een: string, veel: string) => `${n} ${n === 1 ? een : veel}`;
+
+/** "1 pagina" / "6 pagina's". */
+export const paginasTekst = (n: number) => meervoud(n, 'pagina', "pagina's");
+
+/** Kant-en-klaar bericht voor de webbouwer: per punt waar het staat, een voorbeeld en hoe je het oplost. */
 export function webbouwerA11yBericht(site: string, r: Rapport): { onderwerp: string; tekst: string } {
   const punten = r.punten.filter((p) => p.stand === 'aandacht');
-  const regels = punten.map((p) => {
-    const vb = p.voorbeelden?.length ? ` Bijvoorbeeld: ${p.voorbeelden.join(', ')}.` : '';
+  const paginas = a11yPaginas(r);
+  const gelezen = paginas.filter((x) => x.beoordeeld);
+  const regels = punten.flatMap((p) => {
     const wcag = p.wcag.length ? ` (WCAG ${p.wcag.join(', ')})` : '';
-    return `- ${p.titel}: ${p.zin}${vb}${wcag}`;
+    const waar = a11yPlekken(r, p)
+      .filter((x) => x.stand === 'aandacht' && !A11Y_SITEBREED.has(p.key))
+      .map((x) => `  Op ${x.url}${x.aantal ? ` (${x.aantal}×)` : ''}${x.voorbeelden?.length ? `, bijvoorbeeld: ${x.voorbeelden.slice(0, 3).join('; ')}` : ''}`);
+    return [`- ${p.titel}${wcag}: ${p.zin}`, ...waar, ...(A11Y_OPLOSSING[p.key] ? [`  Zo los je het op: ${A11Y_OPLOSSING[p.key]}`] : []), ''];
   });
   return {
     onderwerp: `Toegankelijkheid van ${site}`,
     tekst: [
       'Hoi,',
       '',
-      `Qbicle heeft de voorpagina van ${site} automatisch gecontroleerd op toegankelijkheid (WCAG 2.1 niveau AA). Deze punten kwamen naar voren:`,
+      `Qbicle heeft ${paginasTekst(gelezen.length)} van ${site} automatisch gecontroleerd op toegankelijkheid (WCAG 2.1 niveau AA), op ${new Date(r.gezienOp).toLocaleString('nl-NL', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Europe/Amsterdam' })}:`,
+      ...gelezen.map((x) => `- ${x.url}`),
+      '',
+      'Deze punten kwamen naar voren:',
       '',
       ...regels,
-      '',
-      'Kun je laten weten of je deze punten kunt oplossen, en wat dat ongeveer kost? Het gaat om een automatische controle van één pagina; een volledige toets doet een specialist.',
+      'Kun je laten weten of je deze punten kunt oplossen, en wat dat ongeveer kost? Het gaat om een automatische controle van een paar pagina\'s; toetsenbordgebruik, video\'s en de rest van de site zijn niet gecontroleerd. Een volledige toets doet een specialist.',
       '',
       'Bedankt!',
     ].join('\n'),
   };
 }
 
-function PuntRij(props: { p: Punt; contrast?: Rapport['contrast'] }) {
-  const { p } = props;
-  const kleuren = p.key === 'contrast' && p.stand === 'aandacht' ? props.contrast?.fouten ?? [] : [];
+/** Kort adres om te tonen: zonder https:// en zonder slash aan het eind, wel de volledige domeinnaam. */
+export const kortAdres = (u: string) => u.replace(/^https?:\/\//, '').replace(/\/$/, '');
+
+/** Per punt: op welke pagina's het speelt, met link, aantal en een voorbeeld. */
+function Waar(props: { r: Rapport; p: Punt }) {
+  const { r, p } = props;
+  if (A11Y_SITEBREED.has(p.key)) return null;
+  const plekken = a11yPlekken(r, p);
+  const totaal = a11yPaginas(r).filter((x) => x.beoordeeld).length;
+  if (p.stand !== 'aandacht') {
+    if (p.key === 'contrast' || plekken.length < totaal) {
+      return (
+        <p class="small muted">
+          Gecontroleerd op {plekken.length === 1 ? 'de voorpagina' : paginasTekst(plekken.length)}: {plekken.map((x, i) => (
+            <>
+              {i ? ', ' : ''}
+              <a href={x.url} target="_blank" rel="noopener noreferrer" class="break">
+                {kortAdres(x.url)}
+              </a>
+            </>
+          ))}
+        </p>
+      );
+    }
+    return null;
+  }
+  const fout = plekken.filter((x) => x.stand === 'aandacht');
+  return (
+    <div class="stack-xs a11y-waar">
+      <p class="small">
+        <b>Waar:</b> op {fout.length === totaal && totaal > 1 ? `alle ${totaal} pagina's` : `${fout.length} van de ${paginasTekst(totaal)}`}
+        {p.key === 'contrast' ? ' (contrast meten we alleen op de voorpagina)' : ''}
+      </p>
+      <ul class="a11y-plekken small">
+        {fout.map((x) => (
+          <li>
+            <a href={x.url} target="_blank" rel="noopener noreferrer" class="break">
+              {kortAdres(x.url)}
+            </a>
+            {x.aantal && p.key !== 'koppen' ? ` · ${x.aantal}×` : ''}
+            {x.voorbeelden?.length && p.key !== 'contrast' ? (
+              <>
+                {' · bijvoorbeeld '}
+                {x.voorbeelden.slice(0, 3).map((v, i) => (
+                  <>
+                    {i ? ', ' : ''}
+                    <code class="break">{v}</code>
+                  </>
+                ))}
+              </>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PuntRij(props: { p: Punt; r: Rapport }) {
+  const { p, r } = props;
+  const kleuren = p.key === 'contrast' && p.stand === 'aandacht' ? r.contrast?.fouten ?? [] : [];
+  const oplossing = p.stand === 'aandacht' ? A11Y_OPLOSSING[p.key] : undefined;
   return (
     <li class="list-item">
       <span class={`dot lvl-${DOT[p.stand]}`} aria-hidden="true"></span>
@@ -66,21 +137,17 @@ function PuntRij(props: { p: Punt; contrast?: Rapport['contrast'] }) {
         </div>
         <p class="small">{p.zin}</p>
         {kleuren.length ? <ContrastLijst fouten={kleuren} /> : null}
+        <Waar r={r} p={p} />
+        {oplossing ? (
+          <details class="a11y-meer">
+            <summary class="small">Zo los je het op</summary>
+            <p class="small">{oplossing}</p>
+          </details>
+        ) : null}
         <details class="a11y-meer">
           <summary class="small">Waarom dit belangrijk is</summary>
           <div class="stack-xs">
             <p class="small">{p.uitleg}</p>
-            {p.voorbeelden?.length && !kleuren.length ? (
-              <p class="small">
-                Bijvoorbeeld:{' '}
-                {p.voorbeelden.map((v, i) => (
-                  <>
-                    {i ? ', ' : ''}
-                    <code class="break">{v}</code>
-                  </>
-                ))}
-              </p>
-            ) : null}
             {p.wcag.length ? <p class="small muted">WCAG 2.1: {p.wcag.join(', ')}</p> : null}
           </div>
         </details>
@@ -128,12 +195,12 @@ function ContrastLijst(props: { fouten: NonNullable<Rapport['contrast']>['fouten
   );
 }
 
-export function ToegankelijkheidSectie(props: { r: Rapport | null; site: string }) {
+export function ToegankelijkheidSectie(props: { r: Rapport | null; site: string; rapportHref?: string }) {
   const { r } = props;
   const voet = (
     <p class="small muted">
       Telt niet mee in je urgentiescore: die gaat over de kans op een hack of incident. Automatisch vinden we ongeveer een derde van de problemen, en
-      alleen op de voorpagina. Toetsenbordgebruik, video's en de rest van de site controleren we niet. Dit is geen juridisch advies.
+      alleen op de pagina's hierboven. Toetsenbordgebruik, video's en de rest van de site controleren we niet. Dit is geen juridisch advies.
     </p>
   );
 
@@ -165,6 +232,8 @@ export function ToegankelijkheidSectie(props: { r: Rapport | null; site: string 
   const aandacht = r.punten.filter((p) => p.stand === 'aandacht');
   const rest = r.punten.filter((p) => p.stand !== 'aandacht');
   const gecontroleerd = t.aandacht + t.ok;
+  const paginas = a11yPaginas(r);
+  const gelezen = paginas.filter((x) => x.beoordeeld);
 
   return (
     <section class="card stack" aria-labelledby="a11y-kop" data-toegankelijkheid>
@@ -173,8 +242,28 @@ export function ToegankelijkheidSectie(props: { r: Rapport | null; site: string 
           <h2 id="a11y-kop">Toegankelijkheid</h2>
           <span class="badge">Bèta</span>
         </div>
-        <p class="small">Kunnen mensen met een beperking je website gebruiken, bijvoorbeeld met voorleessoftware of vergroting? We lazen de voorpagina zoals een bezoeker hem krijgt.</p>
+        <p class="small">Kunnen mensen met een beperking je website gebruiken, bijvoorbeeld met voorleessoftware of vergroting? We lazen de pagina's zoals een bezoeker ze krijgt.</p>
       </div>
+
+      <details class="a11y-paginas" data-a11y-paginas>
+        <summary>
+          <b>Gecontroleerd: {paginasTekst(gelezen.length)}</b>
+          {paginas.length > gelezen.length ? <span class="small muted"> · {paginasTekst(paginas.length - gelezen.length)} niet gecontroleerd</span> : null}
+        </summary>
+        <ul class="a11y-plekken small">
+          {paginas.map((x) => (
+            <li>
+              <a href={x.url} target="_blank" rel="noopener noreferrer" class="break">
+                {x.url}
+              </a>
+              {x.beoordeeld ? '' : ` · niet gecontroleerd: ${x.reden ?? 'onbekende reden'}`}
+            </li>
+          ))}
+        </ul>
+        {gelezen.length === 1 ? (
+          <p class="small muted">Alleen de voorpagina. Bij de volgende scan lezen we ook een paar belangrijke pagina's, zoals contact en offerte.</p>
+        ) : null}
+      </details>
 
       {t.aandacht ? (
         <Controle
@@ -187,21 +276,33 @@ export function ToegankelijkheidSectie(props: { r: Rapport | null; site: string 
         <Controle stand="ok" op={r.gezienOp} titel={`Alle ${gecontroleerd} punten die we konden controleren zijn in orde.`} tekst={t.niet ? `${t.niet} ${t.niet === 1 ? 'punt' : 'punten'} konden we niet controleren.` : undefined} />
       )}
 
-      {t.aandacht ? (
-        <div class="row">
+      <div class="row">
+        {t.aandacht ? (
           <a class="btn" href={mail}>
             Stuur de punten naar je webbouwer
           </a>
+        ) : null}
+        {props.rapportHref ? (
+          <a class="btn secondary klein" href={props.rapportHref} data-a11y-rapport>
+            Bekijk het rapport
+          </a>
+        ) : null}
+        {props.rapportHref ? (
+          <a class="btn secondary klein" href={`${props.rapportHref}.pdf`} download>
+            Download pdf
+          </a>
+        ) : null}
+        {t.aandacht ? (
           <button type="button" class="btn secondary klein" data-kopieer={bericht.tekst}>
             Kopieer het bericht
           </button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
       {aandacht.length ? (
         <ul class="list">
           {aandacht.map((p) => (
-            <PuntRij p={p} contrast={r.contrast} />
+            <PuntRij p={p} r={r} />
           ))}
         </ul>
       ) : null}
@@ -214,7 +315,7 @@ export function ToegankelijkheidSectie(props: { r: Rapport | null; site: string 
           </summary>
           <ul class="list">
             {rest.map((p) => (
-              <PuntRij p={p} contrast={r.contrast} />
+              <PuntRij p={p} r={r} />
             ))}
           </ul>
         </details>
