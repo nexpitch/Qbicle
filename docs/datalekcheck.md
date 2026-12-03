@@ -4,13 +4,16 @@ Komen zakelijke mailadressen van de klant voor in een bekend datalek? Zo ja: wel
 
 **Status: gebouwd, staat UIT** (`QBICLE_DATALEK`). Aan pas als (1) Erik een bron afneemt en (2) de jurist akkoord geeft. Er is nog niets afgenomen of betaald.
 
+Zolang hij niet voor klanten aan staat, staat in de portal een menu-item **Datalekken** met "binnenkort beschikbaar, medio februari 2027": geen getal, wel per domein of het TXT-record al staat ("Alvast klaarzetten"). Uit met `QBICLE_DATALEK_AANKONDIGING=uit`; maand aanpassen met `QBICLE_DATALEK_VERWACHT="maart 2027"`. Screenshots: projectmap `datalekcheck/binnenkort/`.
+
 Zolang hij niet voor klanten aan staat, toont de interne cockpit op het overzicht een vaste kaart met de drie stappen. In testmodus staat er ook een melding bij het belletje van de testorganisatie.
 
 Code: `packages/platform/src/datalek.ts`, pagina `/o/:org/datalekken`, worker (elk bevestigd domein eens per week), weekmail (nieuw lek kan het ene ding zijn).
 
 ## Spelregels in de code
 
-- **Domeinbewijs vereist.** Alleen domeinen met `verified_at`. Onbevestigd: de bron krijgt de vraag niet eens. Vervalt het bewijs, dan tonen we ook de oude treffers niet meer.
+- **Domeinbewijs vereist: alleen een TXT-record** (Erik 2-12-2026). De klant zet een TXT-record met de Qbicle-code (`_qbicle-verificatie.<domein>`, waarde `qbicle-verificatie=<code>`). Een bevestiging via een mailtje naar een eigen adres is genoeg om te bewaken, maar niet voor de datalekcheck: anders kan elke medewerker met een mailbox zien welke collega's in een lek staan. Eén voorwaarde in de code (`DATALEK_BEWIJS_SQL`) voor elke query: `verification_method = 'dns-txt'` én het record in de laatste 3 dagen nog gezien (de worker kijkt dagelijks). De worker kijkt bovendien vlak vóór de vraag aan de bron live in de DNS. Onbevestigd: de bron krijgt de vraag niet eens. Vervalt het bewijs, dan tonen we ook de oude treffers niet meer.
+- Via mail bevestigd en later het TXT-record gezet? Dan wordt het domein vanzelf (dagelijks, of met de knop bij Domeinen) opgewaardeerd naar `dns-txt`. Bij Domeinen staat voor zo'n domein de TXT-regel klaar onder "TXT-record zetten (nodig voor de datalekcheck)".
 - **Geen wachtwoorden.** De bron levert ze niet en we slaan ze niet op. We zeggen alleen dát er wachtwoorden in het lek zaten.
 - **Minimale opslag:** het deel vóór de @, naam en datum van het lek, soort gegevens in gewone taal. Geen adressen in het audit-log.
 - **Gevoelige lekken** (bijv. datingsites), verzonnen lekken en spamlijsten slaan we over. Een werkgever hoort niet te zien dat een medewerker op zo'n site stond.
@@ -40,7 +43,12 @@ HIBP wil per klantdomein een eigen bewijs, los van het Qbicle-bewijs. Met Pro ka
 
 Alternatief: HIBP mailt een link naar admin@, hostmaster@, info@, security@ of webmaster@ van het domein.
 
-Dit stuk (stap 1 tot 3 in de domeinbevestiging) is nog **niet** gebouwd: eerst moet het abonnement er zijn. Zonder HIBP-verificatie geeft de bron 403 en tonen we "niet gecontroleerd".
+Gebouwd (2-12-2026, migratie 0105, getest tegen de nagemaakte HIBP; nog niet tegen de echte):
+
+- De worker vraagt per domein met ons TXT-record (en in het pakket) een `hibp-verify=...`-waarde aan en bewaart alleen die openbare waarde in `datalek_bron_verificatie`. Kent HIBP het domein al, dan is het meteen klaar.
+- De klant ziet de tweede regel met kopieerknop op de Datalekken-pagina ("Alvast klaarzetten", of op de actieve pagina de kaart "Nog één regel nodig"). De regel staat op het domein zelf (naam @).
+- De worker kijkt eerst zelf in de DNS of de regel staat, en vraagt pas dan HIBP om te controleren: de eerste 14 dagen hooguit eens per uur, daarna eens per dag.
+- Zolang HIBP het domein niet geverifieerd heeft, plant de worker voor dat domein geen datalekcheck. Op de pagina blijft het "niet gecontroleerd".
 
 ## Zelf testen (zonder klantdata)
 

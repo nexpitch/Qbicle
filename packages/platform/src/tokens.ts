@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
  * In de database staat alleen de SHA-256-hash; een gelekte database levert
  * dus geen bruikbare inloglinks of sessies op.
  */
-export type TokenKind = 'login' | 'sessie' | 'uitnodiging' | 'domeinmail' | 'scanmail' | 'gratischeck' | 'weekmail';
+export type TokenKind = 'login' | 'sessie' | 'uitnodiging' | 'domeinmail' | 'scanmail' | 'gratischeck' | 'weekmail' | 'datalekadres';
 
 const PREFIX: Record<TokenKind, string> = {
   login: 'qbl_',
@@ -16,6 +16,7 @@ const PREFIX: Record<TokenKind, string> = {
   scanmail: 'qbp_',
   gratischeck: 'qbc_',
   weekmail: 'qbw_',
+  datalekadres: 'qba_',
 };
 
 export interface NewToken {

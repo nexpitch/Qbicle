@@ -534,7 +534,9 @@ export async function verifyDomainByDns(
   if (!row.verified_at) await assertDomeinVrij(p.pool, row.name, organizationId, null);
   const updated = await one<DomainRow>(
     p.pool,
-    `UPDATE domain SET verified_at = COALESCE(verified_at, now()), verification_method = COALESCE(verification_method, 'dns-txt'),
+    // TXT-record gevonden: altijd 'dns-txt', ook als het domein eerder via mail bevestigd was. Dat is het
+    // sterkere bewijs (nodig voor de datalekcheck en poortscans) en wordt daarna dagelijks gecontroleerd.
+    `UPDATE domain SET verified_at = COALESCE(verified_at, now()), verification_method = 'dns-txt',
             verified_by = COALESCE(verified_by, $2), verification_checked_at = now()
       WHERE id = $1 RETURNING ${COLS}`,
     [row.id, actor.userId],
@@ -684,6 +686,26 @@ export async function reverifyDomains(p: Pick<Platform, 'pool' | 'dns' | 'config
     if (res.rowCount) {
       lapsed++;
       await audit(p.pool, SYSTEM_ACTOR, { organizationId: r.organization_id, action: 'domein.verificatie_vervallen', subject: r.id, detail: { domein: r.name } });
+    }
+  }
+  // Via mail bevestigd, maar staat het TXT-record er inmiddels ook? Dan opwaarderen naar 'dns-txt' (eens per dag kijken).
+  const viaMail = await many<DomainRow>(
+    p.pool,
+    `SELECT ${COLS} FROM domain
+      WHERE verified_at IS NOT NULL AND verification_method = 'email'
+        AND (dns_check_at IS NULL OR dns_check_at < now() - interval '1 day')
+      ORDER BY dns_check_at NULLS FIRST LIMIT 200`,
+  );
+  for (const r of viaMail) {
+    const check = await checkTxtRecord(p, r.name, r.verification_token);
+    await recordDnsCheck(p, r.id, check.uitkomst);
+    if (check.uitkomst !== 'gevonden') continue;
+    const res = await p.pool.query(
+      `UPDATE domain SET verification_method = 'dns-txt', verification_checked_at = now() WHERE id = $1 AND verification_method = 'email'`,
+      [r.id],
+    );
+    if (res.rowCount) {
+      await audit(p.pool, SYSTEM_ACTOR, { organizationId: r.organization_id, action: 'domein.geverifieerd', subject: r.id, detail: { methode: 'dns-txt', domein: r.name, automatisch: true, opgewaardeerd: true } });
     }
   }
   const mail = await many<{ id: string; organization_id: string; name: string }>(

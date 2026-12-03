@@ -13,7 +13,9 @@ export type ErrorCode =
   | 'niet_geverifieerd'
   | 'niet_in_pakket'
   /** De betaaldienst (Mollie) gaf een fout of was niet bereikbaar. */
-  | 'betaaldienst';
+  | 'betaaldienst'
+  /** Een externe bron (bijv. Pwned Passwords) gaf een fout of was niet bereikbaar. */
+  | 'bron_onbereikbaar';
 
 const STATUS: Record<ErrorCode, number> = {
   niet_ingelogd: 401,
@@ -26,6 +28,7 @@ const STATUS: Record<ErrorCode, number> = {
   niet_geverifieerd: 403,
   niet_in_pakket: 403,
   betaaldienst: 502,
+  bron_onbereikbaar: 502,
 };
 
 /** Bij 'niet_in_pakket': naar welk pakket de klant kan overstappen, voor de knop onder de melding. */
