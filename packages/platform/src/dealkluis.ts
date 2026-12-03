@@ -389,20 +389,24 @@ export async function delegatieNaAanmaken(client: Pick<GoogleClient, 'alles'>, c
  * echte lezing van dezelfde tenant of hetzelfde domein in een andere deal (ook als die deal al weg is).
  * Zo telt een toestemming die voor een andere deal is gegeven en nooit is ingetrokken niet mee.
  */
-export async function toestemmingNietVoor(q: Queryable, bron: KluisBron, sleutels: string[], dealId: string, aangemaaktOp: Date): Promise<Date> {
-  const r = await one<{ t: Date | null }>(q, `SELECT max(gelezen_at) AS t FROM kluis_lezing WHERE bron = $1 AND sleutel = ANY($2::text[]) AND deal_id <> $3`, [
+/** Tenant, domein en deal alleen als HMAC in kluis_lezing: de database verraadt niet wie onderzocht werd. */
+const LEZING_LABEL = 'audit-kluis-lezing';
+const lezingHash = (soort: string, waarde: string, geheim: string) => createHmac('sha256', geheim).update(`${LEZING_LABEL}:${soort}:${waarde.toLowerCase()}`).digest('hex');
+
+export async function toestemmingNietVoor(q: Queryable, bron: KluisBron, sleutels: string[], dealId: string, aangemaaktOp: Date, geheim: string = koppelGeheim()): Promise<Date> {
+  const r = await one<{ t: Date | null }>(q, `SELECT max(gelezen_at) AS t FROM kluis_lezing WHERE bron = $1 AND sleutel = ANY($2::text[]) AND deal <> $3`, [
     bron,
-    sleutels.map((x) => x.toLowerCase()),
-    dealId,
+    sleutels.map((x) => lezingHash(bron, x, geheim)),
+    lezingHash('deal', dealId, geheim),
   ]);
   return r?.t && r.t.getTime() > aangemaaktOp.getTime() ? r.t : aangemaaktOp;
 }
 
-async function onthoudLezing(q: Queryable, bron: KluisBron, sleutels: string[], dealId: string): Promise<void> {
+export async function onthoudLezing(q: Queryable, bron: KluisBron, sleutels: string[], dealId: string, geheim: string = koppelGeheim()): Promise<void> {
   await q.query(
-    `INSERT INTO kluis_lezing (bron, sleutel, deal_id) SELECT $1, s, $3 FROM unnest($2::text[]) AS s
-     ON CONFLICT (bron, sleutel, deal_id) DO UPDATE SET gelezen_at = now()`,
-    [bron, [...new Set(sleutels.map((x) => x.toLowerCase()))], dealId],
+    `INSERT INTO kluis_lezing (bron, sleutel, deal) SELECT $1, s, $3 FROM unnest($2::text[]) AS s
+     ON CONFLICT (bron, sleutel, deal) DO UPDATE SET gelezen_at = now()`,
+    [bron, [...new Set(sleutels.map((x) => lezingHash(bron, x, geheim)))], lezingHash('deal', dealId, geheim)],
   );
 }
 

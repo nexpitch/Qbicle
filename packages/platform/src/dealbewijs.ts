@@ -121,6 +121,10 @@ export function officeRisico(buf: Buffer): string | null {
       }
       uitgepakt += xml.length;
       if (uitgepakt > 40_000_000) return ongeldig;
+      // Alleen UTF-8: een andere codering (UTF-16, BOM, nulbytes, encoding="...") kunnen we niet betrouwbaar lezen, dus weigeren.
+      if (!alleenUtf8(xml)) return ongeldig;
+      // Tekenverwijzingen (&#69;) en CDATA eerst omzetten, zoals Word en Excel het lezen.
+      xml = normaliseerXml(xml);
       if (/TargetMode\s*=\s*["']External["']/i.test(xml)) return NAAR_BUITEN;
       if (naam.endsWith('.rels') && /relationships\/afchunk/i.test(xml)) return INGESLOTEN;
       if (naam.startsWith('word/') && /\b(INCLUDEPICTURE|INCLUDETEXT|LINK|IMPORT|DDE|DDEAUTO)\b/i.test(veldcodes(xml))) return NAAR_BUITEN;
@@ -130,6 +134,24 @@ export function officeRisico(buf: Buffer): string | null {
     pos += 46 + naamLen + extraLen + commentLen;
   }
   return null;
+}
+
+/** Geen UTF-16 (BOM of nulbytes) en geen XML-declaratie met een andere codering dan UTF-8. */
+function alleenUtf8(xml: string): boolean {
+  if (xml.includes('\u0000') || xml.startsWith('\uFFFD') || xml.startsWith('\uFFFE')) return false;
+  const decl = /^\uFEFF?\s*<\?xml[^>]{0,200}?encoding\s*=\s*["']([^"']{1,40})["']/.exec(xml.slice(0, 300));
+  return !decl || /^utf-?8$/i.test(decl[1]!);
+}
+
+/** CDATA-randen weg en numerieke tekenverwijzingen omzetten (lineair). Ongeldige verwijzing: laten staan. */
+function normaliseerXml(xml: string): string {
+  return xml
+    .replaceAll('<![CDATA[', '')
+    .replaceAll(']]>', '')
+    .replace(/&#(x[0-9a-f]{1,6}|[0-9]{1,7});/gi, (m, c: string) => {
+      const n = c[0] === 'x' || c[0] === 'X' ? parseInt(c.slice(1), 16) : parseInt(c, 10);
+      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+    });
 }
 
 const INGESLOTEN = 'Upload Word- of Excel-bestanden zonder macro’s of ingesloten objecten (sla op als pdf als je twijfelt).';
@@ -279,7 +301,7 @@ export function pdfRisico(buf: Buffer): string | null {
   // Elke objectstroom die in het bestand genoemd wordt, moeten we ook echt gelezen hebben.
   const genoemd = (decodeer(ruw).match(/\/ObjStm\b/g) ?? []).length;
   if (genoemd !== objStms) return nietTeLezen;
-  if (/\/(JavaScript|JS|Launch|EmbeddedFiles?|RichMedia|SubmitForm|ImportData|GoToR|GoToE)\b/.test(tekst)) {
+  if (/\/(JavaScript|JS|Launch|EmbeddedFiles?|RichMedia|SubmitForm|ImportData|GoToR|GoToE|XFA)\b/.test(tekst)) {
     return 'Deze pdf bevat iets dat bij openen kan draaien of iets ophaalt (bijvoorbeeld JavaScript of een ingesloten bestand). Druk hem opnieuw af als pdf en upload dat.';
   }
   return null;

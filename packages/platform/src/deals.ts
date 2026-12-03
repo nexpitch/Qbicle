@@ -444,6 +444,8 @@ export async function purgeExpiredDeals(pool: pg.Pool): Promise<number> {
     pool,
     `SELECT id, organization_id FROM deal WHERE deleted_at IS NULL AND delete_after IS NOT NULL AND delete_after < now() LIMIT 100`,
   );
+  // Lezingen voor de toestemming-per-deal-controle (alleen HMAC's) bewaren we 400 dagen.
+  await pool.query(`DELETE FROM kluis_lezing WHERE gelezen_at < now() - interval '400 days'`);
   for (const d of due) {
     await withTransaction(pool, async (q) => {
       await purgeDeal(q, d.id);

@@ -429,6 +429,28 @@ describe('controle van uploads blijft snel bij kwaadwillige bestanden', () => {
     expect(officeRisico(zip([doc, { naam: 'word/_rels/document.xml.rels', inhoud: chunk }]))).toMatch(/ingesloten/);
   });
 
+  it('Office: tekenverwijzingen, CDATA en andere coderingen helpen niet om de controle te omzeilen', () => {
+    const doc = { naam: 'word/document.xml', inhoud: '<w:document/>' };
+    const rels = (mode: string) => `<Relationships><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="https://x.example/t.dotm" TargetMode="${mode}"/></Relationships>`;
+    expect(officeRisico(zip([doc, { naam: 'word/_rels/settings.xml.rels', inhoud: rels('&#69;xternal') }]))).toMatch(/internet/);
+    expect(officeRisico(zip([doc, { naam: 'word/_rels/settings.xml.rels', inhoud: rels('&#x45;xternal') }]))).toMatch(/internet/);
+    const veld = (instr: string) => zip([{ naam: 'word/document.xml', inhoud: `<w:document><w:r><w:instrText>${instr}</w:instrText></w:r></w:document>` }]);
+    expect(officeRisico(veld('&#73;NCLUDEPICTURE "http://x.example/p.png"'))).toMatch(/internet/);
+    expect(officeRisico(veld('<![CDATA[INCLUDEPICTURE "http://x.example/p.png"]]>'))).toMatch(/internet/);
+    const blad = (f: string) => zip([{ naam: 'xl/worksheets/sheet1.xml', inhoud: `<worksheet><c><f>${f}</f></c></worksheet>` }]);
+    expect(officeRisico(blad('cmd&#124;\' /c calc\'!A1'))).toMatch(/internet/);
+    // UTF-16 of een andere codering: niet te controleren, dus weigeren.
+    const utf16 = '\uFEFF' + rels('Internal');
+    expect(officeRisico(zip([doc, { naam: 'word/_rels/settings.xml.rels', inhoud: utf16.split('').join('\u0000') }]))).toMatch(/geen geldig/);
+    expect(officeRisico(zip([doc, { naam: 'word/_rels/settings.xml.rels', inhoud: '<?xml version="1.0" encoding="UTF-16"?>' + rels('Internal') }]))).toMatch(/geen geldig/);
+    expect(officeRisico(zip([doc, { naam: 'word/_rels/settings.xml.rels', inhoud: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + rels('Internal') }]))).toBeNull();
+  });
+
+  it('pdf met een XFA-formulier weigeren we', () => {
+    expect(pdfRisico(Buffer.from('%PDF-1.7\n1 0 obj << /AcroForm << /XFA 12 0 R >> >> endobj'))).toBeTruthy();
+    expect(pdfRisico(Buffer.from('%PDF-1.7\n1 0 obj << /AcroForm << /X#46A 12 0 R >> >> endobj'))).toBeTruthy();
+  });
+
   it('pdf met duizenden lege streams zonder obj is binnen de tijd', () => {
     const pdf = Buffer.from('%PDF-1.7\n' + 'stream\nendstream\n'.repeat(200_000) + '%%EOF', 'latin1');
     const t = Date.now();
