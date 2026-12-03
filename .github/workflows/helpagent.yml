@@ -40,12 +40,15 @@ concurrency:
 
 jobs:
   evaluatie:
+    # Draait code uit de PR (npm ci, scripts). Daarom alleen leesrechten en geen token in de
+    # omgeving; het label zet de aparte job 'label', die geen PR-code draait.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
-      pull-requests: write
+    outputs:
+      risico: ${{ steps.risico.outputs.risico }}
     services:
       postgres:
         image: postgres:16
@@ -62,11 +65,11 @@ jobs:
     env:
       DATABASE_URL: postgres://qbicle:qbicle@localhost:5432/qbicle
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_HELPAGENT }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -79,16 +82,6 @@ jobs:
           npm run -s helpagent:risico -- --basis "origin/${{ github.base_ref }}" --samenvatting "$RUNNER_TEMP/risico.md" --uitkomst "$RUNNER_TEMP/risico.json"
           cat "$RUNNER_TEMP/risico.md" >> "$GITHUB_STEP_SUMMARY"
           echo "risico=$(jq -r .risico "$RUNNER_TEMP/risico.json")" >> "$GITHUB_OUTPUT"
-
-      - name: Risicolabel zetten
-        if: steps.risico.outputs.risico != 'geen' && github.event.pull_request.head.repo.full_name == github.repository
-        run: |
-          gh label create 'helpagent:groen' --color 0e8a16 --description 'Alleen zoekwoorden of spelling (docs/helpagent.md)' --force
-          gh label create 'helpagent:oranje' --color fbca04 --description 'Nieuwe uitleg: een mens keurt (docs/helpagent.md)' --force
-          gh label create 'helpagent:rood' --color d93f0b --description 'Juridisch, score, klantactie of prijs: mens + primaire bron (docs/helpagent.md)' --force
-          nr='${{ github.event.pull_request.number }}'
-          gh pr edit "$nr" --remove-label 'helpagent:groen' --remove-label 'helpagent:oranje' --remove-label 'helpagent:rood' || true
-          gh pr edit "$nr" --add-label "helpagent:${{ steps.risico.outputs.risico }}"
 
       - name: Droge test (zonder model, gratis)
         run: npm run -s helpagent:eval -- droog
@@ -117,6 +110,33 @@ jobs:
           name: testset-helpagent
           path: rapporten/assistent-testset-*
           retention-days: 14
+
+  label:
+    # Zet het risicolabel. Geen checkout en geen PR-code; de uitkomst van 'evaluatie' komt alleen
+    # binnen als een van de vier vaste waarden.
+    needs: evaluatie
+    if: >-
+      always() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["groen","oranje","rood"]'), needs.evaluatie.outputs.risico)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NR: ${{ github.event.pull_request.number }}
+      RISICO: ${{ needs.evaluatie.outputs.risico }}
+    steps:
+      - name: Risicolabel zetten
+        run: |
+          case "$RISICO" in groen|oranje|rood) ;; *) echo "Onbekend risico"; exit 1 ;; esac
+          gh label create 'helpagent:groen' --color 0e8a16 --description 'Alleen zoekwoorden of spelling (docs/helpagent.md)' --force
+          gh label create 'helpagent:oranje' --color fbca04 --description 'Nieuwe uitleg: een mens keurt (docs/helpagent.md)' --force
+          gh label create 'helpagent:rood' --color d93f0b --description 'Juridisch, score, klantactie of prijs: mens + primaire bron (docs/helpagent.md)' --force
+          gh pr edit "$NR" --remove-label 'helpagent:groen' --remove-label 'helpagent:oranje' --remove-label 'helpagent:rood' || true
+          gh pr edit "$NR" --add-label "helpagent:$RISICO"
 
   concepten:
     if: github.event_name != 'pull_request'

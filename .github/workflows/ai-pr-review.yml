@@ -18,6 +18,11 @@ name: AI-securityreview per PR
 #   Wijzigingen in .github/ en .claude/ blijven daarom altijd mensenwerk. De poort is een
 #   extra drempel naast menselijke review, geen vervanging.
 #
+# Kosten (docs/modelkeuze.md): Opus met inspanning high alleen bij gevoelige onderdelen,
+# anders Sonnet met medium, en een budgetplafond per review. Een eerder oordeel hergebruiken
+# doen we bewust niet: elke workflow schrijft als github-actions[bot], dus een opmerking is geen
+# betrouwbaar bewijs van een eerdere review (securityreview PR 187).
+#
 # Aanzetten: repository-secret ANTHROPIC_API_KEY (dezelfde als de wekelijkse review) en
 # repository-variabele QBICLE_PR_REVIEW=aan. Zonder die variabele slaat hij over.
 #
@@ -85,8 +90,15 @@ jobs:
           git diff "$basis...HEAD" > review/pr.diff
           git show "$basis:.claude/agents/architect.md" > review/architect.md
           wc -l < review/pr.diff
-          gevoelig=nee
-          if git -c core.quotePath=false diff --name-only "$basis...HEAD" | grep -qE '^(apps/api|apps/cockpit|packages/(koppelingen|scanner|worker|poortscan|platform|ontvangst|connector))/|^db/|^\.github/|^\.claude/|auth|sessie|betal|mollie|webhook'; then gevoelig=ja; fi
+          # Faalt veilig: standaard zwaar (Opus, high). Alleen als ELK gewijzigd bestand tekst,
+          # documentatie, een test of een afbeelding is, licht (Sonnet, medium). Nieuwe pakketten
+          # vallen zo vanzelf onder zwaar. Instructiebestanden (.claude/, CLAUDE.md) zijn nooit licht.
+          gevoelig=ja
+          if ! git -c core.quotePath=false diff --name-only "$basis...HEAD" \
+               | grep -qvE '^docs/.*\.(md|png|jpe?g|svg)$|^[^/]+\.md$|^packages/help/artikelen/[a-z0-9-]+\.md$|\.test\.ts$'; then
+            gevoelig=nee
+          fi
+          if git -c core.quotePath=false diff --name-only "$basis...HEAD" | grep -qE '(^|/)CLAUDE(\.local)?\.md$|(^|/)AGENTS\.md$'; then gevoelig=ja; fi
           echo "gevoelig=$gevoelig" >> "$GITHUB_OUTPUT"
           # Claude Code laadt projectinstellingen, hooks en instructies uit de werkmap. Zet die
           # terug op de basisbranch, zodat een PR geen eigen hooks of regels laat meedraaien.
@@ -100,9 +112,12 @@ jobs:
           # Eigen token meegeven: anders haalt de action via OIDC een GitHub App-token op
           # (vraagt id-token: write). De rechten blijven die van deze job.
           github_token: ${{ github.token }}
-          # Zwaar model alleen als de PR gevoelige onderdelen raakt.
+          # Zwaar model alleen als de PR gevoelige onderdelen raakt (docs/modelkeuze.md).
+          # Budgetplafond per review: een gewone review kost $0,25 tot $0,40; daarboven is iets mis.
           claude_args: >-
             --model ${{ steps.diff.outputs.gevoelig == 'ja' && 'opus' || 'sonnet' }}
+            --effort ${{ steps.diff.outputs.gevoelig == 'ja' && 'high' || 'medium' }}
+            --max-budget-usd ${{ steps.diff.outputs.gevoelig == 'ja' && '3' || '1.5' }}
             --allowedTools "Read,Glob,Grep,Write" --max-turns 40
             --settings '{"disableAllHooks":true}'
           prompt: |
@@ -151,7 +166,7 @@ jobs:
       - name: Agentjob geslaagd
         if: needs.review.result != 'success'
         run: |
-          echo "De agentjob is niet geslaagd (${{ needs.review.result }}): fork-PR, ontbrekende sleutel, gereserveerde bestanden of een ongeldige review. Zie de job 'Architect-review (agent)'." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "De agentjob is niet geslaagd (${{ needs.review.result }}): fork-PR, ontbrekende sleutel, gereserveerde bestanden, een ongeldige review, het budgetplafond gehaald of geen API-tegoed. Zie de job 'Architect-review (agent)'." | tee -a "$GITHUB_STEP_SUMMARY"
           exit 1
       - uses: actions/download-artifact@v7
         with:

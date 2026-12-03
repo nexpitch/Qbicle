@@ -51,7 +51,7 @@ Vuistregels voor elke API-aanroep in code of workflows:
 
 | Plek | Model nu | Invoer per aanroep | Hoe vaak | Live nodig? | Batch? | Caching? | Kan lichter? |
 |---|---|---|---|---|---|---|---|
-| Architect-review per PR (`.github/workflows/ai-pr-review.yml`, Claude Code) | Opus bij gevoelige paden (75% van de PR's), anders Sonnet | diff + agentdefinitie + gelezen code; 7 tot 11 beurten | elke push op een PR, 3-12: 20 runs | ja, poort voor mergen | nee (agent met tools) | Claude Code cachet zelf | inspanning expliciet, oordeel hergebruiken bij ongewijzigde diff, budgetplafond (voorstel) |
+| Architect-review per PR (`.github/workflows/ai-pr-review.yml`, Claude Code) | Opus (high), tenzij de PR alleen docs, tekst of tests raakt: dan Sonnet (medium) | diff + agentdefinitie + gelezen code; 7 tot 11 beurten | elke push op een PR, 3-12: 20 runs | ja, poort voor mergen | nee (agent met tools) | Claude Code cachet zelf | gedaan 3-12: inspanning expliciet (Opus high, Sonnet medium), budgetplafond $3/$1,50 (oordeel hergebruiken afgewezen: niet veilig te bewijzen) |
 | Wekelijkse AI-securityreview (`ai-securityreview.yml`, Claude Code) | standaardmodel van de action, niet vastgezet | hele repo, tot 80 beurten | maandag, nog niet gedraaid | nee | nee (agent) | Claude Code cachet zelf | Opus met high vastzetten plus budgetplafond (voorstel) |
 | Assistent: vraag over eigen situatie (`packages/assistent`) | Sonnet 5.5, effort low | systeem + tools (gecachet) + max. 6 eerdere beurten; max. 5 rondes | per klantvraag, cap $2 per organisatie per maand | ja | nee | ja | al goed ingericht |
 | Assistent: helpvraag uit kennisbank | Haiku 5.5 | systeem (gecachet) + 3 artikelen | per klantvraag | ja | nee | ja | al goed ingericht |
