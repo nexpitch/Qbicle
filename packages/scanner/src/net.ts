@@ -32,6 +32,11 @@ export interface Net {
   dnssec(name: string): Promise<DnssecStatus | null>;
   /** Nameservers (NS) van een zone. Optioneel: alleen voor de bewaking (wie beheert de DNS). */
   resolveNs?(name: string): Promise<string[]>;
+  /**
+   * TXT-records van een naam, rechtstreeks gevraagd aan deze DNS-servers (geen cache ertussen).
+   * Optioneel: alleen voor "controleer nu" (zie verseTxtNet). Leeg = geen record.
+   */
+  resolveTxtBij?(servers: string[], name: string): Promise<string[]>;
   tlsHandshake(host: string, port?: number): Promise<TlsInfo>;
   /**
    * Accepteert de server nog TLS 1.0 en 1.1? Per versie één gewone verbinding
@@ -283,6 +288,16 @@ export function createNodeNet(opts: NodeNetOptions = {}): Net {
     async resolveNs(name) {
       return orEmpty(ask((r) => r.resolveNs(name)));
     },
+    async resolveTxtBij(servers, name) {
+      const direct = new dnsp.Resolver({ timeout: Math.min(timeoutMs, 4000), tries: 1 });
+      direct.setServers(servers);
+      try {
+        return (await direct.resolveTxt(name)).map((chunks) => chunks.join(''));
+      } catch (e) {
+        if (NO_DATA.has((e as NodeJS.ErrnoException).code ?? '')) return [];
+        throw e;
+      }
+    },
     async resolveCaa(name) {
       const recs = await orEmpty(ask((r) => r.resolveCaa(name)));
       return recs.map((r) => {
@@ -440,6 +455,57 @@ export function createNodeNet(opts: NodeNetOptions = {}): Net {
         req.once('error', reject);
         req.end();
       }));
+    },
+  };
+}
+
+/**
+ * Voor "Ik heb het gedaan, controleer nu": vraagt TXT-records (DMARC, SPF, MTA-STS...) eerst
+ * rechtstreeks aan de nameservers van het domein. Een gewone resolver bewaart een antwoord zo
+ * lang als de TTL zegt (vaak een uur), en een "bestaat niet" soms nog langer. Zonder dit zou
+ * een klant die net iets aanpaste nog de oude waarde te zien krijgen.
+ *
+ * Geven de nameservers een record, dan telt dat (het is wat er nu echt staat). Geven ze niets
+ * of lukt het niet, dan vragen we het zoals altijd via de resolver; zo werkt een _dmarc-naam
+ * die met een CNAME naar een andere partij wijst ook. Alleen publieke adressen.
+ */
+export function verseTxtNet(base: Net): Net {
+  if (!base.resolveTxtBij || !base.resolveNs) return base;
+  const bij = base.resolveTxtBij.bind(base);
+  const ns = base.resolveNs.bind(base);
+  const zones = new Map<string, Promise<string[] | null>>();
+
+  /** IPv4-adressen van de nameservers van de zone waar de naam onder valt; null = niet gevonden. */
+  async function nameservers(name: string): Promise<string[] | null> {
+    const labels = name.replace(/\.$/, '').toLowerCase().split('.');
+    for (let i = 0; i < labels.length - 1; i++) {
+      const zone = labels.slice(i).join('.');
+      if (!zones.has(zone)) {
+        zones.set(
+          zone,
+          (async () => {
+            const hosts = await ns(zone).catch(() => [] as string[]);
+            if (!hosts.length) return null;
+            const ips = (await Promise.all(hosts.slice(0, 4).map((h) => base.resolveAddresses(h).catch(() => [] as string[])))).flat();
+            return [...new Set(ips.filter((ip) => !ip.includes(':') && isPublicIp(ip)))].slice(0, 4);
+          })(),
+        );
+      }
+      const ips = await zones.get(zone)!;
+      if (ips) return ips.length ? ips : null;
+    }
+    return null;
+  }
+
+  return {
+    ...base,
+    async resolveTxt(name) {
+      const ips = await nameservers(name).catch(() => null);
+      if (ips) {
+        const vers = await bij(ips, name).catch(() => [] as string[]);
+        if (vers.length) return vers;
+      }
+      return base.resolveTxt(name);
     },
   };
 }

@@ -27,6 +27,18 @@ type UserActor = Actor & { userId: string };
 export const HERCONTROLE_AFKOEL_SECONDEN = 60;
 /** Zo lang tonen we de uitkomst van een hercontrole op de assetpagina. */
 const TOON_MINUTEN = 120;
+/**
+ * Zien we na "controleer nu" een DNS-wijziging nog niet, dan controleren we vanzelf nog
+ * zo vaak opnieuw, na zoveel minuten. Daarna nemen we het mee in de volgende scan.
+ * (Een DNS-wijziging is meestal binnen een uur overal zichtbaar; een oud "bestaat niet"
+ * kan bij sommige providers langer in de cache blijven.)
+ */
+export const AUTO_HERCONTROLE_MINUTEN = [15, 60] as const;
+
+/** Checks die op DNS leunen: daar speelt de vertraging van caches (TTL). */
+export function isDnsCheck(checkKey: string): boolean {
+  return checkKey.startsWith('mail.') || checkKey.startsWith('dns.');
+}
 
 export interface HercontroleView {
   scanId: string;
@@ -36,6 +48,12 @@ export interface HercontroleView {
   uitkomst: 'opgelost' | 'nog-open' | 'onbekend' | null;
   tekst: string;
   at: Date;
+  /** Wat de check letterlijk zag (bijv. het DMARC-record); null = niet bekend. [] = niets gevonden. */
+  gemeten: string[] | null;
+  /** Is dat nog precies wat de vorige controle zag? null = geen vorige meting om mee te vergelijken. */
+  zelfdeAlsVorige: boolean | null;
+  /** Wanneer we vanzelf opnieuw controleren (alleen bij DNS-checks die nog open staan). */
+  volgendeControle: Date | null;
 }
 
 /** Domeinchecks hangen af van DNSSEC: is die kapot, dan zijn hun antwoorden niet te vertrouwen. */
@@ -72,13 +90,16 @@ export async function requestRecheck(p: Platform, actor: UserActor, organization
   if (f.opted_out) throw new PlatformError('conflict', 'Voor dit domein is gevraagd het niet te scannen.');
 
   // Loopt er al een scan van dit domein, dan neemt die deze bevinding ook mee (of het is dezelfde hercontrole).
+  // Een automatische hercontrole die pas later begint, telt niet als lopend: die halen we naar voren.
   const running = await one<{ id: string; status: HercontroleView['status']; created_at: Date; finding_id: string | null; check_keys: string[] | null }>(
     p.pool,
-    "SELECT id, status, created_at, finding_id, check_keys FROM scan WHERE domain_id = $1 AND status IN ('wachtrij', 'bezig') ORDER BY created_at LIMIT 1",
+    `SELECT id, status, created_at, finding_id, check_keys FROM scan
+      WHERE domain_id = $1 AND status IN ('wachtrij', 'bezig') AND (niet_voor IS NULL OR niet_voor <= now())
+      ORDER BY created_at LIMIT 1`,
     [f.domain_id],
   );
   if (running && (!running.check_keys || running.check_keys.includes(f.check_key))) {
-    return { scanId: running.id, findingId: f.id, status: running.status, uitkomst: null, tekst: tekstVoor(running.status, null), at: running.created_at };
+    return leeg(running.id, f.id, running.status, running.created_at);
   }
   const recent = await one<{ wacht: number }>(
     p.pool,
@@ -95,7 +116,7 @@ export async function requestRecheck(p: Platform, actor: UserActor, organization
     const n = await one<{ n: number }>(
       p.pool,
       `SELECT count(*)::int AS n FROM scan s JOIN domain d ON d.id = s.domain_id
-        WHERE d.organization_id = $1 AND s.finding_id IS NOT NULL AND s.created_at > now() - interval '30 days'`,
+        WHERE d.organization_id = $1 AND s.finding_id IS NOT NULL AND s.trigger = 'handmatig' AND s.created_at > now() - interval '30 days'`,
       [organizationId],
     );
     if ((n?.n ?? 0) >= basis.hercontrolesPerMaand) {
@@ -106,28 +127,61 @@ export async function requestRecheck(p: Platform, actor: UserActor, organization
     }
   }
   await hit(p.pool, LIMITS.hercontrolePerDomein, f.domain_id);
-  const s = await one<{ id: string; status: HercontroleView['status']; created_at: Date }>(
+  // Stond er al een automatische hercontrole voor later klaar, dan wordt dat deze (geen dubbele).
+  const naarVoren = await one<{ id: string; status: HercontroleView['status']; created_at: Date }>(
     p.pool,
-    `INSERT INTO scan (domain_id, trigger, max_level, requested_by, check_keys, finding_id)
-     VALUES ($1, 'handmatig', 1, $2, $3, $4) RETURNING id, status, created_at`,
-    [f.domain_id, actor.userId, checksVoor(f.check_key), f.id],
+    `UPDATE scan SET niet_voor = NULL, trigger = 'handmatig', requested_by = $2, created_at = now()
+      WHERE finding_id = $1 AND status = 'wachtrij' AND niet_voor > now() RETURNING id, status, created_at`,
+    [f.id, actor.userId],
   );
+  const s =
+    naarVoren ??
+    (await one<{ id: string; status: HercontroleView['status']; created_at: Date }>(
+      p.pool,
+      `INSERT INTO scan (domain_id, trigger, max_level, requested_by, check_keys, finding_id)
+       VALUES ($1, 'handmatig', 1, $2, $3, $4) RETURNING id, status, created_at`,
+      [f.domain_id, actor.userId, checksVoor(f.check_key), f.id],
+    ));
   await audit(p.pool, actor, {
     organizationId,
     action: 'scan.hercontrole',
     subject: s!.id,
     detail: { domein: f.domain_name, bevinding: f.title.slice(0, 200) },
   });
-  return { scanId: s!.id, findingId: f.id, status: s!.status, uitkomst: null, tekst: tekstVoor(s!.status, null), at: s!.created_at };
+  return leeg(s!.id, f.id, s!.status, s!.created_at);
 }
 
-function tekstVoor(status: HercontroleView['status'], uitkomst: HercontroleView['uitkomst']): string {
+function leeg(scanId: string, findingId: string, status: HercontroleView['status'], at: Date): HercontroleView {
+  return { scanId, findingId, status, uitkomst: null, tekst: tekstVoor(status, null), at, gemeten: null, zelfdeAlsVorige: null, volgendeControle: null };
+}
+
+/** Kloktijd in Nederland, bijv. "10:15". */
+export function klokNl(d: Date): string {
+  return new Intl.DateTimeFormat('nl-NL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Amsterdam' }).format(d);
+}
+
+export function tekstVoor(
+  status: HercontroleView['status'],
+  uitkomst: HercontroleView['uitkomst'],
+  extra: { dns?: boolean; zelfdeAlsVorige?: boolean | null; volgendeControle?: Date | null } = {},
+): string {
   if (status === 'wachtrij') return 'De controle staat klaar en begint zo.';
   if (status === 'bezig') return 'We controleren het nu. Dit duurt meestal een paar seconden.';
   if (status === 'mislukt') return 'De controle is niet gelukt door een storing. Probeer het over een paar minuten opnieuw.';
   if (uitkomst === 'opgelost') return 'Opgelost. Goed gedaan!';
-  if (uitkomst === 'nog-open')
-    return 'We zien het nog niet. Een DNS-wijziging kan tot een uur duren voordat hij overal zichtbaar is. Controleer of je hem hebt opgeslagen en probeer het later nog eens.';
+  if (uitkomst === 'nog-open') {
+    if (!extra.dns) return 'We zien het nog niet. Controleer of je de wijziging hebt opgeslagen en probeer het later nog eens.';
+    const vanzelf = extra.volgendeControle
+      ? ` We controleren om ${klokNl(extra.volgendeControle)} vanzelf opnieuw; je hoeft niets te doen.`
+      : ' We nemen het vanzelf mee in de volgende scan.';
+    const begin =
+      extra.zelfdeAlsVorige === true
+        ? 'We zien nog de oude waarde. Net aangepast? Een DNS-wijziging kan tot enkele uren duren voordat hij overal zichtbaar is.'
+        : extra.zelfdeAlsVorige === false
+          ? 'We zien een andere waarde dan eerst, maar die lost dit nog niet op. Vergelijk hieronder wat we zien met wat je hebt ingesteld.'
+          : 'We zien het nog niet. Net aangepast? Een DNS-wijziging kan tot enkele uren duren voordat hij overal zichtbaar is.';
+    return `${begin}${vanzelf}`;
+  }
   return 'We konden het nu niet controleren. Dat zegt niets over of het goed staat; probeer het later nog eens.';
 }
 
@@ -138,19 +192,95 @@ interface ScanRow {
   created_at: Date;
   resolved: boolean;
   outcome: string | null;
+  check_key: string;
+  gemeten: unknown;
+  vorige: unknown;
 }
 
-function toView(r: ScanRow): HercontroleView {
+const tekstLijst = (x: unknown): string[] | null => (Array.isArray(x) ? x.filter((v): v is string => typeof v === 'string') : null);
+const normaal = (xs: string[]) => [...new Set(xs.map((x) => x.replace(/\s+/g, ' ').trim().toLowerCase()))].sort().join('\n');
+
+function toView(r: ScanRow, volgendeControle: Date | null = null): HercontroleView {
   const uitkomst: HercontroleView['uitkomst'] =
     r.status === 'klaar' ? (r.resolved ? 'opgelost' : r.outcome === 'ok' || r.outcome === 'finding' ? 'nog-open' : 'onbekend') : r.status === 'mislukt' ? 'onbekend' : null;
-  return { scanId: r.id, findingId: r.finding_id, status: r.status, uitkomst, tekst: tekstVoor(r.status, uitkomst), at: r.created_at };
+  const gemeten = uitkomst === 'opgelost' || uitkomst === 'nog-open' ? tekstLijst(r.gemeten) : null;
+  const vorige = tekstLijst(r.vorige);
+  const zelfdeAlsVorige = gemeten && vorige ? normaal(gemeten) === normaal(vorige) : null;
+  const volgende = uitkomst === 'nog-open' ? volgendeControle : null;
+  const dns = isDnsCheck(r.check_key);
+  return {
+    scanId: r.id,
+    findingId: r.finding_id,
+    status: r.status,
+    uitkomst,
+    tekst: tekstVoor(r.status, uitkomst, { dns, zelfdeAlsVorige, volgendeControle: volgende }),
+    at: r.created_at,
+    gemeten,
+    zelfdeAlsVorige,
+    volgendeControle: volgende,
+  };
 }
 
+/** De letterlijke meting van een check in een scan (scan.progress), voor één asset. */
+const gemetenSql = (scan: string) => `
+  (SELECT x->'gemeten' FROM jsonb_array_elements(COALESCE(${scan}.progress->'controles', '[]'::jsonb)) x
+    WHERE x->>'key' = f.check_key AND x->>'asset' = regexp_replace(a.value, '^https?://|/$', '', 'g') AND x ? 'gemeten' LIMIT 1)`;
+
 const scanViewSql = (distinct = '') => `
-  SELECT ${distinct} s.id, s.finding_id, s.status, s.created_at,
+  SELECT ${distinct} s.id, s.finding_id, s.status, s.created_at, f.check_key,
          (f.resolved_scan_id = s.id) AS resolved,
-         (SELECT c.outcome FROM check_run c WHERE c.scan_id = s.id AND c.asset_id = f.asset_id AND c.check_key = f.check_key LIMIT 1) AS outcome
+         (SELECT c.outcome FROM check_run c WHERE c.scan_id = s.id AND c.asset_id = f.asset_id AND c.check_key = f.check_key LIMIT 1) AS outcome,
+         ${gemetenSql('s')} AS gemeten,
+         (SELECT ${gemetenSql('v')} FROM scan v
+           WHERE v.domain_id = s.domain_id AND v.status = 'klaar' AND v.id <> s.id AND v.finished_at <= COALESCE(s.started_at, now())
+             AND ${gemetenSql('v')} IS NOT NULL
+           ORDER BY v.finished_at DESC LIMIT 1) AS vorige
     FROM scan s JOIN finding f ON f.id = s.finding_id JOIN asset a ON a.id = f.asset_id`;
+
+/** Automatische hercontroles die nog moeten beginnen, per bevinding. */
+async function geplandeHercontroles(p: Platform, findingIds: string[]): Promise<Map<string, Date>> {
+  if (!findingIds.length) return new Map();
+  const rows = await many<{ finding_id: string; niet_voor: Date }>(
+    p.pool,
+    `SELECT finding_id, min(niet_voor) AS niet_voor FROM scan
+      WHERE finding_id = ANY($1::uuid[]) AND status = 'wachtrij' AND niet_voor > now() GROUP BY finding_id`,
+    [findingIds],
+  );
+  return new Map(rows.map((r) => [r.finding_id, r.niet_voor]));
+}
+
+/**
+ * Na een hercontrole die een DNS-wijziging nog niet zag: plan vanzelf een volgende
+ * (na 15 minuten, daarna na een uur). Telt niet mee voor de grens van het basisaccount.
+ * Geeft het tijdstip terug, of null als er niets gepland is.
+ */
+export async function planAutoHercontrole(pool: Platform['pool'], scanId: string): Promise<Date | null> {
+  const s = await one<{ finding_id: string | null; domain_id: string; check_keys: string[] | null; check_key: string; open: boolean; outcome: string | null }>(
+    pool,
+    `SELECT s.finding_id, s.domain_id, s.check_keys, f.check_key, (f.resolved_at IS NULL AND f.accepted_at IS NULL) AS open,
+            (SELECT c.outcome FROM check_run c WHERE c.scan_id = s.id AND c.asset_id = f.asset_id AND c.check_key = f.check_key LIMIT 1) AS outcome
+       FROM scan s JOIN finding f ON f.id = s.finding_id WHERE s.id = $1 AND s.status = 'klaar'`,
+    [scanId],
+  );
+  // Alleen als de check echt keek en de bevinding nog zag; "niet gecontroleerd" is geen reden om te denken dat het goed staat.
+  if (!s?.finding_id || !s.open || !isDnsCheck(s.check_key) || (s.outcome !== 'ok' && s.outcome !== 'finding')) return null;
+  const n = await one<{ n: number }>(
+    pool,
+    `SELECT count(*)::int AS n FROM scan WHERE finding_id = $1 AND trigger = 'bewaking' AND created_at > now() - interval '6 hours'`,
+    [s.finding_id],
+  );
+  const minuten = AUTO_HERCONTROLE_MINUTEN[n?.n ?? 0];
+  if (minuten === undefined) return null;
+  const r = await one<{ niet_voor: Date }>(
+    pool,
+    `INSERT INTO scan (domain_id, trigger, max_level, check_keys, finding_id, niet_voor)
+     SELECT $1, 'bewaking', 1, $2::text[], $3, now() + make_interval(mins => $4)
+      WHERE NOT EXISTS (SELECT 1 FROM scan WHERE finding_id = $3 AND status = 'wachtrij')
+     RETURNING niet_voor`,
+    [s.domain_id, s.check_keys ?? checksVoor(s.check_key), s.finding_id, minuten],
+  );
+  return r?.niet_voor ?? null;
+}
 
 /** Stand van één hercontrole (de assetpagina vraagt dit elke paar seconden op). */
 export async function getRecheck(p: Platform, userId: string, organizationId: string, scanId: string): Promise<HercontroleView> {
@@ -158,7 +288,8 @@ export async function getRecheck(p: Platform, userId: string, organizationId: st
   if (!isUuid(scanId)) throw notFound('Deze controle');
   const r = await one<ScanRow>(p.pool, `${scanViewSql()} WHERE s.id = $1 AND a.organization_id = $2`, [scanId, organizationId]);
   if (!r) throw notFound('Deze controle');
-  return toView(r);
+  const gepland = r.finding_id ? await geplandeHercontroles(p, [r.finding_id]) : new Map<string, Date>();
+  return toView(r, r.finding_id ? (gepland.get(r.finding_id) ?? null) : null);
 }
 
 // Op de assetpagina ----------------------------------------------------------------------------
@@ -171,10 +302,22 @@ export interface FindingOplossing {
   hercontrole: HercontroleView | null;
 }
 
+export interface NetOpgelost {
+  /** De titel van de bevinding (die beschrijft het probleem, bijv. "DMARC staat niet aan"). */
+  title: string;
+  at: Date;
+  /** Wat er nu goed is, in gewone taal (bijv. "DMARC staat aan"). */
+  klaar: string;
+  /** Dezelfde controle zag meteen de volgende stap (bijv. "alleen meekijken"): de actie daarvan. */
+  volgendeStap: string | null;
+  /** Wat de check letterlijk zag. */
+  gemeten: string[] | null;
+}
+
 export interface AssetOplossingen {
   perBevinding: Map<string, FindingOplossing>;
   /** Bevindingen die net door een hercontrole zijn opgelost (voor de melding bovenaan). */
-  netOpgelost: { title: string; at: Date }[];
+  netOpgelost: NetOpgelost[];
   dnsBeheer: string | null;
   /** Domein van het asset, voor de link "Waar staat mijn domein?". */
   domainId: string | null;
@@ -289,11 +432,13 @@ export async function getAssetOplossingen(
         p.pool,
         `${scanViewSql('DISTINCT ON (s.finding_id)')}
           WHERE s.finding_id = ANY($1::uuid[]) AND s.created_at > now() - make_interval(mins => $2)
+            AND (s.niet_voor IS NULL OR s.niet_voor <= now())
           ORDER BY s.finding_id, s.created_at DESC`,
         [findings.map((f) => f.id), TOON_MINUTEN],
       )
     : [];
-  const laatste = new Map(scans.map((s) => [s.finding_id!, toView(s)]));
+  const gepland = await geplandeHercontroles(p, open.map((f) => f.id));
+  const laatste = new Map(scans.map((s) => [s.finding_id!, toView(s, gepland.get(s.finding_id!) ?? null)]));
 
   const perBevinding = new Map<string, FindingOplossing>();
   for (const f of open) {
@@ -306,9 +451,51 @@ export async function getAssetOplossingen(
       hercontrole: laatste.get(f.id) ?? null,
     });
   }
-  const netOpgelost = findings
+  const netOpgelost: NetOpgelost[] = findings
     .filter((f) => f.resolved_at && laatste.get(f.id)?.uitkomst === 'opgelost')
-    .map((f) => ({ title: f.title, at: f.resolved_at! }));
+    .map((f) => {
+      // Zag dezelfde controle meteen iets nieuws (DMARC staat aan, maar alleen op meekijken)? Dan is dit stap 1.
+      const volgende = open.find((o) => o.check_key === f.check_key && o.finding_key !== f.finding_key);
+      const actie = volgende ? WEIGHTS[volgende.finding_key]?.action : undefined;
+      return {
+        title: f.title,
+        at: f.resolved_at!,
+        klaar: klaarTekst(f.finding_key, f.title),
+        volgendeStap: volgende ? (actie && ACTIONS[actie] ? ACTIONS[actie].title : volgende.title) : null,
+        gemeten: laatste.get(f.id)?.gemeten ?? null,
+      };
+    });
   return { perBevinding, netOpgelost, dnsBeheer: dns.dns?.naam ?? null, domainId: a.domain_id };
 }
 
+
+/**
+ * Wat er goed is nadat een bevinding is opgelost. De titel van een bevinding beschrijft het
+ * probleem ("DMARC staat niet aan"); "Opgelost: DMARC staat niet aan" leest alsof het nog uit staat.
+ */
+const KLAAR: Record<string, string> = {
+  'dmarc.missing': 'DMARC staat aan',
+  'dmarc.missing_no_mail': 'DMARC staat aan',
+  'dmarc.multiple': 'Er staat nu één DMARC-record',
+  'dmarc.syntax': 'Het DMARC-record heeft nu een geldig beleid',
+  'dmarc.p_none': 'DMARC staat strenger dan alleen meekijken',
+  'dmarc.partial': 'DMARC geldt nu voor alle mail',
+  'dmarc.sp_none': 'Subdomeinen zijn nu ook beschermd door DMARC',
+  'dmarc.no_rua': 'Je krijgt nu DMARC-rapporten',
+  'spf.missing': 'SPF staat aan',
+  'spf.missing_no_mail': 'SPF staat aan',
+  'spf.multiple': 'Er staat nu één SPF-record',
+  'spf.syntax': 'Het SPF-record is nu geldig',
+  'spf.plus_all': 'SPF laat niet meer iedereen mailen uit jouw naam',
+  'spf.neutral_all': 'SPF zegt nu duidelijk wie er niet namens jou mag mailen',
+  'spf.no_all': 'SPF zegt nu duidelijk wie er niet namens jou mag mailen',
+  'spf.too_many_lookups': 'Het SPF-record blijft nu binnen de grens van 10 opzoekingen',
+  'spf.include_broken': 'Alle verwijzingen in het SPF-record werken nu',
+  'mtasts.missing': 'MTA-STS staat aan',
+  'mtasts.testing': 'MTA-STS staat nu op afdwingen',
+  'mtasts.mode_none': 'MTA-STS staat nu op afdwingen',
+};
+
+export function klaarTekst(findingKey: string, titel: string): string {
+  return KLAAR[findingKey] ?? `Dit is verholpen: "${titel}"`;
+}

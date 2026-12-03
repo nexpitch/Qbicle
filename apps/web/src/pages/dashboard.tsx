@@ -26,7 +26,7 @@ import { LijstBediening, LijstGroep } from './lijstbediening.tsx';
 import { ASSET_INDELINGEN, ASSET_SORTERINGEN, ASSET_STATUS, ASSET_STATUSSEN, filterAssets, groepeerAssets, groepZin, heeftLijstFilter, sorteerAssets, statusVan, telPerStatus, type LijstFilter } from '@qbicle/platform';
 import { Controle, controleTijd, datum, datumTijd, euroKort, FormError, Layout, tijd, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { DomeinScanBlok } from './scan.tsx';
-import { OplosBlok } from './oplossen.tsx';
+import { Gemeten, OplosBlok } from './oplossen.tsx';
 import { ChecklistVoortgang } from './acties.tsx';
 import type { Checklist, Pakketgrens, Startgids } from '@qbicle/platform';
 import { StartgidsKaart } from './startgids.tsx';
@@ -1463,8 +1463,19 @@ export function AssetPage(
       <section class="card stack" aria-labelledby="bev-kop">
         <h2 id="bev-kop">Te doen</h2>
         {props.opl?.netOpgelost.map((o) => (
-          <p class="melding ok" role="status">
-            ✓ Opgelost: {o.title}. Goed gedaan!
+          <p class="melding ok hercontrole" role="status">
+            <span class="stack-xs">
+              {o.volgendeStap ? (
+                <span>
+                  ✓ <b>Stap klaar: {o.klaar}.</b> Volgende stap: {o.volgendeStap.charAt(0).toLowerCase() + o.volgendeStap.slice(1)}. Dat staat hieronder.
+                </span>
+              ) : (
+                <span>
+                  ✓ <b>Opgelost: {o.klaar}.</b> Goed gedaan!
+                </span>
+              )}
+              {o.gemeten ? <Gemeten regels={o.gemeten} /> : null}
+            </span>
           </p>
         ))}
         {n ? (
