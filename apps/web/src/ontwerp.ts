@@ -1,7 +1,7 @@
 /**
- * Ontwerp v0.8 (lichte dashboardstijl met verhaalplaat, besluit Erik 2-12-2026), stap 1.
- * Vlag QBICLE_ONTWERP_V08: leeg of 'uit' = huidige stijl, 'aan' = voor iedereen in de klantomgeving,
- * of een lijst organisatie-id's (komma's) voor een bèta. Alleen een extra stijllaag (static/v08.css),
+ * Ontwerp v0.8 (lichte dashboardstijl met verhaalplaat, besluit Erik 2-12-2026).
+ * Vlag QBICLE_ONTWERP_V08: leeg of 'uit' = huidige stijl, 'aan' = voor iedereen in de klantomgeving en het
+ * partnerportaal, of een lijst organisatie-id's (komma's) voor een bèta; een IT-partner is ook een organisatie. Alleen een extra stijllaag (static/v08.css),
  * geen andere opbouw of tekst. Zie docs/ontwerp-v08.md.
  */
 export function ontwerpV08Aan(organizationId?: string | null, env: Record<string, string | undefined> = process.env): boolean {

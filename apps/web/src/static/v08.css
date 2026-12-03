@@ -209,3 +209,29 @@ h3 { font-weight: 650; }
   .vb-woord { display: none; }
   .vb-opgelost { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; display: flex; align-items: baseline; gap: 10px; }
 }
+
+/* ── Stap 3: partnerportaal ─────────────────────────────────────── */
+/* De drie kerncijfers bovenaan "Je klanten" als één donkere plaat met glasvakken, net als de verhaalplaat. */
+.pp-kpis {
+  position: relative; isolation: isolate; overflow: hidden; gap: 10px;
+  padding: clamp(14px, 2.4vw, 22px); border-radius: 24px;
+  background:
+    radial-gradient(70% 90% at 100% 0%, rgba(72, 191, 184, .20), transparent 60%),
+    radial-gradient(60% 80% at 0% 100%, rgba(3, 77, 108, .45), transparent 70%),
+    var(--vp-bg);
+  box-shadow: 0 30px 60px -36px rgba(10, 34, 51, .55);
+}
+.pp-kpis .kpi { background: var(--vp-glas); border: 1px solid var(--vp-lijn); color: var(--vp-fg); }
+.pp-kpis .kpi-main { border-top: 4px solid var(--vp-ok); }
+.pp-kpis .kpi:not(.kpi-main) { border-top: 4px solid var(--vp-lijn); }
+.pp-kpis .kpi-main.lvl-warn { border-top-color: var(--vp-warn); }
+.pp-kpis .kpi-main.lvl-crit { border-top-color: var(--vp-crit); }
+.pp-kpis .kpi-label { color: var(--vp-gedempt); }
+.pp-kpis .kpi-value { color: var(--vp-sterk); font-size: 2.6rem; }
+.pp-kpis .kpi-main.lvl-crit .kpi-value { color: var(--vp-crit); }
+.pp-kpis .kpi-main.lvl-warn .kpi-value { color: var(--vp-warn); }
+.pp-kpis .small, .pp-kpis .muted { color: var(--vp-zacht); }
+.pp-kpis :focus-visible { outline-color: var(--q-salie); }
+
+/* Urgentie per klant: groot en dun, zoals de meter. */
+.pp-getal { font-weight: 300; font-size: 2.3rem; letter-spacing: -.035em; }
