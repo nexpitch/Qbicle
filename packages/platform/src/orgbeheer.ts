@@ -1,7 +1,8 @@
 import { audit, type Actor } from './audit.ts';
 import { findPlan } from './catalog.ts';
 import type { Platform } from './context.ts';
-import { many, one, withTransaction } from './db.ts';
+import { many, one, withTransaction, type Queryable } from './db.ts';
+import { verplaatsDomeinIn } from './domains.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid, listOrganizationsForUser, type OrgListItem } from './organizations.ts';
 
@@ -247,4 +248,323 @@ export async function deleteOrganization(
     await q.query('DELETE FROM organization WHERE id = $1', [organizationId]);
   });
   return { name: info.name };
+}
+
+// Samenvoegen ------------------------------------------------------------------------
+
+/**
+ * Samenvoegen van twee organisaties met dezelfde naam (Erik, 3-12-2026: "is dit geen fout
+ * van in het begin?"). Een oude aanmeldfout (tot 30-11) maakte soms een tweede organisatie
+ * met dezelfde naam, waar daarna ook domeinen en scans in kwamen. Verwijderen mag dan niet
+ * (er staan gegevens in), dus voegen we samen:
+ *
+ * - Alles van de organisatie die verdwijnt (`van`) gaat naar de organisatie die blijft
+ *   (`naar`): domeinen met hun bevestiging, scans, assets en bevindingen, systemen, acties
+ *   met hun logboek, contactpersonen, koppelingen en instellingen.
+ * - Bestaat iets al in de organisatie die blijft (zelfde asset, zelfde instelling), dan
+ *   wint die van de organisatie die blijft. Er verdwijnt dus alleen wat dubbel was.
+ * - Daarna wordt de lege kopie verwijderd, met een regel in beide logboeken.
+ *
+ * Alleen de eigenaar van beide, alleen bij dezelfde naam, alleen klantorganisaties, en
+ * alleen als de kopie nooit betaald heeft en niemand anders erbij kan (dezelfde regels als
+ * bij verwijderen, behalve "leeg"). Alles in één transactie: lukt één stap niet, dan
+ * verandert er niets. Zonder aangevinkte bevestiging gebeurt er niets.
+ *
+ * Vlag (standaard uit):
+ *   QBICLE_ORG_SAMENVOEGEN=aan              voor iedereen
+ *   QBICLE_ORG_SAMENVOEGEN=<user-id>,...    alleen voor deze gebruikers (bèta)
+ */
+export function samenvoegenAan(userId?: string | null, env: Record<string, string | undefined> = process.env): boolean {
+  const v = (env.QBICLE_ORG_SAMENVOEGEN ?? '').trim();
+  if (!v || v === 'uit') return false;
+  if (v === 'aan') return true;
+  if (!userId) return false;
+  return v.split(',').map((x) => x.trim()).includes(userId);
+}
+
+export interface SamenvoegKant {
+  id: string;
+  name: string;
+  createdAt: Date;
+  domeinen: string[];
+  scans: number;
+  laatstGebruikt: Date | null;
+}
+
+export interface SamenvoegInfo {
+  /** De organisatie die verdwijnt. */
+  van: SamenvoegKant;
+  /** De organisatie die blijft. */
+  naar: SamenvoegKant;
+  /** Leeg = samenvoegen kan. Anders de redenen waarom niet, in gewone taal. */
+  blokkades: string[];
+  /** De kopie heeft een proefperiode die stopt (het pakket van `naar` blijft gelden). */
+  proefStopt: boolean;
+}
+
+/** Tabellen die we bij samenvoegen niet verplaatsen: per gebruiker, betalingen, partners, gebruik. */
+const NIET_VERPLAATSEN = new Set([
+  'membership',
+  'membership_blokkade',
+  'invitation',
+  'org_laatst_gebruikt',
+  'melding_gelezen',
+  'melding_gelezen_tot',
+  'subscription',
+  'payment',
+  'payment_customer',
+  'payment_mandate',
+  'invoice',
+  'vat_check',
+  'collection_item',
+  'collection_followup',
+  'partner_access',
+  'partner_profiel',
+  'partner_uitbetaling',
+  'partner_commissie',
+  'audit_order',
+  'agent_proposal',
+  'usage_daily',
+  'usage_limit_override',
+  'ai_call',
+  'deal',
+  // Apart en eerst, met ontdubbeling:
+  'domain',
+  'asset',
+  'asset_identifier',
+  // Alleen-toevoegen: wordt gekopieerd in plaats van verplaatst.
+  'action_task_log',
+]);
+
+async function kant(q: Queryable, userId: string, organizationId: string): Promise<SamenvoegKant & { kind: string }> {
+  const r = await one<{ id: string; name: string; kind: string; created_at: Date; domeinen: string[] | null; scans: number; at: Date | null }>(
+    q,
+    `SELECT o.id, o.name, o.kind, o.created_at,
+            (SELECT array_agg(name ORDER BY name) FROM domain WHERE organization_id = o.id) AS domeinen,
+            (SELECT count(*)::int FROM scan s JOIN domain d ON d.id = s.domain_id WHERE d.organization_id = o.id) AS scans,
+            (SELECT at FROM org_laatst_gebruikt WHERE user_id = $2 AND organization_id = o.id) AS at
+       FROM organization o WHERE o.id = $1`,
+    [organizationId, userId],
+  );
+  if (!r) throw notFound('Deze organisatie');
+  return { id: r.id, name: r.name, kind: r.kind, createdAt: r.created_at, domeinen: r.domeinen ?? [], scans: r.scans, laatstGebruikt: r.at };
+}
+
+/** Wat ervoor zorgt dat de kopie niet automatisch mag opgaan in de andere. */
+async function samenvoegBlokkades(q: Queryable, userId: string, vanId: string): Promise<{ blokkades: string[]; proef: boolean }> {
+  const c = await one<{
+    leden: number;
+    partners: number;
+    geld: number;
+    betaald: number;
+    audits: number;
+    voorstellen: number;
+    proef: number;
+  }>(
+    q,
+    `SELECT
+       (SELECT count(*)::int FROM membership WHERE organization_id = $1 AND user_id <> $2) AS leden,
+       (SELECT count(*)::int FROM partner_access WHERE (client_org_id = $1 OR partner_org_id = $1) AND revoked_at IS NULL) AS partners,
+       ((SELECT count(*) FROM payment WHERE organization_id = $1) + (SELECT count(*) FROM invoice WHERE organization_id = $1)
+        + (SELECT count(*) FROM payment_mandate WHERE organization_id = $1))::int AS geld,
+       (SELECT count(*)::int FROM subscription WHERE organization_id = $1 AND status IN ('actief', 'achterstallig', 'opgezegd')) AS betaald,
+       (SELECT count(*)::int FROM audit_order WHERE organization_id = $1) AS audits,
+       (SELECT count(*)::int FROM agent_proposal WHERE organization_id = $1) AS voorstellen,
+       (SELECT count(*)::int FROM subscription WHERE organization_id = $1 AND status = 'proef') AS proef`,
+    [vanId, userId],
+  );
+  const b: string[] = [];
+  if (c!.betaald) b.push('Op de organisatie die verdwijnt loopt een abonnement. Zeg dat eerst op bij Abonnement, of vraag support om te helpen.');
+  if (c!.geld) b.push('Bij de organisatie die verdwijnt horen betalingen, facturen of een machtiging. Die moeten we bewaren; neem contact op met support.');
+  if (c!.audits) b.push('Voor de organisatie die verdwijnt is een Qbicle Audit besteld; neem contact op met support.');
+  if (c!.leden) b.push(`Bij de organisatie die verdwijnt ${c!.leden === 1 ? 'kan nog 1 andere gebruiker' : `kunnen nog ${c!.leden} andere gebruikers`}. Haal ${c!.leden === 1 ? 'die' : 'hen'} daar eerst weg bij Account.`);
+  if (c!.partners) b.push('Bij de organisatie die verdwijnt is een IT-partner gekoppeld. Trek die toegang eerst in bij Account.');
+  if (c!.voorstellen) b.push('Bij de organisatie die verdwijnt staan supportgegevens die we moeten bewaren; neem contact op met support.');
+  return { blokkades: b, proef: c!.proef > 0 };
+}
+
+export async function organizationMergeInfo(p: Platform, userId: string, vanId: string, naarId: string): Promise<SamenvoegInfo> {
+  if (!isUuid(vanId) || !isUuid(naarId)) throw notFound('Deze organisatie');
+  await authorize(p.pool, userId, vanId, 'org:lezen');
+  await authorize(p.pool, userId, naarId, 'org:lezen');
+  const [van, naar] = await Promise.all([kant(p.pool, userId, vanId), kant(p.pool, userId, naarId)]);
+  const rollen = await many<{ organization_id: string; role: string }>(
+    p.pool,
+    'SELECT organization_id, role FROM membership WHERE user_id = $1 AND organization_id = ANY($2::uuid[])',
+    [userId, [vanId, naarId]],
+  );
+  const eigenaar = (id: string) => rollen.some((r) => r.organization_id === id && r.role === 'eigenaar');
+  const blokkades: string[] = [];
+  if (!samenvoegenAan(userId)) blokkades.push('Samenvoegen staat nog niet aan. Neem contact op met support, dan doen wij het voor je.');
+  if (vanId === naarId) blokkades.push('Kies twee verschillende organisaties.');
+  if (naamSleutel(van.name) !== naamSleutel(naar.name)) blokkades.push('Samenvoegen kan alleen bij twee organisaties met dezelfde naam.');
+  if (!eigenaar(vanId) || !eigenaar(naarId)) blokkades.push('Alleen wie van beide organisaties eigenaar is, kan ze samenvoegen.');
+  if (van.kind !== 'klant' || naar.kind !== 'klant') blokkades.push('Een partnerorganisatie voeg je samen via support.');
+  const dubbel = van.domeinen.filter((d) => naar.domeinen.includes(d));
+  if (dubbel.length) {
+    blokkades.push(`${dubbel.join(', ')} staat in allebei. Verwijder het eerst uit de organisatie die verdwijnt; daarna kun je samenvoegen.`);
+  }
+  const r = await samenvoegBlokkades(p.pool, userId, vanId);
+  blokkades.push(...r.blokkades);
+  const strip = ({ kind: _k, ...k }: SamenvoegKant & { kind: string }): SamenvoegKant => k;
+  return { van: strip(van), naar: strip(naar), blokkades, proefStopt: r.proef };
+}
+
+/** Unieke sleutels (alleen gewone kolommen) per tabel die organization_id bevatten. */
+async function uniekeSleutels(q: Queryable): Promise<Map<string, string[][]>> {
+  const rows = await many<{ tabel: string; kolommen: string[]; expressie: boolean }>(
+    q,
+    `SELECT c.relname AS tabel,
+            array(SELECT a.attname FROM unnest(i.indkey) k JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k WHERE k <> 0)::text[] AS kolommen,
+            (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL) AS expressie
+       FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE i.indisunique AND n.nspname = current_schema()`,
+  );
+  const m = new Map<string, string[][]>();
+  for (const r of rows) {
+    if (!r.kolommen.includes('organization_id')) continue;
+    // Een expressie-index (bijv. lower(naam)) of een index met WHERE kunnen we niet netjes
+    // vergelijken: dan vangt het savepoint een botsing op en blijft die tabel in de kopie.
+    if (r.expressie) continue;
+    m.set(r.tabel, [...(m.get(r.tabel) ?? []), r.kolommen.filter((k) => k !== 'organization_id')]);
+  }
+  return m;
+}
+
+const ident = (x: string) => `"${x.replace(/"/g, '""')}"`;
+
+export interface SamenvoegResultaat {
+  naar: string;
+  naam: string;
+  domeinen: number;
+  assets: number;
+  /** Tabellen waarvan iets is meegegaan, met het aantal rijen. */
+  verplaatst: Record<string, number>;
+}
+
+export async function mergeOrganizations(
+  p: Platform,
+  actor: UserActor,
+  vanId: string,
+  naarId: string,
+  bevestiging: { bevestigd?: boolean },
+): Promise<SamenvoegResultaat> {
+  const info = await organizationMergeInfo(p, actor.userId, vanId, naarId);
+  if (info.blokkades.length) throw new PlatformError('conflict', info.blokkades[0]!);
+  if (bevestiging.bevestigd !== true) {
+    throw new PlatformError('ongeldige_invoer', 'Vink aan dat je de twee organisaties wilt samenvoegen. Er is niets veranderd.');
+  }
+  return withTransaction(p.pool, async (q) => {
+    // Beide op slot, altijd in dezelfde volgorde (geen deadlock bij twee tegelijk).
+    await q.query('SELECT 1 FROM organization WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [[vanId, naarId]]);
+    const opnieuw = await samenvoegBlokkades(q, actor.userId, vanId);
+    const botsing = await one<{ n: number }>(
+      q,
+      'SELECT count(*)::int AS n FROM domain a JOIN domain b ON b.name = a.name WHERE a.organization_id = $1 AND b.organization_id = $2',
+      [vanId, naarId],
+    );
+    if (opnieuw.blokkades.length || botsing!.n > 0) {
+      throw new PlatformError('conflict', 'Er is net iets veranderd aan deze organisaties. Ververs de pagina. Er is niets samengevoegd.');
+    }
+
+    // 1. Domeinen, met hun scans, assets en bevindingen (zelfde logica als één domein verplaatsen).
+    const domeinen = await many<{ id: string }>(q, 'SELECT id FROM domain WHERE organization_id = $1 ORDER BY created_at', [vanId]);
+    let assets = 0;
+    for (const d of domeinen) assets += (await verplaatsDomeinIn(q, d.id, vanId, naarId)).length;
+
+    // 2. Assets zonder domein (handmatig, uit koppelingen). Een dubbele blijft achter.
+    const los = await many<{ id: string }>(
+      q,
+      `UPDATE asset a SET organization_id = $2
+        WHERE a.organization_id = $1
+          AND NOT EXISTS (SELECT 1 FROM asset x WHERE x.organization_id = $2 AND x.type = a.type AND x.value = a.value)
+        RETURNING a.id`,
+      [vanId, naarId],
+    );
+    const losIds = los.map((r) => r.id);
+    if (losIds.length) {
+      await q.query(
+        `DELETE FROM asset_identifier i WHERE i.asset_id = ANY($1::uuid[])
+           AND EXISTS (SELECT 1 FROM asset_identifier x WHERE x.organization_id = $2 AND x.type = i.type AND x.value = i.value AND x.scope = i.scope)`,
+        [losIds, naarId],
+      );
+      await q.query('UPDATE asset_identifier SET organization_id = $2 WHERE asset_id = ANY($1::uuid[])', [losIds, naarId]);
+    }
+    assets += losIds.length;
+
+    // 3. Al het andere dat naar de organisatie verwijst. De lijst komt uit de database zelf,
+    //    zodat een nieuwe tabel automatisch meegaat. Per tabel een savepoint: kan iets niet
+    //    mee (dubbel, of een tabel die niet gewijzigd mag worden), dan blijft het in de kopie.
+    const tabellen = await many<{ tabel: string }>(
+      q,
+      `SELECT DISTINCT c.conrelid::regclass::text AS tabel
+         FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+        WHERE c.contype = 'f' AND c.confrelid = 'organization'::regclass AND a.attname = 'organization_id'
+        ORDER BY 1`,
+    );
+    const sleutels = await uniekeSleutels(q);
+    const verplaatst: Record<string, number> = {};
+    const achtergebleven: Record<string, number> = {};
+    for (const { tabel } of tabellen) {
+      if (NIET_VERPLAATSEN.has(tabel)) continue;
+      const nietDubbel = (sleutels.get(tabel) ?? [])
+        .map(
+          (kol) =>
+            ` AND NOT EXISTS (SELECT 1 FROM ${ident(tabel)} x WHERE x.organization_id = $2${kol.map((k) => ` AND x.${ident(k)} IS NOT DISTINCT FROM t.${ident(k)}`).join('')})`,
+        )
+        .join('');
+      await q.query('SAVEPOINT samenvoegen_tabel');
+      try {
+        const r = await q.query(`UPDATE ${ident(tabel)} t SET organization_id = $2 WHERE t.organization_id = $1${nietDubbel}`, [vanId, naarId]);
+        await q.query('RELEASE SAVEPOINT samenvoegen_tabel');
+        if (r.rowCount) verplaatst[tabel] = r.rowCount;
+      } catch (err) {
+        await q.query('ROLLBACK TO SAVEPOINT samenvoegen_tabel');
+        // Alleen een botsing met wat er al is (23505) of een tabel die niet gewijzigd mag worden
+        // (P0001, trigger) is verwacht. Al het andere: alles terugdraaien, er verandert niets.
+        const code = (err as { code?: string }).code;
+        if (code !== '23505' && code !== 'P0001') throw err;
+      }
+      const rest = await one<{ n: number }>(q, `SELECT count(*)::int AS n FROM ${ident(tabel)} WHERE organization_id = $1`, [vanId]);
+      if (rest!.n) achtergebleven[tabel] = rest!.n;
+    }
+
+    // 4. Het actielogboek is alleen-toevoegen: kopiëren naar de organisatie die blijft.
+    const logKolommen = await many<{ column_name: string }>(
+      q,
+      `SELECT column_name FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'action_task_log'
+          AND column_name NOT IN ('id', 'organization_id') AND is_identity = 'NO' AND is_generated = 'NEVER'
+        ORDER BY ordinal_position`,
+    );
+    const kol = logKolommen.map((k) => ident(k.column_name)).join(', ');
+    const log = await q.query(
+      `INSERT INTO action_task_log (organization_id, ${kol}) SELECT $2, ${kol} FROM action_task_log WHERE organization_id = $1 ORDER BY seq`,
+      [vanId, naarId],
+    );
+    if (log.rowCount) verplaatst.action_task_log = log.rowCount;
+
+    // 5. Logboek en de lege kopie weg. Wat nog in de kopie staat, was dubbel.
+    const detail = {
+      van: vanId,
+      van_naam: info.van.name,
+      van_aangemaakt: info.van.createdAt.toISOString(),
+      naar: naarId,
+      domeinen: info.van.domeinen,
+      assets,
+      verplaatst,
+      // Wat in de kopie bleef omdat de organisatie die blijft het al had; verdwijnt met de kopie.
+      achtergebleven,
+      proef_gestopt: info.proefStopt,
+    };
+    await audit(q, actor, { organizationId: vanId, action: 'org.samengevoegd', subject: naarId, detail });
+    await audit(q, actor, { organizationId: naarId, action: 'org.samengevoegd', subject: vanId, detail });
+    await q.query('DELETE FROM organization WHERE id = $1', [vanId]);
+    await q.query(
+      `INSERT INTO org_laatst_gebruikt (user_id, organization_id) VALUES ($1, $2)
+       ON CONFLICT (user_id, organization_id) DO UPDATE SET at = now()`,
+      [actor.userId, naarId],
+    );
+    return { naar: naarId, naam: info.naar.name, domeinen: domeinen.length, assets, verplaatst };
+  });
 }

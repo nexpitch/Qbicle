@@ -34,6 +34,7 @@ export type AuditAction =
   | 'org.aangemaakt'
   | 'org.gewijzigd'
   | 'org.verwijderd'
+  | 'org.samengevoegd'
   | 'lid.rol_gewijzigd'
   | 'lid.verwijderd'
   | 'lid.geblokkeerd'

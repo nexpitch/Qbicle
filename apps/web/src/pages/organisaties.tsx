@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import type { OrgKeuze, OrgVerwijderInfo } from '@qbicle/platform';
+import { naamSleutel, type OrgKeuze, type OrgVerwijderInfo, type SamenvoegInfo } from '@qbicle/platform';
 import { controleTijd, datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -37,8 +37,30 @@ export function orgLabel(o: OrgKeuze, bovenaan: boolean): Label {
   return { kind: 'ok', tekst: 'In gebruik' };
 }
 
-export function KiesOrganisatiePage(props: { user: PageUser; orgs: OrgKeuze[]; verwijderd?: string | undefined; portalen?: NavOrg[] }) {
-  const dubbel = props.orgs.some((o) => o.zelfdeNaam);
+/**
+ * Groepen organisaties met dezelfde naam die de gebruiker zelf kan samenvoegen (eigenaar,
+ * klantorganisatie). De eerste in de lijst (laatst gebruikt) blijft, de tweede gaat erin op.
+ */
+export function samenvoegParen(orgs: OrgKeuze[]): { naar: OrgKeuze; van: OrgKeuze; aantal: number }[] {
+  const groepen = new Map<string, OrgKeuze[]>();
+  for (const o of orgs) {
+    if (o.via !== 'lid' || o.role !== 'eigenaar' || o.kind !== 'klant') continue;
+    const k = naamSleutel(o.name);
+    groepen.set(k, [...(groepen.get(k) ?? []), o]);
+  }
+  return [...groepen.values()].filter((g) => g.length > 1).map((g) => ({ naar: g[0]!, van: g[1]!, aantal: g.length }));
+}
+
+export function KiesOrganisatiePage(props: {
+  user: PageUser;
+  orgs: OrgKeuze[];
+  verwijderd?: string | undefined;
+  portalen?: NavOrg[];
+  /** Vlag QBICLE_ORG_SAMENVOEGEN staat aan voor deze gebruiker. */
+  samenvoegen?: boolean;
+}) {
+  const paren = props.samenvoegen ? samenvoegParen(props.orgs) : [];
+  const dubbel = paren.length === 0 && props.orgs.some((o) => o.zelfdeNaam);
   return (
     <Layout title="Kies een organisatie" user={props.user}>
       <div class="intro">
@@ -61,6 +83,19 @@ export function KiesOrganisatiePage(props: { user: PageUser; orgs: OrgKeuze[]; v
           De lege organisatie <b class="break">{props.verwijderd}</b> is verwijderd. Je andere organisaties en hun gegevens zijn niet veranderd.
         </p>
       ) : null}
+      {paren.map((pr) => (
+        <section class="card stack-sm orgkeuze-dubbel" aria-label={`Dubbele organisatie ${pr.naar.name}`}>
+          <p>
+            Je hebt {pr.aantal} organisaties met de naam <b class="break">{pr.naar.name}</b>. Dat kwam door een oude fout bij het aanmelden. Voeg ze
+            samen: alles komt in één organisatie en je raakt niets kwijt.
+          </p>
+          <div class="row">
+            <a class="btn" href={`/organisaties/samenvoegen?van=${pr.van.id}&naar=${pr.naar.id}`}>
+              Samenvoegen
+            </a>
+          </div>
+        </section>
+      ))}
       {dubbel ? (
         <p class="melding orgkeuze-melding" role="note">
           Je hebt meerdere organisaties met dezelfde naam. Werk verder in de organisatie met domeinen en scans. Een <b>lege</b> kun je verwijderen; een
@@ -218,6 +253,106 @@ export function OrganisatieVerwijderenPage(props: { user: PageUser; org: NavOrg;
             <a class="btn" href={`/o/${org.id}/overzicht`}>
               Open {org.name}
             </a>
+            <a class="btn secondary" href="/overzicht">
+              Terug naar je organisaties
+            </a>
+          </div>
+        </section>
+      )}
+    </Layout>
+  );
+}
+
+function KantKaart(props: { titel: string; k: SamenvoegInfo['naar'] }) {
+  const { k } = props;
+  return (
+    <section class="card stack-sm">
+      <p class="small muted">{props.titel}</p>
+      <h2 class="break">{k.name}</h2>
+      <dl class="orgkaart-feiten">
+        <div>
+          <dt>Domeinen</dt>
+          <dd>{k.domeinen.length === 0 ? 'Geen' : k.domeinen.join(', ')}</dd>
+        </div>
+        <div>
+          <dt>Scans</dt>
+          <dd>{k.scans === 0 ? 'Geen' : k.scans}</dd>
+        </div>
+        <div>
+          <dt>Laatst geopend</dt>
+          <dd>{k.laatstGebruikt ? controleTijd(k.laatstGebruikt).replace(/^op /, '') : 'Onbekend'}</dd>
+        </div>
+        <div>
+          <dt>Aangemaakt</dt>
+          <dd>{datum(k.createdAt)}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+/**
+ * Twee organisaties met dezelfde naam samenvoegen. Eén zin wat er gebeurt, één knop, en een
+ * vinkje: zonder bevestiging verandert er niets. Omwisselen kan met één klik.
+ */
+export function OrganisatiesSamenvoegenPage(props: { user: PageUser; info: SamenvoegInfo }) {
+  const { info } = props;
+  const kan = info.blokkades.length === 0;
+  return (
+    <Layout title="Organisaties samenvoegen" user={props.user}>
+      <div class="intro">
+        <p class="small">
+          <a href="/overzicht">Organisaties</a> / Samenvoegen
+        </p>
+        <h1>{kan ? 'Organisaties samenvoegen' : 'Samenvoegen kan nu niet'}</h1>
+        <p class="lead">
+          Alles uit de organisatie van {datum(info.van.createdAt)} gaat naar die van {datum(info.naar.createdAt)}. Daarna verdwijnt de lege kopie.
+        </p>
+      </div>
+      <div class="grid">
+        <KantKaart titel="Blijft" k={info.naar} />
+        <KantKaart titel="Gaat erin op en verdwijnt daarna" k={info.van} />
+      </div>
+      <p class="small">
+        <a href={`/organisaties/samenvoegen?van=${info.naar.id}&naar=${info.van.id}`}>Liever de andere houden? Wissel om.</a>
+      </p>
+      {kan ? (
+        <section class="card stack-sm" aria-labelledby="samen-kop">
+          <h2 id="samen-kop">Weet je het zeker?</h2>
+          <p>
+            Domeinen, scans, bevindingen, acties en instellingen gaan mee. Staat iets al in de organisatie die blijft, dan houden we die versie.
+            {info.proefStopt ? ' De proefperiode van de kopie stopt; het pakket van de organisatie die blijft, blijft gelden.' : ''} Er komt een regel
+            in het logboek.
+          </p>
+          <form class="stack" data-api={`/api/v1/organisaties/${info.van.id}/samenvoegen`} data-method="POST" data-next={`/o/${info.naar.id}/overzicht`}>
+            <FormError />
+            <input type="hidden" name="naar" value={info.naar.id} />
+            <label class="vink">
+              <input type="checkbox" name="bevestigd" value="ja" required />
+              <span>
+                Ja, voeg <b class="break">{info.van.name}</b> van {datum(info.van.createdAt)} samen met die van {datum(info.naar.createdAt)}.
+              </span>
+            </label>
+            <div class="row">
+              <button class="btn" type="submit">
+                Samenvoegen
+              </button>
+              <a class="btn secondary" href="/overzicht">
+                Annuleren
+              </a>
+            </div>
+          </form>
+        </section>
+      ) : (
+        <section class="card stack-sm" aria-labelledby="niet-kop">
+          <h2 id="niet-kop">Waarom niet</h2>
+          <ul class="gevolgen">
+            {info.blokkades.map((b) => (
+              <li>{b}</li>
+            ))}
+          </ul>
+          <p class="small">Zo raak je nooit per ongeluk domeinen, scans, betaalgegevens of het werk van anderen kwijt.</p>
+          <div class="row">
             <a class="btn secondary" href="/overzicht">
               Terug naar je organisaties
             </a>

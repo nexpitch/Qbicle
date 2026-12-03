@@ -96,8 +96,14 @@ describe.skipIf(!hasDb)('organisatiekeuze en opruimen', () => {
     p = await createTestPlatform();
     eigenaar = await loginAs(p, 'erik@keuze.nl');
     oud = (await createOrganization(p, eigenaar, { name: 'nexpitch', kind: 'klant' })).id;
-    actueel = (await createOrganization(p, eigenaar, { name: 'nexpitch', kind: 'klant' })).id;
-    leeg = (await createOrganization(p, eigenaar, { name: 'Nexpitch', kind: 'klant' })).id;
+    // Dubbele namen ontstaan niet meer via de app (3-12): oude data van vóór die regel.
+    const dubbel = async (naam: string) => {
+      const id = (await p.pool.query("INSERT INTO organization (name, kind, created_by) VALUES ($1, 'klant', $2) RETURNING id", [naam, eigenaar.userId])).rows[0].id;
+      await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')", [id, eigenaar.userId]);
+      return id as string;
+    };
+    actueel = await dubbel('nexpitch');
+    leeg = await dubbel('Nexpitch');
     // Oude data van vóór de domeinregel: hetzelfde domein in twee organisaties.
     await addDomain(p, eigenaar, actueel, { name: 'nexpitch.com' });
     await addDomain(p, eigenaar, actueel, { name: 'qbicle.nl' });
