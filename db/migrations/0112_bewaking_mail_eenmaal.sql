@@ -28,3 +28,17 @@ SELECT DISTINCT ON (asset_id, feit, v) asset_id, feit, v, organization_id, id, g
   FROM (SELECT s.*, encode(sha256(convert_to(s.ernst || '|' || coalesce(s.na::text, 'null'), 'UTF8')), 'hex') AS v
           FROM bewaking_signaal s WHERE s.gemaild_at IS NOT NULL) x
  ORDER BY asset_id, feit, v, gemaild_at DESC;
+
+-- Is een wijziging gemeten als hersteld (de oude waarde is terug), dan is een latere
+-- terugval een nieuw voorval en moet die wel weer gemeld worden (architect-review 3-12:
+-- RDP weer open, DMARC weer terug naar p=none). Eén plek, voor alle bronnen.
+CREATE FUNCTION bewaking_mail_na_herstel() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM bewaking_mail WHERE asset_id = NEW.asset_id AND feit = NEW.feit;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER bewaking_mail_na_herstel
+  AFTER UPDATE OF status ON bewaking_signaal
+  FOR EACH ROW WHEN (NEW.status = 'vanzelf_hersteld' AND OLD.status IS DISTINCT FROM 'vanzelf_hersteld')
+  EXECUTE FUNCTION bewaking_mail_na_herstel();

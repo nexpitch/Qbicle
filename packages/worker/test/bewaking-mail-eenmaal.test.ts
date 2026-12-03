@@ -30,8 +30,8 @@ describe.skipIf(!hasDb)('bewaking: elke wijziging maar één keer mailen', () =>
     many<{ id: string; feit: string; status: string; titel: string }>(p.pool, `SELECT id, feit, status, titel FROM bewaking_signaal WHERE organization_id = $1 ORDER BY created_at`, [org]);
   const nieuwSignaal = async (na: unknown, ernst = 'warn') => {
     const asset = (await one<{ id: string }>(p.pool, `SELECT id FROM asset WHERE organization_id = $1 AND type = 'domein'`, [org]))!.id;
-    // Het vorige signaal sluit als vanzelf hersteld, zodat er een nieuwe rij kan komen (zoals in de praktijk).
-    await p.pool.query(`UPDATE bewaking_signaal SET status = 'vanzelf_hersteld' WHERE asset_id = $1 AND status = 'nieuw'`, [asset]);
+    // Het vorige signaal sluit, zodat er een nieuwe rij kan komen voor dezelfde wijziging.
+    await p.pool.query(`UPDATE bewaking_signaal SET status = 'verwacht' WHERE asset_id = $1 AND status = 'nieuw'`, [asset]);
     return (await one<{ id: string }>(
       p.pool,
       `INSERT INTO bewaking_signaal (organization_id, asset_id, feit, ernst, titel, uitleg, wat_nu, voor, na)
@@ -77,7 +77,7 @@ describe.skipIf(!hasDb)('bewaking: elke wijziging maar één keer mailen', () =>
     expect(Number(leeg!.n)).toBe(0);
   });
 
-  it('zelfde wijziging in een nieuw signaal (na vanzelf hersteld): geen tweede mail', async () => {
+  it('zelfde wijziging in een nieuw signaal: geen tweede mail', async () => {
     await ronde();
     const tekst = { titel: 'Er is iets veranderd', inleiding: 'Kijk even:', slot: 'Klopt het?' };
     const een = await nieuwSignaal(['mx.vreemd.example']);
@@ -91,6 +91,16 @@ describe.skipIf(!hasDb)('bewaking: elke wijziging maar één keer mailen', () =>
     const vier = await nieuwSignaal(['mx.nog-iemand.example'], 'crit');
     await meldSignalen({ pool: p.pool, mailer }, org, [{ id: vier, ernst: 'crit', titel: 'MX naar een andere partij' }], tekst);
     expect(mailer.sent.filter((m) => m.subject.includes(tekst.titel))).toHaveLength(3);
+  });
+
+  it('gemeten herstel en daarna weer dezelfde terugval: wel opnieuw melden', async () => {
+    await ronde();
+    const id = await nieuwSignaal(['mx.vreemd.example']);
+    expect((await claimSignaalMeldingen(p.pool, [id])).has(id)).toBe(true);
+    // De oude waarde is gemeten terug: het signaal sluit als vanzelf hersteld.
+    await p.pool.query(`UPDATE bewaking_signaal SET status = 'vanzelf_hersteld' WHERE id = $1`, [id]);
+    const weer = await nieuwSignaal(['mx.vreemd.example']);
+    expect((await claimSignaalMeldingen(p.pool, [weer])).has(weer)).toBe(true);
   });
 
   it('twee workers tegelijk: maar één mag melden', async () => {
