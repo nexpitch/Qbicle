@@ -56,7 +56,7 @@ Vuistregels voor elke API-aanroep in code of workflows:
 | Assistent: vraag over eigen situatie (`packages/assistent`) | Sonnet 5.5, effort low | systeem + tools (gecachet) + max. 6 eerdere beurten; max. 5 rondes | per klantvraag, cap $2 per organisatie per maand | ja | nee | ja | al goed ingericht |
 | Assistent: helpvraag uit kennisbank | Haiku 5.5 | systeem (gecachet) + 3 artikelen | per klantvraag | ja | nee | ja | al goed ingericht |
 | Assistent: "Leg uit" bij bevinding | Sonnet 5.5, effort low | systeem (gecachet) + bevinding | per klik, 30 dagen hergebruikt | ja | nee | ja | al goed ingericht |
-| Helpagent-testset (`helpagent.yml`, 123 vragen) | Sonnet + Haiku | als assistent | elke PR op kennisbank/assistent + maandag; nu alleen droog (sleutel niet gezet) | nee | kan, maar lastig (tool-lus van meerdere rondes) | ja | echte testset alleen bij wijziging van prompt/code of op label (advies) |
+| Helpagent-testset (`helpagent.yml`, 123 vragen) | Sonnet + Haiku | als assistent | droog bij elke PR op kennisbank/assistent; echt alleen bij wijziging van assistentcode/testset, maandag en met de hand (sleutel nog niet gezet) | nee | kan, maar lastig (tool-lus van meerdere rondes) | ja | gedaan 3-12 |
 | Helpagent-concepten (`scripts/helpagent-concepten.ts`) | Sonnet 5.5 | systeem + tot 3 bronnen | maandag, max. 5 aanroepen; nog uit | nee | kan (scheelt cents) | weinig winst | prima zo |
 
 Geen andere aanroepen gevonden: de bronnen-workflow, de scanner en de cockpit gebruiken geen

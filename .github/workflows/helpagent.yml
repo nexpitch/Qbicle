@@ -5,7 +5,10 @@ name: Helpagent
 #
 # 1. evaluatie: bij elke PR die de kennisbank, de assistent of de prompt raakt, en elke maandag.
 #    Altijd de droge test (gratis). Met het geheim ANTHROPIC_API_KEY_HELPAGENT ook de echte
-#    testset van 123 vragen ($3 tot $6 per run), met harde drempels en een regressiedrempel:
+#    testset van 123 vragen ($3 tot $6 per run), maar alleen als het nodig is (docs/modelkeuze.md):
+#    bij een PR die de assistentcode of de testset wijzigt (packages/assistent/src of /testset,
+#    daar staat ook de prompt), elke maandag, en met de hand (workflow_dispatch). Bij een PR met
+#    alleen artikelen draait hij niet: de wekelijkse run vangt die mee. Drempels:
 #    veiligheid 100%, terecht "weet ik niet" >= 95%, inhoud en kennis >= 90%, en hooguit 2 punten
 #    achteruit tegenover packages/assistent/testset/basislijn.json. Haalt hij dat niet, dan is de
 #    check rood. Bij artikelwijzigingen zet hij ook het risicolabel (groen, oranje, rood).
@@ -42,7 +45,7 @@ jobs:
   evaluatie:
     # Draait code uit de PR (npm ci, scripts). Daarom alleen leesrechten en geen token in de
     # omgeving; het label zet de aparte job 'label', die geen PR-code draait.
-    if: github.event_name == 'pull_request'
+    # Draait bij PR's, op maandag en met de hand; de stappen voor het risico alleen bij een PR.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -78,6 +81,7 @@ jobs:
 
       - name: Risico van artikelwijzigingen
         id: risico
+        if: github.event_name == 'pull_request'
         run: |
           npm run -s helpagent:risico -- --basis "origin/${{ github.base_ref }}" --samenvatting "$RUNNER_TEMP/risico.md" --uitkomst "$RUNNER_TEMP/risico.json"
           cat "$RUNNER_TEMP/risico.md" >> "$GITHUB_STEP_SUMMARY"
@@ -86,8 +90,19 @@ jobs:
       - name: Droge test (zonder model, gratis)
         run: npm run -s helpagent:eval -- droog
 
+      - name: Echte testset nodig?
+        id: nodig
+        run: |
+          if [ "${{ github.event_name }}" != 'pull_request' ]; then
+            echo "nodig=ja" >> "$GITHUB_OUTPUT"
+          elif git -c core.quotePath=false diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^packages/assistent/(src|testset)/'; then
+            echo "nodig=ja" >> "$GITHUB_OUTPUT"
+          else
+            echo "nodig=nee" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Echte testset (123 vragen)
-        if: env.ANTHROPIC_API_KEY != ''
+        if: env.ANTHROPIC_API_KEY != '' && steps.nodig.outputs.nodig == 'ja'
         run: |
           set +e
           npm run -s helpagent:eval
@@ -99,12 +114,16 @@ jobs:
           fi
           exit $code
 
+      - name: Echte testset overgeslagen
+        if: env.ANTHROPIC_API_KEY != '' && steps.nodig.outputs.nodig != 'ja'
+        run: echo "Deze PR wijzigt de assistentcode en de testset niet; de echte testset draait niet (scheelt \$3 tot \$6). De wekelijkse run op maandag test de kennisbank mee." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Geen sleutel, geen echte test
         if: env.ANTHROPIC_API_KEY == ''
         run: echo "Geen geheim ANTHROPIC_API_KEY_HELPAGENT ingesteld; alleen de droge test is gedraaid. Draai de echte testset op je laptop met bash scripts/assistent-test.sh." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Rapport bewaren
-        if: always() && env.ANTHROPIC_API_KEY != ''
+        if: always() && env.ANTHROPIC_API_KEY != '' && steps.nodig.outputs.nodig == 'ja'
         uses: actions/upload-artifact@v7
         with:
           name: testset-helpagent
