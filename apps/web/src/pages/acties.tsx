@@ -40,7 +40,25 @@ export function statusKind(i: Pick<ChecklistItem, 'status' | 'nogNietOpgelost'>)
   return ({ open: 'unk', bezig: 'warn', gedaan: 'ok', bevestigd: 'ok', genegeerd: 'unk' } as const)[i.status];
 }
 
-const LEVEL_LABEL: Record<string, string> = { crit: 'Urgent', warn: 'Aandacht', unk: 'Onbekend', ok: 'Opgelost' };
+/**
+ * Urgentie van een actie, met dezelfde woorden als de kerncijfers op het overzicht
+ * en het filter ?urgentie= (Urgent, Aandacht, Ter info). Erik 3-12-2026: het label
+ * stond los rechtsboven als grijze tekst en ontbrak bij lichte punten ("info"),
+ * omdat dat woord hier niet in de lijst stond. Nu altijd een pil naast de status.
+ * "unk" (Onbekend): telt nu niet mee omdat het niet zeker is; nooit "in orde".
+ */
+export const URGENTIE_LABEL: Record<ChecklistItem['level'], { kind: Kind | 'info'; tekst: string }> = {
+  crit: { kind: 'crit', tekst: 'Urgent' },
+  warn: { kind: 'warn', tekst: 'Aandacht' },
+  info: { kind: 'info', tekst: 'Ter info' },
+  unk: { kind: 'unk', tekst: 'Onbekend' },
+  ok: { kind: 'ok', tekst: 'Opgelost' },
+};
+
+/** Urgentie alleen bij wat nog moet: bij afgevinkt, bevestigd of uitgesteld zegt de status genoeg. */
+export function toonUrgentie(i: Pick<ChecklistItem, 'status' | 'level' | 'nogNietOpgelost'>): boolean {
+  return i.level !== 'ok' && (i.status === 'open' || i.status === 'bezig' || i.nogNietOpgelost);
+}
 
 /** "3 van 7 acties gedaan" met balk; op het overzicht en bovenaan de checklist. */
 export function ChecklistVoortgang(props: { s: ChecklistSummary; href?: string }) {
@@ -149,9 +167,14 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
   const klaar = i.status === 'bevestigd';
   return (
     <li class={`checklist-item${klaar ? ' is-klaar' : ''}`} id={`actie-${i.key}`}>
-      <div class="row between">
+      <div class="row actie-pillen">
         <Status kind={statusKind(i)}>{i.statusLabel}</Status>
-        {i.findingCount && i.status !== 'genegeerd' ? <span class={`small lvl-${i.level}`}>{LEVEL_LABEL[i.level]}</span> : null}
+        {toonUrgentie(i) ? (
+          <span class="actie-urgentie" title="Hoe dringend: Urgent, Aandacht of Ter info. Hetzelfde als de cijfers op het overzicht.">
+            <span class="sr-only">Urgentie: </span>
+            <Status kind={URGENTIE_LABEL[i.level].kind}>{URGENTIE_LABEL[i.level].tekst}</Status>
+          </span>
+        ) : null}
       </div>
       <h3>{i.title}</h3>
       {i.why ? <p class="small">{i.why}</p> : null}

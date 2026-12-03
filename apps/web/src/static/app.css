@@ -531,6 +531,8 @@ input[aria-invalid=true] { border-color: var(--st-crit-dot); box-shadow: 0 0 0 3
 .checklist-item { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; background: var(--surface); }
 .checklist-item.is-klaar { background: var(--surface-2); }
 .checklist-item h3 { margin: 0; }
+.checklist-item .actie-pillen { gap: 8px; }
+.actie-urgentie { display: inline-flex; }
 .checklist-item form { display: grid; gap: 6px; }
 .checklist-item .row form { display: inline-grid; }
 .checklist-item .notitie { border-left: 3px solid var(--line-strong); padding-left: 10px; }
