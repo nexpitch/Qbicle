@@ -24,3 +24,6 @@ netwerk-connector/
 .qbicle-web-poort
 .claude/.laatste-controle
 .claude/settings.local.json
+
+# Uitvoer van de AI-review in CI
+review/

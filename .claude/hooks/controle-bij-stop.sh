@@ -8,6 +8,8 @@ invoer="$(cat)"
 if node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.exit(JSON.parse(s).stop_hook_active?0:1)}catch{process.exit(1)}})' <<<"$invoer"; then
   exit 0
 fi
+# Alleen voor lokaal werk: in CI (o.a. de AI-review) nooit PR-code draaien.
+[[ "${GITHUB_ACTIONS:-}" == "true" || "${CI:-}" == "true" ]] && exit 0
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 [[ -d node_modules ]] || exit 0
 
