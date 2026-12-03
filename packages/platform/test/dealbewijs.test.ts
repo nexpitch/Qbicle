@@ -374,3 +374,26 @@ describe('bewijs in het rapport', () => {
     expect(r.tegels.find((t) => t.key === 'code')!.kleur).toBe('grijs');
   });
 });
+
+describe('controle van uploads blijft snel bij kwaadwillige bestanden', () => {
+  it('Word met heel veel losse veldcode-stukjes is binnen de tijd', () => {
+    const xml = '<w:document>' + '<w:instrText>'.repeat(60_000) + '</w:document>';
+    const t = Date.now();
+    officeRisico(zip([{ naam: 'word/document.xml', inhoud: xml, deflate: true }]));
+    expect(Date.now() - t).toBeLessThan(2_500);
+  });
+
+  it('Excel-formule vol met | is binnen de tijd', () => {
+    const xml = '<worksheet><c><f>' + '|'.repeat(900_000) + '</f></c></worksheet>';
+    const t = Date.now();
+    officeRisico(zip([{ naam: 'xl/worksheets/sheet1.xml', inhoud: xml, deflate: true }]));
+    expect(Date.now() - t).toBeLessThan(2_500);
+  });
+
+  it('pdf met duizenden lege streams zonder obj is binnen de tijd', () => {
+    const pdf = Buffer.from('%PDF-1.7\n' + 'stream\nendstream\n'.repeat(200_000) + '%%EOF', 'latin1');
+    const t = Date.now();
+    pdfRisico(pdf);
+    expect(Date.now() - t).toBeLessThan(2_500);
+  });
+});

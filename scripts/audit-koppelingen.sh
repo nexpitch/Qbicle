@@ -68,7 +68,7 @@ status() {
 
 case "${1:-}" in
   aan)
-    cp .env .env.bak
+    install -m 600 .env .env.bak
     zet QBICLE_AUDIT_KLUIS aan
     zet QBICLE_AUDIT_ECHTE_KOPPELINGEN aan
     voeg_toe_aan_lijst microsoft365
@@ -84,7 +84,7 @@ case "${1:-}" in
     echo "Let op: zonder Audit-sleutels blijft het tabblad Bewijs nagebootste gegevens gebruiken."
     ;;
   uit)
-    cp .env .env.bak
+    install -m 600 .env .env.bak
     zet QBICLE_AUDIT_ECHTE_KOPPELINGEN ""
     echo "Uitgezet (reservekopie: .env.bak). Start opnieuw: bash scripts/klantomgeving.sh"
     ;;

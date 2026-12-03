@@ -82,6 +82,7 @@ export function officeRisico(buf: Buffer): string | null {
   if (aantal > 5000 || aantal === 0xffff || pos === 0xffffffff) return ongeldig;
   const gezien = new Set<string>();
   let uitgepakt = 0;
+  const deadline = Date.now() + MAX_CONTROLE_MS;
   for (let n = 0; n < aantal; n++) {
     if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) return 'Het bestand is geen geldig Office-bestand.';
     const methode = buf.readUInt16LE(pos + 10);
@@ -119,16 +120,75 @@ export function officeRisico(buf: Buffer): string | null {
       uitgepakt += xml.length;
       if (uitgepakt > 40_000_000) return ongeldig;
       if (/TargetMode\s*=\s*["']External["']/i.test(xml)) return NAAR_BUITEN;
-      if (naam.startsWith('word/')) {
-        // Veldcodes kunnen over meerdere stukjes tekst verdeeld zijn: eerst samenvoegen.
-        const velden = [...xml.matchAll(/<(?:[\w.-]+:)?instrText\b[^>]*>([^<]*)<\/(?:[\w.-]+:)?instrText>/g)].map((m) => m[1]).join('') + ' ' + [...xml.matchAll(/(?:[\w.-]+:)?instr\s*=\s*["']([^"']*)["']/g)].map((m) => m[1]).join(' ');
-        if (/\b(INCLUDEPICTURE|INCLUDETEXT|LINK|IMPORT|DDE|DDEAUTO)\b/i.test(velden)) return NAAR_BUITEN;
-      }
-      if (naam.startsWith('xl/') && /<(?:[\w.-]+:)?f\b[^>]*>[^<]*\|[^<]*!/.test(xml)) return NAAR_BUITEN;
+      if (naam.startsWith('word/') && /\b(INCLUDEPICTURE|INCLUDETEXT|LINK|IMPORT|DDE|DDEAUTO)\b/i.test(veldcodes(xml))) return NAAR_BUITEN;
+      if (naam.startsWith('xl/') && heeftDdeFormule(xml)) return NAAR_BUITEN;
     }
+    if (Date.now() > deadline) return TE_LANG;
     pos += 46 + naamLen + extraLen + commentLen;
   }
   return null;
+}
+
+/** Een controle mag niet langer duren dan dit; daarna weigeren we (fail closed). */
+export const MAX_CONTROLE_MS = 2_000;
+const TE_LANG = 'Dit bestand kunnen we niet op tijd controleren. Sla het op als pdf (of maak het kleiner) en upload dat.';
+
+/**
+ * Veldcodes in Word (w:instrText en w:instr="…", met elk voorvoegsel), samengevoegd omdat Word ze over
+ * meerdere stukjes tekst verdeelt. Lineair: alleen indexOf, elke positie hooguit één keer bekeken.
+ */
+export function veldcodes(xml: string): string {
+  const delen: string[] = [];
+  let i = 0;
+  for (;;) {
+    i = xml.indexOf('instr', i);
+    if (i < 0) break;
+    let j = i + 5;
+    if (xml.startsWith('Text', j)) {
+      // <x:instrText ...>inhoud</x:instrText>
+      const gt = xml.indexOf('>', j);
+      if (gt < 0) break;
+      const lt = xml.indexOf('<', gt);
+      if (lt < 0) break;
+      if (xml[gt - 1] !== '/') delen.push(xml.slice(gt + 1, lt));
+      i = lt;
+      continue;
+    }
+    // x:instr = "inhoud"
+    while (xml[j] === ' ' || xml[j] === '\t' || xml[j] === '\n' || xml[j] === '\r') j++;
+    if (xml[j] !== '=') {
+      i = j;
+      continue;
+    }
+    j++;
+    while (xml[j] === ' ' || xml[j] === '\t' || xml[j] === '\n' || xml[j] === '\r') j++;
+    const q = xml[j];
+    if (q !== '"' && q !== "'") {
+      i = j;
+      continue;
+    }
+    const eind = xml.indexOf(q, j + 1);
+    if (eind < 0) break;
+    delen.push(xml.slice(j + 1, eind));
+    i = eind + 1;
+  }
+  return delen.join('') + ' ' + delen.join(' ');
+}
+
+/** DDE in een Excel-formule (cmd|' /c …'!A0): per <f>-inhoud een | en daarna een !. Lineair. */
+export function heeftDdeFormule(xml: string): boolean {
+  const kop = /<(?:[A-Za-z_][\w.-]{0,30}:)?f[\s>]/g;
+  for (let m = kop.exec(xml); m; m = kop.exec(xml)) {
+    const gt = xml.indexOf('>', m.index);
+    if (gt < 0) return false;
+    const lt = xml.indexOf('<', gt);
+    const inhoud = xml.slice(gt + 1, lt < 0 ? xml.length : lt);
+    const pijp = inhoud.indexOf('|');
+    if (pijp >= 0 && inhoud.indexOf('!', pijp) > pijp) return true;
+    if (lt < 0) return false;
+    kop.lastIndex = lt;
+  }
+  return false;
 }
 
 const NAAR_BUITEN = 'Dit bestand haalt iets van internet of start iets zodra je het opent (bijvoorbeeld een sjabloon, koppeling of veld). Sla het op als pdf en upload dat.';
@@ -152,6 +212,7 @@ export function pdfRisico(buf: Buffer): string | null {
   // dan het einde van de vorige stroom). Geen regex die bij elke "<<" vooruit zoekt.
   let pos = 0;
   let vorigeEind = 0;
+  const deadline = Date.now() + MAX_CONTROLE_MS;
   for (;;) {
     const i = ruw.indexOf('stream', pos);
     if (i < 0) break;
@@ -166,7 +227,10 @@ export function pdfRisico(buf: Buffer): string | null {
       continue;
     }
     data++;
-    const objBegin = Math.max(vorigeEind, ruw.lastIndexOf('obj', i));
+    // Alleen terugzoeken binnen het stuk sinds de vorige stroom: opgeteld lineair.
+    const o = ruw.slice(vorigeEind, i).lastIndexOf('obj');
+    const objBegin = o < 0 ? vorigeEind : vorigeEind + o;
+    if (Date.now() > deadline) return TE_LANG;
     const dict = decodeer(ruw.slice(objBegin, i));
     const eind = ruw.indexOf('endstream', data);
     if (eind < 0) return ongeldig;

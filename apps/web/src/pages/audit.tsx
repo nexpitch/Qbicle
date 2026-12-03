@@ -1446,6 +1446,15 @@ function KoppelStand(props: { k: DealBewijs['koppelingen'][number] | undefined }
           </li>
         ))}
       </ul>
+      {!k.test ? (
+        <p class="small">
+          Klaar met lezen? Haal de toestemming weer weg:{' '}
+          {k.bron === 'microsoft365'
+            ? 'Microsoft Entra → Enterprise-apps → Qbicle Audit → Verwijderen.'
+            : 'Google Beheerconsole → Beveiliging → API-beheer → Domeinbrede delegatie → Qbicle Audit verwijderen.'}{' '}
+          En verwijder het TXT-record _qbicle-verificatie.
+        </p>
+      ) : null}
     </div>
   );
 }

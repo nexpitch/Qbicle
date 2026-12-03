@@ -73,6 +73,12 @@ async function magToevoegen(q: Queryable, actor: UserActor, dealId: string) {
   return d;
 }
 
+/** Goedkope rechtencontrole vóór een upload (deal, rol, NDA, vlag), zonder iets te lezen of op te slaan. */
+export async function magBewijsToevoegen(p: Platform, userId: string, dealId: string): Promise<void> {
+  if (!isUuid(dealId)) throw notFound('Deze deal');
+  await magToevoegen(p.pool, { userId } as UserActor, dealId);
+}
+
 async function magLezen(q: Queryable, userId: string, dealId: string) {
   const d = await dealToegangIntern(q, userId, dealId);
   if (!auditKluisAan(d.organizationId)) throw new PlatformError('conflict', 'Bewijs in de kluis staat nog niet aan voor dit account.');
@@ -121,11 +127,6 @@ export async function uploadDealDocument(p: Platform, actor: UserActor, dealId: 
     await audit(q, actor, { organizationId: d.organizationId, action: 'deal.document_toegevoegd', subject: dealId, detail: { onderwerp, sha256: doc.sha256, bytes: doc.bestand.length } });
     return r;
   });
-}
-
-export async function listDealDocumenten(p: Platform, userId: string, dealId: string): Promise<DealDocument[]> {
-  await magLezen(p.pool, userId, dealId);
-  return documentenVan(p.pool, dealId);
 }
 
 async function documentenVan(q: Queryable, dealId: string): Promise<DealDocument[]> {

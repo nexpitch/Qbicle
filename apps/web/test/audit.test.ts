@@ -112,6 +112,9 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     expect((await post(`/api/v1/audit/deals/${dealId}/deelnemers`, { email: 'dga@doel.nl', rol: 'verkoper' }, cookie)).status).toBe(409);
     expect((await post(`/api/v1/audit/deals/${dealId}/vragenlijst`, {}, cookie)).status).toBe(409);
     expect((await post(`/api/v1/audit/deals/${dealId}/koperplan`, {}, cookie)).status).toBe(409);
+    // Rechten gaan vóór de grootte en vóór een uploadplek: eerst 409/404, nooit 413 of 503.
+    expect((await post(`/api/v1/audit/deals/${dealId}/documenten`, { onderwerp: 'verzekering', bestand: 'A'.repeat(7_300_000) }, cookie)).status).toBe(409);
+    expect((await post(`/api/v1/audit/deals/00000000-0000-4000-8000-000000000000/documenten`, { onderwerp: 'verzekering', bestand: 'A'.repeat(7_300_000) }, cookie)).status).toBe(404);
     process.env.QBICLE_AUDIT_KLUIS = 'aan';
 
     // Vragenlijst: zonder antwoorden is alles "niet gecontroleerd".
