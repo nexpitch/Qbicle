@@ -7,6 +7,8 @@ import {
   mergeOrganizations,
   organizationMergeInfo,
   renameOrganization,
+  SAMENVOEGEN_MEE,
+  SAMENVOEGEN_NIET,
   samenvoegenAan,
   startSubscription,
 } from '../src/index.ts';
@@ -228,5 +230,33 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
   it('niet bij betaal- of incassogegevens zonder factuur (die zouden anders met de kopie verdwijnen)', async () => {
     await p.pool.query("INSERT INTO payment_customer (organization_id, provider, provider_customer_id) VALUES ($1, 'mollie', 'cst_test')", [kopie]);
     expect((await organizationMergeInfo(p, erik.userId, kopie, blijft)).blokkades.join(' ')).toMatch(/incassogegevens/);
+  });
+
+  it('elke tabel met een verwijzing naar organization is bewust ingedeeld (meegaan of niet), nooit allebei', async () => {
+    const r = await p.pool.query(
+      `SELECT DISTINCT t.relname FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+         JOIN pg_class t ON t.oid = c.conrelid
+        WHERE c.contype = 'f' AND c.confrelid = 'organization'::regclass AND a.attname = 'organization_id'`,
+    );
+    const tabellen: string[] = r.rows.map((x) => x.relname);
+    expect(tabellen.filter((t) => !SAMENVOEGEN_MEE.has(t) && !SAMENVOEGEN_NIET.has(t)), 'zet nieuwe tabellen in SAMENVOEGEN_MEE of SAMENVOEGEN_NIET (orgbeheer.ts)').toEqual([]);
+    expect([...SAMENVOEGEN_MEE].filter((t) => SAMENVOEGEN_NIET.has(t))).toEqual([]);
+  });
+
+  it('meldkanalen zijn versleuteld voor één organisatie: samenvoegen blokkeert met uitleg', async () => {
+    await p.pool.query(
+      "INSERT INTO meldkanaal (organization_id, soort, naam, url_versleuteld, url_eind) VALUES ($1, 'teams', 'Kanaal', 'v1.x.y.z.w', '…abcd')",
+      [kopie],
+    );
+    expect((await organizationMergeInfo(p, erik.userId, kopie, blijft)).blokkades.join(' ')).toMatch(/meldkanalen/);
+    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true })).rejects.toMatchObject({ code: 'conflict' });
+  });
+
+  it('laat zien wie er daarna bij de gegevens kan (gebruikers van de organisatie die blijft)', async () => {
+    const collega = await loginAs(p, `lezer${n}@samen.nl`);
+    await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'lezer')", [blijft, collega.userId]);
+    const info = await organizationMergeInfo(p, erik.userId, kopie, blijft);
+    expect(info.blokkades).toEqual([]);
+    expect(info.naarToegang).toEqual({ gebruikers: 1, itPartners: [] });
   });
 });

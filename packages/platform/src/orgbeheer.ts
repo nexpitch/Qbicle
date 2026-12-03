@@ -263,7 +263,9 @@ export async function deleteOrganization(
  *   met hun logboek, contactpersonen, koppelingen en instellingen.
  * - Bestaat iets al in de organisatie die blijft (zelfde asset, zelfde instelling), dan
  *   wint die van de organisatie die blijft. Er verdwijnt dus alleen wat dubbel was.
- * - Daarna wordt de lege kopie verwijderd, met een regel in beide logboeken.
+ * - Daarna wordt de lege kopie verwijderd. Het logboek van de organisatie die blijft (en de
+ *   cockpit) krijgt een regel met wat er gebeurde; het oude logboek van de kopie blijft in de
+ *   cockpit te zien.
  *
  * Alleen de eigenaar van beide, alleen bij dezelfde naam, alleen klantorganisaties, en
  * alleen als de kopie nooit betaald heeft en niemand anders erbij kan (dezelfde regels als
@@ -300,16 +302,82 @@ export interface SamenvoegInfo {
   blokkades: string[];
   /** De kopie heeft een proefperiode die stopt (het pakket van `naar` blijft gelden). */
   proefStopt: boolean;
+  /** Wie na het samenvoegen ook bij de gegevens van de kopie kan (via de organisatie die blijft). */
+  naarToegang: { gebruikers: number; itPartners: string[] };
 }
 
-/** Tabellen die we bij samenvoegen niet verplaatsen: per gebruiker, betalingen, partners, gebruik. */
-const NIET_VERPLAATSEN = new Set([
+/**
+ * Elke tabel met een verwijzing naar `organization` staat op precies één van deze twee lijsten
+ * (een test bewaakt dat). Een nieuwe tabel gaat dus nooit vanzelf mee: wie hem toevoegt, kiest.
+ */
+
+/** Gaat mee naar de organisatie die blijft (met ontdubbeling op de unieke sleutels). */
+export const SAMENVOEGEN_MEE = new Set([
+  'action_task',
+  'ai_call', // kostengeschiedenis; telt niet voor limieten
+  'answer',
+  'assistent_gesprek',
+  'backup_melding',
+  'bewaking_mail',
+  'bewaking_signaal',
+  'cloud_partij',
+  'cloud_partij_afgewezen',
+  'datalek_adres',
+  'datalek_controle',
+  'datalek_instelling',
+  'datalek_treffer',
+  'datalek_zoekopdracht',
+  'dkim_selector',
+  'dmarc_afzender',
+  'dmarc_rapport',
+  'dmarc_rij',
+  'domein_suggestie_afgewezen',
+  'dreiging_toets',
+  'gratis_check',
+  'kantooraansluiting',
+  'nagemaakt_beoordeling',
+  'netwerk_connector',
+  'ontvangst_adres',
+  'org_contact',
+  'org_note',
+  'reputatie_ronde',
+  'reputatie_stand',
+  'scanopdracht',
+  'shodan_adres',
+  'shodan_monitor',
+  'shodan_waarneming',
+  'signup',
+  'source', // alleen zonder geheimen: met source_secret blokkeert het samenvoegen
+  'startgids_stap',
+  'support_ticket',
+  'systeem',
+  'system_error',
+  'website_bereikbaarheid',
+  'weekmail_verzonden',
+  'wp_koppeling',
+  'zelfopgave',
+]);
+
+/** Gaat niet mee: apart afgehandeld, blokkeert het samenvoegen, of hoort echt bij de kopie. */
+export const SAMENVOEGEN_NIET = new Set([
+  // Apart en eerst, met ontdubbeling:
+  'domain',
+  'asset',
+  'asset_identifier',
+  // Alleen-toevoegen: wordt gekopieerd in plaats van verplaatst.
+  'action_task_log',
+  // Versleuteld met de organisatie-id in de sleutelcontext: kan niet zomaar mee, blokkeert.
+  'meldkanaal',
+  'meldkanaal_bericht',
+  'source_secret',
+  // Per gebruiker of toegang tot de kopie: vervalt met de kopie.
   'membership',
   'membership_blokkade',
   'invitation',
   'org_laatst_gebruikt',
   'melding_gelezen',
   'melding_gelezen_tot',
+  // Geld, partners, audits, support: blokkeert het samenvoegen als er iets is.
   'subscription',
   'payment',
   'payment_customer',
@@ -318,19 +386,14 @@ const NIET_VERPLAATSEN = new Set([
   'vat_check',
   'collection_item',
   'collection_followup',
-  'partner_access',
   'partner_profiel',
-  'partner_uitbetaling',
-  'partner_commissie',
   'audit_order',
   'agent_proposal',
   'deal',
-  // Apart en eerst, met ontdubbeling:
-  'domain',
-  'asset',
-  'asset_identifier',
-  // Alleen-toevoegen: wordt gekopieerd in plaats van verplaatst.
-  'action_task_log',
+  // Tellers en limieten per organisatie (een limiet die support voor de kopie zette, hoort
+  // niet bij de organisatie die blijft).
+  'usage_daily',
+  'usage_limit_override',
 ]);
 
 async function kant(q: Queryable, userId: string, organizationId: string): Promise<SamenvoegKant & { kind: string }> {
@@ -359,9 +422,11 @@ async function samenvoegBlokkades(q: Queryable, userId: string, vanId: string): 
     proef: number;
     deals: number;
     incasso: number;
+    geheimen: number;
   }>(
     q,
     `SELECT
+       ((SELECT count(*) FROM meldkanaal WHERE organization_id = $1) + (SELECT count(*) FROM source_secret WHERE organization_id = $1))::int AS geheimen,
        (SELECT count(*)::int FROM deal WHERE organization_id = $1) AS deals,
        ((SELECT count(*) FROM payment_customer WHERE organization_id = $1) + (SELECT count(*) FROM collection_item WHERE organization_id = $1)
         + (SELECT count(*) FROM collection_followup WHERE organization_id = $1))::int AS incasso,
@@ -378,6 +443,11 @@ async function samenvoegBlokkades(q: Queryable, userId: string, vanId: string): 
   const b: string[] = [];
   if (c!.betaald) b.push('Op de organisatie die verdwijnt loopt een abonnement. Zeg dat eerst op bij Abonnement, of vraag support om te helpen.');
   if (c!.incasso) b.push('Bij de organisatie die verdwijnt horen betaal- of incassogegevens. Die moeten we bewaren; neem contact op met support.');
+  if (c!.geheimen) {
+    b.push(
+      'Bij de organisatie die verdwijnt staan meldkanalen (Teams, Slack, webhook) of koppelingen met een wachtwoord. Die zijn beveiligd voor die ene organisatie en kunnen niet mee. Stel ze opnieuw in bij de organisatie die blijft en haal ze weg uit de kopie; daarna kun je samenvoegen.',
+    );
+  }
   if (c!.deals) b.push('Bij de organisatie die verdwijnt hoort een Qbicle Audit-dossier; neem contact op met support.');
   if (c!.geld) b.push('Bij de organisatie die verdwijnt horen betalingen, facturen of een machtiging. Die moeten we bewaren; neem contact op met support.');
   if (c!.audits) b.push('Voor de organisatie die verdwijnt is een Qbicle Audit besteld; neem contact op met support.');
@@ -416,8 +486,21 @@ async function mergeInfo(q: Queryable, userId: string, vanId: string, naarId: st
   }
   const r = await samenvoegBlokkades(q, userId, vanId);
   blokkades.push(...r.blokkades);
+  const toegang = await one<{ gebruikers: number; partners: string[] | null }>(
+    q,
+    `SELECT (SELECT count(*)::int FROM membership WHERE organization_id = $1 AND user_id <> $2) AS gebruikers,
+            (SELECT array_agg(o.name ORDER BY o.name) FROM partner_access pa JOIN organization o ON o.id = pa.partner_org_id
+              WHERE pa.client_org_id = $1 AND pa.revoked_at IS NULL) AS partners`,
+    [naarId, userId],
+  );
   const strip = ({ kind: _k, ...k }: SamenvoegKant & { kind: string }): SamenvoegKant => k;
-  return { van: strip(van), naar: strip(naar), blokkades, proefStopt: r.proef };
+  return {
+    van: strip(van),
+    naar: strip(naar),
+    blokkades,
+    proefStopt: r.proef,
+    naarToegang: { gebruikers: toegang!.gebruikers, itPartners: toegang!.partners ?? [] },
+  };
 }
 
 /** Unieke sleutels (alleen gewone kolommen) per tabel die organization_id bevatten. */
@@ -514,7 +597,11 @@ export async function mergeOrganizations(
     const verplaatst: Record<string, number> = {};
     const achtergebleven: Record<string, number> = {};
     for (const { tabel } of tabellen) {
-      if (NIET_VERPLAATSEN.has(tabel)) continue;
+      if (SAMENVOEGEN_NIET.has(tabel)) continue;
+      if (!SAMENVOEGEN_MEE.has(tabel)) {
+        // Nieuwe tabel die nog niemand heeft ingedeeld: liever niets doen dan raden.
+        throw new PlatformError('conflict', 'Samenvoegen kan nu even niet. Er is niets veranderd. Neem contact op met support.');
+      }
       const nietDubbel = (sleutels.get(tabel) ?? [])
         .map(
           (kol) =>

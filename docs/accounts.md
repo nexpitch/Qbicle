@@ -128,7 +128,11 @@ organisaties waar de gebruiker eigenaar of beheerder is, van dezelfde soort.
   `POST /organisaties/:org/samenvoegen` met `naar` en `bevestigd`: alles van `:org` gaat naar
   `naar` (domeinen met scans en bevindingen, assets, systemen, acties met logboek,
   contactpersonen, koppelingen en instellingen). Wat de organisatie die blijft al had, wint.
-  Daarna verdwijnt de lege kopie, met een regel `org.samengevoegd` in beide logboeken.
+  Daarna verdwijnt de lege kopie, met een regel `org.samengevoegd` in het logboek van de organisatie
+  die blijft; het oude logboek van de kopie blijft alleen in de cockpit te zien.
   Alleen eigenaar van beide, dezelfde naam, klantorganisaties, en niet als de kopie betalingen,
-  facturen, een machtiging, een lopend abonnement, andere gebruikers of een IT-partner heeft.
+  facturen, een machtiging, een lopend abonnement, andere gebruikers, een IT-partner, meldkanalen
+  of koppelingen met een wachtwoord heeft (die zijn versleuteld met de organisatie-id).
+  Welke tabellen meegaan staat expliciet in `SAMENVOEGEN_MEE`/`SAMENVOEGEN_NIET`; een test faalt
+  als een nieuwe tabel op geen van beide staat. De pagina zegt wie er daarna bij de gegevens kan.
   Alles in één transactie: lukt iets niet, dan verandert er niets.

@@ -263,6 +263,14 @@ export function OrganisatieVerwijderenPage(props: { user: PageUser; org: NavOrg;
   );
 }
 
+/** Wie na het samenvoegen ook bij de gegevens van de kopie kan, in één zin. */
+export function toegangTekst(t: SamenvoegInfo['naarToegang']): string {
+  const wie: string[] = [];
+  if (t.gebruikers > 0) wie.push(t.gebruikers === 1 ? '1 andere gebruiker' : `${t.gebruikers} andere gebruikers`);
+  if (t.itPartners.length) wie.push(`je IT-partner ${t.itPartners.join(' en ')}`);
+  return wie.length ? ` Let op: daarna ziet ook ${wie.join(' en ')} deze gegevens.` : '';
+}
+
 function KantKaart(props: { titel: string; k: SamenvoegInfo['naar'] }) {
   const { k } = props;
   return (
@@ -320,8 +328,8 @@ export function OrganisatiesSamenvoegenPage(props: { user: PageUser; info: Samen
         <section class="card stack-sm" aria-labelledby="samen-kop">
           <h2 id="samen-kop">Weet je het zeker?</h2>
           <p>
-            Domeinen, scans, bevindingen, acties en instellingen gaan mee. Staat iets al in de organisatie die blijft, dan houden we die versie. Wie bij de organisatie die blijft kan,
-            ziet daarna ook deze gegevens.
+            Domeinen, scans, bevindingen, acties en instellingen gaan mee. Staat iets al in de organisatie die blijft, dan houden we die versie.
+            {toegangTekst(info.naarToegang)}
             {info.proefStopt ? ' De proefperiode van de kopie stopt; het pakket van de organisatie die blijft, blijft gelden.' : ''} Er komt een regel
             in het logboek.
           </p>
