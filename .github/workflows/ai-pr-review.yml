@@ -50,6 +50,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      # Gevuld als de Claude-API weigerde (tegoed, sleutel, limiet, overbelast); zie scripts/api-fout.sh.
+      api_fout: ${{ steps.apifout.outputs.soort }}
     env:
       HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
       IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
@@ -95,6 +98,7 @@ jobs:
           # Momentopname: na de review mag alleen review/ veranderd zijn.
           git -c core.quotePath=false status --porcelain --untracked-files=all --ignored | cut -c4- | grep -vE '^"?(review|\.claude-pr)/' | sort > "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"; chmod 444 "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"
       - uses: anthropics/claude-code-action@v1
+        id: agent
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           # Eigen token meegeven: anders haalt de action via OIDC een GitHub App-token op
@@ -117,6 +121,17 @@ jobs:
             is precies één van: "Mergen: ja", "Mergen: ja na fix", "Mergen: nee", en nergens
             anders staat een regel die met "Mergen:" begint. Geen bevindingen: schrijf
             "Geen bevindingen." en dan "Mergen: ja".
+      - name: API-fout herkennen
+        id: apifout
+        if: failure() && steps.agent.outcome == 'failure'
+        run: |
+          soort="$(bash scripts/api-fout.sh herken "$RUNNER_TEMP/claude-execution-output.json")"
+          echo "soort=$soort" >> "$GITHUB_OUTPUT"
+          if [[ -n "$soort" ]]; then
+            uitleg="$(bash scripts/api-fout.sh tekst "$soort" Architect-review)"
+            echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Claude-API niet beschikbaar (geen fout in deze PR)::$uitleg"
+          fi
       - name: Alleen review/ gewijzigd
         run: |
           # .claude-pr/ maakt claude-code-action zelf aan als de PR .claude/ of CLAUDE.md raakt
@@ -146,10 +161,38 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: write
+      # Eén melding (issue met label api-melding) als de Claude-API niet werkt.
+      issues: write
     steps:
+      - name: Meldscript van de basisbranch
+        # Alleen scripts/api-fout.sh, uit de basisbranch (niet uit de PR).
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: basis
+          sparse-checkout: scripts/api-fout.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Claude-API niet beschikbaar
+        if: needs.review.outputs.api_fout != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOORT: ${{ needs.review.outputs.api_fout }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [[ -f basis/scripts/api-fout.sh ]]; then
+            uitleg="$(bash basis/scripts/api-fout.sh tekst "$SOORT" Architect-review)"
+            bash basis/scripts/api-fout.sh meld "$SOORT" Architect-review ANTHROPIC_API_KEY "$PR" || echo "Melding plaatsen lukte niet."
+          else
+            uitleg="Architect-review kon niet draaien door een fout van de Claude-API ($SOORT). Dit is geen fout in de code."
+          fi
+          echo "$uitleg" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::error title=Claude-API niet beschikbaar (geen fout in deze PR)::$uitleg"
+          exit 1
       - name: Agentjob geslaagd
-        if: needs.review.result != 'success'
+        if: needs.review.result != 'success' && needs.review.outputs.api_fout == ''
         run: |
           echo "De agentjob is niet geslaagd (${{ needs.review.result }}): fork-PR, ontbrekende sleutel, gereserveerde bestanden of een ongeldige review. Zie de job 'Architect-review (agent)'." | tee -a "$GITHUB_STEP_SUMMARY"
           exit 1
@@ -202,3 +245,11 @@ jobs:
               echo "Laatste regel is geen geldig oordeel ('Mergen: ja', 'Mergen: ja na fix' of 'Mergen: nee')." | tee -a "$GITHUB_STEP_SUMMARY"
               exit 1 ;;
           esac
+      - name: Eerdere API-melding sluiten
+        if: always() && needs.review.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f basis/scripts/api-fout.sh ]]; then
+            bash basis/scripts/api-fout.sh opgelost Architect-review ANTHROPIC_API_KEY || true
+          fi

@@ -108,3 +108,27 @@ Daarom faalt de check `Controles gewijzigd` als een PR een pad uit
 zet dan het label **controles-nagelezen** op de PR; de check wordt dan groen. Agents zetten dat
 label nooit zelf. Ook deze check staat in `.github/`: een PR die hem uitzet, valt dus zelf onder
 de lijst en hoort in de PR-tekst te zeggen waarom.
+
+## Als een agent niet verder kan (API-tegoed, sleutel, limiet)
+
+Erik waardeert het API-tegoed zelf op (geen automatisch opwaarderen). Daarom zegt elke agent
+die de Claude-API gebruikt duidelijk wanneer hij niet verder kan, en is het niet te verwarren
+met een fout in de code. Logica: `scripts/api-fout.sh`.
+
+- **Herkennen**: na een mislukte aanroep leest het script de uitvoer en bepaalt de soort:
+  tegoed op of limiet bereikt, sleutel geweigerd, te veel verzoeken, API overbelast, of een
+  API-fout zonder één betaald token.
+- **In de check**: foutmelding met de titel "Claude-API niet beschikbaar (geen fout in deze
+  PR)" en uitleg in gewone taal, bijvoorbeeld "kijk bij console.anthropic.com → Billing".
+- **Bij de PR**: één opmerking per PR per soort fout.
+- **Eén melding**: de eerste keer per geheim een GitHub-issue met label `api-melding`, aan
+  Erik toegewezen (dus een mail). Volgende keren geen nieuw issue. Werkt het weer, dan sluit
+  het issue vanzelf met "werkt weer".
+
+Ingebouwd in: architect-review per PR (`ANTHROPIC_API_KEY`), wekelijkse AI-securityreview
+(`ANTHROPIC_API_KEY`), helpagent-testset en conceptagent (`ANTHROPIC_API_KEY_HELPAGENT`).
+
+Nog niet ingebouwd, heeft hetzelfde nodig:
+- De assistent in het product (`packages/assistent`, `apps/api`): bij een API-fout een nette
+  tekst voor de klant en een melding in de cockpit (Ops), niet alleen een log.
+- `bash scripts/assistent-test.sh` op de laptop: zelfde uitleg in de terminal.

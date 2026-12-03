@@ -46,6 +46,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      # Eén melding (issue met label api-melding) als de Claude-API niet werkt.
+      issues: write
     services:
       postgres:
         image: postgres:16
@@ -95,11 +97,27 @@ jobs:
 
       - name: Echte testset (123 vragen)
         if: env.ANTHROPIC_API_KEY != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           set +e
-          npm run -s helpagent:eval
-          code=$?
+          npm run -s helpagent:eval 2>&1 | tee "$RUNNER_TEMP/eval.log"
+          code=${PIPESTATUS[0]}
           set -e
+          if [ "$code" -ne 0 ]; then
+            # Kon de helpagent niet verder door de Claude-API? Zeg dat, met één melding.
+            grep -iE '"type": ?"error"|error' "$RUNNER_TEMP/eval.log" > "$RUNNER_TEMP/eval-fouten.log" || true
+            soort="$(bash scripts/api-fout.sh herken "$RUNNER_TEMP/eval-fouten.log")"
+            if [ -n "$soort" ]; then
+              uitleg="$(bash scripts/api-fout.sh tekst "$soort" "Testset helpagent")"
+              echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error title=Claude-API niet beschikbaar (geen fout in deze PR)::$uitleg"
+              bash scripts/api-fout.sh meld "$soort" "Testset helpagent" ANTHROPIC_API_KEY_HELPAGENT "$PR" || true
+            fi
+          else
+            bash scripts/api-fout.sh opgelost "Testset helpagent" ANTHROPIC_API_KEY_HELPAGENT || true
+          fi
           f=rapporten/assistent-testset-laatste.json
           if [ -f "$f" ]; then
             { echo '### Testset helpagent'; echo; jq -r '.drempels[] | "- \(if .ok then "✔" else "✘" end) \(.naam): \(.tekst)"' "$f"; } >> "$GITHUB_STEP_SUMMARY"
@@ -125,6 +143,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      issues: write
     services:
       postgres:
         image: postgres:16
@@ -171,9 +190,24 @@ jobs:
         id: concept
         if: steps.klaar.outputs.aan == '1'
         run: |
-          npm run -s helpagent:concepten -- --max 5 --samenvatting "$RUNNER_TEMP/concepten.md"
+          set -o pipefail
+          npm run -s helpagent:concepten -- --max 5 --samenvatting "$RUNNER_TEMP/concepten.md" 2>&1 | tee "$RUNNER_TEMP/concepten.log"
           cat "$RUNNER_TEMP/concepten.md" >> "$GITHUB_STEP_SUMMARY"
           if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard packages/help/artikelen)" ]; then echo "gewijzigd=0" >> "$GITHUB_OUTPUT"; else echo "gewijzigd=1" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Claude-API niet beschikbaar (conceptagent)
+        if: failure() && steps.concept.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          grep -iE '"type": ?"error"|error' "$RUNNER_TEMP/concepten.log" > "$RUNNER_TEMP/concepten-fouten.log" || true
+          soort="$(bash scripts/api-fout.sh herken "$RUNNER_TEMP/concepten-fouten.log")"
+          if [ -n "$soort" ]; then
+            uitleg="$(bash scripts/api-fout.sh tekst "$soort" "Helpagent-conceptagent")"
+            echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Claude-API niet beschikbaar (geen fout in de code)::$uitleg"
+            bash scripts/api-fout.sh meld "$soort" "Helpagent-conceptagent" ANTHROPIC_API_KEY_HELPAGENT || true
+          fi
 
       - name: Alleen artikelen gewijzigd
         if: steps.concept.outputs.gewijzigd == '1'

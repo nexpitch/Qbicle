@@ -22,6 +22,10 @@ jobs:
   review:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      # Eén melding (issue met label api-melding) als de Claude-API niet werkt.
+      issues: write
     env:
       HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
     steps:
@@ -33,6 +37,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: anthropics/claude-code-action@v1
+        id: agent
         if: env.HAS_KEY == 'true'
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -58,3 +63,20 @@ jobs:
           name: ai-securityreview
           path: ai-securityreview.md
           if-no-files-found: warn
+      - name: Claude-API niet beschikbaar
+        if: failure() && steps.agent.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          soort="$(bash scripts/api-fout.sh herken "$RUNNER_TEMP/claude-execution-output.json")"
+          if [[ -n "$soort" ]]; then
+            uitleg="$(bash scripts/api-fout.sh tekst "$soort" "Wekelijkse AI-securityreview")"
+            echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Claude-API niet beschikbaar (geen fout in de code)::$uitleg"
+            bash scripts/api-fout.sh meld "$soort" "Wekelijkse AI-securityreview" ANTHROPIC_API_KEY || true
+          fi
+      - name: Eerdere API-melding sluiten
+        if: success() && steps.agent.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/api-fout.sh opgelost "Wekelijkse AI-securityreview" ANTHROPIC_API_KEY || true
