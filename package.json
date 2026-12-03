@@ -41,6 +41,7 @@
     "helpagent:concepten": "tsx scripts/helpagent-concepten.ts",
     "helpagent:risico": "tsx scripts/helpagent-risico.ts",
     "helpagent:eval": "tsx packages/assistent/testset/testset.ts",
+    "kosten:api": "bash scripts/api-kosten.sh",
     "wp:zip": "tsx scripts/wordpress-plugin-zip.ts"
   },
   "devDependencies": {

@@ -32,7 +32,11 @@ jobs:
         if: env.HAS_KEY == 'true'
         with:
           persist-credentials: false
+      - name: Kostenregel-script klaarzetten
+        if: env.HAS_KEY == 'true'
+        run: cp scripts/api-kosten-regel.sh "$RUNNER_TEMP/api-kosten-regel.sh"
       - uses: anthropics/claude-code-action@v1
+        id: claude
         if: env.HAS_KEY == 'true'
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -52,6 +56,12 @@ jobs:
             Schrijf alleen naar het bestand ai-securityreview.md: per bevinding ernst (kritiek/hoog/middel/laag),
             bestand en regel, een concreet aanvalsscenario en een voorgestelde oplossing. Geen speculatie zonder
             codeverwijzing; schrijf "geen bevindingen" als je niets aantoonbaars vindt.
+      - name: Kosten van deze run (docs/api-kosten.md)
+        if: always() && env.HAS_KEY == 'true' && steps.claude.outputs.execution_file != ''
+        continue-on-error: true
+        env:
+          UITVOER: ${{ steps.claude.outputs.execution_file }}
+        run: bash "$RUNNER_TEMP/api-kosten-regel.sh" claude "$UITVOER"
       - uses: actions/upload-artifact@v7
         if: env.HAS_KEY == 'true' && always()
         with:

@@ -35,6 +35,8 @@ Vuistregels voor elke API-aanroep in code of workflows:
 5. **Invoer kort**: alleen de diff of de gevonden artikelen meesturen, niet de hele repo of map.
 6. **Meten**: kosten per geslaagde taak, niet per aanroep. Een goedkoper model dat twee keer
    opnieuw moet, is niet goedkoper.
+7. **Kosten zichtbaar**: elke workflow die de API aanroept, schrijft een `API-KOSTEN`-regel; de
+   dagkosten per taak en model staan in de cockpit (`docs/api-kosten.md`).
 
 ### Hoe threads en agents de regel toepassen
 

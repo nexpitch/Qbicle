@@ -89,6 +89,10 @@ jobs:
           rm -rf review && mkdir -p review
           git diff "$basis...HEAD" > review/pr.diff
           git show "$basis:.claude/agents/architect.md" > review/architect.md
+          # Kostenregel-script vóór de agent buiten de werkmap zetten (versie van de basisbranch
+          # als die er is), zodat de agent het niet kan aanpassen voordat het draait.
+          git show "$basis:scripts/api-kosten-regel.sh" > "$RUNNER_TEMP/api-kosten-regel.sh" 2>/dev/null \
+            || cp scripts/api-kosten-regel.sh "$RUNNER_TEMP/api-kosten-regel.sh"
           wc -l < review/pr.diff
           # Faalt veilig: standaard zwaar (Opus, high). Alleen als ELK gewijzigd bestand tekst,
           # documentatie, een test of een afbeelding is, licht (Sonnet, medium). Nieuwe pakketten
@@ -107,6 +111,7 @@ jobs:
           # Momentopname: na de review mag alleen review/ veranderd zijn.
           git -c core.quotePath=false status --porcelain --untracked-files=all --ignored | cut -c4- | grep -vE '^"?(review|\.claude-pr)/' | sort > "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"; chmod 444 "$RUNNER_TEMP/voor-$GITHUB_RUN_ID.txt"
       - uses: anthropics/claude-code-action@v1
+        id: claude
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           # Eigen token meegeven: anders haalt de action via OIDC een GitHub App-token op
@@ -132,6 +137,16 @@ jobs:
             is precies één van: "Mergen: ja", "Mergen: ja na fix", "Mergen: nee", en nergens
             anders staat een regel die met "Mergen:" begint. Geen bevindingen: schrijf
             "Geen bevindingen." en dan "Mergen: ja".
+      - name: Kosten van deze run (docs/api-kosten.md)
+        # Alleen bedrag, beurten en model naar het logboek; voor de cockpit (scripts/api-kosten.sh).
+        # Schrijft buiten de werkmap, dus de controle hieronder blijft gelijk.
+        if: always() && steps.claude.outputs.execution_file != ''
+        continue-on-error: true
+        env:
+          UITVOER: ${{ steps.claude.outputs.execution_file }}
+          INSPANNING: ${{ steps.diff.outputs.gevoelig == 'ja' && 'high' || 'medium' }}
+          PLAFOND: ${{ steps.diff.outputs.gevoelig == 'ja' && '3' || '1.5' }}
+        run: bash "$RUNNER_TEMP/api-kosten-regel.sh" claude "$UITVOER" "$INSPANNING" "$PLAFOND"
       - name: Alleen review/ gewijzigd
         run: |
           # .claude-pr/ maakt claude-code-action zelf aan als de PR .claude/ of CLAUDE.md raakt

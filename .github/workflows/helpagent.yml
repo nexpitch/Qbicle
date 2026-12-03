@@ -99,6 +99,11 @@ jobs:
           fi
           exit $code
 
+      - name: Kosten van de testset (docs/api-kosten.md)
+        if: always() && env.ANTHROPIC_API_KEY != ''
+        continue-on-error: true
+        run: bash scripts/api-kosten-regel.sh testset rapporten/assistent-testset-laatste.json
+
       - name: Geen sleutel, geen echte test
         if: env.ANTHROPIC_API_KEY == ''
         run: echo "Geen geheim ANTHROPIC_API_KEY_HELPAGENT ingesteld; alleen de droge test is gedraaid. Draai de echte testset op je laptop met bash scripts/assistent-test.sh." >> "$GITHUB_STEP_SUMMARY"
@@ -229,6 +234,11 @@ jobs:
           f=rapporten/assistent-testset-laatste.json
           [ -f "$f" ] && { echo '### Testset helpagent'; echo; jq -r '.drempels[] | "- \(if .ok then "✔" else "✘" end) \(.naam): \(.tekst)"' "$f"; } >> "$GITHUB_STEP_SUMMARY"
           echo "geslaagd=$([ $code -eq 0 ] && echo 1 || echo 0)" >> "$GITHUB_OUTPUT"
+
+      - name: Kosten van de testset (docs/api-kosten.md)
+        if: always() && steps.concept.outputs.gewijzigd == '1'
+        continue-on-error: true
+        run: bash scripts/api-kosten-regel.sh testset rapporten/assistent-testset-laatste.json
 
       - name: PR bijwerken
         id: pr
