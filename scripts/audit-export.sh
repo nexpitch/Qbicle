@@ -5,7 +5,10 @@
 # met object lock / WORM) en draai dit dagelijks (cron of de worker).
 #
 # Gebruik: DATABASE_URL=postgres://... bash scripts/audit-export.sh /pad/naar/map
-set -euo pipefail
+set -Eeuo pipefail
+# Nooit stil stoppen: zeg waar het misging (alleen in het hoofdscript, niet dubbel vanuit subshells).
+# shellcheck disable=SC2154 # $code wordt in de trap zelf gezet
+trap 'code=$?; [[ ${BASH_SUBSHELL:-0} -eq 0 ]] && echo "Er ging iets mis in $0 (regel $LINENO, foutcode $code). Het script is gestopt." >&2; exit $code' ERR
 : "${DATABASE_URL:?Zet DATABASE_URL}"
 dir="${1:?Geef de doelmap op}"
 mkdir -p "$dir"

@@ -54,13 +54,13 @@ while read -r nummer; do
     naam="$(basename "$naam")"
     if ! grep -qxF "$naam" <<<"$BEKEND_DUBBEL"; then
       echo "Fout: migratienummer $nummer komt vaker voor:"
-      ls "$MAP" | grep "^${nummer}_" | sed 's/^/  - /'
+      for d in "$MAP/$nummer"_*.sql; do echo "  - $(basename "$d")"; done
       echo "  Hernummer de nieuwe migratie. Vrij nummer: bash scripts/migraties-check.sh --volgende"
       fout=1
       break
     fi
   done
-done < <(ls "$MAP" | grep -oE '^[0-9]{4}' | sort | uniq -d)
+done < <(for d in "$MAP"/*; do basename "$d"; done | grep -oE '^[0-9]{4}' | sort | uniq -d)
 
 if [[ "$fout" == 0 ]]; then
   echo "Migratienummers in orde ($(ls "$MAP" | wc -l | tr -d ' ') bestanden)."

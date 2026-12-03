@@ -7,7 +7,8 @@
 # Met --ping wordt eerst elk adres in het eigen /24-netwerk één keer gepingd (alleen met scanopdracht van de eigenaar).
 set -Eeuo pipefail
 # Nooit stil stoppen: zeg waar het misging en wat je kunt doen.
-trap 'code=$?; echo; echo "Er ging iets mis (stap op regel $LINENO, foutcode $code). Er is geen overzicht gemaakt."; echo "Stuur een schermafbeelding van dit venster naar Qbicle, dan zoeken we het uit."; exit $code' ERR
+# shellcheck disable=SC2154 # $code wordt in de trap zelf gezet
+trap 'code=$?; if [[ ${BASH_SUBSHELL:-0} -eq 0 ]]; then { echo; echo "Er ging iets mis (stap op regel $LINENO, foutcode $code). Er is geen overzicht gemaakt."; echo "Stuur een schermafbeelding van dit venster naar Qbicle, dan zoeken we het uit."; } >&2; fi; exit $code' ERR
 map="${1:?Geef een map op}"
 mkdir -p "$map"
 
