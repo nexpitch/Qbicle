@@ -100,8 +100,9 @@ describe('filters op de pagina Acties (doorklik vanaf het overzicht)', () => {
 
   it('zegt in één zin wat er gefilterd is', () => {
     expect(filterZin(3, { onderdeel: 'websites' })).toBe('3 acties bij Websites en certificaten.');
-    expect(filterZin(1, { urgentie: 'crit', wie: 'it-partner' })).toBe('1 urgente actie voor je IT-partner.');
-    expect(filterZin(2, { urgentie: 'warn', wie: 'zelf' })).toBe('2 acties voor jezelf die aandacht vragen.');
-    expect(filterZin(2, { urgentie: 'info' })).toBe('2 acties ter info.');
+    expect(filterZin(1, { urgentie: 'crit', wie: 'it-partner' })).toBe('1 actie voor je IT-partner om nu te doen.');
+    expect(filterZin(2, { urgentie: 'warn', wie: 'zelf' })).toBe('2 acties voor jezelf die binnenkort moeten.');
+    expect(filterZin(2, { urgentie: 'info' })).toBe('2 acties die mogen wachten.');
+    expect(filterZin(1, { urgentie: 'info' })).toBe('1 actie die mag wachten.');
   });
 });

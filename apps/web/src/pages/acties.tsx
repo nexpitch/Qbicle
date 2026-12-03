@@ -7,6 +7,7 @@ import {
   groepeerActies,
   heeftFilter,
   UITSTEL_DAGEN,
+  URGENTIE_WOORDEN,
   UITSTEL_HERINNERING_DAGEN,
   UITSTEL_REDEN_LABELS,
   UITSTEL_REDENEN,
@@ -41,19 +42,15 @@ export function statusKind(i: Pick<ChecklistItem, 'status' | 'nogNietOpgelost'>)
 }
 
 /**
- * Urgentie van een actie, met dezelfde woorden als de kerncijfers op het overzicht
- * en het filter ?urgentie= (Urgent, Aandacht, Ter info). Erik 3-12-2026: het label
- * stond los rechtsboven als grijze tekst en ontbrak bij lichte punten ("info"),
- * omdat dat woord hier niet in de lijst stond. Nu altijd een pil naast de status.
- * "unk" (Onbekend): telt nu niet mee omdat het niet zeker is; nooit "in orde".
+ * Urgentie van een actie als pil naast de status (Erik 3-12-2026). Woorden uit
+ * URGENTIE_WOORDEN (Nu doen, Binnenkort, Mag wachten, Nog niet zeker), dezelfde als
+ * de kerncijfers op het overzicht en het partnerportaal. Nooit leeg; kleur is niet de
+ * enige drager (woord in de pil, "Urgentie:" voor schermlezers).
  */
-export const URGENTIE_LABEL: Record<ChecklistItem['level'], { kind: Kind | 'info'; tekst: string }> = {
-  crit: { kind: 'crit', tekst: 'Urgent' },
-  warn: { kind: 'warn', tekst: 'Aandacht' },
-  info: { kind: 'info', tekst: 'Ter info' },
-  unk: { kind: 'unk', tekst: 'Onbekend' },
-  ok: { kind: 'ok', tekst: 'Opgelost' },
-};
+const URGENTIE_KIND: Record<ChecklistItem['level'], Kind | 'info'> = { crit: 'crit', warn: 'warn', info: 'info', unk: 'unk', ok: 'ok' };
+export const URGENTIE_LABEL: Record<ChecklistItem['level'], { kind: Kind | 'info'; tekst: string; uitleg: string }> = Object.fromEntries(
+  (Object.keys(URGENTIE_KIND) as ChecklistItem['level'][]).map((l) => [l, { kind: URGENTIE_KIND[l], ...URGENTIE_WOORDEN[l] }]),
+) as Record<ChecklistItem['level'], { kind: Kind | 'info'; tekst: string; uitleg: string }>;
 
 /** Urgentie alleen bij wat nog moet: bij afgevinkt, bevestigd of uitgesteld zegt de status genoeg. */
 export function toonUrgentie(i: Pick<ChecklistItem, 'status' | 'level' | 'nogNietOpgelost'>): boolean {
@@ -170,7 +167,7 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
       <div class="row actie-pillen">
         <Status kind={statusKind(i)}>{i.statusLabel}</Status>
         {toonUrgentie(i) ? (
-          <span class="actie-urgentie" title="Hoe dringend: Urgent, Aandacht of Ter info. Hetzelfde als de cijfers op het overzicht.">
+          <span class="actie-urgentie" title={URGENTIE_LABEL[i.level].uitleg}>
             <span class="sr-only">Urgentie: </span>
             <Status kind={URGENTIE_LABEL[i.level].kind}>{URGENTIE_LABEL[i.level].tekst}</Status>
           </span>
@@ -193,19 +190,12 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
         ))}
         {i.assets.length > 3 ? <span class="small">en {i.assets.length - 3} meer</span> : null}
       </div>
-      {i.assets[0] && !klaar ? (
-        <p>
-          <a class="btn secondary klein" href={`/o/${orgId}/assets/${i.assets[0].id}?uitleg=${encodeURIComponent(i.key)}#uitleg`}>
-            Zo los je het op →
-          </a>
-        </p>
-      ) : null}
       <Stand i={i} />
       {i.note ? <p class="small notitie">Notitie: {i.note}</p> : null}
 
-      {props.mag && !klaar ? (
-        <div class="row">
-          {i.status === 'genegeerd' && (i.reviewSoon || i.reviewDue) ? (
+      {(props.mag || i.assets[0]) && !klaar ? (
+        <div class="row actie-knoppen">
+          {props.mag && i.status === 'genegeerd' && (i.reviewSoon || i.reviewDue) ? (
             <form data-api={api}>
               <FormError />
               <input type="hidden" name="status" value="genegeerd" />
@@ -223,7 +213,7 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
               </div>
             </form>
           ) : null}
-          {i.status === 'genegeerd' ? (
+          {!props.mag ? null : i.status === 'genegeerd' ? (
             <form data-api={api}>
               <FormError />
               <input type="hidden" name="status" value="bezig" />
@@ -240,7 +230,7 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
               </button>
             </form>
           ) : null}
-          {i.status === 'bezig' ? (
+          {props.mag && i.status === 'bezig' ? (
             <form data-api={api}>
               <input type="hidden" name="status" value="open" />
               <button class="btn secondary" type="submit" data-bevestig="Terugzetten naar open? Dan staat niemand er meer als oppakker bij.">
@@ -248,7 +238,7 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
               </button>
             </form>
           ) : null}
-          {i.status === 'open' ? (
+          {props.mag && i.status === 'open' ? (
             <form data-api={api}>
               <input type="hidden" name="status" value="bezig" />
               <button class="btn secondary" type="submit">
@@ -256,8 +246,15 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
               </button>
             </form>
           ) : null}
+          {i.assets[0] ? (
+            <a class="actie-oplossen" href={`/o/${orgId}/assets/${i.assets[0].id}?uitleg=${encodeURIComponent(i.key)}#uitleg`}>
+              Zo los je het op →
+            </a>
+          ) : null}
         </div>
       ) : null}
+
+      <div class="actie-meer">
 
       {props.mag && i.status === 'gedaan' ? (
         <details class="more">
@@ -371,11 +368,8 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
         </details>
       ) : null}
 
-      {i.log.length ? (
-        <p class="small">
-          <a href={actieLogboekUrl(orgId, i.title)}>Bekijk in logboek</a>
-        </p>
-      ) : null}
+      {i.log.length ? <a href={actieLogboekUrl(orgId, i.title)}>Bekijk in logboek</a> : null}
+      </div>
     </li>
   );
 }
@@ -432,7 +426,7 @@ export function ActieGroepen(props: { items: ChecklistItem[]; orgId: string; mag
               <h2 id={`groep-${g.key}-kop`}>
                 {g.naam} <span class="groep-teller">{g.items.length}</span>
               </h2>
-              {urgent ? <span class="small groep-urgent">{urgent} urgent</span> : null}
+              {urgent ? <span class="small groep-urgent">{urgent} om nu te doen</span> : null}
             </div>
             <p class="small muted">{g.zin}</p>
             <ol class="checklist">

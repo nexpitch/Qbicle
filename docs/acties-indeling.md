@@ -40,7 +40,7 @@ De indeling staat in `packages/platform/src/actiegroepen.ts`. Elke actie uit het
 `/o/:org/acties?onderdeel=<tegel>&urgentie=crit|warn|info&wie=<wie>&indeling=wie`
 
 - `onderdeel`: een tegel van "Alles in beeld" (domeinen, websites, mail, servers, cloud, netwerk, apparaten); een actie telt mee als één van zijn assets daar hoort.
-- `urgentie`: `crit` (Urgent), `warn` (Aandacht) of `info` (Ter info: level info of onbekend).
+- `urgentie`: `crit` (Nu doen), `warn` (Binnenkort) of `info` (Mag wachten: level info of onbekend). Woorden sinds 3-12-2026 in `URGENTIE_WOORDEN` (actiegroepen.ts).
 - `wie`: zelf, it-partner, webbouwer, hosting, platform.
 - Link maken met `actiesFilterUrl(orgId, { onderdeel, urgentie, wie })`. Onbekende waarden worden genegeerd.
 
@@ -50,3 +50,20 @@ De indeling staat in `packages/platform/src/actiegroepen.ts`. Elke actie uit het
 - Partnerdemo: "Te doen" krijgt een filter per onderdeel (zelfde groepen), volgorde blijft urgentie over alle klanten.
 
 Voor/na-beelden: `/mnt/project-files/acties-categorieen/`.
+
+## Urgentie en rustiger actiekaart (3-12-2026)
+
+Erik zag "Aandacht" soms wel en soms niet rechtsboven op een kaart. Het woord was de urgentie
+van de actie; bij lichte punten (niveau `info`) ontbrak het door een fout. Erik koos daarna:
+
+- **Woorden die zeggen wanneer**: Nu doen (crit), Binnenkort (warn), Mag wachten (info), Nog niet
+  zeker (unk, nooit "in orde"). Eén bron `URGENTIE_WOORDEN` voor de kaart, de kerncijfers op het
+  overzicht, de lijst "Wat nu aandacht vraagt", de filterzin en het partnerportaal. Niveaus, filter
+  `?urgentie=` en de score blijven gelijk. Bevindingen op assetpagina's en de stand van een domein
+  of klant houden hun eigen woorden (ander begrip).
+- **Pil naast de status**, altijd bij open en opgepakte acties; uitleg als `title`, "Urgentie:" voor
+  schermlezers.
+- **Rustiger kaart**: één rij knoppen (Afvinken, Ik pak het op of Terugzetten, link "Zo los je het
+  op"), daaronder één dunne regel met Uitstellen, Notitie of toewijzen en Bekijk in logboek. Wat je
+  openklapt krijgt de hele breedte. Voor/na in `/mnt/project-files/actie-urgentie/`.
+- Nog open (besluit Erik): sorteren op niveau en dan gewicht, in plaats van alleen gewicht.

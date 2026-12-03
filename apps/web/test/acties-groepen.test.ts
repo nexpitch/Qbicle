@@ -49,7 +49,7 @@ describe('pagina Acties: ingedeeld in groepen', () => {
     expect(kop('Netwerk en apparaten')).toBeLessThan(kop('Mail'));
     expect(kop('Mail')).toBeLessThan(kop('Website en hosting'));
     expect(h).toContain('<span class="groep-teller">2</span>');
-    expect(h).toContain('1 urgent');
+    expect(h).toContain('1 om nu te doen');
   });
 
   it('heeft een rij om naar elke groep te springen, met aantallen', () => {

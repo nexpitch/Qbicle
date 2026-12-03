@@ -533,6 +533,15 @@ input[aria-invalid=true] { border-color: var(--st-crit-dot); box-shadow: 0 0 0 3
 .checklist-item h3 { margin: 0; }
 .checklist-item .actie-pillen { gap: 8px; }
 .actie-urgentie { display: inline-flex; }
+.checklist-item .actie-knoppen { gap: 10px; }
+.actie-oplossen { font-weight: 600; font-size: .92rem; }
+/* Rustiger kaart (Erik 3-12-2026): minder gebruikte dingen op één dunne regel; wat je openklapt krijgt de hele breedte. */
+.actie-meer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; border-top: 1px solid var(--line); padding-top: 10px; font-size: .88rem; }
+.actie-meer:empty { display: none; }
+.actie-meer > a { font-weight: 600; text-decoration: none; }
+.actie-meer > a:hover { text-decoration: underline; }
+.actie-meer details[open] { flex-basis: 100%; }
+.actie-meer details[open] > form { margin-top: 8px; }
 .checklist-item form { display: grid; gap: 6px; }
 .checklist-item .row form { display: inline-grid; }
 .checklist-item .notitie { border-left: 3px solid var(--line-strong); padding-left: 10px; }

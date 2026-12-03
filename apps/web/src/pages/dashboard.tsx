@@ -18,7 +18,7 @@ import type {
   SysteemRegister,
   TrendPoint,
 } from '@qbicle/platform';
-import { actiesFilterUrl, PLATFORM_KEUZES, platformLabel, type PlatformKeuze, type WebPartner, type WebsitePlatform } from '@qbicle/platform';
+import { actiesFilterUrl, URGENTIE_WOORDEN, PLATFORM_KEUZES, platformLabel, type PlatformKeuze, type WebPartner, type WebsitePlatform } from '@qbicle/platform';
 import { ASSET_GROUPS, AUTO_DNS_CHECK_MINUTES, DEMO_DOMAIN, dekkingVoor, dnsControleTekst, FOR_WHO_LABELS, TXT_LABEL, ZELF_TE_DOEN, type Dekking, type DekkingOverzicht } from '@qbicle/platform';
 import type { Child } from 'hono/jsx';
 import { KOPPELINGEN, type KoppelingStand } from '@qbicle/koppelingen';
@@ -618,9 +618,9 @@ function Kerncijfers(props: { d: Dashboard; base: string }) {
   const { d, base } = props;
   const n = actiesPerUrgentie(d.actions);
   const items: { getal: number; label: string; sub: string; href: string; lvl: Level | 'opgelost' }[] = [
-    { getal: n.crit, label: 'urgent', sub: n.crit ? 'eerst oppakken' : 'niets urgents', href: actiesFilterUrl(orgVan(base), { urgentie: 'crit' }), lvl: 'crit' },
-    { getal: n.warn, label: 'aandacht', sub: 'binnen een paar weken', href: actiesFilterUrl(orgVan(base), { urgentie: 'warn' }), lvl: 'warn' },
-    { getal: n.info, label: 'ter info', sub: 'als je tijd hebt', href: actiesFilterUrl(orgVan(base), { urgentie: 'info' }), lvl: 'info' },
+    { getal: n.crit, label: 'nu doen', sub: n.crit ? 'deze week oppakken' : 'niets dringends', href: actiesFilterUrl(orgVan(base), { urgentie: 'crit' }), lvl: 'crit' },
+    { getal: n.warn, label: 'binnenkort', sub: 'in de komende weken', href: actiesFilterUrl(orgVan(base), { urgentie: 'warn' }), lvl: 'warn' },
+    { getal: n.info, label: 'mag wachten', sub: 'als je toch bezig bent', href: actiesFilterUrl(orgVan(base), { urgentie: 'info' }), lvl: 'info' },
     { getal: d.counts.resolved, label: 'opgelost', sub: 'in 30 dagen', href: '#veranderd', lvl: 'opgelost' },
   ];
   return (
@@ -701,7 +701,7 @@ function AandachtKort(props: { d: Dashboard; base: string; checklist?: Checklist
           {top.map((a) => (
             <li>
               <a href={a.assets[0] ? `${base}/assets/${a.assets[0].id}?uitleg=${encodeURIComponent(a.key)}#uitleg` : `${base}/acties`}>
-                <Status kind={a.level}>{LEVEL_LABEL[a.level]}</Status>
+                <Status kind={a.level}>{URGENTIE_WOORDEN[a.level].tekst}</Status>
                 <span class="kort-titel">{a.title}</span>
                 <span class="kort-meta">
                   {a.assets[0] ? <span class="kort-asset">{a.assets[0].label}</span> : null}

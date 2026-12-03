@@ -39,6 +39,7 @@ import {
   type TeDoen,
   type TeDoenActie,
   type UitbetalingStatus,
+  URGENTIE_WOORDEN,
 } from '@qbicle/platform';
 import { raw } from 'hono/html';
 import { GeblokkeerdLijst } from './account.tsx';
@@ -425,12 +426,13 @@ function OnderdeelLegenda() {
   );
 }
 
+/** Urgentie van een actie: dezelfde woorden als de klant ziet (URGENTIE_WOORDEN). */
 const NIVEAU: Record<string, { kind: 'crit' | 'warn' | 'ok' | 'unk' | 'info'; tekst: string }> = {
-  crit: { kind: 'crit', tekst: 'Urgent' },
-  warn: { kind: 'warn', tekst: 'Aandacht' },
-  info: { kind: 'info', tekst: 'Ter info' },
-  ok: { kind: 'ok', tekst: 'Opgelost' },
-  unk: { kind: 'unk', tekst: 'Onbekend' },
+  crit: { kind: 'crit', tekst: URGENTIE_WOORDEN.crit.tekst },
+  warn: { kind: 'warn', tekst: URGENTIE_WOORDEN.warn.tekst },
+  info: { kind: 'info', tekst: URGENTIE_WOORDEN.info.tekst },
+  ok: { kind: 'ok', tekst: URGENTIE_WOORDEN.ok.tekst },
+  unk: { kind: 'unk', tekst: URGENTIE_WOORDEN.unk.tekst },
 };
 
 /** Wie deed wat, in één zin, zoals de klant het ook ziet. */
