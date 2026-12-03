@@ -75,7 +75,9 @@ interface DealRow {
 }
 const DEAL_COLS = 'd.id, d.organization_id, d.codename, d.target_name, d.target_domains, d.package, d.status, d.retention_days, d.delivered_at, d.delete_after, d.created_at';
 
-function toDeal(p: Platform, r: DealRow, metDoel: boolean): Deal {
+function toDeal(p: Platform, r: DealRow, metDoel: boolean, rol?: DealRol): Deal {
+  // De verkoper ziet niet hoe ver het onderzoek van de koper is (onderhandelingsinformatie).
+  const verkoper = rol === 'verkoper';
   return {
     id: r.id,
     organizationId: r.organization_id,
@@ -84,10 +86,10 @@ function toDeal(p: Platform, r: DealRow, metDoel: boolean): Deal {
     domeinen: metDoel ? r.target_domains : [],
     pakket: r.package,
     pakketNaam: findAuditPackage(p.catalog, r.package)?.naam ?? 'Qbicle Audit',
-    status: r.status,
+    status: verkoper ? 'in_review' : r.status,
     bewaarDagen: r.retention_days,
-    opgeleverdOp: r.delivered_at,
-    verwijderenNa: r.delete_after,
+    opgeleverdOp: verkoper ? null : r.delivered_at,
+    verwijderenNa: verkoper ? null : r.delete_after,
     aangemaaktOp: r.created_at,
   };
 }
@@ -211,7 +213,7 @@ async function dealAccess(q: Queryable, userId: string, dealId: string): Promise
 /** Eén deal. Zonder NDA-akkoord alleen de codenaam: geen doelonderneming, geen domeinen. */
 export async function getDeal(p: Platform, userId: string, dealId: string): Promise<{ deal: Deal; toegang: DealToegang }> {
   const { row, toegang } = await dealAccess(p.pool, userId, dealId);
-  return { deal: toDeal(p, row, toegang.ndaGeaccepteerd), toegang };
+  return { deal: toDeal(p, row, toegang.ndaGeaccepteerd, toegang.rol), toegang };
 }
 
 /** Alle deals waar de gebruiker in zit (ook als meelezer), nieuwste eerst. */
@@ -226,7 +228,7 @@ export async function listDeals(p: Platform, userId: string): Promise<(Deal & De
   );
   return rows.map((r) => {
     const nda = Boolean(r.nda_accepted_at) && r.nda_version === r.deal_nda;
-    return { ...toDeal(p, r, nda), rol: r.role, ndaGeaccepteerd: nda };
+    return { ...toDeal(p, r, nda, r.role), rol: r.role, ndaGeaccepteerd: nda };
   });
 }
 
@@ -519,7 +521,7 @@ export async function approveDeal(p: Platform, staff: Actor & { userId: string }
     if (!d) throw new PlatformError('conflict', 'Deze deal wacht niet (meer) op review.');
     if (d.audit_order_id) await q.query(`UPDATE audit_order SET status = 'opgeleverd' WHERE id = $1`, [d.audit_order_id]);
     await audit(q, { ...staff, kind: 'medewerker' }, { organizationId: d.organization_id, action: 'deal.opgeleverd', subject: dealId });
-    const to = await many<{ email: string }>(q, `SELECT u.email::text FROM deal_member m JOIN app_user u ON u.id = m.user_id WHERE m.deal_id = $1`, [dealId]);
+    const to = await many<{ email: string }>(q, `SELECT u.email::text FROM deal_member m JOIN app_user u ON u.id = m.user_id WHERE m.deal_id = $1 AND m.role <> 'verkoper'`, [dealId]);
     return { codenaam: d.codename, to: to.map((x) => x.email) };
   });
   for (const email of done.to) {
@@ -597,16 +599,16 @@ async function ingediendeVragenlijst(
   // Wie diende in (mail en rol), en is er daarna nog iets opgeslagen? Dat ziet de koper in het rapport.
   const door = await one<{ t: string | null }>(
     q,
-    `SELECT u.email::text || ' (' || CASE m.role WHEN 'verkoper' THEN 'verkoper' WHEN 'eigenaar' THEN 'koperskant, eigenaar' ELSE 'koperskant' END || ')' AS t
-       FROM deal_vragenlijst v JOIN app_user u ON u.id = v.ingediend_door LEFT JOIN deal_member m ON m.deal_id = v.deal_id AND m.user_id = u.id WHERE v.deal_id = $1`,
+    `SELECT COALESCE(u.email::text, 'verwijderd account') || ' (' || CASE v.ingediend_rol WHEN 'verkoper' THEN 'verkoper' WHEN 'eigenaar' THEN 'koperskant, eigenaar' ELSE 'koperskant' END || ')' AS t
+       FROM deal_vragenlijst v LEFT JOIN app_user u ON u.id = v.ingediend_door WHERE v.deal_id = $1`,
     [dealId],
   );
   const later = await one<{ at: Date; t: string | null }>(
     q,
-    `SELECT a.at, u.email::text || ' (' || CASE m.role WHEN 'verkoper' THEN 'verkoper' WHEN 'eigenaar' THEN 'koperskant, eigenaar' ELSE 'koperskant' END || ')' AS t
-       FROM audit_log a LEFT JOIN app_user u ON u.id = a.actor_user_id LEFT JOIN deal_member m ON m.deal_id = $1 AND m.user_id = a.actor_user_id
-      WHERE a.subject = $3 AND a.action = 'deal.vragenlijst_opgeslagen' AND a.at > $2 ORDER BY a.at DESC LIMIT 1`,
-    [dealId, r.ingediend_at, dealId],
+    `SELECT a.at, COALESCE(u.email::text, 'verwijderd account') || ' (' || CASE a.detail->>'rol' WHEN 'verkoper' THEN 'verkoper' WHEN 'eigenaar' THEN 'koperskant, eigenaar' ELSE 'koperskant' END || ')' AS t
+       FROM audit_log a LEFT JOIN app_user u ON u.id = a.actor_user_id
+      WHERE a.subject = $1 AND a.action = 'deal.vragenlijst_opgeslagen' AND a.at > $2 ORDER BY a.at DESC LIMIT 1`,
+    [dealId, r.ingediend_at],
   );
   return { invoer: invoerUit(r), plan: leesKoperPlan(r.koper_plan), ingediendOp: r.ingediend_at, ingediendDoor: door?.t ?? null, gewijzigdOp: later?.at ?? null, gewijzigdDoor: later?.t ?? null };
 }
@@ -628,7 +630,8 @@ const tekstVelden = (o: Record<string, unknown>): Record<string, string> =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, v as string]));
 
 export async function getDealVragenlijst(p: Platform, userId: string, dealId: string): Promise<DealVragenlijst> {
-  const { toegang } = await dealAccess(p.pool, userId, dealId);
+  const { row: deal, toegang } = await dealAccess(p.pool, userId, dealId);
+  if (!auditKluisAan(deal.organization_id)) throw new PlatformError('conflict', 'De vragenlijst staat nog niet aan voor dit account.');
   if (!toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
   const r = await vragenlijstRow(p.pool, dealId);
   const verkoper = toegang.rol === 'verkoper';
@@ -656,17 +659,18 @@ export async function saveDealVragenlijst(p: Platform, actor: UserActor, dealId:
     if (toegang.rol !== 'eigenaar' && toegang.rol !== 'verkoper') throw new PlatformError('geen_toegang', 'Alleen de verkoper of de eigenaar van de deal vult de vragenlijst in.');
     // Heeft de verkoper ingediend, dan wijzigt de koperskant die antwoorden niet meer (ze staan op naam van de verkoper).
     if (toegang.rol !== 'verkoper') {
-      const al = await one(q, `SELECT 1 FROM deal_vragenlijst v JOIN deal_member m ON m.deal_id = v.deal_id AND m.user_id = v.ingediend_door AND m.role = 'verkoper' WHERE v.deal_id = $1 AND v.ingediend_at IS NOT NULL FOR UPDATE OF v`, [dealId]);
+      const al = await one(q, `SELECT 1 FROM deal_vragenlijst WHERE deal_id = $1 AND ingediend_at IS NOT NULL AND ingediend_rol = 'verkoper' FOR UPDATE`, [dealId]);
       if (al) throw new PlatformError('geen_toegang', 'De verkoper heeft de vragenlijst ingediend. Alleen de verkoper kan de antwoorden nog wijzigen.');
     }
     const schoon = schoonFormulier(body);
     await q.query(
-      `INSERT INTO deal_vragenlijst (deal_id, versie, antwoorden, bijgewerkt_door, ingediend_at, ingediend_door)
-       VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() END, CASE WHEN $5 THEN $4::uuid END)
+      `INSERT INTO deal_vragenlijst (deal_id, versie, antwoorden, bijgewerkt_door, ingediend_at, ingediend_door, ingediend_rol)
+       VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() END, CASE WHEN $5 THEN $4::uuid END, CASE WHEN $5 THEN $6 END)
        ON CONFLICT (deal_id) DO UPDATE SET versie = EXCLUDED.versie, antwoorden = EXCLUDED.antwoorden, bijgewerkt_door = EXCLUDED.bijgewerkt_door, bijgewerkt_at = now(),
          ingediend_at = CASE WHEN $5 THEN now() ELSE deal_vragenlijst.ingediend_at END,
-         ingediend_door = CASE WHEN $5 THEN $4::uuid ELSE deal_vragenlijst.ingediend_door END`,
-      [dealId, VRAGENLIJST_VERSIE, schoon, actor.userId, opts.indienen],
+         ingediend_door = CASE WHEN $5 THEN $4::uuid ELSE deal_vragenlijst.ingediend_door END,
+         ingediend_rol = CASE WHEN $5 THEN $6 ELSE deal_vragenlijst.ingediend_rol END`,
+      [dealId, VRAGENLIJST_VERSIE, schoon, actor.userId, opts.indienen, toegang.rol],
     );
     await audit(q, actor, { organizationId: row.organization_id, action: opts.indienen ? 'deal.vragenlijst_ingediend' : 'deal.vragenlijst_opgeslagen', subject: dealId, detail: { rol: toegang.rol } });
   });
@@ -675,6 +679,7 @@ export async function saveDealVragenlijst(p: Platform, actor: UserActor, dealId:
 export async function saveDealKoperPlan(p: Platform, actor: UserActor, dealId: string, body: Record<string, unknown>): Promise<void> {
   await withTransaction(p.pool, async (q) => {
     const row = await requireOwner(q, actor.userId, dealId);
+    if (!auditKluisAan(row.organization_id)) throw new PlatformError('conflict', 'De vragenlijst staat nog niet aan voor dit account.');
     const plan = leesKoperPlan(body);
     const opslag = Object.fromEntries(
       Object.entries({ ambitie: plan.ambitie, koper_kantoor: plan.kantoor, koper_kernsystemen: plan.kernsystemen }).filter(([, v]) => v !== null),

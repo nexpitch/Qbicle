@@ -111,6 +111,7 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     expect((await web.request(`/audit/d/${dealId}/vragenlijst`, { headers: { cookie } })).status).toBe(404);
     expect((await post(`/api/v1/audit/deals/${dealId}/deelnemers`, { email: 'dga@doel.nl', rol: 'verkoper' }, cookie)).status).toBe(409);
     expect((await post(`/api/v1/audit/deals/${dealId}/vragenlijst`, {}, cookie)).status).toBe(409);
+    expect((await post(`/api/v1/audit/deals/${dealId}/koperplan`, {}, cookie)).status).toBe(409);
     process.env.QBICLE_AUDIT_KLUIS = 'aan';
 
     // Vragenlijst: zonder antwoorden is alles "niet gecontroleerd".
@@ -267,7 +268,19 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     } finally {
       for (const k of ['QBICLE_AUDIT_ECHTE_KOPPELINGEN', 'QBICLE_ECHTE_KOPPELINGEN', 'QBICLE_AUDIT_GOOGLE_SLEUTEL']) delete process.env[k];
     }
-    expect((await web.request(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: verkoper } })).status).toBe(204);
+    // De verkoper ziet niet hoe ver de koperskant is.
+    const lijstVerkoper = await (await web.request('/audit', { headers: { cookie: verkoper } })).text();
+    expect(lijstVerkoper).toContain('Vragenlijst voor de verkoper');
+    expect(lijstVerkoper).not.toContain('wordt verwijderd op');
+    // Haalt de koper de verkoper uit de deal, dan blijft zichtbaar wat van de verkoper kwam.
+    expect((await web.request(`/api/v1/audit/deals/${dealId}/deelnemers/${vu.userId}`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie } })).status).toBe(204);
+    const naVertrek = await (await web.request(`/audit/d/${dealId}`, { headers: { cookie } })).text();
+    expect(naVertrek).toContain('dga@doel.nl (verkoper)');
+    expect((await post(`/api/v1/audit/deals/${dealId}/vragenlijst`, antwoorden, cookie)).status).toBe(403);
+    // Een koppeling van iemand die geen deelnemer meer is, mag de koperskant verversen (en dat telt mee als vervangen).
+    expect((await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, cookie)).status).toBe(200);
+    expect(await one(p.pool, `SELECT 1 FROM audit_log WHERE action = 'deal.koppeling_vervangen' AND subject = $1`, [dealId])).toBeTruthy();
+    expect((await web.request(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie } })).status).toBe(204);
     delete process.env.QBICLE_OSV;
 
     const deelnemers = await (await web.request(`/audit/d/${dealId}/deelnemers`, { headers: { cookie } })).text();

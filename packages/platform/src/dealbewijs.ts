@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { inflateRawSync } from 'node:zlib';
+import { inflateRawSync, inflateSync } from 'node:zlib';
 import type { GoogleUitkomst, M365Uitkomst } from '@qbicle/koppelingen';
 import { PlatformError } from './errors.ts';
 
@@ -59,8 +59,11 @@ export function veiligeBestandsnaam(naam: string | null | undefined, standaard: 
 
 /**
  * Office-bestanden zijn zip-archieven. We weigeren archieven met macro's (vbaProject.bin),
- * ingesloten objecten of ActiveX, en verwijzingen naar bestanden of sjablonen op internet
- * (TargetMode="External"): die kunnen iets uitvoeren of ophalen zodra de koper het opent.
+ * ingesloten objecten of ActiveX, relaties naar buiten (TargetMode="External"), externe
+ * koppelingen en webquery's in Excel (connections, externalLinks, queryTables), velden die
+ * iets ophalen of starten in Word (INCLUDEPICTURE, INCLUDETEXT, LINK, IMPORT, DDE, DDEAUTO) en
+ * DDE-formules in Excel. Wat we niet volledig kunnen lezen (te groot, ZIP64, onbekende
+ * compressie), weigeren we. Geen virusscan: dat blijft een aparte stap.
  */
 export function officeRisico(buf: Buffer): string | null {
   // Einde van de centrale map zoeken (laatste 64 kB).
@@ -78,6 +81,7 @@ export function officeRisico(buf: Buffer): string | null {
   // Geen ZIP64 en geen gekke aantallen: dan kunnen we niet alles controleren, dus weigeren.
   if (aantal > 5000 || aantal === 0xffff || pos === 0xffffffff) return ongeldig;
   const gezien = new Set<string>();
+  let uitgepakt = 0;
   for (let n = 0; n < aantal; n++) {
     if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) return 'Het bestand is geen geldig Office-bestand.';
     const methode = buf.readUInt16LE(pos + 10);
@@ -96,22 +100,67 @@ export function officeRisico(buf: Buffer): string | null {
     const lokaalNaamLen = buf.readUInt16LE(lokaal + 26);
     if (buf.subarray(lokaal + 30, lokaal + 30 + lokaalNaamLen).toString('utf8').toLowerCase() !== naam) return ongeldig;
     if (/vbaproject\.bin$|vbadata\.xml$|\/embeddings\/|oleobject|\/activex\//.test(naam)) return 'Upload Word- of Excel-bestanden zonder macro’s of ingesloten objecten (sla op als pdf als je twijfelt).';
-    if (naam.endsWith('.rels')) {
+    if (/^xl\/connections\.xml$|^xl\/externallinks\/|^xl\/querytables\//.test(naam)) return NAAR_BUITEN;
+    const inhoud = naam.endsWith('.rels') || /^word\/[^/]+\.xml$|^xl\/worksheets\/[^/]+\.xml$/.test(naam);
+    if (inhoud) {
       // Te groot om te controleren = weigeren, niet overslaan.
-      if (ongecomprimeerd >= 1_000_000 || gecomprimeerd >= 1_000_000) return ongeldig;
+      const max = naam.endsWith('.rels') ? 1_000_000 : 20_000_000;
+      if (ongecomprimeerd >= max || gecomprimeerd >= max) return ongeldig;
       const start = lokaal + 30 + lokaalNaamLen + buf.readUInt16LE(lokaal + 28);
       if (start + gecomprimeerd > buf.length) return ongeldig;
       const data = buf.subarray(start, start + gecomprimeerd);
       let xml = '';
       try {
         if (methode !== 0 && methode !== 8) return ongeldig;
-        xml = methode === 0 ? data.toString('utf8') : inflateRawSync(data, { maxOutputLength: 1_000_000 }).toString('utf8');
+        xml = methode === 0 ? data.toString('utf8') : inflateRawSync(data, { maxOutputLength: max }).toString('utf8');
       } catch {
         return ongeldig;
       }
-      if (/TargetMode\s*=\s*["']External["']/i.test(xml)) return 'Dit bestand verwijst naar iets op internet (bijvoorbeeld een sjabloon). Sla het op als pdf en upload dat.';
+      uitgepakt += xml.length;
+      if (uitgepakt > 40_000_000) return ongeldig;
+      if (/TargetMode\s*=\s*["']External["']/i.test(xml)) return NAAR_BUITEN;
+      if (naam.startsWith('word/')) {
+        // Veldcodes kunnen over meerdere stukjes tekst verdeeld zijn: eerst samenvoegen.
+        const velden = [...xml.matchAll(/<w:instrText[^>]*>([^<]*)<\/w:instrText>/g)].map((m) => m[1]).join('') + ' ' + [...xml.matchAll(/w:instr\s*=\s*"([^"]*)"/g)].map((m) => m[1]).join(' ');
+        if (/\b(INCLUDEPICTURE|INCLUDETEXT|LINK|IMPORT|DDE|DDEAUTO)\b/i.test(velden)) return NAAR_BUITEN;
+      }
+      if (naam.startsWith('xl/worksheets/') && /<f\b[^>]*>[^<]*\|[^<]*!/.test(xml)) return NAAR_BUITEN;
     }
     pos += 46 + naamLen + extraLen + commentLen;
+  }
+  return null;
+}
+
+const NAAR_BUITEN = 'Dit bestand haalt iets van internet of start iets zodra je het opent (bijvoorbeeld een sjabloon, koppeling of veld). Sla het op als pdf en upload dat.';
+
+/**
+ * Pdf: weigeren als er iets in zit dat bij openen kan draaien of iets ophaalt (JavaScript,
+ * starten van programma's, ingesloten bestanden, formulieren die versturen, links naar
+ * andere bestanden). Namen met #-codes (/J#61vaScript) en gecomprimeerde objectstromen
+ * lezen we ook. /OpenAction zelf is normaal (bijvoorbeeld "open op pagina 1"); alleen met
+ * JavaScript erachter weigeren we, en dat vangt de JavaScript-controle.
+ */
+export function pdfRisico(buf: Buffer): string | null {
+  const ruw = buf.toString('latin1');
+  const delen = [ruw];
+  let uitgepakt = 0;
+  for (const m of ruw.matchAll(/<<([^]{0,2000}?)>>\s*stream\r?\n/g)) {
+    if (!/\/ObjStm/.test(m[1]!) || !/\/FlateDecode/.test(m[1]!)) continue;
+    const start = m.index! + m[0].length;
+    const eind = ruw.indexOf('endstream', start);
+    if (eind < 0) return 'Het bestand is geen geldige pdf.';
+    try {
+      const s = inflateSync(buf.subarray(start, eind), { maxOutputLength: 10_000_000 }).toString('latin1');
+      uitgepakt += s.length;
+      if (uitgepakt > 40_000_000) return 'Het bestand is geen geldige pdf.';
+      delen.push(s);
+    } catch {
+      return 'Het bestand is geen geldige pdf.';
+    }
+  }
+  const tekst = delen.join('\n').replace(/#([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+  if (/\/(JavaScript|JS|Launch|EmbeddedFiles?|RichMedia|SubmitForm|ImportData|GoToR|GoToE)\b/.test(tekst)) {
+    return 'Deze pdf bevat iets dat bij openen kan draaien of iets ophaalt (bijvoorbeeld JavaScript of een ingesloten bestand). Druk hem opnieuw af als pdf en upload dat.';
   }
   return null;
 }
@@ -125,10 +174,8 @@ export function controleerDocument(base64: unknown, bestandsnaam: unknown): Geco
   const naam = veiligeBestandsnaam(typeof bestandsnaam === 'string' ? bestandsnaam : null, 'document');
   const soort = SOORTEN.find((s) => s.ext.test(naam));
   if (!soort || !soort.magic(buf)) throw new PlatformError('ongeldige_invoer', 'Upload een pdf, afbeelding (png of jpg), Word- of Excel-bestand zonder macro’s.');
-  if (soort.ext.source.includes('x$')) {
-    const risico = officeRisico(buf);
-    if (risico) throw new PlatformError('ongeldige_invoer', risico);
-  }
+  const risico = soort.ext.source.includes('x$') ? officeRisico(buf) : soort.mime === 'application/pdf' ? pdfRisico(buf) : null;
+  if (risico) throw new PlatformError('ongeldige_invoer', risico);
   return { bestand: buf, mime: soort.mime, naam, sha256: createHash('sha256').update(buf).digest('hex') };
 }
 

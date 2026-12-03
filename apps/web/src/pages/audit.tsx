@@ -262,7 +262,7 @@ export function AuditDealsPage(props: { user: PageUser; deals: (Deal & DealToega
                     {d.verwijderenNa ? ` · wordt verwijderd op ${datum(d.verwijderenNa)}` : ''}
                   </span>
                 </span>
-                {d.ndaGeaccepteerd ? <Status kind={STATUS_TEKST[d.status][0]}>{STATUS_TEKST[d.status][1]}</Status> : <Status kind="warn">Geheimhouding nodig</Status>}
+                {!d.ndaGeaccepteerd ? <Status kind="warn">Geheimhouding nodig</Status> : d.rol === 'verkoper' ? <Status kind="unk">Vragenlijst voor de verkoper</Status> : <Status kind={STATUS_TEKST[d.status][0]}>{STATUS_TEKST[d.status][1]}</Status>}
               </li>
             ))}
           </ul>

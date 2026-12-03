@@ -54,8 +54,15 @@ import { isUuid } from './organizations.ts';
 type UserActor = Actor & { userId: string };
 
 /** "mail (rol)" van wie iets aanleverde: de koper moet kunnen zien of het van de verkoper kwam. */
-const DOOR_SQL = (kolom: string, tabel: string) => `(SELECT u.email::text || ' (' || CASE m.role WHEN 'verkoper' THEN 'verkoper' WHEN 'eigenaar' THEN 'koperskant, eigenaar' ELSE 'koperskant' END || ')'
-     FROM app_user u LEFT JOIN deal_member m ON m.user_id = u.id AND m.deal_id = ${tabel}.deal_id WHERE u.id = ${tabel}.${kolom})`;
+// De rol komt uit de rij zelf (vastgelegd bij het aanleveren), niet uit het huidige lidmaatschap:
+// haalt de koper de verkoper later uit de deal, dan blijft zichtbaar wat van de verkoper kwam.
+const DOOR_SQL = (kolom: string, tabel: string) => `(COALESCE((SELECT u.email::text FROM app_user u WHERE u.id = ${tabel}.${kolom}), 'verwijderd account') || ' (' || CASE ${tabel}.rol WHEN 'verkoper' THEN 'verkoper' WHEN 'eigenaar' THEN 'koperskant, eigenaar' ELSE 'koperskant' END || ')')`;
+
+/** Mag de actor een koppeling vervangen of verwijderen? Alleen wie las, of iedereen als die geen deelnemer meer is. */
+const KOPPELING_VAN_SQL = `SELECT k.door, k.status, EXISTS (SELECT 1 FROM deal_member m WHERE m.deal_id = k.deal_id AND m.user_id = k.door) AS lid
+  FROM deal_koppeling k WHERE k.deal_id = $1 AND k.bron = $2`;
+type KoppelingVan = { door: string | null; status: string; lid: boolean };
+const andermansKoppeling = (k: KoppelingVan | null | undefined, userId: string) => Boolean(k && k.lid && k.door !== userId);
 
 async function magToevoegen(q: Queryable, actor: UserActor, dealId: string) {
   const d = await dealToegangIntern(q, actor.userId, dealId);
@@ -101,8 +108,8 @@ export async function uploadDealDocument(p: Platform, actor: UserActor, dealId: 
     if (n >= MAX_DOCUMENTEN_PER_DEAL) throw new PlatformError('conflict', `Er staan al ${MAX_DOCUMENTEN_PER_DEAL} documenten in deze kluis. Verwijder er eerst een.`);
     const r = (await one<{ id: string }>(
       q,
-      `INSERT INTO deal_document (deal_id, onderwerp, bestandsnaam, mime, bytes, sha256, bestand, geupload_door) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [dealId, onderwerp, doc.naam, doc.mime, doc.bestand.length, doc.sha256, doc.bestand, actor.userId],
+      `INSERT INTO deal_document (deal_id, onderwerp, bestandsnaam, mime, bytes, sha256, bestand, geupload_door, rol) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [dealId, onderwerp, doc.naam, doc.mime, doc.bestand.length, doc.sha256, doc.bestand, actor.userId, d.toegang.rol],
     ))!;
     await audit(q, actor, { organizationId: d.organizationId, action: 'deal.document_toegevoegd', subject: dealId, detail: { onderwerp, sha256: doc.sha256, bytes: doc.bestand.length } });
     return r;
@@ -131,7 +138,7 @@ export async function downloadDealDocument(p: Platform, actor: UserActor, dealId
     p.pool,
     `SELECT d.bestand, d.mime, d.bestandsnaam, d.sha256 FROM deal_document d
       WHERE d.id = $1 AND d.deal_id = $2
-        AND ($3::boolean = false OR EXISTS (SELECT 1 FROM deal_member m WHERE m.deal_id = d.deal_id AND m.user_id = d.geupload_door AND m.role = 'verkoper'))`,
+        AND ($3::boolean = false OR d.rol = 'verkoper')`,
     [documentId, dealId, d.toegang.rol === 'verkoper'],
   );
   if (!r) throw notFound('Dit document');
@@ -265,16 +272,17 @@ async function bewaarKoppeling(
   dealId: string,
   bron: KluisBron,
   k: { tenant: string; tenantNaam: string | null; status: DealKoppeling['status']; melding: string | null; controles: KluisControle[]; test: boolean },
+  rol: string,
 ) {
   await withTransaction(q, async (t) => {
-    const oud = await one<{ door: string | null; status: string }>(t, 'SELECT door, status FROM deal_koppeling WHERE deal_id = $1 AND bron = $2 FOR UPDATE', [dealId, bron]);
-    if (oud && oud.door !== actor.userId) throw new PlatformError('geen_toegang', 'Alleen wie de koppeling las, kan hem opnieuw lezen of de uitkomst verwijderen.');
+    const oud = await one<KoppelingVan>(t, `${KOPPELING_VAN_SQL} FOR UPDATE OF k`, [dealId, bron]);
+    if (andermansKoppeling(oud, actor.userId)) throw new PlatformError('geen_toegang', 'Alleen wie de koppeling las, kan hem opnieuw lezen of de uitkomst verwijderen.');
     // Een mislukte poging overschrijft een gelezen uitkomst nooit: anders verdwijnt bewijs ongemerkt.
     if (oud?.status === 'gelezen' && k.status !== 'gelezen') {
       await audit(t, actor, { organizationId, action: 'deal.koppeling_mislukt', subject: dealId, detail: { bron, test: k.test, bewaard: 'vorige uitkomst' } });
       return;
     }
-    await schrijfKoppeling(t, actor, organizationId, dealId, bron, k, oud?.status === 'gelezen');
+    await schrijfKoppeling(t, actor, organizationId, dealId, bron, k, Boolean(oud && (oud.status === 'gelezen' || oud.door !== actor.userId)), rol);
   });
 }
 
@@ -286,14 +294,15 @@ async function schrijfKoppeling(
   bron: KluisBron,
   k: { tenant: string; tenantNaam: string | null; status: DealKoppeling['status']; melding: string | null; controles: KluisControle[]; test: boolean },
   vervangt: boolean,
+  rol: string,
 ) {
   if (vervangt) await audit(q, actor, { organizationId, action: 'deal.koppeling_vervangen', subject: dealId, detail: { bron } });
   await q.query(
-    `INSERT INTO deal_koppeling (deal_id, bron, tenant, tenant_naam, status, melding, controles, test, door, gelezen_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $5 = 'gelezen' THEN now() END)
+    `INSERT INTO deal_koppeling (deal_id, bron, tenant, tenant_naam, status, melding, controles, test, door, gelezen_at, rol)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $5 = 'gelezen' THEN now() END, $10)
      ON CONFLICT (deal_id, bron) DO UPDATE SET tenant = EXCLUDED.tenant, tenant_naam = EXCLUDED.tenant_naam, status = EXCLUDED.status, melding = EXCLUDED.melding,
-       controles = EXCLUDED.controles, test = EXCLUDED.test, door = EXCLUDED.door, gelezen_at = EXCLUDED.gelezen_at`,
-    [dealId, bron, k.tenant, k.tenantNaam, k.status, k.melding, JSON.stringify(k.controles), k.test, actor.userId],
+       controles = EXCLUDED.controles, test = EXCLUDED.test, door = EXCLUDED.door, gelezen_at = EXCLUDED.gelezen_at, rol = EXCLUDED.rol`,
+    [dealId, bron, k.tenant, k.tenantNaam, k.status, k.melding, JSON.stringify(k.controles), k.test, actor.userId, rol],
   );
   await audit(q, actor, {
     organizationId,
@@ -305,8 +314,8 @@ async function schrijfKoppeling(
 
 /** Vooraf: een koppeling van een ander lezen we niet opnieuw (zelfde regel als bij bewaren). */
 async function eigenKoppeling(q: Queryable, actor: UserActor, dealId: string, bron: KluisBron) {
-  const oud = await one<{ door: string | null }>(q, 'SELECT door FROM deal_koppeling WHERE deal_id = $1 AND bron = $2', [dealId, bron]);
-  if (oud && oud.door !== actor.userId) throw new PlatformError('geen_toegang', 'Alleen wie de koppeling las, kan hem opnieuw lezen of de uitkomst verwijderen.');
+  const oud = await one<KoppelingVan>(q, KOPPELING_VAN_SQL, [dealId, bron]);
+  if (andermansKoppeling(oud, actor.userId)) throw new PlatformError('geen_toegang', 'Alleen wie de koppeling las, kan hem opnieuw lezen of de uitkomst verwijderen.');
 }
 
 /** Mislukte eigendomscontrole ook in het logboek, zodat de limiet per uur meetelt. */
@@ -348,7 +357,7 @@ export async function verbindDealM365(p: Platform, actor: UserActor, dealId: str
       k = { tenant, tenantNaam: null, status: 'mislukt', melding: KOPPELING_MISLUKT, controles: [], test: false };
     }
   }
-  await bewaarKoppeling(p.pool, actor, d.organizationId, dealId, 'microsoft365', k);
+  await bewaarKoppeling(p.pool, actor, d.organizationId, dealId, 'microsoft365', k, d.toegang.rol);
   return koppelingUit({ bron: 'microsoft365', ...k, gelezen_at: k.status === 'gelezen' ? new Date() : null });
 }
 
@@ -403,16 +412,16 @@ export async function verbindDealGoogle(p: Platform, actor: UserActor, dealId: s
       k = { tenant: adres, tenantNaam: null, status: 'mislukt', melding: KOPPELING_MISLUKT, controles: [], test: false };
     }
   }
-  await bewaarKoppeling(p.pool, actor, d.organizationId, dealId, 'google', k);
+  await bewaarKoppeling(p.pool, actor, d.organizationId, dealId, 'google', k, d.toegang.rol);
   return koppelingUit({ bron: 'google', ...k, gelezen_at: k.status === 'gelezen' ? new Date() : null });
 }
 
 export async function stopDealKoppeling(p: Platform, actor: UserActor, dealId: string, bron: KluisBron): Promise<void> {
   await withTransaction(p.pool, async (q) => {
     const d = await magToevoegen(q, actor, dealId);
-    const r = await one<{ door: string | null }>(q, 'SELECT door FROM deal_koppeling WHERE deal_id = $1 AND bron = $2', [dealId, bron]);
+    const r = await one<KoppelingVan>(q, KOPPELING_VAN_SQL, [dealId, bron]);
     if (!r) throw notFound('Deze koppeling');
-    if (r.door !== actor.userId) throw new PlatformError('geen_toegang', 'Alleen wie de koppeling las, kan de uitkomst verwijderen.');
+    if (andermansKoppeling(r, actor.userId)) throw new PlatformError('geen_toegang', 'Alleen wie de koppeling las, kan de uitkomst verwijderen.');
     await q.query('DELETE FROM deal_koppeling WHERE deal_id = $1 AND bron = $2', [dealId, bron]);
     await audit(q, actor, { organizationId: d.organizationId, action: 'deal.koppeling_gestopt', subject: dealId, detail: { bron } });
   });
@@ -485,8 +494,8 @@ export async function uploadDealBibliotheek(
     if (n >= MAX_BIBLIOTHEKEN_PER_DEAL) throw new PlatformError('conflict', `Er staan al ${MAX_BIBLIOTHEKEN_PER_DEAL} lijsten in deze kluis. Verwijder er eerst een.`);
     const r = (await one<{ id: string; created_at: Date }>(
       q,
-      `INSERT INTO deal_bibliotheek (deal_id, applicatie, bestandsnaam, soort, pakketten, kwetsbaar, door) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, created_at`,
-      [dealId, applicatie, naam, m.soort, JSON.stringify(m.pakketten), kwetsbaar === null ? null : JSON.stringify(kwetsbaar), actor.userId],
+      `INSERT INTO deal_bibliotheek (deal_id, applicatie, bestandsnaam, soort, pakketten, kwetsbaar, door, rol) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at`,
+      [dealId, applicatie, naam, m.soort, JSON.stringify(m.pakketten), kwetsbaar === null ? null : JSON.stringify(kwetsbaar), actor.userId, d.toegang.rol],
     ))!;
     await audit(q, actor, { organizationId: d.organizationId, action: 'deal.bibliotheken_toegevoegd', subject: dealId, detail: { applicatie, pakketten: m.pakketten.length, kwetsbaar: kwetsbaar?.length ?? null } });
     return { id: r.id, applicatie, bestandsnaam: naam, soort: m.soort, oordeel: beoordeelBibliotheken(m.pakketten, kwetsbaar), op: r.created_at };

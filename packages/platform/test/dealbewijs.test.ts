@@ -1,10 +1,11 @@
-import { deflateRawSync } from 'node:zlib';
+import { deflateRawSync, deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { beoordeelM365, beoordeelWorkspace, M365_TEST_NU, TEST_NU, testRuwM365, testRuwWorkspace } from '@qbicle/koppelingen';
 import {
   auditKluisAan,
   interneWoorden,
   officeRisico,
+  pdfRisico,
   beoordeelBibliotheken,
   controleerDocument,
   kluisControlesGoogle,
@@ -88,6 +89,30 @@ describe('bewijs: documenten', () => {
     verwisseld.write('x', 30, 'latin1');
     expect(officeRisico(verwisseld)).toMatch(/geen geldig/);
     expect(() => controleerDocument(b64(zip([{ naam: 'xl/vbaProject.bin', inhoud: 'x' }])), 'cijfers.xlsx')).toThrow(/macro/);
+  });
+
+  it('weigert velden, DDE en koppelingen naar buiten in Word en Excel', () => {
+    const veld = (instr: string) => zip([{ naam: 'word/document.xml', inhoud: `<w:document><w:r><w:instrText>${instr}</w:instrText></w:r></w:document>`, deflate: true }]);
+    expect(officeRisico(veld(' HYPERLINK "https://qbicle.nl" '))).toBeNull();
+    expect(officeRisico(veld(' INCLUDEPICTURE "http://x.example/p.png" '))).toMatch(/internet/);
+    // Verdeeld over twee stukjes tekst: toch gevonden.
+    expect(officeRisico(zip([{ naam: 'word/document.xml', inhoud: '<w:instrText> DDE</w:instrText><w:instrText>AUTO c:\\x </w:instrText>' }]))).toMatch(/internet/);
+    expect(officeRisico(zip([{ naam: 'word/document.xml', inhoud: '<w:fldSimple w:instr=" INCLUDETEXT &quot;\\\\srv\\a.docx&quot; "/>' }]))).toMatch(/internet/);
+    expect(officeRisico(zip([{ naam: 'xl/worksheets/sheet1.xml', inhoud: '<c><f>SUM(A1:A2)</f></c>' }]))).toBeNull();
+    expect(officeRisico(zip([{ naam: 'xl/worksheets/sheet1.xml', inhoud: "<c><f>cmd|' /c calc'!A0</f></c>" }]))).toMatch(/internet/);
+    expect(officeRisico(zip([{ naam: 'xl/connections.xml', inhoud: '<connections/>' }]))).toMatch(/internet/);
+    expect(officeRisico(zip([{ naam: 'xl/externalLinks/externalLink1.xml', inhoud: '<x/>' }]))).toMatch(/internet/);
+  });
+
+  it('weigert pdf met JavaScript, starten of ingesloten bestanden, ook verstopt', () => {
+    expect(pdfRisico(Buffer.from('%PDF-1.7\n1 0 obj << /Type /Catalog /OpenAction [3 0 R /Fit] >> endobj'))).toBeNull();
+    expect(pdfRisico(Buffer.from('%PDF-1.7\n1 0 obj << /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >> endobj'))).toMatch(/JavaScript/);
+    expect(pdfRisico(Buffer.from('%PDF-1.7\n1 0 obj << /S /J#61vaScript >> endobj'))).toMatch(/JavaScript/);
+    expect(pdfRisico(Buffer.from('%PDF-1.7\n<< /S /Launch /F (cmd.exe) >>'))).toMatch(/draaien/);
+    const stroom = deflateSync(Buffer.from('<< /Names << /EmbeddedFiles 5 0 R >> >>'));
+    const objStm = Buffer.concat([Buffer.from(`%PDF-1.7\n4 0 obj << /Type /ObjStm /Filter /FlateDecode /Length ${stroom.length} >> stream\n`), stroom, Buffer.from('\nendstream endobj')]);
+    expect(pdfRisico(objStm)).toMatch(/ingesloten/);
+    expect(() => controleerDocument(b64('%PDF-1.4\n<< /AA << /O << /S /JavaScript >> >> >>'), 'a.pdf')).toThrow(/JavaScript/);
   });
 
   it('vlag QBICLE_AUDIT_KLUIS: standaard uit, aan of per organisatie', () => {
