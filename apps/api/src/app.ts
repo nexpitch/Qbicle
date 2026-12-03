@@ -164,6 +164,7 @@ import {
   getDealVoortgang,
   DEAL_ROLLEN,
 } from '@qbicle/platform';
+import { bodyLimit } from 'hono/body-limit';
 import { createNodeNet, type Net } from '@qbicle/scanner';
 import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetBedrijfskern, zetKritiek, zetNis2 } from '@qbicle/platform';
 import { blokkeerLid, deblokkeerLid, listGeblokkeerd, verwijderGeblokkeerdLid } from '@qbicle/platform';
@@ -487,6 +488,9 @@ async function wpJson(c: Context): Promise<Record<string, unknown>> {
     throw new PlatformError('ongeldige_invoer', 'De aanvraag is geen geldige JSON.');
   }
 }
+
+/** Grens op de grootte van de aanvraag, vóórdat we iets in het geheugen lezen. */
+const grens = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ fout: 'te_groot', bericht: 'Het bestand is te groot.' }, 413) });
 
 async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
   let raw: unknown = {};
@@ -1200,7 +1204,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     await saveDealKoperPlan(p, user(c), param(c, 'deal'), await body(c, schemas.dealVragenlijst));
     return c.json({ bericht: 'Opgeslagen.' });
   });
-  v1.post('/audit/deals/:deal/documenten', requireUser, async (c) => {
+  v1.post('/audit/deals/:deal/documenten', requireUser, grens(7_200_000), async (c) => {
     const input = await body(c, schemas.dealDocument);
     const r = await uploadDealDocument(p, user(c), param(c, 'deal'), { onderwerp: input.onderwerp, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null });
     return c.json({ id: r.id, bericht: 'Document in de kluis gezet.' }, 201);
@@ -1209,7 +1213,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     await deleteDealDocument(p, user(c), param(c, 'deal'), param(c, 'doc'));
     return c.body(null, 204);
   });
-  v1.post('/audit/deals/:deal/bibliotheken', requireUser, async (c) => {
+  v1.post('/audit/deals/:deal/bibliotheken', requireUser, grens(4_300_000), async (c) => {
     const input = await body(c, schemas.dealBibliotheek);
     const r = await uploadDealBibliotheek(p, user(c), param(c, 'deal'), { applicatie: input.applicatie, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null, osv: Boolean(input.osv) });
     return c.json({ id: r.id, bericht: `Gelezen: ${r.oordeel.zin}` }, 201);

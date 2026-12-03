@@ -168,7 +168,7 @@ export function bouwDealRapport(
     now?: Date;
     doelNaam?: string | null;
     pakket?: DdPakket;
-    vragenlijst?: { invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date; ingediendDoor?: string | null; gewijzigdOp?: Date | null } | null;
+    vragenlijst?: { invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date; ingediendDoor?: string | null; gewijzigdOp?: Date | null; gewijzigdDoor?: string | null } | null;
     bewijs?: DealBewijs | null;
   } = {},
 ): DealRapport {
@@ -361,6 +361,7 @@ export function bouwDealRapport(
   if (vragenlijst && opts.vragenlijst) {
     vragenlijst.ingediendDoor = opts.vragenlijst.ingediendDoor ?? null;
     vragenlijst.gewijzigdOp = opts.vragenlijst.gewijzigdOp?.toISOString() ?? null;
+    vragenlijst.gewijzigdDoor = opts.vragenlijst.gewijzigdDoor ?? null;
   }
 
   return {

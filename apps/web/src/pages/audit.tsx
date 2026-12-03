@@ -1018,7 +1018,7 @@ function VragenlijstRapport(props: { r: DealRapport; dealId: string }) {
         <p class="small muted">
           Ingediend{u.ingediendOp ? ` op ${datum(new Date(u.ingediendOp))}` : ''}
           {u.ingediendDoor ? ` door ${u.ingediendDoor}` : ''}.
-          {u.gewijzigdOp ? ` Daarna nog gewijzigd op ${datum(new Date(u.gewijzigdOp))}: je ziet de nieuwste antwoorden.` : ''}
+          {u.gewijzigdOp ? ` Daarna nog gewijzigd op ${datum(new Date(u.gewijzigdOp))}${u.gewijzigdDoor ? ` door ${u.gewijzigdDoor}` : ''}: je ziet de nieuwste antwoorden.` : ''}
         </p>
         {u.ingediendDoor && !u.ingediendDoor.endsWith('(verkoper)') ? (
           <p class="small">

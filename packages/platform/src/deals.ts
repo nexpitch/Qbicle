@@ -591,7 +591,7 @@ const invoerUit = (r: VragenlijstRow | null): VragenlijstInvoer => leesVragenlij
 async function ingediendeVragenlijst(
   q: Queryable,
   dealId: string,
-): Promise<{ invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date; ingediendDoor: string | null; gewijzigdOp: Date | null } | null> {
+): Promise<{ invoer: VragenlijstInvoer; plan: KoperPlan; ingediendOp: Date; ingediendDoor: string | null; gewijzigdOp: Date | null; gewijzigdDoor: string | null } | null> {
   const r = await vragenlijstRow(q, dealId);
   if (!r?.ingediend_at) return null;
   // Wie diende in (mail en rol), en is er daarna nog iets opgeslagen? Dat ziet de koper in het rapport.
@@ -601,8 +601,14 @@ async function ingediendeVragenlijst(
        FROM deal_vragenlijst v JOIN app_user u ON u.id = v.ingediend_door LEFT JOIN deal_member m ON m.deal_id = v.deal_id AND m.user_id = u.id WHERE v.deal_id = $1`,
     [dealId],
   );
-  const later = await one<{ at: Date | null }>(q, `SELECT max(at) AS at FROM audit_log WHERE subject = $1 AND action = 'deal.vragenlijst_opgeslagen' AND at > $2`, [dealId, r.ingediend_at]);
-  return { invoer: invoerUit(r), plan: leesKoperPlan(r.koper_plan), ingediendOp: r.ingediend_at, ingediendDoor: door?.t ?? null, gewijzigdOp: later?.at ?? null };
+  const later = await one<{ at: Date; t: string | null }>(
+    q,
+    `SELECT a.at, u.email::text || ' (' || CASE m.role WHEN 'verkoper' THEN 'verkoper' WHEN 'eigenaar' THEN 'koperskant, eigenaar' ELSE 'koperskant' END || ')' AS t
+       FROM audit_log a LEFT JOIN app_user u ON u.id = a.actor_user_id LEFT JOIN deal_member m ON m.deal_id = $1 AND m.user_id = a.actor_user_id
+      WHERE a.subject = $3 AND a.action = 'deal.vragenlijst_opgeslagen' AND a.at > $2 ORDER BY a.at DESC LIMIT 1`,
+    [dealId, r.ingediend_at, dealId],
+  );
+  return { invoer: invoerUit(r), plan: leesKoperPlan(r.koper_plan), ingediendOp: r.ingediend_at, ingediendDoor: door?.t ?? null, gewijzigdOp: later?.at ?? null, gewijzigdDoor: later?.t ?? null };
 }
 
 export interface DealVragenlijst {
@@ -648,6 +654,11 @@ export async function saveDealVragenlijst(p: Platform, actor: UserActor, dealId:
     if (!auditKluisAan(row.organization_id)) throw new PlatformError('conflict', 'De vragenlijst staat nog niet aan voor dit account.');
     if (!toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
     if (toegang.rol !== 'eigenaar' && toegang.rol !== 'verkoper') throw new PlatformError('geen_toegang', 'Alleen de verkoper of de eigenaar van de deal vult de vragenlijst in.');
+    // Heeft de verkoper ingediend, dan wijzigt de koperskant die antwoorden niet meer (ze staan op naam van de verkoper).
+    if (toegang.rol !== 'verkoper') {
+      const al = await one(q, `SELECT 1 FROM deal_vragenlijst v JOIN deal_member m ON m.deal_id = v.deal_id AND m.user_id = v.ingediend_door AND m.role = 'verkoper' WHERE v.deal_id = $1 AND v.ingediend_at IS NOT NULL FOR UPDATE OF v`, [dealId]);
+      if (al) throw new PlatformError('geen_toegang', 'De verkoper heeft de vragenlijst ingediend. Alleen de verkoper kan de antwoorden nog wijzigen.');
+    }
     const schoon = schoonFormulier(body);
     await q.query(
       `INSERT INTO deal_vragenlijst (deal_id, versie, antwoorden, bijgewerkt_door, ingediend_at, ingediend_door)

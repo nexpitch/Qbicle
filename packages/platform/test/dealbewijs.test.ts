@@ -80,6 +80,13 @@ describe('bewijs: documenten', () => {
     expect(officeRisico(zip([{ naam: 'word/_rels/settings.xml.rels', inhoud: extern, deflate: true }]))).toMatch(/internet/);
     expect(officeRisico(zip([{ naam: 'word/_rels/settings.xml.rels', inhoud: extern }]))).toMatch(/internet/);
     expect(officeRisico(Buffer.from('PK\x03\x04 kapot'))).toMatch(/geen geldig/);
+    // Te groot om te controleren = weigeren (een .rels van 1 MB comprimeert tot een paar kB).
+    expect(officeRisico(zip([{ naam: 'word/_rels/settings.xml.rels', inhoud: extern + ' '.repeat(1_100_000), deflate: true }]))).toMatch(/geen geldig/);
+    // Dubbele namen, of een andere naam in de lokale kop dan in de centrale map: weigeren.
+    expect(officeRisico(zip([{ naam: 'word/document.xml', inhoud: 'a' }, { naam: 'word/document.xml', inhoud: 'b' }]))).toMatch(/geen geldig/);
+    const verwisseld = zip([{ naam: 'word/_rels/settings.xml.rels', inhoud: extern }]);
+    verwisseld.write('x', 30, 'latin1');
+    expect(officeRisico(verwisseld)).toMatch(/geen geldig/);
     expect(() => controleerDocument(b64(zip([{ naam: 'xl/vbaProject.bin', inhoud: 'x' }])), 'cijfers.xlsx')).toThrow(/macro/);
   });
 

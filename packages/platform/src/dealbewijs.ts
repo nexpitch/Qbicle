@@ -71,10 +71,13 @@ export function officeRisico(buf: Buffer): string | null {
       break;
     }
   }
-  if (eocd < 0) return 'Het bestand is geen geldig Office-bestand.';
+  const ongeldig = 'Het bestand is geen geldig Office-bestand.';
+  if (eocd < 0) return ongeldig;
   const aantal = buf.readUInt16LE(eocd + 10);
   let pos = buf.readUInt32LE(eocd + 16);
-  if (aantal > 5000) return 'Het bestand is geen geldig Office-bestand.';
+  // Geen ZIP64 en geen gekke aantallen: dan kunnen we niet alles controleren, dus weigeren.
+  if (aantal > 5000 || aantal === 0xffff || pos === 0xffffffff) return ongeldig;
+  const gezien = new Set<string>();
   for (let n = 0; n < aantal; n++) {
     if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) return 'Het bestand is geen geldig Office-bestand.';
     const methode = buf.readUInt16LE(pos + 10);
@@ -85,15 +88,26 @@ export function officeRisico(buf: Buffer): string | null {
     const commentLen = buf.readUInt16LE(pos + 32);
     const lokaal = buf.readUInt32LE(pos + 42);
     const naam = buf.subarray(pos + 46, pos + 46 + naamLen).toString('utf8').toLowerCase();
+    if (gecomprimeerd === 0xffffffff || ongecomprimeerd === 0xffffffff || lokaal === 0xffffffff) return ongeldig;
+    if (gezien.has(naam)) return ongeldig;
+    gezien.add(naam);
+    // De naam in de lokale kop moet dezelfde zijn als in de centrale map (anders leest Office iets anders dan wij).
+    if (lokaal + 30 > buf.length || buf.readUInt32LE(lokaal) !== 0x04034b50) return ongeldig;
+    const lokaalNaamLen = buf.readUInt16LE(lokaal + 26);
+    if (buf.subarray(lokaal + 30, lokaal + 30 + lokaalNaamLen).toString('utf8').toLowerCase() !== naam) return ongeldig;
     if (/vbaproject\.bin$|vbadata\.xml$|\/embeddings\/|oleobject|\/activex\//.test(naam)) return 'Upload Word- of Excel-bestanden zonder macro’s of ingesloten objecten (sla op als pdf als je twijfelt).';
-    if (naam.endsWith('.rels') && ongecomprimeerd < 1_000_000 && lokaal + 30 <= buf.length && buf.readUInt32LE(lokaal) === 0x04034b50) {
-      const start = lokaal + 30 + buf.readUInt16LE(lokaal + 26) + buf.readUInt16LE(lokaal + 28);
+    if (naam.endsWith('.rels')) {
+      // Te groot om te controleren = weigeren, niet overslaan.
+      if (ongecomprimeerd >= 1_000_000 || gecomprimeerd >= 1_000_000) return ongeldig;
+      const start = lokaal + 30 + lokaalNaamLen + buf.readUInt16LE(lokaal + 28);
+      if (start + gecomprimeerd > buf.length) return ongeldig;
       const data = buf.subarray(start, start + gecomprimeerd);
       let xml = '';
       try {
-        xml = methode === 0 ? data.toString('utf8') : methode === 8 ? inflateRawSync(data, { maxOutputLength: 1_000_000 }).toString('utf8') : '';
+        if (methode !== 0 && methode !== 8) return ongeldig;
+        xml = methode === 0 ? data.toString('utf8') : inflateRawSync(data, { maxOutputLength: 1_000_000 }).toString('utf8');
       } catch {
-        return 'Het bestand is geen geldig Office-bestand.';
+        return ongeldig;
       }
       if (/TargetMode\s*=\s*["']External["']/i.test(xml)) return 'Dit bestand verwijst naar iets op internet (bijvoorbeeld een sjabloon). Sla het op als pdf en upload dat.';
     }

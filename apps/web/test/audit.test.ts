@@ -160,8 +160,9 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     // Opgeslagen maar niet ingediend: de koper ziet nog niets.
     expect(await (await web.request(`/audit/d/${dealId}`, { headers: { cookie } })).text()).toContain('nog niet ingediend');
     expect((await post(`/api/v1/audit/deals/${dealId}/vragenlijst`, { ...antwoorden, actie: 'indienen' }, verkoper)).status).toBe(200);
-    // Meelezers vullen niets in.
+    // Meelezers vullen niets in, en na het indienen door de verkoper wijzigt de koperskant de antwoorden niet meer.
     expect((await post(`/api/v1/audit/deals/${dealId}/vragenlijst`, antwoorden, jurist)).status).toBe(403);
+    expect((await post(`/api/v1/audit/deals/${dealId}/vragenlijst`, antwoorden, cookie)).status).toBe(403);
     const metVragen = await (await web.request(`/audit/d/${dealId}`, { headers: { cookie } })).text();
     expect(metVragen).toContain('Volwassenheid IT en organisatie');
     expect(metVragen).toContain('Software als bezit');
@@ -225,7 +226,16 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     expect((await web.request(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { method: 'DELETE', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie } })).status).toBe(403);
     expect(metBewijs).toContain('dga@doel.nl (verkoper)');
     // De verkoper ziet niet wie er aan de koperskant meekijkt, en geen eigen stukken van de koper.
-    expect((await post(`/api/v1/audit/deals/${dealId}/documenten`, { onderwerp: 'verzekering', bestand: pdfB64, bestandnaam: 'notitie koper.pdf' }, cookie)).status).toBe(201);
+    const koperDoc = await post(`/api/v1/audit/deals/${dealId}/documenten`, { onderwerp: 'verzekering', bestand: pdfB64, bestandnaam: 'notitie koper.pdf' }, cookie);
+    expect(koperDoc.status).toBe(201);
+    const koperDocId = ((await koperDoc.json()) as any).id as string;
+    // Ook met het id downloadt de verkoper het document van de koper niet.
+    expect((await web.request(`/audit/d/${dealId}/documenten/${koperDocId}`, { headers: { cookie: verkoper } })).status).toBe(404);
+    expect((await web.request(`/audit/d/${dealId}/documenten/${docId}`, { headers: { cookie: verkoper } })).status).toBe(200);
+    // De koperskant overschrijft de koppeling van de verkoper niet.
+    expect((await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, cookie)).status).toBe(403);
+    // Te grote aanvraag: geweigerd voordat we hem lezen.
+    expect((await post(`/api/v1/audit/deals/${dealId}/documenten`, { onderwerp: 'verzekering', bestand: 'A'.repeat(7_300_000) }, verkoper)).status).toBe(413);
     const verkoperZiet = await (await web.request(`/audit/d/${dealId}/bewijs`, { headers: { cookie: verkoper } })).text();
     expect(verkoperZiet).toContain('polis cyber.pdf');
     expect(verkoperZiet).not.toContain('notitie koper.pdf');
@@ -241,6 +251,8 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
       const zonderTxt = await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, verkoper);
       expect(zonderTxt.status).toBe(409);
       expect(((await zonderTxt.json()) as any).bericht).toContain('TXT-record');
+      // Ook een mislukte eigendomscontrole staat in het logboek (en telt mee in de limiet per uur).
+      expect(await one(p.pool, `SELECT 1 FROM audit_log WHERE action = 'deal.koppeling_mislukt' AND subject = $1 AND detail->>'reden' = 'geen eigendomsbewijs'`, [dealId])).toBeTruthy();
       const stap = await (await web.request(`/audit/d/${dealId}/bewijs`, { headers: { cookie: verkoper } })).text();
       const waarde = stap.match(/qbicle-audit=[0-9a-f]{32}/)![0];
       expect(stap).toContain('_qbicle-audit.doel.nl');
@@ -250,6 +262,8 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
       expect(ander.status).toBe(400);
       // Met record komen we langs het bewijs; daarna faalt hier de (nep)sleutel, dus "niet gelukt", geen gegevens.
       expect((await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, verkoper)).status).toBe(422);
+      // Een mislukte poging overschrijft de eerder gelezen uitkomst niet.
+      expect((await one<{ status: string }>(p.pool, `SELECT status FROM deal_koppeling WHERE deal_id = $1 AND bron = 'google'`, [dealId]))!.status).toBe('gelezen');
     } finally {
       for (const k of ['QBICLE_AUDIT_ECHTE_KOPPELINGEN', 'QBICLE_ECHTE_KOPPELINGEN', 'QBICLE_AUDIT_GOOGLE_SLEUTEL']) delete process.env[k];
     }

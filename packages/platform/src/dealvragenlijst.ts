@@ -639,6 +639,7 @@ export interface VragenlijstUitkomst {
   ingediendDoor?: string | null;
   /** Laatste keer opgeslagen na het indienen (de koper ziet dan de nieuwe antwoorden). */
   gewijzigdOp?: string | null;
+  gewijzigdDoor?: string | null;
   volwassenheid: Volwassenheid;
   software: AppBeoordeling[];
   integratie: Integratie;

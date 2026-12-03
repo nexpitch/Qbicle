@@ -95,6 +95,7 @@ export async function uploadDealDocument(p: Platform, actor: UserActor, dealId: 
   const doc = controleerDocument(input.bestand, input.bestandnaam);
   return withTransaction(p.pool, async (q) => {
     const d = await magToevoegen(q, actor, dealId);
+    await perUur(q, actor.userId, ['deal.document_toegevoegd'], 30, 'een document toegevoegd');
     await q.query('SELECT 1 FROM deal WHERE id = $1 FOR UPDATE', [dealId]);
     const n = (await one<{ n: number }>(q, 'SELECT count(*)::int AS n FROM deal_document WHERE deal_id = $1', [dealId]))!.n;
     if (n >= MAX_DOCUMENTEN_PER_DEAL) throw new PlatformError('conflict', `Er staan al ${MAX_DOCUMENTEN_PER_DEAL} documenten in deze kluis. Verwijder er eerst een.`);
@@ -126,7 +127,13 @@ async function documentenVan(q: Queryable, dealId: string): Promise<DealDocument
 export async function downloadDealDocument(p: Platform, actor: UserActor, dealId: string, documentId: string): Promise<{ bestand: Buffer; mime: string; naam: string }> {
   if (!isUuid(documentId)) throw notFound('Dit document');
   const d = await magLezen(p.pool, actor.userId, dealId);
-  const r = await one<{ bestand: Buffer; mime: string; bestandsnaam: string; sha256: string }>(p.pool, 'SELECT bestand, mime, bestandsnaam, sha256 FROM deal_document WHERE id = $1 AND deal_id = $2', [documentId, dealId]);
+  const r = await one<{ bestand: Buffer; mime: string; bestandsnaam: string; sha256: string }>(
+    p.pool,
+    `SELECT d.bestand, d.mime, d.bestandsnaam, d.sha256 FROM deal_document d
+      WHERE d.id = $1 AND d.deal_id = $2
+        AND ($3::boolean = false OR EXISTS (SELECT 1 FROM deal_member m WHERE m.deal_id = d.deal_id AND m.user_id = d.geupload_door AND m.role = 'verkoper'))`,
+    [documentId, dealId, d.toegang.rol === 'verkoper'],
+  );
   if (!r) throw notFound('Dit document');
   await audit(p.pool, actor, { organizationId: d.organizationId, action: 'deal.document_gedownload', subject: dealId, detail: { document: documentId, sha256: r.sha256 } });
   return { bestand: r.bestand, mime: r.mime, naam: r.bestandsnaam };
@@ -252,13 +259,35 @@ export interface DealKoppeling {
 }
 
 async function bewaarKoppeling(
-  q: Queryable,
+  q: Platform['pool'],
   actor: UserActor,
   organizationId: string,
   dealId: string,
   bron: KluisBron,
   k: { tenant: string; tenantNaam: string | null; status: DealKoppeling['status']; melding: string | null; controles: KluisControle[]; test: boolean },
 ) {
+  await withTransaction(q, async (t) => {
+    const oud = await one<{ door: string | null; status: string }>(t, 'SELECT door, status FROM deal_koppeling WHERE deal_id = $1 AND bron = $2 FOR UPDATE', [dealId, bron]);
+    if (oud && oud.door !== actor.userId) throw new PlatformError('geen_toegang', 'Alleen wie de koppeling las, kan hem opnieuw lezen of de uitkomst verwijderen.');
+    // Een mislukte poging overschrijft een gelezen uitkomst nooit: anders verdwijnt bewijs ongemerkt.
+    if (oud?.status === 'gelezen' && k.status !== 'gelezen') {
+      await audit(t, actor, { organizationId, action: 'deal.koppeling_mislukt', subject: dealId, detail: { bron, test: k.test, bewaard: 'vorige uitkomst' } });
+      return;
+    }
+    await schrijfKoppeling(t, actor, organizationId, dealId, bron, k, oud?.status === 'gelezen');
+  });
+}
+
+async function schrijfKoppeling(
+  q: Queryable,
+  actor: UserActor,
+  organizationId: string,
+  dealId: string,
+  bron: KluisBron,
+  k: { tenant: string; tenantNaam: string | null; status: DealKoppeling['status']; melding: string | null; controles: KluisControle[]; test: boolean },
+  vervangt: boolean,
+) {
+  if (vervangt) await audit(q, actor, { organizationId, action: 'deal.koppeling_vervangen', subject: dealId, detail: { bron } });
   await q.query(
     `INSERT INTO deal_koppeling (deal_id, bron, tenant, tenant_naam, status, melding, controles, test, door, gelezen_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $5 = 'gelezen' THEN now() END)
@@ -272,6 +301,22 @@ async function bewaarKoppeling(
     subject: dealId,
     detail: { bron, test: k.test, controles: k.controles.map((c) => `${c.code}:${c.stand}`) },
   });
+}
+
+/** Vooraf: een koppeling van een ander lezen we niet opnieuw (zelfde regel als bij bewaren). */
+async function eigenKoppeling(q: Queryable, actor: UserActor, dealId: string, bron: KluisBron) {
+  const oud = await one<{ door: string | null }>(q, 'SELECT door FROM deal_koppeling WHERE deal_id = $1 AND bron = $2', [dealId, bron]);
+  if (oud && oud.door !== actor.userId) throw new PlatformError('geen_toegang', 'Alleen wie de koppeling las, kan hem opnieuw lezen of de uitkomst verwijderen.');
+}
+
+/** Mislukte eigendomscontrole ook in het logboek, zodat de limiet per uur meetelt. */
+async function gelogd<T>(p: Platform, actor: UserActor, organizationId: string, dealId: string, bron: KluisBron, f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (e) {
+    if (e instanceof PlatformError) await audit(p.pool, actor, { organizationId, action: 'deal.koppeling_mislukt', subject: dealId, detail: { bron, reden: 'geen eigendomsbewijs' } });
+    throw e;
+  }
 }
 
 /**
@@ -289,7 +334,8 @@ export async function verbindDealM365(p: Platform, actor: UserActor, dealId: str
   } else {
     try {
       await perUur(p.pool, actor.userId, ['deal.koppeling_gelezen', 'deal.koppeling_mislukt'], 10, 'een koppeling geprobeerd');
-      const domeinen = await echteDomeinen(p, dealId, d.domeinen);
+      await eigenKoppeling(p.pool, actor, dealId, 'microsoft365');
+      const domeinen = await gelogd(p, actor, d.organizationId, dealId, 'microsoft365', () => echteDomeinen(p, dealId, d.domeinen));
       const tenants = await Promise.all(domeinen.map((x) => tenantVanDomein(x, { fetch: opts.fetch })));
       if (!tenants.includes(tenant.toLowerCase())) throw new GraphFout('geen_recht', KOPPELING_MISLUKT);
       const graph = opts.client ?? new GraphClient({ tenantId: tenant, clientId: process.env.QBICLE_AUDIT_M365_CLIENT_ID!, clientSecret: process.env.QBICLE_AUDIT_M365_CLIENT_SECRET! });
@@ -339,12 +385,16 @@ export async function verbindDealGoogle(p: Platform, actor: UserActor, dealId: s
   } else {
     try {
       await perUur(p.pool, actor.userId, ['deal.koppeling_gelezen', 'deal.koppeling_mislukt'], 10, 'een koppeling geprobeerd');
-      const domeinen = await echteDomeinen(p, dealId, d.domeinen);
-      // Alleen een beheerder van een bewezen domein; anders vragen we Google niets.
-      const beheerderDomein = adres.split('@')[1]!;
-      if (!domeinen.some((x) => beheerderDomein === x || beheerderDomein.endsWith(`.${x}`))) {
-        throw new PlatformError('ongeldige_invoer', `Gebruik het adres van een beheerder op ${domeinen.join(' of ')} (het domein met het TXT-record).`);
-      }
+      await eigenKoppeling(p.pool, actor, dealId, 'google');
+      const domeinen = await gelogd(p, actor, d.organizationId, dealId, 'google', async () => {
+        const bewezen = await echteDomeinen(p, dealId, d.domeinen);
+        // Alleen een beheerder van een bewezen domein; anders vragen we Google niets.
+        const beheerderDomein = adres.split('@')[1]!;
+        if (!bewezen.some((x) => beheerderDomein === x || beheerderDomein.endsWith(`.${x}`))) {
+          throw new PlatformError('ongeldige_invoer', `Gebruik het adres van een beheerder op ${bewezen.join(' of ')} (het domein met het TXT-record).`);
+        }
+        return bewezen;
+      });
       const client = opts.client ?? new GoogleClient({ sleutel: googleSleutel(), scopes: WORKSPACE_SCOPES, namens: adres });
       const r = await leesWorkspaceVoorOrganisatie(client, domeinen);
       k = { tenant: adres, tenantNaam: r.hoofddomein, status: 'gelezen', melding: `Workspace hoort bij ${r.hoofddomein}.`, controles: kluisControlesGoogle(beoordeelWorkspace(r)), test: false };
@@ -495,7 +545,7 @@ export async function dealBewijsIntern(q: Queryable, dealId: string): Promise<De
     documentenVan(q, dealId),
     koppelingenVan(q, dealId),
     bibliothekenVan(q, dealId),
-    one<{ n: number }>(q, `SELECT count(*)::int AS n FROM audit_log WHERE subject = $1 AND action IN ('deal.document_verwijderd', 'deal.bibliotheken_verwijderd', 'deal.koppeling_gestopt')`, [dealId]),
+    one<{ n: number }>(q, `SELECT count(*)::int AS n FROM audit_log WHERE subject = $1 AND action IN ('deal.document_verwijderd', 'deal.bibliotheken_verwijderd', 'deal.koppeling_gestopt', 'deal.koppeling_vervangen')`, [dealId]),
   ]);
   return { documenten, koppelingen, bibliotheken, verwijderd: weg?.n ?? 0 };
 }
