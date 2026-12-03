@@ -1067,7 +1067,18 @@
     kaart.querySelectorAll('[data-verloop-week]').forEach(function (el) {
       var i = el.getAttribute('data-verloop-week');
       ['mouseenter', 'focus', 'click'].forEach(function (ev) { el.addEventListener(ev, function () { kies(i); }); });
-      el.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); kies(i); } });
+      el.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); kies(i); return; }
+        // Eén tabstop voor de hele grafiek; pijltjes gaan naar de vorige of volgende week.
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        var weken = Array.prototype.slice.call(kaart.querySelectorAll('[data-verloop-week][tabindex]'));
+        var j = weken.indexOf(el) + (e.key === 'ArrowLeft' ? -1 : 1);
+        if (j < 0 || j >= weken.length) return;
+        e.preventDefault();
+        el.setAttribute('tabindex', '-1');
+        weken[j].setAttribute('tabindex', '0');
+        weken[j].focus();
+      });
     });
   });
 

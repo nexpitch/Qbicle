@@ -47,6 +47,8 @@ export interface VerloopSamenvatting {
   nieuw: number;
   urgentOpen: number;
   openNu: number;
+  /** Of de laatste week volledig gecontroleerd is. */
+  laatsteControle: TrendPoint['controle'];
 }
 
 /** Wat er sinds het eerste punt gebeurde. Het eerste punt telt niet mee: dat is het beginpunt. */
@@ -60,6 +62,7 @@ export function verloopSamenvatting(t: TrendPoint[]): VerloopSamenvatting {
     nieuw: na.reduce((s, p) => s + p.nieuw, 0),
     urgentOpen: laatste?.perNiveau.crit ?? 0,
     openNu: laatste?.acties ?? 0,
+    laatsteControle: laatste?.controle ?? 'geen',
   };
 }
 
@@ -73,11 +76,18 @@ export function verloopZin(s: VerloopSamenvatting): string {
         : `Sinds ${s.sinds} is er weinig veranderd.`;
   const dan =
     s.urgentOpen > 0
-      ? ` Er ${s.urgentOpen === 1 ? 'staat' : 'staan'} nog ${s.urgentOpen} urgente open.`
+      ? ` Er ${s.urgentOpen === 1 ? 'staat nog 1 urgente actie' : `staan nog ${s.urgentOpen} urgente acties`} open.`
       : s.openNu > 0
         ? ` Er staat niets urgents open, wel ${meervoud(s.openNu, 'andere actie', 'andere acties')}.`
         : ' Er staan geen acties open.';
-  return eerst + dan;
+  // Niet gecontroleerd is nooit "in orde": zeg het als de stand van nu niet (volledig) gemeten is.
+  const controle =
+    s.laatsteControle === 'geen'
+      ? ' Deze week is nog niet gecontroleerd.'
+      : s.laatsteControle === 'deels'
+        ? ' Deze week zijn nog niet al je domeinen gecontroleerd.'
+        : '';
+  return eerst + dan + controle;
 }
 
 /** Eén week in woorden: voor de weekregel, de schermlezer en de tabel. */
@@ -88,8 +98,12 @@ export function weekTekst(p: TrendPoint, eerste: boolean): string {
       ? `${meervoud(p.acties, 'open actie', 'open acties')}: ${p.perNiveau.crit} urgent, ${p.perNiveau.warn} aandacht, ${p.perNiveau.info} ter info.`
       : 'Geen open acties.',
   ];
-  if (!eerste) delen.push(`${p.nieuw} nieuw, ${p.opgelost} opgelost.`);
-  if (!p.gecontroleerd) delen.push('Geen controle in deze week: dit is de stand van de vorige controle.');
+  if (p.controle === 'geen') {
+    delen.push('Geen controle in deze week: dit is de stand van de vorige controle.');
+  } else {
+    if (!eerste) delen.push(`${p.nieuw} nieuw, ${p.opgelost} opgelost.`);
+    if (p.controle === 'deels') delen.push('Niet al je domeinen zijn in deze week gecontroleerd.');
+  }
   for (const g of p.gebeurtenissen) delen.push(g.tekst + '.');
   return delen.join(' ');
 }
@@ -127,7 +141,8 @@ export function VerloopCard(props: { trend: TrendPoint[]; base: string }) {
     ));
   const weken = n > 1 ? n - 1 : 0;
 
-  if (n < 2) {
+  // Pas een verloop als er twee punten zijn en minstens één week echt gecontroleerd is: geen lijn uit niets.
+  if (n < 2 || t.every((p) => p.controle === 'geen')) {
     return (
       <section class="card verloop" id="verloop" aria-labelledby="verloop-kop">
         <div class="row between">
@@ -174,7 +189,7 @@ export function VerloopCard(props: { trend: TrendPoint[]; base: string }) {
   const bx = (i: number) => Math.min(Math.max(x(i) - bw / 2, PAD.l), W - PAD.r - bw);
   const hitW = Math.max(slot, bw + 6);
   const hitX = (i: number) => Math.min(Math.max(x(i) - hitW / 2, 0), W - hitW);
-  const zonderControle = t.some((p) => !p.gecontroleerd);
+  const zonderControle = t.some((p) => p.controle !== 'volledig');
 
   const knop =
     s.urgentOpen > 0 ? (
@@ -201,21 +216,39 @@ export function VerloopCard(props: { trend: TrendPoint[]; base: string }) {
         </figcaption>
         <svg class="trend" viewBox={`0 0 ${W} ${H1}`} role="img" aria-label={`Urgentie van ${t[0]!.urgency} naar ${last.urgency} in ${meervoud(weken, 'week', 'weken')}`}>
           <defs>
-            <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
+            <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1={PAD.l} y1="0" x2={W - PAD.r} y2="0">
               {t.map((p, i) => (
                 <stop offset={`${((i / (n - 1)) * 100).toFixed(1)}%`} class={urgentieKlasse(p.urgency)} />
               ))}
             </linearGradient>
+            <pattern id="verloop-arcering" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <rect class="vl-arcering" width="2" height="5" />
+            </pattern>
+            <pattern id="verloop-arcering-licht" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <rect class="vl-arcering-licht" width="1.5" height="6" />
+            </pattern>
           </defs>
           {banden.map(([a, b, k]) => (
             <rect class={k} x={PAD.l} y={y1(b)} width={IW} height={y1(a) - y1(b)} />
           ))}
+          {t.map((p, i) =>
+            p.controle === 'volledig' ? null : <rect class="vl-geen-kolom" x={bx(i)} y={T1} width={bw} height={y1(0) - T1} />,
+          )}
           {[25, 50, 75, 100].map((v) => (
             <text class="trend-axis" x={PAD.l - 6} y={y1(v) + 4} text-anchor="end">
               {v}
             </text>
           ))}
           <line class="trend-base" x1={PAD.l} x2={W - PAD.r} y1={y1(0)} y2={y1(0)} />
+          <path class="vl-lijn" d={path} stroke={`url(#${gradId})`} pathLength={1} />
+          <circle class={`vl-eind ${urgentieKlasse(last.urgency)}`} cx={x(n - 1)} cy={y1(last.urgency)} r="5.5" />
+          <text class="trend-endlabel" x={x(n - 1) + 10} y={y1(last.urgency) + 4}>
+            {last.urgency}
+          </text>
+          {asLabels(H1)}
+          {t.map((_, i) => (
+            <rect class="vl-hit" data-verloop-week={i} data-tekst={teksten[i]} x={hitX(i)} y={0} width={hitW} height={H1 - 20} />
+          ))}
           {t.map((p, i) => {
             const m = markeringVan(p, i === 0);
             if (!m) return null;
@@ -247,29 +280,13 @@ export function VerloopCard(props: { trend: TrendPoint[]; base: string }) {
               </g>
             );
           })}
-          <path class="vl-lijn" d={path} stroke={`url(#${gradId})`} pathLength={1} />
-          <circle class={`vl-eind ${urgentieKlasse(last.urgency)}`} cx={x(n - 1)} cy={y1(last.urgency)} r="5.5" />
-          <text class="trend-endlabel" x={x(n - 1) + 10} y={y1(last.urgency) + 4}>
-            {last.urgency}
-          </text>
-          {asLabels(H1)}
-          {t.map((p, i) => (
-            <rect class="vl-hit" data-verloop-week={i} data-tekst={teksten[i]} x={hitX(i)} y={0} width={hitW} height={H1 - 20}>
-              <title>{`Week van ${kort(p.at)}: urgentie ${p.urgency}`}</title>
-            </rect>
-          ))}
         </svg>
       </figure>
       <figure class="grafiek">
         <figcaption>
           <b>Open acties</b> <span class="small">per week, naar urgentie</span>
         </figcaption>
-        <svg class="trend" viewBox={`0 0 ${W} ${H2}`} role="img" aria-label={`Open acties van ${t[0]!.acties} naar ${last.acties}, waarvan nu ${last.perNiveau.crit} urgent`}>
-          <defs>
-            <pattern id="verloop-arcering" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-              <rect class="vl-arcering" width="2" height="5" />
-            </pattern>
-          </defs>
+        <svg class="trend" viewBox={`0 0 ${W} ${H2}`} role="group" aria-label={`Open acties van ${t[0]!.acties} naar ${last.acties}, waarvan nu ${last.perNiveau.crit} urgent`}>
           {[stap, top].map((v) => (
             <g>
               <line class="trend-grid" x1={PAD.l} x2={W - PAD.r} y1={y2(v)} y2={y2(v)} />
@@ -293,7 +310,12 @@ export function VerloopCard(props: { trend: TrendPoint[]; base: string }) {
                   acc += v;
                   return r;
                 })}
-                {!p.gecontroleerd && acc > 0 ? <rect class="vl-geen-controle" x={bx(i)} y={y2(acc)} width={bw} height={y2(0) - y2(acc)} /> : null}
+                {p.controle === 'volledig' ? null : acc > 0 ? (
+                  <rect class="vl-geen-controle" x={bx(i)} y={y2(acc)} width={bw} height={y2(0) - y2(acc)} />
+                ) : (
+                  // Geen acties en geen controle: toch een gearceerd blokje, zodat het nooit als "in orde" leest.
+                  <rect class="vl-geen-controle vl-geen-leeg" x={bx(i)} y={y2(0) - 10} width={bw} height={10} />
+                )}
               </g>
             );
           })}
@@ -307,9 +329,9 @@ export function VerloopCard(props: { trend: TrendPoint[]; base: string }) {
               class="vl-hit"
               data-verloop-week={i}
               data-tekst={teksten[i]}
-              tabindex="0"
+              tabindex={i === n - 1 ? '0' : '-1'}
               role="button"
-              aria-label={teksten[i]}
+              aria-label={`Week van ${kort(p.at)}`}
               x={hitX(i)}
               y={0}
               width={hitW}
@@ -331,7 +353,7 @@ export function VerloopCard(props: { trend: TrendPoint[]; base: string }) {
           </li>
           {zonderControle ? (
             <li>
-              <i class="vl-geen" aria-hidden="true"></i>geen controle die week
+              <i class="vl-geen" aria-hidden="true"></i>geen of niet volledige controle die week
             </li>
           ) : null}
         </ul>
@@ -373,9 +395,9 @@ export function VerloopCard(props: { trend: TrendPoint[]; base: string }) {
                   <td class="num">{p.perNiveau.crit}</td>
                   <td class="num">{p.perNiveau.warn}</td>
                   <td class="num">{p.perNiveau.info}</td>
-                  <td class="num">{i === 0 ? '–' : p.nieuw}</td>
-                  <td class="num">{i === 0 ? '–' : p.opgelost}</td>
-                  <td>{p.gecontroleerd ? 'ja' : 'nee, stand doorgetrokken'}</td>
+                  <td class="num">{i === 0 || p.controle === 'geen' ? '–' : p.nieuw}</td>
+                  <td class="num">{i === 0 || p.controle === 'geen' ? '–' : p.opgelost}</td>
+                  <td>{p.controle === 'volledig' ? 'ja' : p.controle === 'deels' ? 'deels, niet alle domeinen' : 'nee, stand doorgetrokken'}</td>
                 </tr>
               ))}
             </tbody>

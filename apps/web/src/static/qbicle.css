@@ -315,6 +315,10 @@ a.tag:hover { border-color: var(--accent); color: var(--accent); }
 .vl-mark-tekst { fill: #fff; font: 800 10px var(--f-ui); }
 .vl-arcering { fill: var(--surface); }
 .vl-geen-controle { fill: url(#verloop-arcering); opacity: .75; }
+.vl-geen-leeg { fill: url(#verloop-arcering-licht); stroke: var(--line-strong); stroke-width: 1; opacity: 1; }
+.vl-arcering-licht { fill: var(--muted); }
+.vl-geen-kolom { fill: url(#verloop-arcering-licht); opacity: .35; }
+.vl-mark-lijn { pointer-events: none; }
 .vl-hit { fill: transparent; cursor: pointer; }
 .vl-hit:focus { outline: none; }
 .vl-hit:focus-visible { fill: var(--petrol); fill-opacity: .08; stroke: var(--petrol); stroke-width: 2; }

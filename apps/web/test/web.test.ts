@@ -490,7 +490,8 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(verloop).toContain('class="vl-staaf');
       expect(verloop).toContain('data-weekregel');
       expect(verloop).toMatch(/punten? opgelost met Qbicle/);
-      expect(verloop).toContain('geen controle die week');
+      expect(verloop).toContain('niet volledige controle die week');
+      expect(verloop).toContain('Geen controle in deze week');
       expect(verloop).not.toMatch(/sneller dan|in orde/i);
       expect(html).toContain('Netwerkapparatuur');
       expect(html).not.toMatch(/style="/);
