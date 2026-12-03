@@ -1168,6 +1168,18 @@ pre.klein-blok { margin: 0; padding: 10px 12px; background: var(--surface-2); bo
   .logtab td::before { content: attr(data-label); color: var(--muted); font: 600 .7rem/1.6 var(--f-ui); letter-spacing: .04em; text-transform: uppercase; }
   .logtab .log-wanneer { white-space: normal; width: auto; }
 }
+
+/* Slimme hulp in het partnerportaal (vaste regels, geen AI). */
+.pp-begin { border-color: #BFE3DF; background: #F3FAF9; }
+.pp-begin .eyebrow { color: #0F6E68; }
+.pp-begin-lijst { margin: 8px 0; padding-left: 1.4em; display: grid; gap: 8px; }
+.pp-begin-lijst li { padding-left: 4px; }
+.pp-begin-lijst li > div { display: inline-block; vertical-align: middle; max-width: calc(100% - 110px); }
+.pp-begin-lijst li > a { float: right; }
+.pp-stap { margin: 2px 0 0; }
+.pp-klant-rij .pp-bericht { grid-column: 1 / -1; }
+.pp-bericht textarea { width: 100%; font: inherit; font-weight: 400; margin-top: 6px; }
+
 /* Toegankelijkheid per pagina (2-12-2026) */
 .a11y-plekken { margin: 0; padding-left: 1.1rem; display: grid; gap: 2px; }
 .a11y-paginas summary { cursor: pointer; }
