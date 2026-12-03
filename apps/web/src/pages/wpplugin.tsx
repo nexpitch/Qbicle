@@ -27,6 +27,8 @@ function UpdatePill(props: { r: Regel }) {
   if (r.update === 'einde') return <Status kind="crit">Geen updates meer</Status>;
   if (r.update === 'nodig') return <Status kind={r.actief === false ? 'unk' : 'warn'}>{r.naar ? `Update naar ${r.naar}` : 'Update nodig'}</Status>;
   if (r.update === 'actueel') return <Status kind="ok">Actueel</Status>;
+  // Niet te zien én niet door de klant bij te werken: zeg bij wie het ligt (geen open actie, maar ook niet "in orde").
+  if (r.beheer === 'hoster') return <Status kind="unk">Beheert je hoster</Status>;
   return <Status kind="unk">Niet te beoordelen</Status>;
 }
 

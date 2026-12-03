@@ -1,6 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import { INCIDENT_STATUS_LABEL, ONDERDEEL_NAAM, ONDERDELEN, STAND_LABEL, type Incident, type Stand, type SysteemStatus } from '@qbicle/ops';
-import { controleTijd, datum, datumTijd, Layout, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
+import { controleTijd, datum, datumTijd, Layout, Waarom, type NavOrg, type NavPartner, type PageUser } from '../layout.tsx';
 
 const KLASSE: Record<Stand | 'niet_gemeten', string> = {
   werkt: 'ok',
@@ -47,10 +47,10 @@ function IncidentBlok(props: { i: Incident }) {
  * Openbare statuspagina van Qbicle zelf. Geen klantgegevens. Eén oordeel, één zin;
  * daaronder per onderdeel de stand, waarop die is gebaseerd, en de laatste 30 dagen.
  */
-export function StatusPage(props: { s: SysteemStatus; user?: PageUser | undefined; org?: NavOrg | undefined }) {
+export function StatusPage(props: { s: SysteemStatus; user?: PageUser | undefined; org?: NavOrg | undefined; partner?: NavPartner | undefined }) {
   const { s } = props;
   return (
-    <Layout title="Systeemstatus" user={props.user} org={props.org} active="status" refreshSeconds={60}>
+    <Layout title="Systeemstatus" user={props.user} org={props.org} partner={props.partner} active="status" refreshSeconds={60}>
       <section class={`status-held sh-${KLASSE[s.stand]}`}>
         <span class="status-held-teken" aria-hidden="true"></span>
         <div>

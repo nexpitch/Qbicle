@@ -1,6 +1,6 @@
 import { ConsoleMailer, opgemaakt, type Mail, type Mailer } from './mailer.ts';
 import { DEFAULT_CONFIG } from './context.ts';
-import type { MailOmgeving } from './mailsjabloon.ts';
+import { logoIsBereikbaar, logoUrlVoor, type MailOmgeving } from './mailsjabloon.ts';
 
 /**
  * Verzenden via Brevo (EU), Transactional Email API v3:
@@ -24,13 +24,17 @@ export interface BrevoOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Gedeeld mailsjabloon (logo, aanhef, voettekst). Zonder: de mail gaat ongewijzigd (tests, mail:test). */
   sjabloon?: MailOmgeving;
+  /** Controle of het logo-adres een afbeelding teruggeeft (standaard logoIsBereikbaar). Uitkomst wordt bewaard. */
+  controleerLogo?: (url: string) => Promise<boolean>;
 }
 
 export class MailError extends Error {}
 
 export class BrevoMailer implements Mailer {
   readonly #apiKey: string;
-  readonly #opts: Required<Omit<BrevoOptions, 'apiKey' | 'replyTo' | 'sjabloon'>> & { replyTo?: string; sjabloon?: MailOmgeving };
+  readonly #opts: Required<Omit<BrevoOptions, 'apiKey' | 'replyTo' | 'sjabloon' | 'controleerLogo'>> & { replyTo?: string; sjabloon?: MailOmgeving };
+  readonly #controleerLogo: (url: string) => Promise<boolean>;
+  #logo: { url: string; ok: boolean; tot: number } | null = null;
 
   constructor(opts: BrevoOptions) {
     if (!opts.apiKey?.trim()) throw new MailError('BREVO_API_KEY ontbreekt.');
@@ -48,6 +52,19 @@ export class BrevoMailer implements Mailer {
       ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
       ...(opts.sjabloon ? { sjabloon: opts.sjabloon } : {}),
     };
+    this.#controleerLogo = opts.controleerLogo ?? ((url) => logoIsBereikbaar(url));
+  }
+
+  /** Logo alleen als het aantoonbaar laadt; uitkomst 6 uur bewaren (mislukt: 10 minuten). */
+  async #sjabloonMetLogo(omg: MailOmgeving): Promise<MailOmgeving> {
+    const url = logoUrlVoor(omg);
+    if (!url || url.startsWith('data:')) return omg;
+    const nu = Date.now();
+    if (!this.#logo || this.#logo.url !== url || this.#logo.tot < nu) {
+      const ok = await this.#controleerLogo(url).catch(() => false);
+      this.#logo = { url, ok, tot: nu + (ok ? 6 * 3600_000 : 10 * 60_000) };
+    }
+    return { ...omg, logoBereikbaar: this.#logo.ok };
   }
 
   /** Nooit de sleutel tonen, ook niet bij console.log(mailer). */
@@ -56,7 +73,7 @@ export class BrevoMailer implements Mailer {
   }
 
   async send(input: Mail): Promise<void> {
-    const mail = this.#opts.sjabloon ? opgemaakt(input, this.#opts.sjabloon) : input;
+    const mail = this.#opts.sjabloon ? opgemaakt(input, await this.#sjabloonMetLogo(this.#opts.sjabloon)) : input;
     const headers: Record<string, string> = {
       'api-key': this.#apiKey,
       'content-type': 'application/json',

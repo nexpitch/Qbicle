@@ -59,6 +59,9 @@ export function onderdeelKind(o: Onderdeel): Kind {
   return s;
 }
 
+/** Serveronderdeel zonder zichtbare versie dat de hostingpartij bijwerkt: niet te beoordelen, en zeggen bij wie het ligt. */
+const hosterBeheert = (o: Onderdeel) => !o.versie && o.status === 'onbekend' && o.wie === 'hosting' && SERVER.has(o.categorie);
+
 function Zekerheid(props: { o: Onderdeel }) {
   const { o } = props;
   if (!o.versie) return <span class="badge" title="De website laat de versie niet zien. Dat is goed: aanvallers zien hem ook niet.">Versie verborgen</span>;
@@ -97,7 +100,7 @@ function Regel(props: { o: Onderdeel; eigenServer?: boolean; viaPlugin?: string 
             <b>{o.naam}</b> {o.versie ? <code>{o.versie}</code> : null}
           </p>
           <Zekerheid o={o} />
-          <Status kind={kind}>{STATUS[o.status]?.label ?? o.status}</Status>
+          <Status kind={kind}>{hosterBeheert(o) && !props.eigenServer ? 'Beheert je hoster' : (STATUS[o.status]?.label ?? o.status)}</Status>
         </div>
         <p class="small">{o.uitleg}</p>
         <p class="small">
@@ -205,6 +208,7 @@ export function WordPressKaart(props: { p: Profiel }) {
     wp.versie ? '' : 'WordPress-versie (verborgen)',
     "plug-ins en thema's die niet op de voorpagina laden, ook uitgeschakelde",
     php?.versie ? '' : 'PHP-versie (de server laat die niet zien)',
+    p.onderdelen.some((o) => (o.categorie === 'webserver' || o.categorie === 'besturingssysteem') && !o.versie) ? 'versie van webserver en besturingssysteem (verborgen)' : '',
     'bekende lekken in plug-ins',
     'of automatische updates aan staan',
   ].filter(Boolean);

@@ -17,6 +17,7 @@ const PATHS = {
   zoek: ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Z', 'M21 21l-5-5'],
   uitloggen: ['M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4', 'M10 17l-5-5 5-5', 'M5 12h11'],
   slot: ['M6 11h12v10H6Z', 'M8 11V7a4 4 0 0 1 8 0v4'],
+  bron: ['M4 5c0-1.1 3.6-2 8-2s8 .9 8 2-3.6 2-8 2-8-.9-8-2Z', 'M4 5v14c0 1.1 3.6 2 8 2s8-.9 8-2V5', 'M4 12c0 1.1 3.6 2 8 2s8-.9 8-2'],
 } as const;
 
 export type IconName = keyof typeof PATHS;

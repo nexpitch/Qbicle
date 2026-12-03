@@ -28,7 +28,13 @@ Vraagt macOS of Docker of Terminal "apparaten in je lokale netwerk" mag vinden: 
 | Fabrikant, model en type van apparaten die UPnP spreken (alleen met scanopdracht) | één SSDP-vraag per apparaat (unicast) + hun eigen beschrijving | 2A, binnen de scanopdracht |
 | Modem: model, internetadres, door apparaten geopende poorten | één SSDP-vraag aan de gateway + UPnP-leesacties, zonder wachtwoord | 2P |
 
-Geen poortscan, geen kwetsbaarheden uitproberen, niets veranderen op het modem.
+| Beheerpoorten per apparaat (prototype 1.1, alleen met een tweede, aparte ja) | per apparaat 12 vaste poorten (21, 22, 23, 80, 443, 445, 554, 3389, 5000, 5900, 8080, 8443): één TCP-verbinding opzetten en meteen sluiten | 2A, aanvulling in `netwerk/scanopdracht.txt` |
+
+Geen brede poortscan, geen banners of versies uitlezen, niet inloggen, geen kwetsbaarheden uitproberen, niets veranderen op het modem.
+Riskante beheerpoorten (Telnet hoog; FTP, RTSP, RDP en VNC midden) tellen mee in het risico van het apparaat. Webbeheer, SSH
+en SMB staan er als informatie bij. Zonder de tweede ja staat bovenaan eerlijk "beheerpoorten: niet gecontroleerd".
+Alleen adressen in het eigen /24, niet in een VPN- of Docker-netwerk dat in de ARP-tabel staat.
+Code: `packages/devices/src/beheerpoorten.ts` (alleen Node `net`, geen nmap/masscan of andere scanner).
 Alles blijft op je computer in `netwerk/` (staat in `.gitignore`: bevat MAC-adressen).
 Elke run bewaart de inventaris als `netwerk/inventaris-<datum>.json`.
 

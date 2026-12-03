@@ -123,7 +123,9 @@ function uitlegVoor(sw: DetectedSoftware, b: Beoordeling, hits: VulnHit[]): { ui
     case 'onbekend':
       uitleg = v
         ? `We zien ${naam} ${v}${vz}, maar hebben nog geen gegevens over updates voor dit product.`
-        : `We zien dat je website ${naam} gebruikt, maar niet welke versie. Dat is goed: aanvallers zien het ook niet. Of het is bijgewerkt kunnen we van buitenaf daardoor niet zeggen; vraag het je ${WIE_TEKST[sw.product?.wie ?? WIE_VAN_CATEGORIE[sw.categorie]]}.`;
+        : (sw.product?.wie ?? WIE_VAN_CATEGORIE[sw.categorie]) === 'hosting'
+          ? `We zien dat je website ${naam} gebruikt, maar niet welke versie. Dat is goed: aanvallers zien het ook niet. Of het is bijgewerkt kunnen we van buitenaf daardoor niet zeggen. Dit beheert meestal je hostingpartij; vraag of ze het bijwerken. Draait je website op WordPress, dan ziet de Qbicle-plug-in de versie vaak wel.`
+          : `We zien dat je website ${naam} gebruikt, maar niet welke versie. Dat is goed: aanvallers zien het ook niet. Of het is bijgewerkt kunnen we van buitenaf daardoor niet zeggen; vraag het je ${WIE_TEKST[sw.product?.wie ?? WIE_VAN_CATEGORIE[sw.categorie]]}.`;
       break;
     case 'einde':
       uitleg = `${naam} ${v}${vz} krijgt ${b.eol?.date ? `sinds ${maandJaar(b.eol.date)} ` : ''}geen beveiligingsupdates meer. Nieuwe lekken worden niet meer gedicht.${lekken}${distro}`;

@@ -78,7 +78,7 @@ function KanaalKaart(props: { c: Meldkanaal; api: string; magWijzigen: boolean }
         </div>
       ) : null}
       <details>
-        <summary>Instellingen en logboek</summary>
+        <summary>Instellingen en verstuurde berichten</summary>
         <div class="stack-sm">
           {magWijzigen ? (
             <form class="row" data-api={url} data-method="PATCH">
@@ -199,7 +199,7 @@ function ToevoegKaart(props: { soort: KanaalSoort; api: string; aan: boolean; ui
 const GROEP_NAAM = Object.fromEntries(INTEGRATIE_GROEPEN.map((g) => [g.id, g.naam])) as Record<Integratie['groep'], string>;
 const FASE: Record<Integratie['fase'], string> = { nu: 'Nu', na_1_0: 'Na versie 1.0', corporate: 'Corporate' };
 
-export function MeldkanalenPage(props: Ctx & { info: MeldkanalenInfo; grens?: Pakketgrens | null }) {
+export function MeldkanalenPage(props: Ctx & { info: MeldkanalenInfo; grens?: Pakketgrens | null; interesse?: string[] }) {
   const { org, info } = props;
   const api = `/api/v1/organisaties/${org.id}/meldkanalen`;
   const werkend = info.kanalen.filter((c) => c.status === 'werkt' || c.status === 'nog_niet_gebruikt').length;
@@ -298,13 +298,22 @@ export function MeldkanalenPage(props: Ctx & { info: MeldkanalenInfo; grens?: Pa
               <p class="meta">{GROEP_NAAM[i.groep]}</p>
               <p class="small">{i.wat}</p>
               <Stappen i={i} />
-              <form data-api={`/api/v1/organisaties/${org.id}/integraties/${i.id}/interesse`} data-toon-veld="bericht" data-toon-in={`interesse-${i.id}`}>
-                <FormError />
-                <button class="btn secondary small-btn" type="submit">
-                  Dit wil ik
-                </button>
-                <output id={`interesse-${i.id}`} class="small" hidden></output>
-              </form>
+              {props.interesse?.includes(i.id) ? (
+                <p class="melding ok small">Genoteerd, we laten het je weten zodra het er is.</p>
+              ) : (
+                <form
+                  data-api={`/api/v1/organisaties/${org.id}/integraties/${i.id}/interesse`}
+                  data-toon-veld="bericht"
+                  data-toon-in={`interesse-${i.id}`}
+                  data-verberg-knop
+                >
+                  <FormError />
+                  <button class="btn secondary small-btn" type="submit">
+                    Dit wil ik
+                  </button>
+                  <output id={`interesse-${i.id}`} class="melding ok small" role="status" hidden></output>
+                </form>
+              )}
             </div>
           ))}
         </div>

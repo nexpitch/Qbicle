@@ -5,6 +5,11 @@ Status: **gebouwd als bèta** (updates en versies, nog zonder lekbron). Erik bes
 
 ## Hoe het werkt
 
+Zelf testen (lokaal, met Docker): start de klantomgeving (`bash scripts/klantomgeving.sh`), dan
+`bash scripts/wordpress-test.sh` voor een test-WordPress op http://localhost:8088 (admin / qbicle-test). Die meldt zich
+met `QBICLE_SITE` als `www.voorbeeldbedrijf.example` (of de website die je als argument meegeeft). Verse zip buiten de
+app: `npm run wp:zip` (controleert versies, nonces, rechten, opruimen, debugcode en `php -l`).
+
 1. Op de pagina van een website op WordPress staat het blok *Qbicle-plug-in voor WordPress* (bèta).
 2. Download: `/downloads/qbicle-wordpress.zip` (openbaar, zodat ook de webbouwer hem kan halen). Bron: `wordpress-plugin/qbicle/`.
 3. *Koppelcode maken* (recht `domeinen:beheren`): code `QB-XXXXX-XXXXX`, 7 dagen geldig, werkt één keer en alleen voor
@@ -87,6 +92,15 @@ WordPress met "vastgesteld via de plug-in"; onder "Software en server" (van buit
 | Database | `SELECT VERSION()` via WordPress | (lukt bijna altijd) |
 | Webserver | `$_SERVER['SERVER_SOFTWARE']` | de hostingpartij de versie verbergt (nginx `server_tokens off`): dan alleen "nginx" |
 | Besturingssysteem | `/etc/os-release` | `open_basedir` of rechten het lezen blokkeren (vaak bij gedeelde hosting) |
+| Soort OS + kernel (0.5) | `PHP_OS_FAMILY`, `php_uname('r')` | `php_uname` in `disable_functions` (dan alleen de soort) |
+| Beheerde WP-hosting (0.5) | constanten van de hoster (`WPE_APIKEY`, `KINSTAMU_VERSION`, `PANTHEON_ENVIRONMENT`, `IS_PRESSABLE`, `IS_ATOMIC`) | andere hosters: niets doorgeven, we gokken niet |
+
+Gemeten op 2-12-2026 (nginx + PHP-FPM, `server_tokens off`, `open_basedir` aan): van buitenaf alleen `Server: nginx`, maar
+de plug-in ziet `nginx/1.31.10`, omdat nginx via `fastcgi_params` de versie altijd aan PHP doorgeeft. Met `open_basedir` is
+`/etc/os-release` niet leesbaar; soort (Linux) en kernel wel. Uit de kernel leiden we geen distributie af.
+
+Niet te zien én niet door de klant bij te werken (webserver, besturingssysteem bij gedeelde/beheerde hosting) heet
+**Beheert je hoster**: grijs, geen open actie, nooit "in orde", met de vraag die de klant de hoster kan stellen.
 | OpenSSL | `OPENSSL_VERSION_TEXT` | PHP zonder OpenSSL-extensie |
 
 Grenzen, eerlijk getoond:

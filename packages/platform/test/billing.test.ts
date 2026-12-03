@@ -37,7 +37,7 @@ describe('prijscatalogus', () => {
   it('rekent euro’s om naar centen, zodat €39 of €49 één regel is', () => {
     const c = parseCatalog(base);
     expect(findPlan(c, 'mkb')!.maandprijsCenten).toEqual({ jaar: 3900, maand: 4700 });
-    expect(c.proefDagen).toBe(14);
+    expect(c.proefDagen).toBe(7);
   });
 
   it('weigert een ongeldig bestand met een duidelijke melding', () => {

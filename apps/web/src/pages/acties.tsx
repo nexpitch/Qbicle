@@ -13,8 +13,8 @@ import {
   UITSTEL_STANDAARD_DAGEN,
   datumKort,
   TASK_STATUS_LABELS,
-  taskLogTekst,
-  voegSamen,
+  leesLogFilter,
+  logFilterQuery,
   type Checklist,
   type ChecklistItem,
   type ChecklistSummary,
@@ -23,7 +23,6 @@ import {
 } from '@qbicle/platform';
 import { FormError, Layout, Status, Waarom, type NavOrg, type PageUser } from '../layout.tsx';
 import { tijdstip } from './scan.tsx';
-import { LogRegel, perDag, dagKop } from './logboek.tsx';
 
 /**
  * Checklist: per actie vastleggen of hij is opgepakt en afgevinkt, door wie en
@@ -135,45 +134,13 @@ function Stand(props: { i: ChecklistItem }) {
   return null;
 }
 
-/** Zoveel regels per actie direct zichtbaar; de rest achter "Toon alle". */
-const LOG_KORT = 5;
-
 /**
- * Logboek van één actie: nieuwste eerst, tijden met seconden, per dag een kopje.
- * Gelijke scanregels direct na elkaar worden één regel "x keer". Standaard de
- * laatste 5; de rest klapt uit, en het hele logboek staat op de pagina Logboek.
+ * Eén plek voor het logboek (Erik 2-12-2026): geen logboek per actie meer, maar
+ * een link naar het centrale logboek, vooraf gefilterd op acties en de titel van
+ * deze actie. De regels zelf staan onveranderd in action_task_log.
  */
-function ItemLogboek(props: { i: ChecklistItem; orgId: string }) {
-  const regels = voegSamen(props.i.log.map((l) => ({ at: new Date(l.at), wie: l.via && l.who ? `${l.who} (${l.via})` : l.who, tekst: taskLogTekst(l) })));
-  const lijst = (rs: typeof regels) =>
-    perDag(rs).map((d) => (
-      <div class="log-dag">
-        <h3>{dagKop(d.dag)}</h3>
-        <ol class="log-lijst">
-          {d.regels.map((r) => (
-            <LogRegel r={r} />
-          ))}
-        </ol>
-      </div>
-    ));
-  return (
-    <details class="more item-logboek">
-      <summary>Logboek ({props.i.log.length})</summary>
-      <div class="stack-xs">
-        <p class="small muted">Nieuwste eerst · tijden in Nederlandse tijd</p>
-        {lijst(regels.slice(0, LOG_KORT))}
-        {regels.length > LOG_KORT ? (
-          <details class="more">
-            <summary>Toon alle {regels.length} regels</summary>
-            {lijst(regels.slice(LOG_KORT))}
-          </details>
-        ) : null}
-        <a class="small" href={`/o/${props.orgId}/logboek?soort=acties`}>
-          Naar het hele logboek
-        </a>
-      </div>
-    </details>
-  );
+export function actieLogboekUrl(orgId: string, titel: string): string {
+  return `/o/${orgId}/logboek${logFilterQuery(leesLogFilter({ soort: 'acties', zoek: titel }))}`;
 }
 
 function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
@@ -381,7 +348,11 @@ function Item(props: { i: ChecklistItem; orgId: string; mag: boolean }) {
         </details>
       ) : null}
 
-      {i.log.length ? <ItemLogboek i={i} orgId={props.orgId} /> : null}
+      {i.log.length ? (
+        <p class="small">
+          <a href={actieLogboekUrl(orgId, i.title)}>Bekijk in logboek</a>
+        </p>
+      ) : null}
     </li>
   );
 }

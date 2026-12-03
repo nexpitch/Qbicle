@@ -1644,7 +1644,7 @@ export function AssetPage(
       key: 'toegankelijkheid',
       titel: 'Toegankelijkheid',
       ...toegankelijkheidTab(a.toegankelijkheid),
-      inhoud: <ToegankelijkheidSectie r={a.toegankelijkheid} site={a.asset.label} />,
+      inhoud: <ToegankelijkheidSectie r={a.toegankelijkheid} site={a.asset.label} rapportHref={a.toegankelijkheid ? `${pagina}/toegankelijkheid` : undefined} />,
     });
   }
 
@@ -2058,6 +2058,29 @@ export function DomeinenPage(
           {d.verified ? (
             <>
               <p class="small">Bevestigd op {datumTijd(d.verifiedAt)} via {d.verificationMethod === 'email' ? 'e-mail' : 'DNS'}.</p>
+              {props.magBeheren ? (
+                // Via mail bevestigd: voor de datalekcheck is het TXT-record nodig (Erik 2-12-2026). Via DNS: de regel terugvinden.
+                <details class="small" id={`txt-${d.name}`} data-txt-record>
+                  <summary>{d.verificationMethod === 'email' ? 'TXT-record zetten (nodig voor de datalekcheck)' : 'Jullie TXT-record'}</summary>
+                  <div class="stack-sm">
+                    <p class="small">
+                      {d.verificationMethod === 'email'
+                        ? 'Je bevestigde dit domein via e-mail. Voor de datalekcheck vragen we ook deze TXT-regel: die bewijst dat jullie de DNS beheren.'
+                        : 'Laat deze regel staan. We kijken elke dag of hij er nog is; zonder deze regel stopt onder meer de datalekcheck.'}
+                    </p>
+                    <DnsRecord name={d.instructions.dns.name} value={d.instructions.dns.value} withType />
+                    {d.verificationMethod === 'email' ? (
+                      <form class="stack-sm" data-api={`${api}/${d.id}/verificatie/dns`} data-controle="Bezig met controleren…">
+                        <div class="row">
+                          <button class="btn secondary" type="submit">
+                            Controleer de DNS-regel
+                          </button>
+                        </div>
+                      </form>
+                    ) : null}
+                  </div>
+                </details>
+              ) : null}
               {(() => {
                 const sm = ov.summaries.get(d.id);
                 return sm ? (

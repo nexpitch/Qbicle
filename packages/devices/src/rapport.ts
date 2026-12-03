@@ -1,5 +1,6 @@
 import { isRandomizedMac, type InventoryAsset } from '@qbicle/inventory';
 import type { Finding } from '@qbicle/score';
+import { beheerpoortRisico, type Beheerpoort } from './beheerpoorten.ts';
 import { shortVendor } from './classify.ts';
 import { CATEGORY_LABEL } from './findings.ts';
 import type { LocalRunResult } from './lokaal.ts';
@@ -66,6 +67,8 @@ export interface DeviceRow {
   whyUnknown?: string;
   risk: Risk;
   findings: string[];
+  /** Alleen met beheerpoorten-check: open beheerpoorten op dit apparaat (eigen netwerk). */
+  beheerpoorten?: Array<{ poort: number; naam: string; risico: 'hoog' | 'midden' | 'laag' }>;
 }
 
 /** Gok van het besturingssysteem, alleen uit wat we al weten (geen vingerafdruk-scan). */
@@ -104,7 +107,7 @@ function capital(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-export function deviceRows(r: Pick<LocalRunResult, 'assets' | 'findings' | 'clients'> & Partial<Pick<LocalRunResult, 'evidence' | 'macs'>>, names = new Map<string, ManualName>()): DeviceRow[] {
+export function deviceRows(r: Pick<LocalRunResult, 'assets' | 'findings' | 'clients'> & Partial<Pick<LocalRunResult, 'evidence' | 'macs'>>, names = new Map<string, ManualName>(), beheer?: Map<string, Beheerpoort[]>): DeviceRow[] {
   const byIp = new Map<string, ClassifiedClient>();
   for (const c of r.clients) {
     const ip = c.identifiers.find((i) => i.type === 'ip')?.value;
@@ -136,6 +139,9 @@ export function deviceRows(r: Pick<LocalRunResult, 'assets' | 'findings' | 'clie
         sources.push('zelf benoemd');
       }
       const unknown = certainty === 'Onbekend';
+      const open = beheer?.get(ip) ?? [];
+      const bRisico = beheerpoortRisico(open.filter((p) => p.risico !== 'laag'));
+      if (bRisico) risks.push(bRisico);
       const risk: Risk = RISK_ORDER.find((x) => (risks as Risk[]).includes(x)) ?? (unknown ? 'onbekend' : 'geen');
       const model = a.attributes.model?.value ?? '';
       return {
@@ -152,15 +158,16 @@ export function deviceRows(r: Pick<LocalRunResult, 'assets' | 'findings' | 'clie
         reasons: client?.classification.reasons ?? [],
         whyUnknown: unknown ? whyUnknown(a, mac, vendor, sources) : undefined,
         risk,
-        findings: own.map((f) => f.title),
+        findings: [...own.map((f) => f.title), ...open.filter((p) => p.risico !== 'laag').map((p) => `${p.naam} staat open in je netwerk (poort ${p.poort})`)],
+        ...(beheer ? { beheerpoorten: open.map((p) => ({ poort: p.poort, naam: p.naam, risico: p.risico })) } : {}),
       };
     });
   const ipNum = (ip: string) => ip.split('.').reduce((n, p) => n * 256 + Number(p || 0), 0);
   return rows.sort((x, y) => RISK_ORDER.indexOf(x.risk) - RISK_ORDER.indexOf(y.risk) || ipNum(x.ip) - ipNum(y.ip));
 }
 
-export function renderReport(r: LocalRunResult, meta: { generatedAt: Date; pingSweep: boolean; names?: Map<string, ManualName>; bonjour?: boolean }): string {
-  const rows = deviceRows(r, meta.names);
+export function renderReport(r: LocalRunResult, meta: { generatedAt: Date; pingSweep: boolean; names?: Map<string, ManualName>; bonjour?: boolean; beheerpoorten?: Map<string, Beheerpoort[]> }): string {
+  const rows = deviceRows(r, meta.names, meta.beheerpoorten);
   const wan = r.assets.filter((a) => a.kind === 'ip-adres').map((a) => a.identifiers.find((i) => i.type === 'ip')?.value).filter(Boolean);
   const counts = new Map<string, number>();
   for (const row of rows) counts.set(row.type, (counts.get(row.type) ?? 0) + 1);
@@ -175,7 +182,7 @@ export function renderReport(r: LocalRunResult, meta: { generatedAt: Date; pingS
         <td><b>${esc(d.type)}</b><br><span class="muted">${esc(d.certainty)}</span></td>
         <td>${esc(d.name) || '<span class="muted">geen naam</span>'}${d.os ? `<br><span class="muted">${esc(d.os)}</span>` : ''}</td>
         <td>${esc(d.vendor) || '<span class="muted">onbekend</span>'}${d.model ? `<br><span class="muted">${esc(d.model)}</span>` : ''}</td>
-        <td>${esc(d.ip)}</td>
+        <td>${esc(d.ip)}${d.beheerpoorten?.length ? `<br>${d.beheerpoorten.map((p) => `<span class="poort ${p.risico}" title="${esc(p.naam)}">${p.poort}</span>`).join(' ')}` : ''}</td>
         <td><span class="risk ${d.risk}">${RISK_LABEL[d.risk]}</span>${d.findings.length ? `<ul>${d.findings.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
           <details${d.certainty === 'Onbekend' ? ' open' : ''}><summary>Meer</summary>
             <dl>
@@ -219,6 +226,8 @@ tr:last-child td { border-bottom:0; }
 .risk { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:600; color:#fff; white-space:nowrap; }
 .hoog{background:var(--hoog)} .midden{background:var(--midden)} .laag{background:var(--laag)} .onbekend{background:var(--onbekend)} .geen{background:var(--geen)}
 .muted { color:var(--muted); font-size:13px; }
+.poort { display:inline-block; margin-top:4px; padding:0 6px; border-radius:6px; font-size:12px; border:1px solid var(--line); }
+.poort.hoog { border-color:var(--hoog); color:var(--hoog); background:none; } .poort.midden { border-color:var(--midden); color:var(--midden); background:none; } .poort.laag { color:var(--muted); background:none; }
 ul { margin:4px 0 0; padding-left:18px; }
 details { margin-top:6px; font-size:13px; }
 summary { cursor:pointer; color:var(--petrol); }
@@ -242,6 +251,7 @@ h2 { font-size:17px; margin:24px 0 8px; color:var(--petrol); }
     <div class="tile"><b>${rows.length}</b><span>apparaten gezien</span></div>
     <div class="tile"><b>${known} van ${rows.length}</b><span>herkend</span></div>
     <div class="tile"><b>${r.findings.length}</b><span>bevindingen</span></div>
+    ${meta.beheerpoorten ? `<div class="tile"><b>${rows.filter((x) => x.beheerpoorten?.some((p) => p.risico !== 'laag')).length}</b><span>apparaten met riskante beheerpoort</span></div>` : '<div class="tile"><b>niet gecontroleerd</b><span>beheerpoorten</span></div>'}
     <div class="tile"><b>${r.score.urgency}/100</b><span>urgentie: ${esc(r.score.band.label)}</span></div>
     <div class="tile"><b>${wan.length ? esc(wan.join(', ')) : 'onbekend'}</b><span>internetadres</span></div>
   </div>

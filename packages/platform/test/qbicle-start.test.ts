@@ -59,8 +59,9 @@ describe('Qbicle Start in de catalogus', () => {
   it('heeft 1 domein zonder add-on en sluit de verdiepende onderdelen uit', () => {
     expect(start.limieten).toEqual({ domeinen: 1, gebruikers: 2, itPartners: 1 });
     expect(start.extraDomeinen).toBe(false);
-    expect([...start.nietInbegrepen].sort()).toEqual(['assistent', 'datalekDetails', 'koppelingen', 'meldkanalen', 'servers', 'wordpress']);
-    expect(mkb.nietInbegrepen).toEqual([]);
+    expect([...start.nietInbegrepen].sort()).toEqual(['assistent', 'datalekDetails', 'datalekcheck', 'koppelingen', 'meldkanalen', 'servers', 'wordpress']);
+    // Erik 2-12-2026: de datalekcheck via HIBP voor nu alleen in Business (en Corporate).
+    expect(mkb.nietInbegrepen).toEqual(['datalekcheck']);
     expect(mkb.extraDomeinen).toBe(true);
     expect(extraDomainsFor(start, 3)).toBe(0);
     expect(extraDomainsFor(mkb, 5)).toBe(2);
@@ -71,7 +72,7 @@ describe('Qbicle Start in de catalogus', () => {
   });
 
   it('wijst voor elk ontbrekend onderdeel MKB aan, in één zin', () => {
-    for (const f of start.nietInbegrepen) expect(upgradeNaar(c, f, start)?.id).toBe('mkb');
+    for (const f of start.nietInbegrepen) expect(upgradeNaar(c, f, start)?.id).toBe(f === 'datalekcheck' ? 'business' : 'mkb');
     expect(nietInPakketZin('assistent', start.naam, mkb)).toBe('Vraag Qbicle zit niet in Qbicle Start, wel in Qbicle MKB.');
     expect(vervallendeFuncties(mkb, start)).toContain('koppelingen met Microsoft 365, Google en je cloud');
     expect(vervallendeFuncties(start, mkb)).toEqual([]);

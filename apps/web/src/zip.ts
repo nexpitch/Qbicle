@@ -77,6 +77,8 @@ export function zipMap(map: string, bovenNaam: string): Uint8Array {
   const bestanden: { naam: string; data: Uint8Array }[] = [];
   const loop = (dir: string) => {
     for (const n of readdirSync(dir).sort()) {
+      // Verborgen bestanden (.DS_Store, .git, editor-bestanden) horen niet in een download.
+      if (n.startsWith('.') || n.endsWith('~')) continue;
       const pad = join(dir, n);
       if (statSync(pad).isDirectory()) loop(pad);
       else bestanden.push({ naam: `${bovenNaam}/${relative(map, pad).split('\\').join('/')}`, data: readFileSync(pad) });

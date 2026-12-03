@@ -98,11 +98,13 @@ const voorbeelden: { naam: string; mail: Mail }[] = [
   },
 ];
 
-const omg = mailOmgevingFromEnv({ ...process.env, QBICLE_APP_ORIGIN: process.env.QBICLE_APP_ORIGIN || app });
+// Links in de voorbeelden wijzen naar app.qbicle.nl. Het logo in de verstuurde mail volgt de echte instelling
+// (QBICLE_MAIL_LOGO_URL of QBICLE_APP_ORIGIN); de mailer zet het er alleen in als het aantoonbaar laadt.
+const omg = { ...mailOmgevingFromEnv({ ...process.env, QBICLE_APP_ORIGIN: app }), logoUrl: mailOmgevingFromEnv(process.env).logoUrl ?? `${(process.env.QBICLE_APP_ORIGIN || 'http://localhost:3000').replace(/\/+$/, '')}/static/woordmerk-mail.png` };
 mkdirSync(values.map!, { recursive: true });
 // In de bestanden staat het woordmerk ingesloten, zodat je ze ook zonder server goed ziet.
 const logo = `data:image/png;base64,${readFileSync(new URL('../../../apps/web/src/static/woordmerk-mail.png', import.meta.url)).toString('base64')}`;
-const mails = voorbeelden.map((v) => ({ naam: v.naam, mail: opgemaakt(v.mail, omg), bestand: opgemaakt(v.mail, { ...omg, logoUrl: logo }) }));
+const mails = voorbeelden.map((v) => ({ naam: v.naam, bron: v.mail, mail: opgemaakt(v.mail, omg), bestand: opgemaakt(v.mail, { ...omg, logoUrl: logo }) }));
 for (const m of mails) {
   writeFileSync(join(values.map!, `${m.naam}.html`), m.bestand.html!);
   writeFileSync(join(values.map!, `${m.naam}.txt`), `Onderwerp: ${m.mail.subject}\n\n${m.mail.text}`);
@@ -113,6 +115,8 @@ console.log(`\n${mails.length} voorbeelden in ${values.map}/ (open de .html-best
 const naar = positionals[0];
 if (naar) {
   const mailer = mailerFromEnv();
-  for (const m of mails) await mailer.send({ ...m.mail, to: naar, subject: `[Voorbeeld] ${m.mail.subject}`, tag: 'qbicle-mail-voorbeeld' });
+  // De bron gaat naar de mailer, zodat die het sjabloon zelf toepast, net als bij echte mail
+  // (met de logo-controle: laadt het logo niet, dan staat er de tekst "Qbicle").
+  for (const m of mails) await mailer.send({ ...m.bron, to: naar, subject: `[Voorbeeld] ${m.bron.subject}`, tag: 'qbicle-mail-voorbeeld' });
   console.log(`Verstuurd naar ${naar}.`);
 }

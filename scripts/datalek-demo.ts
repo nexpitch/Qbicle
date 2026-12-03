@@ -26,8 +26,8 @@ const org = json.registratie.organizationId;
 const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
 const dom = (
   await p.pool.query<{ id: string }>(
-    `INSERT INTO domain (organization_id, name, verified_at, verification_method, verification_token) VALUES ($1, 'korenschoof.nl', now(), 'dns-txt', 'qbicle-demo')
-     ON CONFLICT (organization_id, name) DO UPDATE SET verified_at = now(), verification_method = 'dns-txt' RETURNING id`,
+    `INSERT INTO domain (organization_id, name, verified_at, verification_method, verification_checked_at, verification_token) VALUES ($1, 'korenschoof.nl', now(), 'dns-txt', now(), 'qbicle-demo')
+     ON CONFLICT (organization_id, name) DO UPDATE SET verified_at = now(), verification_method = 'dns-txt', verification_checked_at = now() RETURNING id`,
     [org],
   )
 ).rows[0]!.id;

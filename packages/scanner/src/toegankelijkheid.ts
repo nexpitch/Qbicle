@@ -33,6 +33,28 @@ export interface A11yPunt {
   aantal?: number;
   /** Hooguit vijf voorbeelden (bestandsnamen, veldnamen), nooit ingevulde gegevens. */
   voorbeelden?: string[];
+  /**
+   * Op welke pagina's dit punt gecontroleerd is, met per pagina de uitkomst (sinds 2-12-2026).
+   * Ontbreekt bij oudere rapporten: dan geldt alles voor `pagina` (de voorpagina).
+   */
+  paginas?: A11yPaginaPlek[];
+}
+
+/** De uitkomst van één punt op één pagina. */
+export interface A11yPaginaPlek {
+  url: string;
+  stand: A11yStand;
+  aantal?: number;
+  voorbeelden?: string[];
+}
+
+/** Een pagina die we probeerden te controleren. */
+export interface GecontroleerdePagina {
+  url: string;
+  beoordeeld: boolean;
+  /** Waarom niet beoordeeld (fout, doorverwijzing, pagina die pas in de browser wordt opgebouwd). */
+  reden?: string;
+  afgekapt?: boolean;
 }
 
 export interface Toegankelijkheidsverklaring {
@@ -56,8 +78,13 @@ export interface ToegankelijkheidRapport {
   afgekapt: boolean;
   punten: A11yPunt[];
   verklaring: Toegankelijkheidsverklaring;
-  /** Contrastmeting in de browser, als die gedaan is (zie metContrast). */
+  /** Contrastmeting in de browser, als die gedaan is (zie metContrast). Alleen op de voorpagina. */
   contrast?: ContrastResultaat;
+  /**
+   * Alle pagina's die we probeerden, voorpagina eerst (sinds 2-12-2026). Ontbreekt bij oudere
+   * rapporten: dan is alleen `pagina` gecontroleerd.
+   */
+  paginas?: GecontroleerdePagina[];
 }
 
 type Node = DefaultTreeAdapterMap['node'];
@@ -219,12 +246,13 @@ export function beoordeelToegankelijkheid(html: string, opts: { website: string;
   const koppen = alle
     .filter((e) => /^h[1-6]$/.test(e.tagName) && !binnenVerborgen(e))
     .map((e) => ({ niveau: Number(e.tagName[1]), tekst: schoon(tekstVan(e)) }));
+  const kopNaam = (k: { niveau: number; tekst: string }) => `h${k.niveau}${k.tekst ? ` "${kort(k.tekst, 40)}"` : ' (leeg)'}`;
   const h1 = koppen.filter((k) => k.niveau === 1).length;
   const sprongen: string[] = [];
   for (let i = 1; i < koppen.length; i++) {
     const vorige = koppen[i - 1]!.niveau;
     const nu = koppen[i]!.niveau;
-    if (nu > vorige + 1) sprongen.push(`h${vorige} → h${nu}`);
+    if (nu > vorige + 1) sprongen.push(`${kopNaam(koppen[i - 1]!)} → ${kopNaam(koppen[i]!)}`);
   }
   const legeKoppen = koppen.filter((k) => !k.tekst).length;
   const kopProblemen = [
@@ -270,7 +298,7 @@ export function beoordeelToegankelijkheid(html: string, opts: { website: string;
     uitleg: 'Voorleessoftware zegt anders alleen "invoerveld". Een voorbeeldtekst in het veld (placeholder) verdwijnt bij typen en telt niet als naam.',
     wcag: ['1.3.1', '3.3.2', '4.1.2'],
     ...(zonderLabel.length
-      ? { aantal: zonderLabel.length, voorbeelden: vijf(zonderLabel.map((e) => schoon(attr(e, 'name') ?? attr(e, 'placeholder') ?? attr(e, 'type') ?? e.tagName).slice(0, 40))) }
+      ? { aantal: zonderLabel.length, voorbeelden: vijf(zonderLabel.map((e) => veldVoorbeeld(e, alle))) }
       : {}),
   });
 
@@ -286,7 +314,7 @@ export function beoordeelToegankelijkheid(html: string, opts: { website: string;
       : `Alle ${klikbaar.length} links en knoppen hebben een tekst.`,
     uitleg: 'Een knop met alleen een icoon (zoals een vergrootglas of het logo van LinkedIn) heeft een verborgen tekst nodig, anders weet een blinde bezoeker niet wat hij doet.',
     wcag: ['2.4.4', '4.1.2'],
-    ...(naamloos.length ? { aantal: naamloos.length, voorbeelden: vijf(naamloos.map((e) => (e.tagName === 'button' ? 'knop' : schoon(attr(e, 'href') ?? '').slice(0, 50)))) } : {}),
+    ...(naamloos.length ? { aantal: naamloos.length, voorbeelden: vijf(naamloos.map((e) => klikVoorbeeld(e))) } : {}),
   });
 
   // 7. Inzoomen niet geblokkeerd (1.4.4)
@@ -346,6 +374,40 @@ export function beoordeelToegankelijkheid(html: string, opts: { website: string;
   });
 
   return { ...basis, beoordeeld: true, punten, verklaring };
+}
+
+const kort = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 3)}...` : t);
+
+/** Voorbeeld van een formulierveld: naam of voorbeeldtekst, en bij welk kopje of formulier het staat. Nooit ingevulde waarden. */
+function veldVoorbeeld(e: Element, alle: Element[]): string {
+  const type = (attr(e, 'type') ?? '').toLowerCase();
+  const wat = schoon(attr(e, 'name') ?? '') || (attr(e, 'placeholder') ? `"${schoon(attr(e, 'placeholder')!)}"` : '') || type || e.tagName;
+  let waar = '';
+  for (let p = e.parentNode as Node | null; p && isEl(p); p = (p as Element).parentNode as Node | null) {
+    const el = p as Element;
+    if (el.tagName === 'form') {
+      waar = schoon(attr(el, 'aria-label') ?? '') || schoon(attr(el, 'name') ?? '') || schoon(attr(el, 'id') ?? '');
+      break;
+    }
+  }
+  if (!waar) {
+    const i = alle.indexOf(e);
+    for (let j = i - 1; j >= 0; j--) {
+      if (/^h[1-6]$/.test(alle[j]!.tagName)) {
+        waar = schoon(tekstVan(alle[j]!));
+        if (waar) waar = `bij kopje "${kort(waar, 30)}"`;
+        break;
+      }
+    }
+  } else waar = `formulier "${kort(waar, 30)}"`;
+  return kort(`${wat}${waar ? ` (${waar})` : ''}`, 80);
+}
+
+/** Voorbeeld van een link of knop zonder tekst: het adres, of bij een knop het icoon (class). */
+function klikVoorbeeld(e: Element): string {
+  if (e.tagName === 'a') return kort(schoon(attr(e, 'href') ?? ''), 60);
+  const icoon = [e, ...walk(e)].map((x) => schoon(attr(x, 'class') ?? '')).find(Boolean);
+  return icoon ? `knop met icoon ${kort(icoon.split(' ')[0]!, 40)}` : 'knop';
 }
 
 function binnenSvg(el: Element): boolean {
@@ -438,5 +500,253 @@ export function metContrast(r: ToegankelijkheidRapport, meting: ContrastResultaa
       ...(fout ? { aantal: fout, voorbeelden: meting.fouten.slice(0, 5).map((f) => `${f.voorgrond} op ${f.achtergrond} → ${f.voorstel}`) } : {}),
     };
   }
+  // Contrast meten we alleen op de voorpagina (de browsermeting is duur); dat staat er eerlijk bij.
+  punt.paginas = [{ url: r.pagina, stand: punt.stand, ...(punt.aantal ? { aantal: punt.aantal } : {}), ...(punt.voorbeelden ? { voorbeelden: punt.voorbeelden } : {}) }];
   return { ...r, punten: r.punten.map((p) => (p.key === 'contrast' ? punt : p)), ...(meting ? { contrast: meting } : {}) };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Meer pagina's dan de voorpagina (2-12-2026)
+// ---------------------------------------------------------------------------------------------
+
+/** Standaard aantal extra pagina's naast de voorpagina. QBICLE_TOEGANKELIJKHEID_PAGINAS=0 zet het uit. */
+export const A11Y_EXTRA_PAGINAS = 5;
+/** Plafond, zodat een scan snel blijft en de website niet merkt dat we er waren. */
+export const A11Y_MAX_EXTRA_PAGINAS = 9;
+
+export function a11yExtraPaginas(env: Record<string, string | undefined> = process.env): number {
+  const v = env.QBICLE_TOEGANKELIJKHEID_PAGINAS;
+  if (v === undefined || v.trim() === '') return A11Y_EXTRA_PAGINAS;
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) ? Math.max(0, Math.min(A11Y_MAX_EXTRA_PAGINAS, n)) : A11Y_EXTRA_PAGINAS;
+}
+
+/** Pagina's waar bezoekers iets moeten doen of vinden, belangrijkste eerst. */
+const BELANGRIJK: [RegExp, number][] = [
+  [/contact/i, 10],
+  [/offerte|aanvra|aanmeld|inschrijv/i, 9],
+  [/afspraak|reserv|boek(en|ing)|bestel/i, 8],
+  [/inlog|login|log-in|account|mijn-|portaal/i, 8],
+  [/winkelwagen|cart|checkout|afrekenen|winkel|shop/i, 7],
+  [/dienst|product|aanbod|prijs|prijzen|tarie|oplossing/i, 5],
+  [/over-ons|over_ons|overons|about|wie-zijn|team/i, 5],
+  [/vacature|werken-bij|nieuws|blog/i, 3],
+  [/toegankelijk|privacy|cookie|voorwaarden/i, 2],
+];
+const NIET_VOLGEN = /\.(pdf|jpe?g|png|gif|webp|svg|zip|docx?|xlsx?|pptx?|mp4|mp3|xml|json|txt|ics|vcf)$/i;
+const NIET_VOLGEN_PAD = /\/(wp-admin|wp-json|feed|xmlrpc|cdn-cgi|uitloggen|logout|log-out|wp-login\.php\?action=logout)(\/|$)/i;
+
+/**
+ * Kiest uit de links op de voorpagina de belangrijkste pagina's van dezelfde website: contact,
+ * offerte, inloggen, webwinkel enzovoort, daarna de rest van het menu. Puur: geen netwerk.
+ * Alleen gewone pagina's op dezelfde host, zonder zoekopdracht (?...), geen bestanden en niets
+ * dat iets doet (uitloggen, in winkelwagen).
+ */
+export function kiesPaginas(html: string, pagina: string, max = A11Y_EXTRA_PAGINAS): string[] {
+  if (max <= 0) return [];
+  let basis: URL;
+  try {
+    basis = new URL(pagina);
+  } catch {
+    return [];
+  }
+  const doc = parse(html);
+  const alle = [...walk(doc)];
+  const kandidaten = new Map<string, { score: number; volgorde: number }>();
+  const eigen = (u: URL) => u.pathname.replace(/\/+$/, '') || '/';
+  alle.forEach((a, volgorde) => {
+    if (a.tagName !== 'a') return;
+    const href = attr(a, 'href');
+    if (!href || href.startsWith('#') || /^(mailto|tel|javascript|data):/i.test(href)) return;
+    let u: URL;
+    try {
+      u = new URL(href, basis);
+    } catch {
+      return;
+    }
+    if (!/^https?:$/.test(u.protocol) || u.hostname.toLowerCase() !== basis.hostname.toLowerCase()) return;
+    if (u.search || NIET_VOLGEN.test(u.pathname) || NIET_VOLGEN_PAD.test(u.pathname + u.search)) return;
+    if (eigen(u) === eigen(basis)) return;
+    u.hash = '';
+    const sleutel = `${u.origin}${u.pathname}`;
+    const tekst = schoon(tekstVan(a) + ' ' + (attr(a, 'aria-label') ?? ''));
+    let score = 1;
+    for (const [re, s] of BELANGRIJK) if (re.test(u.pathname) || re.test(tekst)) score = Math.max(score, s);
+    // Links in menu of kop/voet wegen iets zwaarder dan links in lopende tekst.
+    for (let p = a.parentNode as Node | null; p && isEl(p); p = (p as Element).parentNode as Node | null) {
+      if (['nav', 'header'].includes((p as Element).tagName)) {
+        score += 0.5;
+        break;
+      }
+    }
+    const nu = kandidaten.get(sleutel);
+    if (!nu || nu.score < score) kandidaten.set(sleutel, { score, volgorde: nu?.volgorde ?? volgorde });
+  });
+  return [...kandidaten.entries()]
+    .sort((a, b) => b[1].score - a[1].score || a[1].volgorde - b[1].volgorde)
+    .slice(0, max)
+    .map(([u]) => u);
+}
+
+/** Zin per punt als het over meer pagina's gaat. */
+function samenZin(key: string, titel: string, fout: A11yPaginaPlek[], paginasTotaal: number): string {
+  const op = `op ${fout.length} van de ${paginasTotaal} pagina's`;
+  const n = fout.reduce((s, f) => s + (f.aantal ?? 0), 0);
+  switch (key) {
+    case 'afbeeldingen':
+      return `${n} ${n === 1 ? 'afbeelding heeft' : 'afbeeldingen hebben'} geen beschrijving (alt-tekst), ${op}.`;
+    case 'formulieren':
+      return `${n} ${n === 1 ? 'formulierveld heeft' : 'formuliervelden hebben'} geen naam (label), ${op}.`;
+    case 'links':
+      return `${n} ${n === 1 ? 'link of knop heeft' : 'links en knoppen hebben'} geen tekst, ${op}.`;
+    case 'iframes':
+      return `${n} ingebouwde ${n === 1 ? 'onderdeel heeft' : 'onderdelen hebben'} geen titel, ${op}.`;
+    case 'koppen':
+      return `De kopjes kloppen niet helemaal ${op}.`;
+    case 'taal':
+      return `De taal van de pagina ontbreekt of staat er verkeerd in, ${op}.`;
+    case 'titel':
+      return `De paginatitel ontbreekt ${op}.`;
+    case 'zoomen':
+      return `Inzoomen op telefoons is geblokkeerd ${op}.`;
+    default:
+      return `${titel}: verbeteren ${op}.`;
+  }
+}
+
+/**
+ * Voegt de rapporten van de voorpagina en de extra pagina's samen tot één rapport. De voorpagina
+ * blijft `pagina`; elk punt krijgt in `paginas` per pagina de uitkomst. Een punt is "verbeteren"
+ * als het op één pagina verbeterd moet worden, "in orde" alleen als het op alle beoordeelde
+ * pagina's in orde is. Niet beoordeelde pagina's tellen niet als in orde: die staan apart in
+ * `paginas` van het rapport met de reden.
+ */
+export function combineerPaginas(voorpagina: ToegankelijkheidRapport, extra: (ToegankelijkheidRapport | GecontroleerdePagina)[]): ToegankelijkheidRapport {
+  const isRapport = (x: ToegankelijkheidRapport | GecontroleerdePagina): x is ToegankelijkheidRapport => 'punten' in x;
+  const lijst: GecontroleerdePagina[] = [voorpagina, ...extra].map((x) => ({
+    url: isRapport(x) ? x.pagina : x.url,
+    beoordeeld: x.beoordeeld,
+    ...(x.reden ? { reden: x.reden } : {}),
+    ...(x.afgekapt ? { afgekapt: true } : {}),
+  })) as GecontroleerdePagina[];
+  if (!voorpagina.beoordeeld) return { ...voorpagina, paginas: lijst };
+  const beoordeeld = [voorpagina, ...extra.filter(isRapport).filter((r) => r.beoordeeld)];
+  const verklaring = beoordeeld.map((r) => r.verklaring).find((v) => v.gevonden) ?? voorpagina.verklaring;
+  const keys: string[] = [];
+  for (const r of beoordeeld) for (const p of r.punten) if (!keys.includes(p.key)) keys.push(p.key);
+  const punten = keys.map((key): A11yPunt => {
+    const per = beoordeeld.flatMap((r) => {
+      const p = r.punten.find((x) => x.key === key);
+      return p ? [{ r, p }] : [];
+    });
+    const basis = per[0]!.p;
+    const plekken: A11yPaginaPlek[] = per.map(({ r, p }) => ({
+      url: r.pagina,
+      stand: p.stand,
+      ...(p.aantal ? { aantal: p.aantal } : {}),
+      ...(p.voorbeelden?.length ? { voorbeelden: p.voorbeelden } : {}),
+    }));
+    if (key === 'verklaring') {
+      // Sitebreed: één link naar de verklaring op één van de pagina's is genoeg.
+      const metLink = per.find(({ r }) => r.verklaring.gevonden);
+      if (metLink) return { ...metLink.p, paginas: plekken };
+      const zin = basis.stand === 'aandacht' && per.length > 1 ? `Op de ${per.length} pagina's die we lazen, vonden we geen link naar een toegankelijkheidsverklaring.` : basis.zin;
+      return { ...basis, zin, paginas: plekken };
+    }
+    if (per.length === 1) return { ...basis, paginas: plekken };
+    const fout = plekken.filter((x) => x.stand === 'aandacht');
+    const ok = plekken.filter((x) => x.stand === 'ok');
+    const stand: A11yStand = fout.length ? 'aandacht' : ok.length ? 'ok' : 'niet';
+    const aantal = fout.reduce((s, f) => s + (f.aantal ?? 0), 0);
+    const zin =
+      stand === 'aandacht'
+        ? key === 'koppen' && fout.length === 1
+          ? `${per.find(({ r }) => r.pagina === fout[0]!.url)!.p.zin} Dat is op 1 van de ${beoordeeld.length} pagina's.`
+          : samenZin(key, basis.titel, fout, beoordeeld.length)
+        : stand === 'ok'
+          ? `In orde op ${ok.length === plekken.length ? `alle ${plekken.length}` : `${ok.length} van de ${plekken.length}`} gecontroleerde pagina's.`
+          : basis.zin;
+    const vb = vijf(fout.flatMap((f) => f.voorbeelden ?? []));
+    return {
+      key,
+      titel: basis.titel,
+      stand,
+      zin,
+      uitleg: basis.uitleg,
+      wcag: basis.wcag,
+      ...(stand === 'aandacht' && aantal ? { aantal } : {}),
+      ...(stand === 'aandacht' && vb.length ? { voorbeelden: vb } : {}),
+      paginas: plekken,
+    };
+  });
+  return {
+    ...voorpagina,
+    afgekapt: beoordeeld.some((r) => r.afgekapt),
+    punten,
+    verklaring,
+    paginas: lijst,
+  };
+}
+
+/** De gecontroleerde pagina's van een rapport, ook voor oudere rapporten (alleen de voorpagina). */
+export function a11yPaginas(r: Pick<ToegankelijkheidRapport, 'pagina' | 'beoordeeld' | 'reden' | 'afgekapt' | 'paginas'>): GecontroleerdePagina[] {
+  return r.paginas?.length ? r.paginas : [{ url: r.pagina, beoordeeld: r.beoordeeld, ...(r.reden ? { reden: r.reden } : {}), ...(r.afgekapt ? { afgekapt: true } : {}) }];
+}
+
+/** Per punt: de pagina's waarop het gecontroleerd is (oudere rapporten: de voorpagina). */
+export function a11yPlekken(r: Pick<ToegankelijkheidRapport, 'pagina'>, p: A11yPunt): A11yPaginaPlek[] {
+  return p.paginas?.length
+    ? p.paginas
+    : [{ url: r.pagina, stand: p.stand, ...(p.aantal ? { aantal: p.aantal } : {}), ...(p.voorbeelden?.length ? { voorbeelden: p.voorbeelden } : {}) }];
+}
+
+/**
+ * "Zo los je het op": per punt in gewone taal voor de webbouwer, met waar het in de code zit.
+ * Bewust kort; de webbouwer weet de rest.
+ */
+export const A11Y_OPLOSSING: Record<string, string> = {
+  taal: 'Zet de taal op het html-element bovenaan de pagina: <html lang="nl">. In WordPress gaat dat vanzelf als onder Instellingen > Algemeen de sitetaal op Nederlands staat.',
+  titel: 'Geef elke pagina een eigen, korte titel in <title>, bijvoorbeeld "Contact | Bedrijfsnaam". In WordPress regelt het thema of een SEO-plug-in (zoals Yoast) dit per pagina.',
+  afbeeldingen:
+    'Geef elke afbeelding die iets vertelt een korte beschrijving in het alt-attribuut: <img src="team.jpg" alt="Ons team op het dak bij een klant">. Is het alleen versiering, zet dan alt="" (leeg). In WordPress vul je dit in de mediabibliotheek in bij "Alternatieve tekst".',
+  koppen:
+    'Gebruik precies één hoofdkop (h1) per pagina en sla geen niveaus over: na een h2 komt een h3, niet meteen een h4. Kies het kopniveau op de structuur, niet op de lettergrootte; de grootte regel je met CSS.',
+  formulieren:
+    'Geef elk veld een zichtbaar label dat aan het veld vastzit: <label for="email">E-mailadres</label><input id="email" name="email">. Een voorbeeldtekst in het veld (placeholder) is niet genoeg. In formulier-plug-ins zoals Contact Form 7 of Gravity Forms zet je hiervoor de labels aan.',
+  links:
+    'Geef links en knoppen met alleen een icoon een verborgen tekst, bijvoorbeeld <a href="..." aria-label="Volg ons op LinkedIn"> of een span met de class "screen-reader-text". Vermijd ook links die alleen "klik hier" zeggen.',
+  zoomen:
+    'Haal maximum-scale=1 en user-scalable=no weg uit de viewport-regel in de kop van de pagina. Goed is: <meta name="viewport" content="width=device-width, initial-scale=1">.',
+  iframes: 'Geef elke ingebouwde video of kaart een titel: <iframe src="..." title="Routekaart naar ons kantoor">.',
+  contrast:
+    'Maak de tekstkleur donkerder (of lichter op een donkere achtergrond) tot de verhouding minstens 4,5:1 is, en 3:1 voor grote tekst. Hierboven staat per kleur een voorstel dat de norm haalt. Pas het aan in de kleuren van het thema, dan geldt het overal.',
+  verklaring:
+    'Maak een toegankelijkheidsverklaring met de gratis generator op toegankelijkheidsverklaring.nl en zet een link in de voettekst van elke pagina. Of het voor jou verplicht is, kunnen wij niet beoordelen.',
+};
+
+/** Wat de automatische check nooit controleert. Staat in het rapport, zodat niemand denkt dat dit in orde is. */
+export const A11Y_NIET_GECONTROLEERD: string[] = [
+  'Bediening met alleen het toetsenbord (tab-volgorde, zichtbare focus, menu\'s die openklappen).',
+  'Video\'s en geluid (ondertiteling, audiodescriptie) en tekst in afbeeldingen.',
+  'Of beschrijvingen, titels en linkteksten ook goed en begrijpelijk zijn: we zien alleen óf ze er zijn.',
+  'Foutmeldingen in formulieren, tijdslimieten en wat er gebeurt na klikken of inloggen.',
+  'Contrast van hover- en focuskleuren, en contrast op andere pagina\'s dan de voorpagina.',
+  'Pagina\'s die we niet bezochten: de rest van de website.',
+];
+
+/** Nederlandse namen van de WCAG 2.1-succescriteria die we controleren (zoals in de NL-vertaling van W3C). */
+export const WCAG_NAAM: Record<string, string> = {
+  '1.1.1': 'Niet-tekstuele content',
+  '1.3.1': 'Info en relaties',
+  '1.4.3': 'Contrast (minimum)',
+  '1.4.4': 'Herschalen van tekst',
+  '2.4.2': 'Paginatitel',
+  '2.4.4': 'Linkdoel (in context)',
+  '2.4.6': 'Koppen en labels',
+  '3.1.1': 'Taal van de pagina',
+  '3.3.2': 'Labels of instructies',
+  '4.1.2': 'Naam, rol, waarde',
+};
+
+/** Punten die over de hele website gaan, niet over één pagina (een link naar de verklaring op één pagina is genoeg). */
+export const A11Y_SITEBREED = new Set(['verklaring']);
