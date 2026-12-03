@@ -290,7 +290,7 @@ export function ShodanPage(props: Ctx & { o: ShodanOverzicht; suggesties: string
           <h2>Adres toevoegen</h2>
           {!o.heeftSterkDomein ? (
             <p class="small">
-              Bevestig eerst je domein via DNS of een beheermailbox (admin@, postmaster@) onder <a href={`/o/${org.id}/domeinen`}>Domeinen</a>. Zo weten we dat de
+              Bevestig eerst je domein via DNS of een beheermailbox (admin@, postmaster@) onder <a href={`/o/${org.id}/assets?onderdeel=domeinen`}>Domeinen</a>. Zo weten we dat de
               adressen bij jullie horen.
             </p>
           ) : o.tijdelijkVol ? (

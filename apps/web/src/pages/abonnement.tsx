@@ -106,7 +106,7 @@ function BasisWelkom(props: Ctx & { check?: GratisCheckSamenvatting | undefined;
           Met een DNS-record of een mail naar admin@ of postmaster@ op je domein. Dat kan ook je IT-partner of webbouwer doen. Zonder die bevestiging tonen we
           geen details, zodat niemand de zwakke plekken van een ander kan opvragen.
         </p>
-        <a class="btn" href={`/o/${org.id}/domeinen`}>
+        <a class="btn" href={`/o/${org.id}/assets?onderdeel=domeinen`}>
           {check ? `Bevestig ${check.domein}` : 'Domein toevoegen'}
         </a>
       </section>

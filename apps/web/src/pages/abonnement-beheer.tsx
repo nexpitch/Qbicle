@@ -212,7 +212,7 @@ function MijnPakket(props: Ctx & { b: BillingOverview; extraDomeinCenten: number
             max={pk.limieten.domeinen}
             extraUitleg={
               b.gebruik.domeinen > pk.limieten.domeinen
-                ? `${b.gebruik.domeinen - pk.limieten.domeinen} extra ${b.gebruik.domeinen - pk.limieten.domeinen === 1 ? 'domein' : 'domeinen'} à ${euroKort(props.extraDomeinCenten)} per maand. Meer nodig? Voeg ze gewoon toe bij Domeinen.`
+                ? `${b.gebruik.domeinen - pk.limieten.domeinen} extra ${b.gebruik.domeinen - pk.limieten.domeinen === 1 ? 'domein' : 'domeinen'} à ${euroKort(props.extraDomeinCenten)} per maand. Meer nodig? Voeg ze gewoon toe bij Assets › Domeinen.`
                 : `Meer domeinen kan: ${euroKort(props.extraDomeinCenten)} per extra domein per maand.`
             }
           />

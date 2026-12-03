@@ -223,7 +223,7 @@ function DomeinIntro(props: { orgId: string; intro: NonNullable<Verdieping['dome
       <section class="card domein-intro">
         <h2>{vul(intro.titel, 'jullie domein')}</h2>
         <p>
-          Verifieer eerst het domein van jullie mail onder <a href={`/o/${props.orgId}/domeinen`}>Domeinen</a>. Qbicle koppelt alleen een Google Workspace
+          Verifieer eerst het domein van jullie mail onder <a href={`/o/${props.orgId}/assets?onderdeel=domeinen`}>Domeinen</a>. Qbicle koppelt alleen een Google Workspace
           waarvan het hoofddomein bij jullie hoort.
         </p>
       </section>

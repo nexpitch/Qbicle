@@ -97,7 +97,7 @@ export function NagemaaktKeuze(props: { x: NagemaaktDomein; orgId: string; oorde
       {oordeel && !oordeel.verlopen ? (
         <div class="stack-sm">
           {oordeel.oordeel === 'van_ons' ? (
-            <p class="small"><span class="status st-ok"><i />Van ons</span> Gemarkeerd op {datum(oordeel.beoordeeldOp)}. Het staat bij je <a href={`/o/${props.orgId}/domeinen#domein-${x.domein}`}>domeinen</a>; bevestig het daar, dan controleren we het ook.</p>
+            <p class="small"><span class="status st-ok"><i />Van ons</span> Gemarkeerd op {datum(oordeel.beoordeeldOp)}. Het staat bij je <a href={`/o/${props.orgId}/assets?onderdeel=domeinen#domein-${x.domein}`}>domeinen</a>; bevestig het daar, dan controleren we het ook.</p>
           ) : (
             <p class="small"><span class="status st-unk"><i />Bekend, we blijven kijken</span> Niet van ons, gemarkeerd op {datum(oordeel.beoordeeldOp)}. Verandert er iets (nieuwe mailservers, een website), dan melden we het. We vragen het opnieuw op {datum(oordeel.herbeoordelenOp)}.</p>
           )}
@@ -246,7 +246,7 @@ export function MailbeschermingSectie(props: { d: Pick<Dashboard, 'assets' | 'ma
                       <p class="small">{nagemaaktUitleg(x).zinnen.join(' ')}</p>
                       {x.eigen ? (
                         <p class="small">
-                          Dit domein staat bij je <a href={`${props.base}/domeinen#domein-${x.domein}`}>domeinen</a>
+                          Dit domein staat bij je <a href={`${props.base}/assets?onderdeel=domeinen#domein-${x.domein}`}>domeinen</a>
                           {x.eigen === 'bevestigd' ? ' en is bevestigd. We controleren het als eigen domein.' : ', maar is nog niet bevestigd. Bevestig het daar via DNS of mail, dan controleren we het als eigen domein.'}
                         </p>
                       ) : null}

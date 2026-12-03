@@ -204,7 +204,7 @@ Reken op 20 minuten.
 3. Snelle test zonder klantomgeving: `bash scripts/m365-test.sh <tenant-id> nexpitch.nl`
    (de tenant-ID staat in Entra op **Overzicht**). Je ziet de vijf controles in je Terminal.
 4. Volledige test: `bash scripts/klantomgeving.sh`, log in, zorg dat `nexpitch.nl` (of je
-   maildomein) geverifieerd is onder Domeinen, ga naar **Koppelingen → Microsoft 365**, geef
+   maildomein) geverifieerd is onder Assets › Domeinen, ga naar **Koppelingen → Microsoft 365**, geef
    bèta-toestemming, klik **Toestemming geven bij Microsoft** en daarna **Controleren**.
 5. Stuur de uitkomst (de JSON van `docker compose --profile tools run --rm m365 --tenant … --domein … --json`)
    naar de thread. Dan controleren we de veldnamen en de Secure Score-maatregel voor doorsturen.
@@ -228,7 +228,7 @@ kun je in het Microsoft 365-beheercentrum een gratis proefversie van Business Pr
    gratis schakelaar die controle 1 en 4 tegelijk oplost. Advies: in de actielijst als één actie
    tonen in plaats van twee losse bevindingen.
 3. **Domeinen van de tenant voorstellen.** `/organization` geeft alle geverifieerde domeinen. Domeinen
-   die nog niet in Qbicle staan, kunnen we voorstellen onder Domeinen ("gevonden via Microsoft 365").
+   die nog niet in Qbicle staan, kunnen we voorstellen onder Assets › Domeinen ("gevonden via Microsoft 365").
    Klein werk, past bij domeinontdekking. Na 1.0.
 4. **Business Premium als upsell voor IT-partners.** Zonder P1 blijft een deel "niet gecontroleerd";
    dat is een eerlijk en concreet verkoopargument voor de partner. Geen bouwwerk, wel tekst.

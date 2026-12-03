@@ -840,12 +840,12 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
   const meldingen: Melding[] = [];
   const unverified = domains.total - domains.verified;
   if (domains.total === 0) {
-    meldingen.push({ level: 'unk', text: 'Je hebt nog geen domein toegevoegd. Zonder domein kunnen we niets voor je bewaken.', href: `${base}/domeinen`, linkText: 'Domein toevoegen' });
+    meldingen.push({ level: 'unk', text: 'Je hebt nog geen domein toegevoegd. Zonder domein kunnen we niets voor je bewaken.', href: `${base}/assets?onderdeel=domeinen`, linkText: 'Domein toevoegen' });
   } else if (unverified > 0) {
     meldingen.push({
       level: 'warn',
       text: `${naamLijst(domains.onbevestigd)} ${unverified === 1 ? 'is' : 'zijn'} nog niet bevestigd. Pas na bevestiging scannen we ${unverified === 1 ? 'het' : 'ze'}.`,
-      href: `${base}/domeinen`,
+      href: `${base}/assets?onderdeel=domeinen`,
       linkText: 'Bevestigen',
     });
   }
@@ -894,11 +894,11 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
   // Eén heldere volgende stap.
   let nextStep: NextStep;
   if (domains.total === 0) {
-    nextStep = { title: 'Voeg je domein toe', text: 'Begin met het domein van je website en e-mail. Daarna zoeken we de rest erbij.', href: `${base}/domeinen`, label: 'Domein toevoegen' };
+    nextStep = { title: 'Voeg je domein toe', text: 'Begin met het domein van je website en e-mail. Daarna zoeken we de rest erbij.', href: `${base}/assets?onderdeel=domeinen`, label: 'Domein toevoegen' };
   } else if (domains.verified === 0) {
-    nextStep = { title: 'Bevestig dat het domein van jullie is', text: 'Met één DNS-regel of een mail naar admin@ of postmaster@. Daarna starten we de eerste scan.', href: `${base}/domeinen`, label: 'Domein bevestigen' };
+    nextStep = { title: 'Bevestig dat het domein van jullie is', text: 'Met één DNS-regel of een mail naar admin@ of postmaster@. Daarna starten we de eerste scan.', href: `${base}/assets?onderdeel=domeinen`, label: 'Domein bevestigen' };
   } else if (!lastScanAt && actions.length === 0) {
-    nextStep = { title: 'Je eerste scan komt eraan', text: 'We kijken naar alles wat van buitenaf zichtbaar is. Je krijgt een mail zodra het klaar is.', href: `${base}/domeinen`, label: 'Bekijk je domeinen' };
+    nextStep = { title: 'Je eerste scan komt eraan', text: 'We kijken naar alles wat van buitenaf zichtbaar is. Je krijgt een mail zodra het klaar is.', href: `${base}/assets?onderdeel=domeinen`, label: 'Bekijk je domeinen' };
   } else if (actions[0]) {
     const a = actions[0];
     const voor = naamLijst(a.assets.map((x) => x.label));
@@ -928,7 +928,7 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
       label: a.assets.length === 1 ? 'Bekijk wat we zagen' : 'Bekijk deze actie',
     };
   } else {
-    nextStep = { title: 'Alles in orde', text: 'We vonden niets dat je nu hoeft op te pakken. We blijven je systemen bewaken en melden het als er iets verandert.', href: `${base}/domeinen`, label: 'Bekijk je domeinen' };
+    nextStep = { title: 'Alles in orde', text: 'We vonden niets dat je nu hoeft op te pakken. We blijven je systemen bewaken en melden het als er iets verandert.', href: `${base}/assets?onderdeel=domeinen`, label: 'Bekijk je domeinen' };
   }
 
   return {

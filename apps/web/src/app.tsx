@@ -137,7 +137,7 @@ import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
 import { BewakingKaart, BewakingPage } from './pages/bewaking.tsx';
-import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DekkingPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
+import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DekkingPage, DomeinBeherenPage, DomeinenBeheer, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import type { NagemaaktBeoordeling } from '@qbicle/platform';
 import { loadContact } from '@qbicle/platform';
 import { OffertePage, OfferteVerstuurdPage } from './pages/offerte.tsx';
@@ -734,6 +734,35 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<BewakingPage user={ctx.user} org={ctx.org} b={b} kanalen={kanalen} />);
   });
 
+  /** Alles wat Assets › Domeinen nodig heeft voor het domeinbeheer (was de losse pagina Domeinen). */
+  async function domeinBeheer(c: Context, ctx: NonNullable<Awaited<ReturnType<typeof withOrg>>>) {
+    const [domains, scans] = await Promise.all([listDomains(p, ctx.s.user.id, ctx.org.id), domainScanInfo(p, ctx.s.user.id, ctx.org.id)]);
+    const overview = await domainOverview(p, ctx.s.user.id, ctx.org.id, domains);
+    const q = c.req.query();
+    const added = q.toegevoegd !== undefined ? { aantal: Number(q.toegevoegd) || 0, bestaatAl: Number(q.bestaat) || 0, ongeldig: (q.ongeldig ?? '').slice(0, 300) } : undefined;
+    // Domeinen die niet zijn toegevoegd omdat ze al ergens anders staan: per domein waar, en wat je kunt doen.
+    const namen = (v: string | undefined) => [...new Set((v ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z0-9.-]{3,253}$/.test(x)))].slice(0, 20);
+    const elders = await Promise.all(
+      namen(q.elders).map(async (domein) => ({ domein, waar: await vindDomeinBijGebruiker(p.pool, domein, ctx.org.id, ctx.s.user.id) })),
+    );
+    return {
+      user: ctx.user,
+      org: ctx.org,
+      domains,
+      magBeheren: can(ctx.access, 'domeinen:beheren'),
+      magScannen: can(ctx.access, 'scans:starten'),
+      scans,
+      sent: q.mail === 'verstuurd',
+      testMail: p.mailMode === 'console',
+      verwijderd: q.verwijderd?.slice(0, 300),
+      overview,
+      added,
+      elders,
+      bevestigdElders: namen(q.bevestigd),
+      verplaatst: q.verplaatst?.slice(0, 300),
+    };
+  }
+
   app.get('/o/:org/assets', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
@@ -745,6 +774,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     // Gedeeld lijstpatroon: ?onderdeel= (oud: ?soort=), ?status=, ?zoek=, ?sortering=, ?indeling=.
     const filter = leesAssetFilter(c.req.query());
     const soort = filter.onderdeel;
+    const magDomeinToevoegen = can(ctx.access, 'domeinen:beheren');
+    // Assets › Domeinen is de plek voor domeinbeheer: toevoegen, bevestigen, scannen en suggesties.
+    const domeinen = soort === 'domeinen' ? await domeinBeheer(c, ctx) : undefined;
     let mail;
     if (soort === 'mail') {
       const gw = koppelingen.get(ctx.org.id, 'google-workspace');
@@ -755,7 +787,17 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       };
     }
     return c.html(
-      <AssetsPage user={ctx.user} org={ctx.org} d={d} filter={filter} gekoppeld={gekoppeld} mail={mail}>
+      <AssetsPage
+        user={ctx.user}
+        org={ctx.org}
+        d={d}
+        filter={filter}
+        gekoppeld={gekoppeld}
+        mail={mail}
+        magDomeinToevoegen={magDomeinToevoegen}
+        domeinMeldingen={domeinen ? <DomeinenBeheer {...domeinen} deel="meldingen" /> : undefined}
+        domeinBeheer={domeinen ? <DomeinenBeheer {...domeinen} deel="beheer" /> : undefined}
+      >
         {soort ? null : <CloudAssetsSectie orgId={ctx.org.id} standen={koppelingen.lijst(ctx.org.id)} />}
       </AssetsPage>,
     );
@@ -824,52 +866,20 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     });
   });
 
-  app.get('/o/:org/domeinen', async (c) => {
-    const ctx = await withOrg(c);
-    if (!ctx) return c.redirect('/inloggen');
-    const [domains, access, scans] = await Promise.all([
-      listDomains(p, ctx.s.user.id, ctx.org.id),
-      resolveAccess(p.pool, ctx.s.user.id, ctx.org.id),
-      domainScanInfo(p, ctx.s.user.id, ctx.org.id),
-    ]);
-    const magBeheren = Boolean(access && can(access, 'domeinen:beheren'));
-    const magScannen = Boolean(access && can(access, 'scans:starten'));
-    // Stand per domein (zelfde berekening als het overzicht); zonder leesrecht op bevindingen geen tabel.
-    const perDomein = access && can(access, 'bevindingen:lezen') ? (await getDashboard(p, ctx.s.user.id, ctx.org.id)).perDomein : undefined;
-    const overview = await domainOverview(p, ctx.s.user.id, ctx.org.id, domains);
-    const q = c.req.query();
-    const added = q.toegevoegd !== undefined ? { aantal: Number(q.toegevoegd) || 0, bestaatAl: Number(q.bestaat) || 0, ongeldig: (q.ongeldig ?? '').slice(0, 300) } : undefined;
-    // Domeinen die niet zijn toegevoegd omdat ze al ergens anders staan: per domein waar, en wat je kunt doen.
-    const namen = (v: string | undefined) => [...new Set((v ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z0-9.-]{3,253}$/.test(x)))].slice(0, 20);
-    const elders = await Promise.all(
-      namen(q.elders).map(async (domein) => ({ domein, waar: await vindDomeinBijGebruiker(p.pool, domein, ctx.org.id, ctx.s.user.id) })),
-    );
-    return c.html(
-      <DomeinenPage
-        user={ctx.user}
-        org={ctx.org}
-        domains={domains}
-        magBeheren={magBeheren}
-        magScannen={magScannen}
-        scans={scans}
-        sent={q.mail === 'verstuurd'}
-        testMail={p.mailMode === 'console'}
-        verwijderd={q.verwijderd?.slice(0, 300)}
-        overview={overview}
-        added={added}
-        perDomein={perDomein}
-        elders={elders}
-        bevestigdElders={namen(q.bevestigd)}
-        verplaatst={q.verplaatst?.slice(0, 300)}
-      />,
-    );
+  // Domeinen staan onder Assets (Erik 2-12-2026). Oude links, bladwijzers en mails blijven werken:
+  // alles gaat door naar Assets › Domeinen, met de meldingen (?toegevoegd=, ?mail=, ...) erbij.
+  app.get('/o/:org/domeinen', (c) => {
+    const q = new URL(c.req.url).searchParams;
+    q.delete('onderdeel');
+    const rest = q.toString();
+    return c.redirect(`/o/${encodeURIComponent(c.req.param('org'))}/assets?onderdeel=domeinen${rest ? `&${rest}` : ''}`, 301);
   });
 
   app.get('/o/:org/domeinen/:dom/beheren', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     const access = await resolveAccess(p.pool, ctx.s.user.id, ctx.org.id);
-    if (!access || !can(access, 'domeinen:beheren')) return c.redirect(`/o/${ctx.org.id}/domeinen`);
+    if (!access || !can(access, 'domeinen:beheren')) return c.redirect(`/o/${ctx.org.id}/assets?onderdeel=domeinen`);
     const [impact, domains] = await Promise.all([domainImpact(p, ctx.s.user.id, ctx.org.id, c.req.param('dom')), listDomains(p, ctx.s.user.id, ctx.org.id)]);
     const overview = await domainOverview(p, ctx.s.user.id, ctx.org.id, domains);
     return c.html(<DomeinBeherenPage user={ctx.user} org={ctx.org} impact={impact} overview={overview} />);

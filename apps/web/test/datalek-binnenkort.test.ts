@@ -107,7 +107,7 @@ describe.skipIf(!hasDb)("Datalekken: binnenkort beschikbaar", () => {
         .status,
     ).toBeGreaterThanOrEqual(400);
     // Domeinen: via mail bevestigd domein krijgt de TXT-regel erbij.
-    expect(await page(`/o/${org}/domeinen`)).toContain(
+    expect(await page(`/o/${org}/assets?onderdeel=domeinen`)).toContain(
       "TXT-record zetten (nodig voor de datalekcheck)",
     );
   });

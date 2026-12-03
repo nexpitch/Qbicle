@@ -213,7 +213,7 @@ function DomeinenKort(props: { perDomein: DomeinStand[]; base: string }) {
       <span class={`kd-${z.level}`}>
         <b>{z.getal}</b> {z.rest}
       </span>
-      <a href={`${props.base}/domeinen`}>Bekijk domeinen</a>
+      <a href={`${props.base}/assets?onderdeel=domeinen`}>Bekijk domeinen</a>
     </p>
   );
 }
@@ -1102,7 +1102,7 @@ function EmptyState(props: { base: string; demo: boolean }) {
 
 // Alle assets -------------------------------------------------------------------------------
 
-export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; filter: LijstFilter; gekoppeld?: string[]; mail?: { nagemaakt: NagemaaktOverzicht[]; oordelen: Map<string, NagemaaktBeoordeling>; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
+export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; filter: LijstFilter; gekoppeld?: string[]; magDomeinToevoegen?: boolean; domeinMeldingen?: Child; domeinBeheer?: Child; mail?: { nagemaakt: NagemaaktOverzicht[]; oordelen: Map<string, NagemaaktBeoordeling>; google: { gekoppeld: boolean; regels?: MailbeschermingRegel[] } } }) {
   const { d, org, filter } = props;
   const base = `/o/${org.id}`;
   const pad = `${base}/assets`;
@@ -1117,16 +1117,35 @@ export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; filt
   const groepen = ingedeeld ? groepeerAssets(list, filter.sortering) : [];
   const gesorteerd = ingedeeld ? [] : sorteerAssets(list, filter.sortering);
   const leeg = o && o.dekking === 'niet' ? 'Nog niet gecontroleerd, dus hier staat nog niets.' : 'Hier hebben we nog niets van in beeld.';
+  // Domeinen horen bij Assets (geen los menu-item meer): toevoegen, bevestigen en beheren gebeurt in Assets › Domeinen.
+  const domeinenPad = `${pad}?onderdeel=domeinen`;
+  const domeinWeergave = !group || group.key === 'domeinen';
+  const alsAsset = new Set(d.assets.filter((a) => a.type === 'domein').map((a) => a.label.toLowerCase()));
+  const wachtend = domeinWeergave && !filter.status && !filter.zoek ? (d.perDomein ?? []).filter((x) => (x.stand === 'onbevestigd' || x.stand === 'niet_gescand') && !alsAsset.has(x.naam.toLowerCase())) : [];
   return (
-    <Layout title="Assets" user={props.user} org={org} active="assets" bron={list.some((a) => a.gevondenVia === VIA_SHODAN_DNS) ? <ShodanBron /> : undefined}>
+    <Layout title={group ? `${group.label} · Assets` : 'Assets'} user={props.user} org={org} active="assets" bron={list.some((a) => a.gevondenVia === VIA_SHODAN_DNS) ? <ShodanBron /> : undefined}>
       <div class="intro">
         <p class="small">
           <a href={`${base}/overzicht`}>Overzicht</a> / {group ? <a href={pad}>Assets</a> : 'Assets'}
           {group ? ` / ${group.label}` : ''}
         </p>
-        <h1>{group ? group.label : 'Wat we voor je bewaken'}</h1>
-        <p class="lead">{group ? group.uitleg : bewaakZin(d)}</p>
+        <div class="row between">
+          <h1>{group ? group.label : 'Wat we voor je bewaken'}</h1>
+          {domeinWeergave && props.magDomeinToevoegen ? (
+            <a class="btn secondary" href={`${domeinenPad}#domein-toevoegen`}>
+              Domein toevoegen
+            </a>
+          ) : null}
+        </div>
+        <p class="lead">
+          {group?.key === 'domeinen'
+            ? 'Vanuit je domein vinden we je websites, mail en servers. We scannen alleen domeinen waarvan je hebt bevestigd dat ze van jullie zijn.'
+            : group
+              ? group.uitleg
+              : bewaakZin(d)}
+        </p>
       </div>
+      {props.domeinMeldingen as any}
       <VoorbeeldMelding namen={d.domains.namen} base={base} />
       {o ? (
         <section class={`card dekking-kaart dk-${o.dekking}`} aria-labelledby="dekking-kop">
@@ -1170,7 +1189,19 @@ export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; filt
           ]}
           teller={{ getoond: list.length, totaal: group ? d.assets.filter((a) => a.group === group.key).length : d.assets.length, een: 'asset', meer: 'assets' }}
         />
-        {!list.length ? (
+        {wachtend.length && ingedeeld ? (
+          <LijstGroep
+            id="domeinen-wachtend"
+            naam="Domeinen die nog wachten"
+            aantal={wachtend.length}
+            zin={wachtend.some((x) => x.stand === 'onbevestigd') ? 'Bevestig dat ze van jullie zijn, dan scannen we ze.' : 'De eerste scan komt eraan.'}
+          >
+            <WachtendeDomeinen domeinen={wachtend} pad={domeinenPad} />
+          </LijstGroep>
+        ) : (
+          <WachtendeDomeinen domeinen={wachtend} pad={domeinenPad} />
+        )}
+        {!list.length && wachtend.length ? null : !list.length ? (
           <p class="small">{heeftLijstFilter({ ...filter, onderdeel: undefined }) ? 'Niets gevonden met dit filter.' : leeg}</p>
         ) : ingedeeld ? (
           groepen.map((g) => (
@@ -1183,6 +1214,7 @@ export function AssetsPage(props: Ctx & { children?: unknown; d: Dashboard; filt
         )}
         {d.assets.some((a) => a.level === 'unk') && !filter.status ? <p class="small muted">Wat we niet kunnen zien staat er bewust bij, als “niet gecontroleerd”. Dat betekent niet dat het in orde is.</p> : null}
       </section>
+      {props.domeinBeheer as any}
       {props.children as any}
     </Layout>
   );
@@ -1951,7 +1983,12 @@ function WatIsVanOns(props: { domains: Domain[]; ov: DomainOverview }) {
   );
 }
 
-export function DomeinenPage(
+/**
+ * Domeinbeheer als deel van Assets › Domeinen (Erik 2-12-2026: één plek per ding, geen los menu-item).
+ * 'meldingen' komt boven de lijst (na toevoegen, verplaatsen, verwijderen), 'beheer' eronder:
+ * bevestigen, scans, suggesties en toevoegen.
+ */
+export function DomeinenBeheer(
   props: Ctx & {
     domains: Domain[];
     magBeheren: boolean;
@@ -1966,8 +2003,7 @@ export function DomeinenPage(
     verplaatst?: string | undefined;
     scans?: { workerActief: boolean; domains: Map<string, DomainScanInfo> };
     magScannen?: boolean;
-    /** Stand per domein uit het dashboard: voor het overzicht bovenaan. */
-    perDomein?: DomeinStand[];
+    deel: 'meldingen' | 'beheer';
   },
 ) {
   const ov = props.overview;
@@ -1975,16 +2011,9 @@ export function DomeinenPage(
   const { org } = props;
   const api = `/api/v1/organisaties/${org.id}/domeinen`;
   return (
-    <Layout title="Domeinen" user={props.user} org={org} active="domeinen">
-      <div class="intro">
-        <p class="small">
-          <a href={`/o/${org.id}/overzicht`}>Overzicht</a> / Domeinen
-        </p>
-        <h1>Domeinen</h1>
-        <p class="lead">
-          Vanuit je domein vinden we je websites, mail en servers. We scannen alleen domeinen waarvan je hebt bevestigd dat ze van jullie zijn.
-        </p>
-      </div>
+    <>
+      {props.deel === 'meldingen' ? (
+      <>
       {props.verwijderd ? (
         <p class="melding ok" role="status">
           <b class="break">{props.verwijderd}</b> is verwijderd en wordt niet meer gescand. In het logboek staat wie dat deed en wanneer.
@@ -2016,10 +2045,10 @@ export function DomeinenPage(
                 <li class="stack-sm">
                   <p>
                     <b>{e.domein}</b> staat in je organisatie{' '}
-                    <a href={`/o/${e.waar.organizationId}/domeinen`}>{e.waar.organizationName}</a>.
+                    <a href={`/o/${e.waar.organizationId}/assets?onderdeel=domeinen`}>{e.waar.organizationName}</a>.
                   </p>
                   {e.waar.magVerplaatsen && props.magBeheren ? (
-                    <form class="stack-sm" data-api={`/api/v1/organisaties/${org.id}/domeinen/verplaatsen`} data-next={`/o/${org.id}/domeinen?verplaatst=${encodeURIComponent(e.domein)}`}>
+                    <form class="stack-sm" data-api={`/api/v1/organisaties/${org.id}/domeinen/verplaatsen`} data-next={`/o/${org.id}/assets?onderdeel=domeinen&verplaatst=${encodeURIComponent(e.domein)}`}>
                       <FormError />
                       <input type="hidden" name="domeinId" value={e.waar.domainId} />
                       <label class="vink">
@@ -2051,8 +2080,10 @@ export function DomeinenPage(
           </ul>
         </section>
       ) : null}
-      <VoorbeeldMelding namen={props.domains.map((x) => x.name)} base={`/o/${org.id}`} />
-      {props.perDomein?.length ? <DomeinOverzicht perDomein={props.perDomein} base={`/o/${org.id}`} /> : null}
+      </>
+      ) : null}
+      {props.deel === 'beheer' ? (
+      <>
       <WatIsVanOns domains={props.domains} ov={ov} />
       <div class="row between">
         <p class="small">
@@ -2162,7 +2193,7 @@ export function DomeinenPage(
                     tekst={`Verstuurd ${controleTijd(d.pendingEmail.sentAt)}, geldig tot ${datumTijd(d.pendingEmail.expiresAt)}. Niets ontvangen? Kijk in de spam of stuur hem opnieuw.`}
                   />
                 ) : null}
-                <form class="stack mail-verif" data-api={`${api}/${d.id}/verificatie/email`} data-next={`/o/${org.id}/domeinen?mail=verstuurd`}>
+                <form class="stack mail-verif" data-api={`${api}/${d.id}/verificatie/email`} data-next={`/o/${org.id}/assets?onderdeel=domeinen&mail=verstuurd`}>
                   <FormError />
                   <label>
                     Adres
@@ -2203,13 +2234,13 @@ export function DomeinenPage(
                   {sug.redenen.join(' ')} {sug.dienst}
                 </span>
                 <div class="row">
-                  <form data-api={`${api}/lijst`} data-next={`/o/${org.id}/domeinen?toegevoegd={aantal}&bestaat={bestaatAl}&elders={eldersTekst}&bevestigd={bevestigdTekst}`}>
+                  <form data-api={`${api}/lijst`} data-next={`/o/${org.id}/assets?onderdeel=domeinen&toegevoegd={aantal}&bestaat={bestaatAl}&elders={eldersTekst}&bevestigd={bevestigdTekst}`}>
                     <input type="hidden" name="domeinen" value={sug.domein} />
                     <button class="btn secondary" type="submit">
                       + Toevoegen
                     </button>
                   </form>
-                  <form data-api={`${api}/suggesties/afwijzen`} data-next={`/o/${org.id}/domeinen`}>
+                  <form data-api={`${api}/suggesties/afwijzen`} data-next={`/o/${org.id}/assets?onderdeel=domeinen`}>
                     <input type="hidden" name="domein" value={sug.domein} />
                     <button class="linkbtn" type="submit">
                       Niet van ons
@@ -2222,9 +2253,9 @@ export function DomeinenPage(
         </section>
       ) : null}
       {props.magBeheren ? (
-        <section class="card narrow">
+        <section class="card narrow" id="domein-toevoegen">
           <h2>{props.domains.length ? 'Meer domeinen toevoegen' : 'Domein toevoegen'}</h2>
-          <form class="stack" data-api={`${api}/lijst`} data-next={`/o/${org.id}/domeinen?toegevoegd={aantal}&bestaat={bestaatAl}&ongeldig={ongeldigTekst}&elders={eldersTekst}&bevestigd={bevestigdTekst}`}>
+          <form class="stack" data-api={`${api}/lijst`} data-next={`/o/${org.id}/assets?onderdeel=domeinen&toegevoegd={aantal}&bestaat={bestaatAl}&ongeldig={ongeldigTekst}&elders={eldersTekst}&bevestigd={bevestigdTekst}`}>
             <FormError />
             <label>
               Domeinnamen
@@ -2237,7 +2268,9 @@ export function DomeinenPage(
           </form>
         </section>
       ) : null}
-    </Layout>
+      </>
+      ) : null}
+    </>
   );
 }
 
@@ -2252,63 +2285,45 @@ const STAND_LABEL: Record<DomeinStand['stand'], string> = {
   onbevestigd: 'Nog bevestigen',
 };
 
-/** Alle domeinen in één tabel: status, wat er aandacht nodig heeft en hoeveel acties. Zwaarste eerst. */
-function DomeinOverzicht(props: { perDomein: DomeinStand[]; base: string }) {
-  const z = domeinenZin(props.perDomein);
+/**
+ * Domeinen die nog geen asset zijn: nog niet bevestigd, of bevestigd maar nog niet gescand. Ze staan in
+ * Assets › Domeinen, zodat je elk domein op één plek terugvindt (Erik 2-12-2026), met de vervolgstap erbij.
+ */
+function WachtendeDomeinen(props: { domeinen: DomeinStand[]; pad: string }) {
+  if (!props.domeinen.length) return null;
   return (
-    <section class="card domein-overzicht" aria-labelledby="domein-overzicht-kop">
-      <div class="row between">
-        <h2 id="domein-overzicht-kop">
-          {z.getal} {z.rest}
-        </h2>
-      </div>
-      <div class="table-wrap">
-        <table class="table domein-tabel">
-          <thead>
+    <div class="table-wrap">
+      <table class="table domein-tabel wachtende-domeinen" aria-label="Domeinen die nog wachten">
+        <thead>
+          <tr>
+            <th>Domein</th>
+            <th>Status</th>
+            <th>Wat nu</th>
+          </tr>
+        </thead>
+        <tbody>
+          {props.domeinen.map((x) => (
             <tr>
-              <th>Domein</th>
-              <th>Status</th>
-              <th>Wat aandacht nodig heeft</th>
-              <th class="num hide-sm">Open acties</th>
+              <td>
+                <a class="break" href={`${props.pad}#domein-${x.naam}`}>
+                  {x.naam}
+                </a>
+              </td>
+              <td>
+                <Status kind={STAND_KIND[x.stand]}>{STAND_LABEL[x.stand]}</Status>
+              </td>
+              <td>
+                {x.stand === 'onbevestigd' ? (
+                  <a href={`${props.pad}#domein-${x.naam}`}>Bevestig dat dit domein van jullie is</a>
+                ) : (
+                  <span class="small">Wacht op de eerste scan</span>
+                )}
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {props.perDomein.map((x) => (
-              <tr>
-                <td>
-                  <a class="break" href={`#domein-${x.naam}`}>
-                    {x.naam}
-                  </a>
-                  {x.naam === DEMO_DOMAIN ? <span class="asset-uitleg">Voorbeelddata, verzonnen</span> : null}
-                </td>
-                <td>
-                  <Status kind={STAND_KIND[x.stand]}>{STAND_LABEL[x.stand]}</Status>
-                </td>
-                <td>
-                  {x.belangrijkste ? (
-                    <>
-                      <a href={x.belangrijkste.assetId ? `${props.base}/assets/${x.belangrijkste.assetId}` : `${props.base}/acties`}>{x.belangrijkste.title}</a>
-                      {x.acties > 1 ? (
-                        <span class="asset-uitleg">
-                          <a href={`${props.base}/acties`}>en nog {x.acties - 1} {x.acties - 1 === 1 ? 'actie' : 'acties'}</a>
-                        </span>
-                      ) : null}
-                    </>
-                  ) : x.stand === 'onbevestigd' ? (
-                    <a href={`#domein-${x.naam}`}>Bevestig dat dit domein van jullie is</a>
-                  ) : x.stand === 'niet_gescand' ? (
-                    <span class="small">Wacht op de eerste scan</span>
-                  ) : (
-                    <span class="small">Niets gevonden{x.lastScanAt ? `, gecontroleerd ${wanneer(x.lastScanAt)}` : ''}</span>
-                  )}
-                </td>
-                <td class="num hide-sm">{x.acties}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -2337,10 +2352,10 @@ export function WaarStaatDomeinPage(props: Ctx & { domainId: string; r: DnsHostR
   const { r, org } = props;
   const p = r.dnsBeheer.provider;
   return (
-    <Layout title={`Waar staat ${r.domain}?`} user={props.user} org={org} active="domeinen">
+    <Layout title={`Waar staat ${r.domain}?`} user={props.user} org={org} active="assets">
       <div class="intro">
         <p class="small">
-          <a href={`/o/${org.id}/overzicht`}>Overzicht</a> / <a href={`/o/${org.id}/domeinen`}>Domeinen</a>
+          <a href={`/o/${org.id}/overzicht`}>Overzicht</a> / <a href={`/o/${org.id}/assets`}>Assets</a> / <a href={`/o/${org.id}/assets?onderdeel=domeinen`}>Domeinen</a>
         </p>
         <h1 class="break">Waar staat {r.domain}?</h1>
         <p class="lead">We hebben openbare gegevens opgezocht: de naamservers, de registratie van de domeinnaam en de mailservers. We hebben niets bij je domein veranderd.</p>
@@ -2373,7 +2388,7 @@ export function WaarStaatDomeinPage(props: Ctx & { domainId: string; r: DnsHostR
           <a class={p ? 'btn secondary' : 'btn'} href={doorstuurMail(r, org.name)}>
             Stuur de regel naar je IT-partner of webbouwer
           </a>
-          <a class="btn secondary" href={`/o/${org.id}/domeinen`}>
+          <a class="btn secondary" href={`/o/${org.id}/assets?onderdeel=domeinen`}>
             Terug naar domeinen
           </a>
         </div>
@@ -2443,13 +2458,13 @@ export function DomeinBeherenPage(props: Ctx & { impact: DomainImpact; overview:
   const { org, impact: im, overview: ov } = props;
   const d = im.domain;
   const api = `/api/v1/organisaties/${org.id}/domeinen/${d.id}`;
-  const back = `/o/${org.id}/domeinen`;
+  const back = `/o/${org.id}/assets?onderdeel=domeinen`;
   const extraNa = Math.max(0, ov.gebruikt - 1 - ov.limiet);
   return (
-    <Layout title={`${d.name} beheren`} user={props.user} org={org} active="domeinen">
+    <Layout title={`${d.name} beheren`} user={props.user} org={org} active="assets">
       <div class="intro">
         <p class="small">
-          <a href={`/o/${org.id}/overzicht`}>Overzicht</a> / <a href={back}>Domeinen</a> / {d.name}
+          <a href={`/o/${org.id}/overzicht`}>Overzicht</a> / <a href={`/o/${org.id}/assets`}>Assets</a> / <a href={back}>Domeinen</a> / {d.name}
         </p>
         <h1 class="break">{d.name}</h1>
         <p class="small">

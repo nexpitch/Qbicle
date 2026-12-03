@@ -67,7 +67,7 @@ export function dekkingVoor(d: Pick<Dashboard, 'groups' | 'assets' | 'lastScanAt
       case 'domeinen':
         return scanned
           ? { key: g.key, dekking: 'volledig', gekeken: 'Domeinnaam, DNS-instellingen en subdomeinen, van buiten bekeken.', nietGekeken: null, actie: null }
-          : { key: g.key, dekking: 'niet', gekeken: nogNiet, nietGekeken: null, actie: { label: 'Domein toevoegen', href: `${base}/domeinen` } };
+          : { key: g.key, dekking: 'niet', gekeken: nogNiet, nietGekeken: null, actie: { label: 'Domein toevoegen', href: `${base}/assets?onderdeel=domeinen` } };
       case 'websites':
         return scanned
           ? {

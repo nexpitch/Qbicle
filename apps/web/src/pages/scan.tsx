@@ -122,10 +122,10 @@ export function ScanPage(props: Ctx & { s: ScanView; magScannen?: boolean }) {
           ? `Qbicle scant ${s.domain}`
           : `Scan van ${s.domain} staat klaar`;
   return (
-    <Layout title={titel} user={props.user} org={org} active="domeinen" refreshSeconds={lopend ? 5 : undefined}>
+    <Layout title={titel} user={props.user} org={org} active="assets" refreshSeconds={lopend ? 5 : undefined}>
       <div class="intro">
         <p class="small">
-          <a href={`/o/${org.id}/overzicht`}>Overzicht</a> / <a href={`/o/${org.id}/domeinen`}>Domeinen</a> / Scan
+          <a href={`/o/${org.id}/overzicht`}>Overzicht</a> / <a href={`/o/${org.id}/assets`}>Assets</a> / <a href={`/o/${org.id}/assets?onderdeel=domeinen`}>Domeinen</a> / Scan
         </p>
         <h1 data-scan-titel>{titel}</h1>
         <p class="lead">
@@ -233,7 +233,7 @@ export function ScanPage(props: Ctx & { s: ScanView; magScannen?: boolean }) {
           <a class="btn" href={`/o/${org.id}/overzicht`} data-scan-naar hidden={s.status !== 'klaar'}>
             Bekijk de resultaten
           </a>
-          <a class="btn secondary" href={`/o/${org.id}/domeinen`} hidden={lopend}>
+          <a class="btn secondary" href={`/o/${org.id}/assets?onderdeel=domeinen`} hidden={lopend}>
             Terug naar domeinen
           </a>
         </div>
