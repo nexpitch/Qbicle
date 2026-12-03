@@ -141,6 +141,7 @@ describe.skipIf(!hasDb)('organisatiekeuze in de web-app', () => {
       expect(pagina).toContain('Wissel om');
       // Ongeldige ids geven "niet gevonden", geen foutpagina met details.
       expect((await web.request('/organisaties/samenvoegen?van=x&naar=y', { headers: { cookie } })).status).toBe(404);
+      expect(pagina).toContain('name="toegang" value="0|"');
 
       expect((await req(`/api/v1/organisaties/${kopie}/samenvoegen`, 'POST', { naar: blijft }, cookie)).status).toBe(400);
       expect((await p.pool.query('SELECT 1 FROM organization WHERE id = $1', [kopie])).rowCount).toBe(1);

@@ -1,5 +1,5 @@
 /** @jsxImportSource hono/jsx */
-import { naamSleutel, type OrgKeuze, type OrgVerwijderInfo, type SamenvoegInfo } from '@qbicle/platform';
+import { naamSleutel, toegangVingerafdruk, type OrgKeuze, type OrgVerwijderInfo, type SamenvoegInfo } from '@qbicle/platform';
 import { controleTijd, datum, FormError, Layout, Status, type NavOrg, type PageUser } from '../layout.tsx';
 
 /**
@@ -87,7 +87,7 @@ export function KiesOrganisatiePage(props: {
         <section class="card stack-sm orgkeuze-dubbel" aria-label={`Dubbele organisatie ${pr.naar.name}`}>
           <p>
             Je hebt {pr.aantal} organisaties met de naam <b class="break">{pr.naar.name}</b>. Dat kwam door een oude fout bij het aanmelden. Voeg ze
-            samen: alles komt in één organisatie en je raakt niets kwijt.
+            samen: alles komt in één organisatie. Staat iets in allebei, dan houden we de versie van de organisatie die blijft.
           </p>
           <div class="row">
             <a class="btn" href={`/organisaties/samenvoegen?van=${pr.van.id}&naar=${pr.naar.id}`}>
@@ -336,6 +336,7 @@ export function OrganisatiesSamenvoegenPage(props: { user: PageUser; info: Samen
           <form class="stack" data-api={`/api/v1/organisaties/${info.van.id}/samenvoegen`} data-method="POST" data-next={`/o/${info.naar.id}/overzicht`}>
             <FormError />
             <input type="hidden" name="naar" value={info.naar.id} />
+            <input type="hidden" name="toegang" value={toegangVingerafdruk(info.naarToegang)} />
             <label class="vink">
               <input type="checkbox" name="bevestigd" value="ja" required />
               <span>

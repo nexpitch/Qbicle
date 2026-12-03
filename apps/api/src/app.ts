@@ -854,8 +854,11 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   // Twee organisaties met dezelfde naam samenvoegen (vlag QBICLE_ORG_SAMENVOEGEN): alles van
   // :org gaat naar `naar`, daarna verdwijnt de lege kopie. Alleen met bevestiging (orgbeheer.ts).
   v1.post('/organisaties/:org/samenvoegen', requireUser, async (c) => {
-    const input = await body(c, z.object({ naar: z.string().max(40), bevestigd: z.union([z.literal('ja'), z.literal(true)]).optional() }));
-    const r = await mergeOrganizations(p, user(c), param(c, 'org'), input.naar, { bevestigd: input.bevestigd !== undefined });
+    const input = await body(
+      c,
+      z.object({ naar: z.string().max(40), bevestigd: z.union([z.literal('ja'), z.literal(true)]).optional(), toegang: z.string().max(2000).optional() }),
+    );
+    const r = await mergeOrganizations(p, user(c), param(c, 'org'), input.naar, { bevestigd: input.bevestigd !== undefined, toegang: input.toegang });
     return c.json(r);
   });
 
