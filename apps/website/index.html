@@ -503,7 +503,7 @@ footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-to
       <h1>Zie wat er van je bedrijf <em>aan het internet hangt</em>, en wat je eerst moet doen.</h1>
       <p class="lead">Domeinen, e-mail, websites, servers en clouddiensten. Qbicle zoekt het op, houdt het in de gaten en zegt in gewone taal wat er moet gebeuren.</p>
       <form class="addr" data-check-form novalidate>
-        <span class="pre" aria-hidden="true">@</span>
+        <span class="pre" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18"/></svg></span>
         <label class="sr" for="dom-home">Domeinnaam van je bedrijf</label>
         <input id="dom-home" name="domein" type="text" inputmode="url" autocomplete="url" placeholder="jouwbedrijf.nl">
         <button class="btn btn-salie" type="submit">Doe de gratis check <span class="arrow" aria-hidden="true">→</span></button>
@@ -768,7 +768,7 @@ footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-to
       <div style="display:flex;flex-direction:column;gap:12px"><h2>Over een minuut weet je meer.</h2><p>Gratis, zonder installatie en zonder wachtwoorden.</p></div>
       <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
         <form class="addr" data-check-form novalidate>
-          <span class="pre" aria-hidden="true">@</span>
+          <span class="pre" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18"/></svg></span>
           <label class="sr" for="dom-final">Domeinnaam van je bedrijf</label>
           <input id="dom-final" name="domein" type="text" inputmode="url" placeholder="jouwbedrijf.nl">
           <button class="btn btn-salie" type="submit">Doe de gratis check <span class="arrow" aria-hidden="true">→</span></button>
@@ -793,7 +793,7 @@ footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-to
       <p>Wat achter de @ in je e-mail staat. Vanaf daar zoeken we alles wat erbij hoort.</p>
       <form class="light-form" id="checkForm1" style="margin-top:22px" novalidate>
         <div class="addr" style="max-width:none">
-          <span class="pre" aria-hidden="true">@</span>
+          <span class="pre" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18"/></svg></span>
           <label class="sr" for="dom-check">Domeinnaam van je bedrijf</label>
           <input id="dom-check" type="text" inputmode="url" placeholder="jouwbedrijf.nl">
           <button class="btn btn-primary" type="submit">Volgende <span class="arrow" aria-hidden="true">→</span></button>
@@ -1023,7 +1023,7 @@ footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-to
     if(v==='check' && !then) step(domain?2:1);
   }
   function scrollToId(id){const el=document.getElementById(id); if(!el) return; window.scrollTo({top:el.getBoundingClientRect().top+window.scrollY-70,behavior:'smooth'})}
-  function clean(d){d=(d||'').trim().toLowerCase().replace(/^https?:\/\//,'').replace(/^www\./,'').split(/[\/?#\s]/)[0]; if(d.includes('@')) d=d.split('@').pop(); return d}
+  function clean(d){d=(d||'').trim().toLowerCase().replace(/^https?:\/\//,'').replace(/^www\./,'').split(/[\/?#\s]/)[0].replace(/:\d+$/,'').replace(/\.$/,''); if(d.includes('@')) d=d.split('@').pop(); return d}
   function valid(d){return /^([a-z0-9-]+\.)+[a-z]{2,}$/.test(d)}
   const MSG='Vul je domeinnaam in met extensie, zoals jouwbedrijf.nl.';
 
