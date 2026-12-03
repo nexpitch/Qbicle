@@ -33,6 +33,7 @@ import type { RouterConnector, RouterProduct } from './types.ts';
 import { VulnDb } from './vulns/db.ts';
 import { runLocal } from './lokaal.ts';
 import { BEHEERPOORTEN, controleerBeheerpoorten, type Beheerpoort } from './beheerpoorten.ts';
+import { isKleinPriveSubnet } from './scanopdracht.ts';
 import { deviceRows, parseNames, renderReport } from './rapport.ts';
 
 const PRODUCTS: RouterProduct[] = ['unifi', 'fritzbox', 'mikrotik', 'meraki'];
@@ -54,6 +55,7 @@ async function main(): Promise<number> {
       uit: { type: 'string' },
       ping: { type: 'boolean' },
       beheerpoorten: { type: 'boolean' },
+      subnet: { type: 'string' },
       bonjour: { type: 'string' },
       namen: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
@@ -120,7 +122,7 @@ async function main(): Promise<number> {
   return result.sources.some((s) => s.outcome === 'error') ? 2 : 0;
 }
 
-async function local(values: { gateway?: string; arp?: string; uit?: string; ping?: boolean; beheerpoorten?: boolean; json?: boolean; bonjour?: string; namen?: string }): Promise<number> {
+async function local(values: { gateway?: string; arp?: string; uit?: string; ping?: boolean; beheerpoorten?: boolean; subnet?: string; json?: boolean; bonjour?: string; namen?: string }): Promise<number> {
   if (values.beheerpoorten && !values.ping) throw new Error('--beheerpoorten mag alleen samen met --ping (scanopdracht van de eigenaar)');
   if (!values.gateway || !values.arp) throw new Error('Geef --gateway (adres van je modem) en --arp (bestand met de uitvoer van arp -a)');
   // Meegeleverd register (npm-pakket oui-data), aangevuld met een eigen download als die er is.
@@ -138,8 +140,11 @@ async function local(values: { gateway?: string; arp?: string; uit?: string; pin
   if (values.beheerpoorten) {
     const ips = result.clients.map((c) => c.identifiers.find((i) => i.type === 'ip')?.value).filter((ip): ip is string => Boolean(ip));
     ips.push(result.gateway);
-    console.log(`Beheerpoorten controleren op ${ips.length} apparaten (${BEHEERPOORTEN.length} poorten, alleen verbinden)...`);
-    beheerpoorten = await controleerBeheerpoorten(ips);
+    // Alleen het eigen netwerk: standaard het /24 van de gateway (het script vraagt dit alleen bij een /24).
+    const subnet = values.subnet ?? `${result.gateway.split('.').slice(0, 3).join('.')}.0/24`;
+    if (!isKleinPriveSubnet(subnet)) throw new Error(`${subnet} is geen eigen netwerk van hooguit 254 adressen; beheerpoorten niet gecontroleerd`);
+    console.log(`Beheerpoorten controleren in ${subnet} (${BEHEERPOORTEN.length} poorten, alleen verbinden)...`);
+    beheerpoorten = await controleerBeheerpoorten(ips, { subnet });
   }
   const out = values.uit ?? '.';
   mkdirSync(out, { recursive: true });

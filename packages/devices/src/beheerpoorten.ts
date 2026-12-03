@@ -1,5 +1,5 @@
 import { Socket } from 'node:net';
-import { isPrivateIpv4 } from './connectors/util.ts';
+import { hostsIn } from './scanopdracht.ts';
 
 /**
  * Beheerpoorten-check (prototype lokale scan-connector 1.1).
@@ -10,7 +10,8 @@ import { isPrivateIpv4 } from './connectors/util.ts';
  * Hoe: per adres en poort één gewone TCP-verbinding opzetten en meteen weer sluiten.
  * Er wordt niets verstuurd en niets gelezen (geen banner, geen inlogscherm, geen wachtwoorden),
  * dus ook geen versie of kwetsbaarheid uitgeprobeerd. Geen ruwe sockets, geen SYN-scan, geen nmap.
- * Alleen privé-adressen; hooguit 256 adressen en 16 verbindingen tegelijk.
+ * Alleen adressen binnen het eigen subnet (privé, /24 of kleiner): niet in een VPN-, Docker- of ander
+ * netwerk dat toevallig in de ARP-tabel of Bonjour staat. Hooguit 16 verbindingen tegelijk.
  */
 export interface Beheerpoort {
   poort: number;
@@ -57,12 +58,13 @@ export const tcpOpen: ConnectFn = (ip, poort, timeoutMs) =>
 
 export async function controleerBeheerpoorten(
   ips: string[],
-  opties: { connect?: ConnectFn; timeoutMs?: number; tegelijk?: number; poorten?: readonly Beheerpoort[] } = {},
+  opties: { subnet: string; connect?: ConnectFn; timeoutMs?: number; tegelijk?: number; poorten?: readonly Beheerpoort[] },
 ): Promise<Map<string, Beheerpoort[]>> {
   const poorten = opties.poorten ?? BEHEERPOORTEN;
   const connect = opties.connect ?? tcpOpen;
   const timeout = opties.timeoutMs ?? 1200;
-  const doelen = [...new Set(ips)].filter((ip) => isPrivateIpv4(ip)).slice(0, 256);
+  const eigen = new Set(hostsIn(opties.subnet));
+  const doelen = [...new Set(ips)].filter((ip) => eigen.has(ip));
   const taken = doelen.flatMap((ip) => poorten.map((p) => ({ ip, p })));
   const uit = new Map<string, Beheerpoort[]>();
   let i = 0;

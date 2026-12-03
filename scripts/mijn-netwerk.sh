@@ -77,7 +77,7 @@ if [[ "$mask" == "255.255.255.0" ]]; then
     read -r -p "Ook beheerpoorten controleren op je eigen netwerk? (ja/nee) " answer2
     if [[ "$answer2" =~ ^[Jj] ]]; then
       echo "Aanvulling: per gevonden apparaat 12 vaste beheerpoorten aantikken (verbinden en sluiten, niets versturen of lezen). Akkoord gegeven." >> netwerk/scanopdracht.txt
-      ping_flag+=(--beheerpoorten)
+      ping_flag+=(--beheerpoorten --subnet "$prefix.0/24")
     fi
   else
     echo "Prima, dan gebruiken we alleen wat je Mac al kent."
