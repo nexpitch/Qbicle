@@ -18,7 +18,7 @@ import {
   type KluisControle,
 } from '../src/dealbewijs.ts';
 import { bouwDealRapport } from '../src/dealrapport.ts';
-import { bewezenDealDomeinen, tenantVanDomein, toestemmingNaAanmaken, kluisDomeinRecord, kluisKoppelModus, kluisM365State, kluisM365StateOk } from '../src/dealkluis.ts';
+import { bewezenDealDomeinen, delegatieNaAanmaken, tenantVanDomein, toestemmingNaAanmaken, kluisDomeinRecord, kluisKoppelModus, kluisM365State, kluisM365StateOk } from '../src/dealkluis.ts';
 import { beoordeelVolwassenheid, beoordeelVragenlijst, leesVragenlijst } from '../src/dealvragenlijst.ts';
 
 const b64 = (s: string | Buffer) => Buffer.from(s).toString('base64');
@@ -161,6 +161,23 @@ describe('bewijs: documenten', () => {
     await expect(toestemmingNaAanmaken(met(['2026-11-01T11:00:00Z']), id, deal)).rejects.toThrow(/toestemming/);
     await expect(toestemmingNaAanmaken(met([]), id, deal)).rejects.toThrow(/toestemming/);
     await expect(toestemmingNaAanmaken(met(['2026-12-03T11:00:00Z']), 'geen-id', deal)).rejects.toThrow();
+  });
+
+  it('Google: delegatie telt alleen als een beheerder op een bewezen domein hem na de grens gaf', async () => {
+    const id = '123456789012345678901';
+    const grens = new Date('2026-12-03T10:00:00Z');
+    const ev = (time: string, email: string, client = id) => ({ id: { time }, actor: { email }, events: [{ name: 'AUTHORIZE_API_CLIENT_ACCESS', parameters: [{ name: 'API_CLIENT_NAME', value: client }] }] });
+    let gevraagd = '';
+    const met = (items: unknown[]) => ({ alles: async (url: string) => ((gevraagd = url), items) as any });
+    await expect(delegatieNaAanmaken(met([ev('2026-12-03T11:00:00Z', 'it@doel.nl')]), id, grens, ['doel.nl'])).resolves.toBeUndefined();
+    expect(gevraagd).toContain('eventName=AUTHORIZE_API_CLIENT_ACCESS');
+    expect(gevraagd).toContain(encodeURIComponent(grens.toISOString()));
+    // Oude delegatie (bijvoorbeeld van een eerdere deal), beheerder van een ander domein, andere app, of niets: niet lezen.
+    await expect(delegatieNaAanmaken(met([ev('2026-12-01T11:00:00Z', 'it@doel.nl')]), id, grens, ['doel.nl'])).rejects.toThrow();
+    await expect(delegatieNaAanmaken(met([ev('2026-12-03T11:00:00Z', 'it@ander.nl')]), id, grens, ['doel.nl'])).rejects.toThrow();
+    await expect(delegatieNaAanmaken(met([ev('2026-12-03T11:00:00Z', 'it@doel.nl', '999999999')]), id, grens, ['doel.nl'])).rejects.toThrow();
+    await expect(delegatieNaAanmaken(met([]), id, grens, ['doel.nl'])).rejects.toThrow();
+    await expect(delegatieNaAanmaken(met([ev('2026-12-03T11:00:00Z', 'it@doel.nl')]), null, grens, ['doel.nl'])).rejects.toThrow();
   });
 
   it('Microsoft: tenant van een domein uit de openbare configuratie, fout = onbekend', async () => {
@@ -388,6 +405,18 @@ describe('controle van uploads blijft snel bij kwaadwillige bestanden', () => {
     const t = Date.now();
     officeRisico(zip([{ naam: 'xl/worksheets/sheet1.xml', inhoud: xml, deflate: true }]));
     expect(Date.now() - t).toBeLessThan(2_500);
+  });
+
+  it('go.mod en Gemfile.lock vol lege of halve regels zijn binnen de tijd', () => {
+    let t = Date.now();
+    expect(() => leesManifest('go.mod', '\n'.repeat(3_000_000))).toThrow(/geen bibliotheken/);
+    expect(Date.now() - t).toBeLessThan(500);
+    t = Date.now();
+    expect(() => leesManifest('Gemfile.lock', '    a (\n'.repeat(100_000))).toThrow(/geen bibliotheken/);
+    expect(Date.now() - t).toBeLessThan(500);
+    // Gewone regels blijven werken, ook met Windows-regeleinden.
+    expect(leesManifest('go.mod', 'module x\r\nrequire github.com/a/b v1.2.3\r\n').pakketten).toHaveLength(1);
+    expect(leesManifest('Gemfile.lock', 'GEM\n  specs:\n    rack (2.2.8)\n').pakketten[0]?.naam).toBe('rack');
   });
 
   it('pdf met duizenden lege streams zonder obj is binnen de tijd', () => {

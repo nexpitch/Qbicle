@@ -131,6 +131,8 @@ export function officeRisico(buf: Buffer): string | null {
 
 /** Een controle mag niet langer duren dan dit; daarna weigeren we (fail closed). */
 export const MAX_CONTROLE_MS = 2_000;
+/** Langere regels in een lockbestand slaan we over (een echte regel is veel korter). */
+const MAX_REGEL = 1_000;
 const TE_LANG = 'Dit bestand kunnen we niet op tijd controleren. Sla het op als pdf (of maak het kleiner) en upload dat.';
 
 /**
@@ -427,6 +429,15 @@ export function leesManifest(naam: string, tekst: string): Manifest {
   const zet = (p: Pakket) => {
     if (pakketten.length < MAX_PAKKETTEN && p.naam && p.naam.length <= 200) pakketten.push(p);
   };
+  // Per regel lezen, met een grens op de regellengte en op de tijd: nooit een reguliere expressie over het hele bestand.
+  const regels = function* () {
+    const deadline = Date.now() + MAX_CONTROLE_MS;
+    let i = 0;
+    for (const regel of tekst.split('\n')) {
+      if ((++i & 1023) === 0 && Date.now() > deadline) throw new PlatformError('ongeldige_invoer', `${naam} kunnen we niet op tijd lezen. Upload een SBOM (CycloneDX of SPDX).`);
+      if (regel.length <= MAX_REGEL) yield regel.endsWith('\r') ? regel.slice(0, -1) : regel;
+    }
+  };
   const json = () => {
     try {
       return JSON.parse(tekst) as any;
@@ -468,16 +479,22 @@ export function leesManifest(naam: string, tekst: string): Manifest {
     for (const pk of [...(j.packages ?? []), ...(j['packages-dev'] ?? [])]) zet({ ecosysteem: 'Packagist', naam: String(pk?.name ?? ''), versie: schoneVersie(pk?.version), licentie: licentieVan(pk?.license) });
   } else if (n.endsWith('requirements.txt')) {
     soort = 'Python (requirements.txt)';
-    for (const regel of tekst.split(/\r?\n/)) {
+    for (const regel of regels()) {
       const m = regel.trim().match(/^([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?\s*(?:==\s*([^\s;#]+))?/);
       if (m && !regel.trim().startsWith('#') && !regel.trim().startsWith('-')) zet({ ecosysteem: 'PyPI', naam: m[1]!, versie: schoneVersie(m[2]), licentie: null });
     }
   } else if (n.endsWith('go.mod')) {
     soort = 'Go (go.mod)';
-    for (const m of tekst.matchAll(/^\s*(?:require\s+)?([a-z0-9.-]+\.[a-z]{2,}\/[^\s]+)\s+(v[^\s]+)/gim)) zet({ ecosysteem: 'Go', naam: m[1]!, versie: schoneVersie(m[2]), licentie: null });
+    for (const regel of regels()) {
+      const m = regel.match(/^[ \t]*(?:require[ \t]+)?([a-z0-9.-]+\.[a-z]{2,}\/\S+)[ \t]+(v\S+)/i);
+      if (m) zet({ ecosysteem: 'Go', naam: m[1]!, versie: schoneVersie(m[2]), licentie: null });
+    }
   } else if (n.endsWith('gemfile.lock')) {
     soort = 'Ruby (Gemfile.lock)';
-    for (const m of tekst.matchAll(/^ {4}([A-Za-z0-9_.-]+) \(([^)]+)\)$/gm)) zet({ ecosysteem: 'RubyGems', naam: m[1]!, versie: schoneVersie(m[2]), licentie: null });
+    for (const regel of regels()) {
+      const m = regel.match(/^ {4}([A-Za-z0-9_.-]+) \(([^)]+)\)$/);
+      if (m) zet({ ecosysteem: 'RubyGems', naam: m[1]!, versie: schoneVersie(m[2]), licentie: null });
+    }
   } else {
     throw new PlatformError(
       'ongeldige_invoer',

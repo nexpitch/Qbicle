@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { approveDeal, extractToken, listOrganizationsForUser, one } from '@qbicle/platform';
+import { approveDeal, extractToken, listOrganizationsForUser, one, toestemmingNietVoor } from '@qbicle/platform';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../../packages/platform/test/support/db.ts';
 import { loginAs } from '../../../packages/platform/test/support/users.ts';
 import { fakeNet, healthyConfig } from '../../../packages/scanner/test/fake-net.ts';
@@ -279,6 +279,13 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     } finally {
       for (const k of ['QBICLE_AUDIT_ECHTE_KOPPELINGEN', 'QBICLE_ECHTE_KOPPELINGEN', 'QBICLE_AUDIT_GOOGLE_SLEUTEL']) delete process.env[k];
     }
+    // Toestemming per deal: een echte lezing van dezelfde tenant in een andere deal schuift de grens op, de eigen deal niet.
+    const aangemaakt = new Date(Date.now() - 86_400_000);
+    const tenantX = 'aaaaaaaa-2222-4333-8444-555555555555';
+    expect((await toestemmingNietVoor(p.pool, 'microsoft365', [tenantX], dealId, aangemaakt)).getTime()).toBe(aangemaakt.getTime());
+    await p.pool.query(`INSERT INTO kluis_lezing (bron, sleutel, deal_id) VALUES ('microsoft365', $1, $2), ('google', 'doel.nl', $3)`, [tenantX, '00000000-0000-4000-8000-0000000000aa', dealId]);
+    expect((await toestemmingNietVoor(p.pool, 'microsoft365', [tenantX.toUpperCase()], dealId, aangemaakt)).getTime()).toBeGreaterThan(aangemaakt.getTime());
+    expect((await toestemmingNietVoor(p.pool, 'google', ['doel.nl'], dealId, aangemaakt)).getTime()).toBe(aangemaakt.getTime());
     // De verkoper ziet niet hoe ver de koperskant is.
     const lijstVerkoper = await (await web.request('/audit', { headers: { cookie: verkoper } })).text();
     expect(lijstVerkoper).toContain('Vragenlijst voor de verkoper');

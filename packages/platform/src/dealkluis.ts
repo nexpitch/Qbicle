@@ -346,11 +346,62 @@ function alleenVerkoper(rol: string) {
 /** Extra recht alleen voor de app 'Qbicle Audit': de eigen app-toestemming lezen (alleen-lezen). */
 export const AUDIT_M365_EXTRA_RECHTEN = ['Application.Read.All'] as const;
 
-export async function toestemmingNaAanmaken(graph: Pick<GraphClient, 'alles'>, clientId: string, aangemaaktOp: Date): Promise<void> {
+export async function toestemmingNaAanmaken(graph: Pick<GraphClient, 'alles'>, clientId: string, nietVoor: Date): Promise<void> {
   if (!/^[0-9a-f-]{36}$/i.test(clientId)) throw new GraphFout('geen_recht', KOPPELING_MISLUKT);
   const toewijzingen = await graph.alles<{ createdDateTime?: string | null }>(`/servicePrincipals(appId='${clientId}')/appRoleAssignments?$select=createdDateTime`, 200);
   const tijden = toewijzingen.map((t) => Date.parse(t.createdDateTime ?? '')).filter((t) => Number.isFinite(t));
-  if (!tijden.length || Math.min(...tijden) < aangemaaktOp.getTime()) throw new GraphFout('geen_recht', KOPPELING_MISLUKT);
+  if (!tijden.length || Math.min(...tijden) < nietVoor.getTime()) throw new GraphFout('geen_recht', KOPPELING_MISLUKT);
+}
+
+interface AdminEvent {
+  id?: { time?: string };
+  actor?: { email?: string };
+  events?: { name?: string; parameters?: { name: string; value?: string }[] }[];
+}
+
+/**
+ * Google: in het beheerderslogboek van de Workspace moet een beheerder op een bewezen domein de
+ * domeinbrede delegatie voor het serviceaccount van Audit hebben gegeven ná `nietVoor`
+ * (AUTHORIZE_API_CLIENT_ACCESS, leesbaar met admin.reports.audit.readonly). Dat kan alleen een
+ * Workspace-beheerder, en het bindt de toestemming aan deze deal. Niets gevonden: niet lezen.
+ */
+export async function delegatieNaAanmaken(client: Pick<GoogleClient, 'alles'>, clientId: string | null, nietVoor: Date, domeinen: string[]): Promise<void> {
+  if (!clientId || !/^\d{5,30}$/.test(clientId)) throw new GoogleFout('geen_recht', KOPPELING_MISLUKT);
+  const url = `https://admin.googleapis.com/admin/reports/v1/activity/users/all/applications/admin?eventName=AUTHORIZE_API_CLIENT_ACCESS&maxResults=1000&startTime=${encodeURIComponent(nietVoor.toISOString())}`;
+  const items = await client.alles<AdminEvent>(url, 'items', 2_000);
+  const vanBeheerder = (email: string | undefined) => {
+    const dom = (email ?? '').toLowerCase().split('@')[1] ?? '';
+    return domeinen.some((x) => dom === x || dom.endsWith(`.${x}`));
+  };
+  const ok = items.some(
+    (it) =>
+      Date.parse(it.id?.time ?? '') >= nietVoor.getTime() &&
+      vanBeheerder(it.actor?.email) &&
+      (it.events ?? []).some((ev) => ev.name === 'AUTHORIZE_API_CLIENT_ACCESS' && (ev.parameters ?? []).some((x) => x.name === 'API_CLIENT_NAME' && x.value === clientId)),
+  );
+  if (!ok) throw new GoogleFout('geen_recht', KOPPELING_MISLUKT);
+}
+
+/**
+ * Vanaf wanneer een toestemming moet zijn gegeven: na het aanmaken van de deal én na de laatste
+ * echte lezing van dezelfde tenant of hetzelfde domein in een andere deal (ook als die deal al weg is).
+ * Zo telt een toestemming die voor een andere deal is gegeven en nooit is ingetrokken niet mee.
+ */
+export async function toestemmingNietVoor(q: Queryable, bron: KluisBron, sleutels: string[], dealId: string, aangemaaktOp: Date): Promise<Date> {
+  const r = await one<{ t: Date | null }>(q, `SELECT max(gelezen_at) AS t FROM kluis_lezing WHERE bron = $1 AND sleutel = ANY($2::text[]) AND deal_id <> $3`, [
+    bron,
+    sleutels.map((x) => x.toLowerCase()),
+    dealId,
+  ]);
+  return r?.t && r.t.getTime() > aangemaaktOp.getTime() ? r.t : aangemaaktOp;
+}
+
+async function onthoudLezing(q: Queryable, bron: KluisBron, sleutels: string[], dealId: string): Promise<void> {
+  await q.query(
+    `INSERT INTO kluis_lezing (bron, sleutel, deal_id) SELECT $1, s, $3 FROM unnest($2::text[]) AS s
+     ON CONFLICT (bron, sleutel, deal_id) DO UPDATE SET gelezen_at = now()`,
+    [bron, [...new Set(sleutels.map((x) => x.toLowerCase()))], dealId],
+  );
 }
 
 /** Vooraf: een koppeling van een ander lezen we niet opnieuw (zelfde regel als bij bewaren). */
@@ -391,8 +442,9 @@ export async function verbindDealM365(p: Platform, actor: UserActor, dealId: str
       if (!tenants.includes(tenant.toLowerCase())) throw new GraphFout('geen_recht', KOPPELING_MISLUKT);
       const clientId = process.env.QBICLE_AUDIT_M365_CLIENT_ID!;
       const graph = opts.client ?? new GraphClient({ tenantId: tenant, clientId, clientSecret: process.env.QBICLE_AUDIT_M365_CLIENT_SECRET! });
-      // De toestemming moet voor déze deal gegeven zijn: niet een oude toestemming die nooit is ingetrokken.
-      await toestemmingNaAanmaken(graph, clientId, d.aangemaaktOp);
+      // De toestemming moet voor déze deal gegeven zijn: niet een oude toestemming die nooit is ingetrokken,
+      // ook niet een die voor een andere deal op dezelfde tenant werd gegeven.
+      await toestemmingNaAanmaken(graph, clientId, await toestemmingNietVoor(p.pool, 'microsoft365', [tenant], dealId, d.aangemaaktOp));
       const r = await leesM365VoorOrganisatie(graph, domeinen);
       const overbodig = r.uitkomst.teVeelRechten.filter((x) => !(AUDIT_M365_EXTRA_RECHTEN as readonly string[]).includes(x));
       const teVeel = overbodig.length ? ` Let op: de app heeft meer rechten dan nodig (${overbodig.join(', ')}); die gebruiken we niet.` : '';
@@ -404,6 +456,7 @@ export async function verbindDealM365(p: Platform, actor: UserActor, dealId: str
     }
   }
   await bewaarKoppeling(p.pool, actor, d.organizationId, dealId, 'microsoft365', k, d.toegang.rol);
+  if (k.status === 'gelezen' && !k.test) await onthoudLezing(p.pool, 'microsoft365', [tenant], dealId);
   return koppelingUit({ bron: 'microsoft365', ...k, gelezen_at: k.status === 'gelezen' ? new Date() : null });
 }
 
@@ -428,13 +481,14 @@ function googleSleutel() {
  * Google Workspace via domeinbrede delegatie: een beheerder van de verkoper geeft
  * het serviceaccount van Qbicle alleen-lezen rechten en vult zijn adres in.
  */
-export async function verbindDealGoogle(p: Platform, actor: UserActor, dealId: string, beheerder: string, opts: { modus?: KoppelModus; client?: GoogleClient } = {}): Promise<DealKoppeling> {
+export async function verbindDealGoogle(p: Platform, actor: UserActor, dealId: string, beheerder: string, opts: { modus?: KoppelModus; client?: GoogleClient; clientId?: string | null } = {}): Promise<DealKoppeling> {
   const adres = beheerder.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adres) || adres.length > 254) throw new PlatformError('ongeldige_invoer', 'Vul het mailadres van een Google-beheerder in.');
   const d = await magToevoegen(p.pool, actor, dealId);
   const modus = opts.modus ?? kluisKoppelModus('google');
   if (modus === 'uit') throw new PlatformError('conflict', 'De koppeling met Google Workspace is in Audit nog niet beschikbaar.');
   let k: Parameters<typeof bewaarKoppeling>[5];
+  let gelezenDomeinen: string[] = [];
   if (modus === 'test') {
     k = { tenant: adres, tenantNaam: 'voorbeeld.nl (nagebootst)', status: 'gelezen', melding: 'Testomgeving: nagebootste gegevens, geen echte Workspace.', controles: kluisControlesGoogle(beoordeelWorkspace(testRuwWorkspace(), GOOGLE_TEST_NU)), test: true };
   } else {
@@ -452,6 +506,9 @@ export async function verbindDealGoogle(p: Platform, actor: UserActor, dealId: s
         return bewezen;
       });
       const client = opts.client ?? new GoogleClient({ sleutel: googleSleutel(), scopes: WORKSPACE_SCOPES, namens: adres });
+      // De delegatie moet voor déze deal gegeven zijn, door een Workspace-beheerder (beheerderslogboek).
+      await delegatieNaAanmaken(client, opts.clientId !== undefined ? opts.clientId : kluisGoogleClientId(), await toestemmingNietVoor(p.pool, 'google', domeinen, dealId, d.aangemaaktOp), domeinen);
+      gelezenDomeinen = domeinen;
       const r = await leesWorkspaceVoorOrganisatie(client, domeinen);
       k = { tenant: adres, tenantNaam: r.hoofddomein, status: 'gelezen', melding: `Workspace hoort bij ${r.hoofddomein}.`, controles: kluisControlesGoogle(beoordeelWorkspace(r)), test: false };
     } catch (e) {
@@ -460,6 +517,7 @@ export async function verbindDealGoogle(p: Platform, actor: UserActor, dealId: s
     }
   }
   await bewaarKoppeling(p.pool, actor, d.organizationId, dealId, 'google', k, d.toegang.rol);
+  if (k.status === 'gelezen' && !k.test) await onthoudLezing(p.pool, 'google', gelezenDomeinen, dealId);
   return koppelingUit({ bron: 'google', ...k, gelezen_at: k.status === 'gelezen' ? new Date() : null });
 }
 

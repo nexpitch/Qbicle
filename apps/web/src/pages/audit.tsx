@@ -1222,7 +1222,7 @@ export function AuditBewijsPage(props: {
           </div>
         ) : null}
         <p class="small muted">
-          We lezen alleen als de omgeving aantoonbaar bij {deal.domeinen.join(', ')} hoort. De koper ziet per controle één uitkomst en aantallen, geen namen of mailadressen. Na het lezen kun je de toegang direct intrekken.
+          We lezen alleen als de omgeving aantoonbaar bij {deal.domeinen.join(', ')} hoort, en alleen met een toestemming die voor deze deal is gegeven (een oude toestemming eerst intrekken). De koper ziet per controle één uitkomst en aantallen, geen namen of mailadressen. Na het lezen kun je de toegang direct intrekken.
         </p>
         <div class="grid">
           <div class="stack">
@@ -1254,6 +1254,7 @@ export function AuditBewijsPage(props: {
                       OAuth-scopes (alle vier readonly): <code class="kopieer-waarde">{GOOGLE_WORKSPACE_SCOPES_REGEL}</code>
                     </li>
                     <li>Klik op Autoriseren en vul hieronder het adres van die beheerder in.</li>
+                    <li>Stond Qbicle Audit daar al (bijvoorbeeld van een eerdere overname)? Verwijder hem eerst en voeg hem opnieuw toe: we tellen alleen een toestemming die voor deze deal is gegeven. Het kan een paar minuten duren voordat Google die toont.</li>
                   </ol>
                 </details>
                 <label>
@@ -1451,7 +1452,7 @@ function KoppelStand(props: { k: DealBewijs['koppelingen'][number] | undefined }
           Klaar met lezen? Haal de toestemming weer weg:{' '}
           {k.bron === 'microsoft365'
             ? 'Microsoft Entra → Enterprise-apps → Qbicle Audit → Verwijderen.'
-            : 'Google Beheerconsole → Beveiliging → API-beheer → Domeinbrede delegatie → Qbicle Audit verwijderen.'}{' '}
+            : 'admin.google.com → Beveiliging → Toegangs- en gegevensbeheer → API-besturingselementen → Domeinbrede delegatie → Qbicle Audit verwijderen.'}{' '}
           En verwijder het TXT-record _qbicle-verificatie.
         </p>
       ) : null}
