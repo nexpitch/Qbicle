@@ -98,7 +98,7 @@ export const MAIL_HERHAAL_DAGEN = 90;
 
 /**
  * Eerst vastleggen, dan melden: legt per signaal vast dat deze wijziging gemeld wordt en
- * geeft de ids terug die nu (voor het eerst) gemeld mogen worden. Een wijziging die al
+ * geeft de ids terug die nu (voor het eerst) gemeld mogen worden (per asset of internetadres). Een wijziging die al
  * gemeld is, ook via een eerder (vanzelf hersteld) signaal, komt niet terug. Werkt ook bij
  * twee workers tegelijk of na een herstart: de database beslist, met één INSERT.
  */
@@ -106,13 +106,14 @@ export async function claimSignaalMeldingen(db: Queryable, ids: string[], dagen 
   if (!ids.length) return new Set();
   const rows = await many<{ signaal_id: string }>(
     db,
-    `INSERT INTO bewaking_mail AS m (asset_id, feit, vingerafdruk, organization_id, signaal_id)
-     SELECT DISTINCT ON (s.asset_id, s.feit, v.vingerafdruk) s.asset_id, s.feit, v.vingerafdruk, s.organization_id, s.id
+    `INSERT INTO bewaking_mail AS m (doel_id, asset_id, adres_id, feit, vingerafdruk, organization_id, signaal_id)
+     SELECT DISTINCT ON (coalesce(s.asset_id, s.adres_id), s.feit, v.vingerafdruk)
+            coalesce(s.asset_id, s.adres_id), s.asset_id, s.adres_id, s.feit, v.vingerafdruk, s.organization_id, s.id
        FROM bewaking_signaal s
        CROSS JOIN LATERAL (SELECT encode(sha256(convert_to(s.ernst || '|' || coalesce(s.na::text, 'null'), 'UTF8')), 'hex') AS vingerafdruk) v
       WHERE s.id = ANY($1::uuid[])
-      ORDER BY s.asset_id, s.feit, v.vingerafdruk, s.created_at DESC
-     ON CONFLICT (asset_id, feit, vingerafdruk) DO UPDATE SET verstuurd_at = now(), signaal_id = EXCLUDED.signaal_id
+      ORDER BY coalesce(s.asset_id, s.adres_id), s.feit, v.vingerafdruk, s.created_at DESC
+     ON CONFLICT (doel_id, feit, vingerafdruk) DO UPDATE SET verstuurd_at = now(), signaal_id = EXCLUDED.signaal_id
        WHERE m.verstuurd_at < now() - make_interval(days => $2)
      RETURNING signaal_id`,
     [ids, dagen],

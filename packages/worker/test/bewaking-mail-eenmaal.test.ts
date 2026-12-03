@@ -119,6 +119,33 @@ describe.skipIf(!hasDb)('bewaking: elke wijziging maar één keer mailen', () =>
     expect((await claimSignaalMeldingen(p.pool, [weer])).has(weer)).toBe(true);
   });
 
+  it('signaal op een internetadres (Shodan, zonder asset): precies één keer gemeld', async () => {
+    const adres = (await one<{ id: string }>(
+      p.pool,
+      `INSERT INTO shodan_adres (organization_id, adres, soort, regel, bewijs_code) VALUES ($1, '203.0.113.7', 'eigen', 'bewijs', 'x') RETURNING id`,
+      [org],
+    ))!.id;
+    const id = (await one<{ id: string }>(
+      p.pool,
+      `INSERT INTO bewaking_signaal (organization_id, adres_id, feit, ernst, titel, uitleg, wat_nu, voor, na)
+       VALUES ($1, $2, 'poort.3389', 'crit', 'RDP staat open', 'uitleg', 'wat nu', 'null', '"open"') RETURNING id`,
+      [org, adres],
+    ))!.id;
+    const tekst = { titel: 'Er staat een poort open', inleiding: 'Kijk even:', slot: 'Klopt het?' };
+    await meldSignalen({ pool: p.pool, mailer }, org, [{ id, ernst: 'crit', titel: 'RDP staat open' }], tekst);
+    await meldSignalen({ pool: p.pool, mailer }, org, [{ id, ernst: 'crit', titel: 'RDP staat open' }], tekst);
+    expect(mailer.sent.filter((m) => m.subject.includes(tekst.titel))).toHaveLength(1);
+    // Herstel gemeten: de vastlegging gaat weg, een latere terugval wordt weer gemeld.
+    await p.pool.query(`UPDATE bewaking_signaal SET status = 'vanzelf_hersteld' WHERE id = $1`, [id]);
+    expect(await one(p.pool, 'SELECT 1 FROM bewaking_mail WHERE adres_id = $1', [adres])).toBeUndefined();
+  });
+
+  it('vastleggen mislukt: toch melden (dubbel is beter dan geen)', async () => {
+    let verstuurd = 0;
+    await meldEenmaal(p.pool, [{ id: 'geen-uuid' }], async () => { verstuurd++; return 'verstuurd'; });
+    expect(verstuurd).toBe(1);
+  });
+
   it('twee workers tegelijk: maar één mag melden', async () => {
     await ronde();
     const id = await nieuwSignaal(['mx.vreemd.example']);

@@ -12,8 +12,15 @@ export async function meldEenmaal<T extends { id: string }>(
   verstuur: (nieuw: T[]) => Promise<'verstuurd' | 'niemand' | 'mislukt'>,
 ): Promise<void> {
   if (!melden.length) return;
-  const geclaimd = await claimSignaalMeldingen(pool, melden.map((m) => m.id));
-  const nieuw = melden.filter((m) => geclaimd.has(m.id));
+  let nieuw: T[];
+  try {
+    const geclaimd = await claimSignaalMeldingen(pool, melden.map((m) => m.id));
+    nieuw = melden.filter((m) => geclaimd.has(m.id));
+  } catch {
+    // Vastleggen lukt niet: toch melden. Een dubbele melding is beter dan geen.
+    await verstuur(melden);
+    return;
+  }
   if (!nieuw.length) return;
   let uitslag: Awaited<ReturnType<typeof verstuur>>;
   try {
