@@ -320,6 +320,7 @@ function KantoorKaart(props: { e: Eenvoudig; orgId: string }) {
   const { e, orgId } = props;
   const h = e.verbinding;
   const kantoorLijkt = Boolean(h && (h.soortAdres === 'aansluiting' || h.soortAdres === 'eigen-bereik'));
+  const geenVastAdres = Boolean(h && kantoorLijkt && (h.adres.waarde === 'wisselend' || h.gedeeld.waarde === 'ja'));
   return (
     <section class="card stack-sm" aria-label="Je kantoor" id="kantoor">
       <span class="eyebrow">Je kantoor</span>
@@ -327,6 +328,17 @@ function KantoorKaart(props: { e: Eenvoudig; orgId: string }) {
         <p>Heeft jullie kantoor een vast internetadres? Vul het hieronder zelf in. Hoe je het vindt, staat bij "Weet je het niet?".</p>
       ) : !e.directLid ? (
         <p>Alleen iemand van het bedrijf zelf kan het kantooradres toevoegen, vanaf de verbinding op kantoor. Stuur deze pagina naar een collega op kantoor.</p>
+      ) : geenVastAdres && h ? (
+        <>
+          <p>
+            <strong>Jullie internet op kantoor heeft geen vast adres van jezelf.</strong>
+          </p>
+          <p class="small">
+            Je bent verbonden via {h.provider.naam ?? 'een internetprovider'}, met een adres dat wisselt of dat de provider deelt met andere klanten. Dan is er van
+            buiten niets vast te controleren. Dit onderdeel blijft "niet gecontroleerd". Heb je wel een vast adres afgesproken met je provider? Vul het dan
+            hieronder zelf in.
+          </p>
+        </>
       ) : kantoorLijkt && h ? (
         <form class="stack-sm" data-api={`/api/v1/organisaties/${orgId}/shodan/kantoor`} data-next={`/o/${orgId}/shodan`}>
           <FormError />
@@ -335,12 +347,11 @@ function KantoorKaart(props: { e: Eenvoudig; orgId: string }) {
           </p>
           <p class="small">
             Je bent nu verbonden via <strong>{h.provider.naam ?? 'een internetprovider'}</strong>
-            {h.adres.waarde === 'vast' ? ', een vast adres' : h.adres.waarde === 'wisselend' ? ', een adres dat soms wisselt' : ''}. We kijken alleen welk adres je
-            verbinding nu heeft. We sturen er niets naartoe.
+            {h.adres.waarde === 'vast' ? ', met een vast adres' : ''}. We kijken alleen welk adres je verbinding nu heeft. We sturen er niets naartoe.
           </p>
           <label class="vink">
             <input type="checkbox" name="vastAlleenWij" required />
-            Dit is de internetaansluiting van ons kantoor, en die beheren wij. We delen hem niet met anderen in het pand.
+            Dit is de internetaansluiting van ons kantoor, met een vast adres dat alleen wij gebruiken en dat wij beheren.
           </label>
           <button class="btn" type="submit">
             Kantooradres toevoegen

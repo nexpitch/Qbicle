@@ -8,6 +8,7 @@ import {
   herControleerShodanBewijs,
   shodanOverzicht,
   shodanVoorstel,
+  trekKantooradresIn,
   verifyDomainByDns,
   voegKantoorToeAanShodan,
   type AansluitingBron,
@@ -19,11 +20,13 @@ import { loginAs } from './support/users.ts';
 const rdap = (netnaam: string, organisatie: string): RdapGegevens => ({ netnaam, organisatie, bereik: null, contactMails: [] });
 const KANTOOR = '86.80.1.10';
 const MOBIEL = '62.140.1.1';
+const ZIGGO = '84.24.1.1';
 
 const registers = new Map<string, RdapGegevens>([
   [KANTOOR, rdap('KPN-ZAKELIJK', 'KPN B.V.')],
   [MOBIEL, rdap('KPN-MOBILE', 'KPN B.V.')],
   ['185.230.63.107', rdap('WIX-NET', 'Wix.com Ltd.')],
+  [ZIGGO, rdap('ZIGGO-CM', 'Vodafone Libertel B.V.')],
 ]);
 
 class NepAansluiting implements AansluitingBron {
@@ -31,9 +34,10 @@ class NepAansluiting implements AansluitingBron {
     return registers.get(ip) ?? null;
   }
   async ptr(ip: string) {
-    return ip === KANTOOR ? ['x86-80-1-10.static.ftth.kpn.example'] : [];
+    return ip === KANTOOR ? ['x86-80-1-10.static.ftth.kpn.example'] : ip === ZIGGO ? ['54181801.dynamic.ziggo.example'] : [];
   }
   async asn(ip: string): Promise<AsnGegevens | null> {
+    if (ip === ZIGGO) return { nummer: 33915, naam: 'TNF-AS Vodafone Libertel B.V., NL' };
     return ip === KANTOOR || ip === MOBIEL ? { nummer: 1136, naam: ip === MOBIEL ? 'KPN-MOBILE KPN Mobile, NL' : 'KPN KPN National, NL' } : null;
   }
 }
@@ -84,6 +88,12 @@ describe.skipIf(!hasDb)('Van buiten gezien: eenvoudige flow (kantoor met één k
     expect(r).toMatchObject({ ok: false });
   });
 
+  it('wisselend adres (bijv. Ziggo dynamic) telt niet: niets vast te controleren, en de kantoorbevestiging blijft onaangeroerd', async () => {
+    const r = await voegKantoorToeAanShodan(p, { ...anna, ip: ZIGGO }, org, { vastAlleenWij: true });
+    expect(r).toMatchObject({ ok: false, melding: expect.stringMatching(/geen vast internetadres/) });
+    expect((await p.pool.query(`SELECT count(*)::int AS n FROM kantooraansluiting WHERE organization_id = $1`, [org])).rows[0].n).toBe(0);
+  });
+
   it('zonder vinkje: geweigerd', async () => {
     await expect(voegKantoorToeAanShodan(p, { ...anna, ip: KANTOOR }, org, { vastAlleenWij: false })).rejects.toThrow(/Bevestig/);
   });
@@ -112,5 +122,42 @@ describe.skipIf(!hasDb)('Van buiten gezien: eenvoudige flow (kantoor met één k
     await p.pool.query(`UPDATE kantooraansluiting SET bevestigd_at = now() - interval '8 days', geldig_tot = now() - interval '1 day' WHERE organization_id = $1`, [org]);
     expect(await herControleerShodanBewijs(p.pool, ipbron, rij)).toBe(false);
     expect((await shodanOverzicht(p, anna.userId, org)).adressen.find((x) => x.adres === KANTOOR)).toMatchObject({ actief: false, bewijsNodig: true });
+  });
+});
+
+describe.skipIf(!hasDb)('Van buiten gezien: kantoorbewijs volgt de kantoorbevestiging', () => {
+  let p: TestPlatform;
+  let anna: Awaited<ReturnType<typeof loginAs>>;
+  let org: string;
+  const omgeving = { ...process.env };
+  beforeAll(async () => {
+    p = await createTestPlatform();
+    p.ipbron = ipbron;
+    p.aansluitingBron = new NepAansluiting();
+    process.env.QBICLE_SHODAN = 'aan';
+    process.env.QBICLE_AANSLUITING = 'aan';
+    anna = await loginAs(p, 'anna@bakkerij.nl');
+    org = (await createOrganization(p, anna, { name: 'Bakkerij Jansen', kind: 'klant' })).id;
+    const d = await addDomain(p, anna, org, { name: 'bakkerij.nl' });
+    p.dns.set('_qbicle-verificatie.bakkerij.nl', [d.instructions.dns.value]);
+    await verifyDomainByDns(p, anna, org, d.id);
+    await voegKantoorToeAanShodan(p, { ...anna, ip: KANTOOR }, org, { vastAlleenWij: true });
+  });
+  afterAll(async () => {
+    process.env = omgeving;
+    await p?.close();
+  });
+  const kantoor = async () => (await shodanOverzicht(p, anna.userId, org)).adressen.find((x) => x.adres === KANTOOR)!;
+
+  it('na 7 dagen meteen niet meer actief, ook vóór de verversing', async () => {
+    expect((await kantoor()).actief).toBe(true);
+    await p.pool.query(`UPDATE shodan_adres SET bewijs_at = now() - interval '8 days' WHERE organization_id = $1`, [org]);
+    expect((await kantoor()).actief).toBe(false);
+    await p.pool.query(`UPDATE shodan_adres SET bewijs_at = now() WHERE organization_id = $1`, [org]);
+  });
+
+  it('intrekken van het kantooradres haalt het bewijs meteen weg', async () => {
+    await trekKantooradresIn(p, anna, org);
+    expect(await kantoor()).toMatchObject({ actief: false, bewijsMethode: null });
   });
 });

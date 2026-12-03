@@ -19,7 +19,7 @@ import {
 import type { RdapGegevens } from '@qbicle/poortscan';
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
-import { one, type Queryable } from './db.ts';
+import { one, withTransaction, type Queryable } from './db.ts';
 import { PlatformError } from './errors.ts';
 import { authorize } from './organizations.ts';
 import { systeemIpBron } from './poortscan.ts';
@@ -135,7 +135,7 @@ function vanRij(r: Rij, nu: Date): Kantooraansluiting {
 }
 
 /** Alleen een beheerder die zelf lid is: een IT-partner zou zijn eigen kantooradres vastleggen. */
-async function vereisDirecteBeheerder(q: Queryable, userId: string, organizationId: string): Promise<void> {
+export async function vereisDirecteBeheerder(q: Queryable, userId: string, organizationId: string): Promise<void> {
   const access = await authorize(q, userId, organizationId, 'domeinen:beheren');
   if (access.via !== 'lid') {
     throw new PlatformError('geen_toegang', 'Alleen een beheerder van het bedrijf zelf kan het kantooradres bevestigen, niet een IT-partner vanaf een eigen kantoor.');
@@ -156,9 +156,20 @@ export async function getKantooraansluiting(p: Platform, userId: string, organiz
 /** Herkent een adres (provider, mobiel/VPN/cloud, vast of wisselend) uit openbare registers. Stuurt niets naar het adres. */
 export async function herkenVerbinding(p: Platform, ip: string): Promise<Herkenning> {
   const b = bron(p);
+  let m = HERKEN_CACHE.get(b);
+  if (!m) HERKEN_CACHE.set(b, (m = new Map()));
+  const hit = m.get(ip);
+  if (hit && hit.tot > Date.now()) return hit.h;
   const [rdap, ptr, asn] = await Promise.all([b.rdap(ip).catch(() => null), b.ptr(ip).catch(() => []), b.asn(ip).catch(() => null)]);
-  return herkenAansluiting({ ip, rdap, ptr, asn });
+  const h = herkenAansluiting({ ip, rdap, ptr, asn });
+  // Alleen bewaren als RDAP antwoordde; 1 uur, zodat herladen van de pagina RIPE niet steeds opnieuw bevraagt.
+  if (rdap) {
+    if (m.size >= 2000) m.delete(m.keys().next().value as string);
+    m.set(ip, { tot: Date.now() + 3_600_000, h });
+  }
+  return h;
 }
+const HERKEN_CACHE = new WeakMap<AansluitingBron, Map<string, { tot: number; h: Herkenning }>>();
 
 /** "Dit is ons kantooradres": adres van de verbinding vastleggen en herkennen. */
 export async function bevestigKantooradres(
@@ -194,6 +205,14 @@ export async function bevestigKantooradres(
       [organizationId, ip, JSON.stringify(herkenning), invoer.vastAlleenWij, vorige?.adres === ip ? vorige.modem_keuze : null, actor.userId, nu, geldigTot],
     );
     r = res.rows[0]!;
+    // Van buiten gezien (bewijs 'aansluiting'): een ander adres verliest zijn bewijs meteen; hetzelfde adres met
+    // "vast, alleen van ons" krijgt een verse datum. Zo volgen we nooit een oud kantooradres.
+    await client.query(`UPDATE shodan_adres SET bewijs_methode = NULL, bewijs_at = NULL WHERE organization_id = $1 AND bewijs_methode = 'aansluiting' AND adres <> $2::inet`, [organizationId, ip]);
+    if (invoer.vastAlleenWij) {
+      await client.query(`UPDATE shodan_adres SET bewijs_at = $3 WHERE organization_id = $1 AND bewijs_methode = 'aansluiting' AND adres = $2::inet`, [organizationId, ip, nu]);
+    } else {
+      await client.query(`UPDATE shodan_adres SET bewijs_methode = NULL, bewijs_at = NULL WHERE organization_id = $1 AND bewijs_methode = 'aansluiting'`, [organizationId]);
+    }
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK');
@@ -226,10 +245,11 @@ export async function kiesModem(p: Platform, actor: UserActor, organizationId: s
 export async function trekKantooradresIn(p: Platform, actor: UserActor, organizationId: string, nu = new Date()): Promise<void> {
   vereisAansluiting();
   await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
-  await p.pool.query(`UPDATE kantooraansluiting SET ingetrokken_at = $2 WHERE organization_id = $1 AND vervangen_at IS NULL AND ingetrokken_at IS NULL`, [
-    organizationId,
-    nu,
-  ]);
+  await withTransaction(p.pool, async (q) => {
+    await q.query(`UPDATE kantooraansluiting SET ingetrokken_at = $2 WHERE organization_id = $1 AND vervangen_at IS NULL AND ingetrokken_at IS NULL`, [organizationId, nu]);
+    // Ingetrokken = ook geen bewijs meer voor Van buiten gezien.
+    await q.query(`UPDATE shodan_adres SET bewijs_methode = NULL, bewijs_at = NULL WHERE organization_id = $1 AND bewijs_methode = 'aansluiting'`, [organizationId]);
+  });
   await audit(p.pool, actor, { organizationId, action: 'aansluiting.ingetrokken' });
 }
 

@@ -1192,7 +1192,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       const ip = clientIp(c, opts.trustProxy);
       const [voorstel, verbinding] = await Promise.all([
         o.magBeheren && o.heeftSterkDomein ? shodanVoorstel(p, ctx.s.user.id, ctx.org.id) : Promise.resolve({ websites: [], suggesties: [] }),
-        kantoorAan && ip ? herkenVerbinding(p, normaalIp(ip)).catch(() => null) : Promise.resolve(null),
+        kantoorAan && ip && o.magBeheren && ctx.access.via === 'lid' ? herkenVerbinding(p, normaalIp(ip)).catch(() => null) : Promise.resolve(null),
       ]);
       const paginaUrl = new URL(`/o/${ctx.org.id}/shodan#kantoor`, c.req.url).toString();
       const eenvoudig = { voorstel, verbinding, kantoorAan, directLid: ctx.access.via === 'lid', paginaUrl };
