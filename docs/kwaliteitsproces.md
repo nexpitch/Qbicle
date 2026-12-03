@@ -67,7 +67,7 @@ voordat Erik merget. Nodig:
 4. PR 183: de job `Architect-review` faalt bij "Mergen: nee" of "ja na fix", zodat hij als
    verplichte check werkt in branch protection.
 
-Stand 3-12-2026: de review draaide op PR 182, maar sloeg over met "ANTHROPIC_API_KEY ontbreekt".
+Stand 3-12-2026: eerst sloeg de review over ("ANTHROPIC_API_KEY ontbreekt"); om 12:40 heeft Erik de sleutel gezet.
 
 Kosten: API-gebruik per PR, met Sonnet voor gewone en Opus voor gevoelige PR's (API, cockpit,
 koppelingen, scanner, database, betalen). Reken op enkele tientallen centen tot een paar euro per
