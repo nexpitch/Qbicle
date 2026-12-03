@@ -92,6 +92,41 @@ describe.skipIf(!hasDb)('klantdashboard', () => {
     expect(Math.max(...d.trend.map((t) => t.urgency))).toBeGreaterThan(d.trend.at(-1)!.urgency);
     expect(d.trend.at(-1)!.urgency).toBe(d.urgency);
     expect(d.trend.at(-1)!.acties).toBe(d.counts.actions);
+    // Verloop per week: acties per urgentie zoals de kerncijfers, samen precies het aantal acties.
+    for (const t of d.trend) expect(t.perNiveau.crit + t.perNiveau.warn + t.perNiveau.info).toBe(t.acties);
+    const perLevel = (lvl: string) => d.actions.filter((a) => a.level === lvl).length;
+    expect(d.trend.at(-1)!.perNiveau).toEqual({ crit: perLevel('crit'), warn: perLevel('warn'), info: perLevel('info') });
+    // Het eerste punt is het beginpunt: daar tellen we niets als nieuw of opgelost.
+    expect(d.trend[0]).toMatchObject({ nieuw: 0, opgelost: 0, opgelostUrgent: 0, gebeurtenissen: [] });
+    const opgelost = d.trend.slice(1).reduce((s, t) => s + t.opgelost, 0);
+    expect(opgelost).toBeGreaterThan(0);
+    expect(d.trend.slice(1).reduce((s, t) => s + t.opgelostUrgent, 0)).toBeLessThanOrEqual(opgelost);
+    // Controles: de voorbeelddata slaat rond 60 dagen geleden een week over (punt 4); hercontroles tellen niet.
+    expect(d.trend.map((t) => t.controle)).toEqual(d.trend.map((_, i) => (i === 4 ? 'geen' : 'volledig')));
+    // Een hercontrole van losse punten in die lege week maakt hem niet gecontroleerd.
+    const dom = (await p.pool.query<{ id: string }>('SELECT id FROM domain WHERE organization_id = $1 LIMIT 1', [org])).rows[0]!.id;
+    const her = new Date(d.trend[4]!.at.getTime() - 2 * 24 * 3600 * 1000);
+    await p.pool.query(
+      `INSERT INTO scan (domain_id, trigger, status, max_level, scanner_version, created_at, started_at, finished_at, check_keys)
+       VALUES ($1, 'bewaking', 'klaar', 1, 'test', $2, $2, $2, ARRAY['dmarc'])`,
+      [dom, her],
+    );
+    expect((await getDashboard(p, eigenaar.userId, org, now)).trend[4]!.controle).toBe('geen');
+    // Alleen een zelf afgevinkte actie die de controle bevestigde telt als "opgelost met Qbicle".
+    expect(d.trend.every((t) => t.bevestigd === 0)).toBe(true);
+    const bevestigdOp = new Date(now.getTime() - 3 * 24 * 3600 * 1000);
+    await p.pool.query(
+      `INSERT INTO action_task (organization_id, action_key, status, done_at, confirmed_at) VALUES ($1, 'dmarc-instellen', 'bevestigd', $2, $2),
+              ($1, 'spf-aanpassen', 'gedaan', $2, NULL)`,
+      [org, bevestigdOp],
+    );
+    expect((await getDashboard(p, eigenaar.userId, org, now)).trend.at(-1)!.bevestigd).toBe(1);
+    await p.pool.query(`DELETE FROM action_task WHERE organization_id = $1`, [org]);
+    // Gebeurtenissen noemen het asset en staan alleen bij echte veranderingen.
+    const gebeurd = d.trend.flatMap((t) => t.gebeurtenissen);
+    expect(gebeurd.some((g) => g.soort === 'urgent-gevonden')).toBe(true);
+    expect(gebeurd.every((g) => /^(Urgent gevonden op|Urgent opgelost op|Nieuw domein in beeld:) \S/.test(g.tekst))).toBe(true);
+    for (const t of d.trend) expect(t.gebeurtenissen.length).toBeLessThanOrEqual(3);
     // Vervaldatums: het certificaat dat binnenkort verloopt staat bovenaan.
     expect(d.vervaldatums.length).toBeGreaterThanOrEqual(2);
     expect(d.vervaldatums[0]!.op.getTime()).toBeLessThan(d.vervaldatums[1]!.op.getTime());

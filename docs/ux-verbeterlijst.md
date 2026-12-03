@@ -16,4 +16,5 @@ Gevonden op 1-12-2026 bij het nalopen van de klikbare klantdemo (artifact R4f57z
 | 10 | Gebruikers | Blokkeren als eerste stap, verwijderen pas daarna met bevestiging en uitleg over het logboek (bestaat nu alleen in de interne cockpit). |
 | 11 | Partnerportaal | "Bij webbouwer" krijgt een vervolgknop; "Geen recht" uitleggen (de klant beheert het abonnement zelf); verwijzing naar Account › Bedrijf als link. |
 
-Het verloop op het overzicht (urgentie als lijn, daaronder open acties als staven) is in het platform goed en blijft zo.
+Het verloop op het overzicht (urgentie als lijn, daaronder open acties als staven) blijft zo. Erik 3-12-2026 koos variant A om hem
+betekenisvoller te maken: kopzin, staafjes per urgentie, markeringen en een teller opgelost (zie `docs/overzicht-dashboard.md`, Verloop).
