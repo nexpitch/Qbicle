@@ -25,7 +25,7 @@ export interface Limits {
  * gratis basisaccount sluiten deze uit; MKB en Business hebben alles. De code dwingt het af in
  * platform en API (zie pakketfuncties.ts), de teksten hieronder staan in de upgrade-melding.
  */
-export const PAKKET_FUNCTIES = ['koppelingen', 'wordpress', 'assistent', 'meldkanalen', 'itPartner', 'servers', 'datalekDetails'] as const;
+export const PAKKET_FUNCTIES = ['koppelingen', 'wordpress', 'assistent', 'meldkanalen', 'itPartner', 'servers', 'datalekDetails', 'datalekcheck'] as const;
 export type PakketFunctie = (typeof PAKKET_FUNCTIES)[number];
 
 /** Naam van het onderdeel in gewone taal, als onderwerp van een zin ("... zit niet in Qbicle Start"). */
@@ -37,6 +37,7 @@ export const FUNCTIE_NAAM: Record<PakketFunctie, string> = {
   itPartner: 'Je IT-partner laten meekijken',
   servers: 'Servers en IP-adressen bewaken',
   datalekDetails: 'Zien welke mailadressen in een datalek staan',
+  datalekcheck: 'De datalekcheck op je domeinen',
 };
 
 /** Korte naam voor opsommingen ("Niet in Qbicle Start: koppelingen, de WordPress-plug-in en ..."). */
@@ -48,6 +49,7 @@ export const FUNCTIE_KORT: Record<PakketFunctie, string> = {
   itPartner: 'meekijken door je IT-partner',
   servers: 'servers en IP-adressen',
   datalekDetails: 'welke mailadressen in een datalek staan',
+  datalekcheck: 'de datalekcheck op je domeinen',
 };
 
 export interface Plan {
