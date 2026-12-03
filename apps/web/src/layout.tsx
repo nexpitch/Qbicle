@@ -4,6 +4,7 @@ import { poortscanAan } from '@qbicle/poortscan';
 import { shodanAan } from '@qbicle/shodan';
 import { backupAan, datalekAan, datalekAankondiging, datalekGratisAan, dmarcAan } from '@qbicle/platform';
 import { STATIC_VERSION } from './static-version.ts';
+import { ontwerpV08Aan } from './ontwerp.ts';
 
 const euroFmt = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
 const euroHeel = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -79,6 +80,8 @@ export function Layout(props: {
 }) {
   const { user, org } = props;
   const kq = kopQuery(org, props.partner);
+  // Ontwerp v0.8 stap 1: alleen in de klantomgeving (pagina's van een organisatie), achter de vlag.
+  const v08 = ontwerpV08Aan(org?.id);
   const link = (href: string, label: string, key: string, cls?: string) => (
     <a href={href} class={cls} aria-current={props.active === key ? 'page' : undefined}>
       {label}
@@ -93,6 +96,7 @@ export function Layout(props: {
         <link rel="icon" href="/static/icoon.png" />
         <link rel="stylesheet" href={`/static/app.css?v=${STATIC_VERSION}`} />
         <link rel="stylesheet" href={`/static/qbicle.css?v=${STATIC_VERSION}`} />
+        {v08 ? <link rel="stylesheet" href={`/static/v08.css?v=${STATIC_VERSION}`} /> : null}
         <script src={`/static/app.js?v=${STATIC_VERSION}`} defer></script>
         {props.refreshSeconds ? (
           <noscript>
@@ -100,7 +104,7 @@ export function Layout(props: {
           </noscript>
         ) : null}
       </head>
-      <body>
+      <body data-ontwerp={v08 ? 'v08' : undefined}>
         <KopContext.Provider value={kq}>
         <header class="top">
           <div class="top-in">

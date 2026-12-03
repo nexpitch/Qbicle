@@ -312,6 +312,8 @@ services:
       QBICLE_DATALEK: ${QBICLE_DATALEK:-}
       QBICLE_AANSLUITING: ${QBICLE_AANSLUITING:-}
       QBICLE_POORTSCAN: ${QBICLE_POORTSCAN:-}
+      # Ontwerp v0.8 (lichte stijl met verhaalplaat): leeg = huidige stijl; 'aan' of lijst organisatie-id's. Zie docs/ontwerp-v08.md.
+      QBICLE_ONTWERP_V08: ${QBICLE_ONTWERP_V08:-}
       # 'aan' = mail (inloglinks) in het Terminal-venster in plaats van via Brevo.
       QBICLE_MAIL_CONSOLE: ${QBICLE_MAIL_CONSOLE:-}
       BREVO_API_KEY: ${BREVO_API_KEY:-}
