@@ -334,13 +334,13 @@ export async function shodanSuggesties(p: Platform, userId: string, organization
   // Alleen adressen voorstellen die echt van de klant kunnen zijn. Een website achter Cloudflare,
   // Wix e.d. wijst naar een gedeeld adres: dat stellen we nooit voor. Weten we niet van wie
   // een adres is (RDAP antwoordt niet), dan stellen we het ook niet voor.
-  const kandidaten = [...uit].slice(0, 16);
+  // Hooguit 6 opzoekingen per paginaweergave (domein + www hebben er meestal 1 tot 4), RDAP en PTR tegelijk,
+  // zodat de pagina snel blijft en we RIPE niet onnodig belasten.
+  const kandidaten = [...uit].filter((ip) => !gedeeldeDienst(ip)).slice(0, 6);
   const ingedeeld = await Promise.all(
     kandidaten.map(async (ip) => {
-      if (gedeeldeDienst(ip)) return null;
-      const rdap = await ib.rdap(ip).catch(() => null);
+      const [rdap, ptr] = await Promise.all([ib.rdap(ip).catch(() => null), ib.ptr(ip).catch(() => [])]);
       if (!rdap) return null;
-      const ptr = await ib.ptr(ip).catch(() => []);
       return deelIn({ rdap, ptr, ip }).soort === 'cdn' ? null : ip;
     }),
   );
@@ -481,6 +481,12 @@ export async function controleerShodanBewijs(
     return { ok: false, melding: r.regel === 'uitsluiten' ? 'Dit adres nemen we niet mee.' : 'Deze manier telt niet voor dit soort adres.' };
   }
   const ib = bron(p);
+  // Voor elke methode: een adres dat (inmiddels) een gedeelde dienst blijkt, nemen we nooit mee. Een adres dat bij het
+  // toevoegen niet herkend werd (RDAP gaf geen antwoord), delen we daarom hier opnieuw in met verse gegevens.
+  const versRdap = methode === 'ptr' ? null : await ib.rdap(r.adres).catch(() => null);
+  if (deelIn({ rdap: versRdap, ptr: [], ip: r.adres }).soort === 'cdn') {
+    return { ok: false, melding: 'Dit adres is van een gedeelde dienst, zoals een CDN of websitebouwer. Dit adres nemen we niet mee.' };
+  }
   const domeinen = await sterkBevestigdeDomeinen(p.pool, organizationId);
   if (!domeinen.length) return { ok: false, melding: 'Bevestig eerst een domein via DNS of een beheermailbox.' };
   let gevonden: { methode: ShodanMethode; detail: Record<string, unknown> } | null = null;
@@ -490,13 +496,7 @@ export async function controleerShodanBewijs(
     if (!webbestandKlopt(inhoud, r.bewijs_code)) return { ok: false, melding: 'Het bestand staat er, maar de code klopt niet. Kopieer de regel precies.' };
     gevonden = { methode, detail: { url: `http://${r.adres}${WEBBESTAND_PAD}` } };
   } else {
-    const g: IpGegevens = {
-      rdap: methode === 'ripe-domein' || methode === 'dns' ? await ib.rdap(r.adres).catch(() => null) : null,
-      ptr: methode === 'ptr' ? await ib.ptr(r.adres).catch(() => []) : [],
-      ip: r.adres,
-    };
-    // Een adres dat bij het toevoegen niet herkend werd (RDAP gaf geen antwoord), kan nu wel een
-    // gedeelde dienst blijken. Dan telt "je domein wijst hierheen" nooit als bewijs.
+    const g: IpGegevens = { rdap: versRdap, ptr: methode === 'ptr' ? await ib.ptr(r.adres).catch(() => []) : [], ip: r.adres };
     if (deelIn(g).soort === 'cdn') return { ok: false, melding: 'Dit adres is van een gedeelde dienst, zoals een CDN of websitebouwer. Dit adres nemen we niet mee.' };
     const kaart = methode === 'dns' ? await dnsKaart(ib, await bekendeNamen(p.pool, organizationId, domeinen)) : new Map<string, string[]>();
     const b = await automatischBewijs(ib, r.adres, r.soort, g, domeinen, kaart);
@@ -772,6 +772,18 @@ export async function shodanTeVerversen(q: Queryable, nu: Date, max: number): Pr
  * dan vervalt het bewijs en halen we niets op. ripe-domein en webbestand verlopen na 30 dagen.
  */
 export async function herControleerShodanBewijs(q: Queryable, ib: IpBron, a: TeVerversen): Promise<boolean> {
+  // Eerst: is dit (inmiddels) een bekend gedeeld adres? Dan nooit meer opvragen, welk bewijs er ook ligt.
+  // Dit vangt ook adressen die eerder als 'onbekend' zijn bewaard omdat RDAP niet antwoordde.
+  const gedeeld = gedeeldeDienst(a.adres);
+  if (gedeeld) {
+    await q.query(
+      `UPDATE shodan_adres SET soort = 'cdn', partij = $2, regel = 'uitsluiten', bewijs_methode = NULL, bewijs_at = NULL,
+              laatste_fout = 'Dit adres is van een gedeelde dienst. Dit adres nemen we niet mee.' WHERE id = $1`,
+      [a.id, gedeeld],
+    );
+    await audit(q, { userId: null }, { organizationId: a.organizationId, action: 'shodan.gedeeld_uitgesloten', subject: a.id, detail: { adres: a.adres, partij: gedeeld } });
+    return false;
+  }
   if (a.bewijsMethode !== 'dns' && a.bewijsMethode !== 'ptr') return true;
   const domeinen = await sterkBevestigdeDomeinen(q, a.organizationId);
   const l = a.adres.toLowerCase();

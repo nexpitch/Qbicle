@@ -8,6 +8,7 @@ import {
   shodanGebruik,
   shodanOverzicht,
   shodanSuggesties,
+  herControleerShodanBewijs,
   telShodanVerzoek,
   verifyDomainByDns,
   verwijderShodanAdres,
@@ -148,6 +149,17 @@ describe.skipIf(!hasDb)('Shodan-koppeling', () => {
     // Achteraf blijkt het Wix: dns telt dan nooit.
     ib.rdaps.set('9.9.9.201', rdap('WIX-NET', 'Wix.com Ltd.'));
     expect(await controleerShodanBewijs(p, anna, o3, per['9.9.9.201']!.id, 'dns')).toMatchObject({ ok: false, melding: expect.stringMatching(/gedeelde dienst/) });
+    // Ook het webbestand telt dan niet.
+    ib.bestanden.set('9.9.9.201', 'qbicle');
+    expect(await controleerShodanBewijs(p, anna, o3, per['9.9.9.201']!.id, 'webbestand')).toMatchObject({ ok: false, melding: expect.stringMatching(/gedeelde dienst/) });
+    ib.bestanden.delete('9.9.9.201');
+
+    // Een rij van vóór de herkenning: Cloudflare-adres als 'onbekend' met dns-bewijs. De verversing sluit het uit.
+    await p.pool.query(`UPDATE shodan_adres SET soort = 'onbekend', partij = NULL, regel = 'bewijs', bewijs_methode = 'dns', bewijs_at = now() WHERE id = $1`, [per['172.66.3.8']!.id]);
+    const rij = { id: per['172.66.3.8']!.id, organizationId: o3, adres: '172.66.3.8', bewijsMethode: 'dns', bewijsDetail: { naam: 'bakkerij2.nl' } } as unknown as Parameters<typeof herControleerShodanBewijs>[2];
+    expect(await herControleerShodanBewijs(p.pool, ib, rij)).toBe(false);
+    expect((await shodanOverzicht(p, anna.userId, o3)).adressen.find((a) => a.adres === '172.66.3.8')).toMatchObject({ soort: 'cdn', regel: 'uitsluiten', actief: false });
+
     // Opruimen: deze adressen tellen anders mee in de limiettest verderop.
     for (const a of Object.values(per)) await verwijderShodanAdres(p, anna, o3, a.id);
     ib.rdaps.delete('9.9.9.201');

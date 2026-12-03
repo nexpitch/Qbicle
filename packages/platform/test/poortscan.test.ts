@@ -202,6 +202,20 @@ describe.skipIf(!hasDb)('poortscan met scanopdracht', () => {
     ib.ptrs.set('81.204.1.10', ['server.bakkerij.nl']);
   });
 
+  it('een eerder ingedeeld adres in een gedeeld bereik (Cloudflare) wordt nooit gescand, ook met bewijs', async () => {
+    const o = await maakScanopdracht(p, anna, org, invoer('81.204.1.10'));
+    await tekenScanopdracht(p, anna, org, o.id, { naam: 'Anna Jansen', functie: 'Directeur', bevoegd: true, impactGelezen: true, akkoord: true });
+    await p.pool.query(`UPDATE poortscan_run SET status = 'overgeslagen' WHERE status = 'gepland' AND opdracht_id <> $1`, [o.id]);
+    // Zoals een rij van vóór de herkenning: Cloudflare-adres als gewoon doel met geldig bewijs.
+    await p.pool.query(`UPDATE scandoel SET adres = '172.66.3.8', regel = 'bewijs', bewijs_methode = 'ptr', bewijs_at = now() WHERE opdracht_id = $1`, [o.id]);
+    let n = 0;
+    const r = await voerVolgendePoortscanUit({ pool: p.pool, ipbron: ib, verbind: async () => (n++, { uitkomst: 'dicht', ms: 1 }), slaap: async () => {} });
+    expect(r.status).toBe('overgeslagen');
+    expect(n).toBe(0);
+    const t = await p.pool.query(`SELECT toetsing FROM poortscan_run WHERE opdracht_id = $1 AND status = 'overgeslagen' ORDER BY finished_at DESC LIMIT 1`, [o.id]);
+    expect(JSON.stringify(t.rows[0].toetsing)).toMatch(/Cloudflare, een gedeelde dienst/);
+  });
+
   it('domein bevestigd via een willekeurig eigen mailadres telt niet als basis voor IP-bewijs; via beheermailbox wel', async () => {
     const zwak = await addDomain(p, anna, org, { name: 'bakkerij-shop.nl' });
     await startEmailVerification(p, anna, org, zwak.id, 'stagiair@bakkerij-shop.nl');

@@ -2,6 +2,7 @@ import type pg from 'pg';
 import {
   bevindingen,
   binnenTijdvenster,
+  gedeeldeDienst,
   magScannen,
   poortscanAan,
   scanPoorten,
@@ -154,6 +155,10 @@ export async function voerVolgendePoortscanUit(ctx: PoortscanContext): Promise<R
   const adressen: string[] = [];
   for (const d of doelen) {
     let t = magScannen(regels, { regel: d.regel, bevestigd: d.bevestigd, bewijsMethode: d.bewijs_methode, bewijsOp: d.bewijs_at }, nu(), poortscanAan());
+    // Verdediging in de diepte: een adres in een bekend gedeeld bereik (Cloudflare e.d.) scannen we nooit,
+    // ook niet als het eerder anders is ingedeeld en er bewijs ligt.
+    const gedeeld = gedeeldeDienst(d.adres);
+    if (gedeeld) t = { ok: false, reden: `Dit adres is van ${gedeeld}, een gedeelde dienst. Daar zitten websites van anderen achter, dus dit scannen we nooit.` };
     if (t.ok && !(await bewijsNogGeldig(ctx, o.organization_id, d))) {
       await ctx.pool.query(`UPDATE scandoel SET bewijs_methode = NULL, bewijs_at = NULL WHERE id = $1`, [d.id]);
       t = { ok: false, reden: 'Het bewijs van beheer klopt niet meer (PTR of bestand weg). Dit adres slaan we over tot het weer klopt.' };
