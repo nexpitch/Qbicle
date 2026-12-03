@@ -49,6 +49,17 @@ Elke staat heeft een eigen tokenpaar in `qbicle.css` (`--btn-*`), dus nooit loss
 - Focusring overal Petrol (op de Nacht-kop salie), ook rond tabbladen en pakketkeuzes. Aqua haalt geen 3:1 op wit en is geen focuskleur.
 - De cockpit gebruikt dezelfde hoverkleur (Nacht), focusring (Petrol) en uitgeschakelde stijl.
 
+## Keuzevraag (vraag met kleine knoppen)
+
+Een korte vraag aan de klant, zoals "Deze site draait op WordPress. Klopt dat?", staat met zijn antwoordknoppen
+op één regel: `.keuzevraag-rij` met `.keuzevraag-tekst` en `.keuzevraag-knoppen`, knoppen `.btn.secondary.keuzeknop`.
+
+- Vraag en antwoorden horen bij elkaar: nooit één knop naast de vraag en de andere op een losse regel.
+- Ondergeschikt aan de hoofdknop: onder een dunne lijn (`.keuzevragen`), kleinere knoppen, grijze tekst, geen kleur.
+- Opent een antwoord een keuzelijst (zoals "Klopt niet"), dan staat die lijst onder de rij
+  (`.keuzevraag-meer` + `.keuzevraag-lijst`), niet tussen de knoppen.
+- Op mobiel loopt de rij door: eerst de vraag, daaronder de knoppen naast elkaar. Een keuzelijst maakt de kaart nooit breder.
+
 ## Regels
 
 - **Eén getal, één zin, één knop** bovenaan een pagina. Overige cijfers als één rustige regel, niet als losse kaarten.

@@ -609,3 +609,26 @@ a.as-bron { color: var(--accent); }
 
 /* Bewaking: de melding waar een mail naar linkt (#signaal-<id>) valt op. */
 .finding:target { outline: 2px solid var(--petrol, #034D6C); outline-offset: 4px; scroll-margin-top: 96px; }
+
+/* Keuzevraag: een korte vraag met kleine knoppen op één regel, bijvoorbeeld
+   "Deze site draait op WordPress. Klopt dat?" [Klopt] [Klopt niet]. Vraag en antwoorden staan bij
+   elkaar en zijn ondergeschikt aan de hoofdknop: dunne lijn erboven, kleinere knoppen, geen kleur.
+   Op mobiel loopt de rij netjes door: eerst de vraag, daaronder de knoppen naast elkaar. */
+.keuzevragen { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--line); }
+.keuzevraag { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; margin: 0; }
+.keuzevraag-rij { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; margin: 0; min-width: 0; }
+.keuzevraag-rij > .form-fout { flex-basis: 100%; margin: 0; }
+.keuzevraag-tekst { font-size: .86rem; color: var(--muted); margin: 0; min-width: 0; }
+.keuzevraag-knoppen { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.btn.keuzeknop, .asset-status .btn.keuzeknop { margin: 0; padding: 6px 14px; min-height: 34px; font-size: .84rem; font-weight: 600; }
+.keuzevraag-meer > summary { list-style: none; }
+.keuzevraag-meer > summary::-webkit-details-marker { display: none; }
+.keuzevraag-meer[open] > summary { background: var(--btn2-bg-hover); border-color: var(--btn2-line-hover); }
+/* De keuzelijst bij "Klopt niet" staat onder de rij, niet tussen de knoppen. */
+.keuzevraag-lijst { display: none; }
+.keuzevraag:has(.keuzevraag-meer[open]) .keuzevraag-lijst { display: block; }
+.keuzevraag-form { gap: 8px; }
+/* Een keuzelijst past zich aan de breedte aan; de langste optie mag de kaart niet breder maken. */
+.keuzevraag select { flex: 0 1 18rem; width: auto; min-width: 0; max-width: 100%; }
+details.keuzevraag > summary { cursor: pointer; width: max-content; max-width: 100%; list-style: none; }
+details.keuzevraag > summary::-webkit-details-marker { display: none; }
