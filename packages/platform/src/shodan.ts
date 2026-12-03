@@ -1085,8 +1085,9 @@ export function kantoorKanNiet(h: Herkenning): string | null {
     const waar: Record<string, string> = { mobiel: 'mobiel internet', hosting: 'een hostingpartij of VPN', cloud: 'een clouddienst of VPN', cdn: 'een gedeelde dienst' };
     return `Je zit nu via ${waar[h.soortAdres] ?? 'een verbinding die we niet herkennen'}. Open deze pagina op kantoor, via het wifi of netwerk van kantoor.`;
   }
-  if (h.adres.waarde === 'wisselend' || h.gedeeld.waarde === 'ja') {
-    return 'Jullie kantoor heeft geen vast internetadres van jezelf (het wisselt, of wordt gedeeld met andere klanten van de provider). Dan is er van buiten niets vast te controleren. Dit onderdeel blijft "niet gecontroleerd".';
+  // Alleen een adres dat (vermoedelijk) vast is en niet gedeeld: een wisselend adres gaat later naar een andere klant van de provider.
+  if (h.adres.waarde !== 'vast' || h.gedeeld.waarde === 'ja') {
+    return 'We kunnen niet vaststellen dat jullie kantoor een vast internetadres van jezelf heeft (het kan wisselen, of gedeeld worden met andere klanten van de provider). Heb je een vast adres afgesproken met je provider? Vul het dan zelf in. Tot die tijd blijft dit onderdeel "niet gecontroleerd".';
   }
   return null;
 }
@@ -1121,7 +1122,17 @@ export async function voegKantoorToeAanShodan(p: Platform, actor: UserActor, org
   const indeling = deelIn({ rdap, ptr, ip }, [org?.name ?? '', ...domeinen.map((d) => d.split('.')[0] ?? '')]);
   const regel = shodanRegel(indeling.soort);
   if (regel === 'uitsluiten') return { ok: false, melding: 'Dit adres is van een gedeelde dienst. Dit adres nemen we niet mee.' };
-  const alBijOns = await one<{ id: string }>(p.pool, `SELECT id FROM shodan_adres WHERE organization_id = $1 AND adres = $2::inet`, [organizationId, ip]);
+  // Hooguit één ander kantooradres per 30 dagen: zo kan niemand via wisselende verbindingen (gastnetwerk, proxy)
+  // adressen van anderen laten volgen. Een echte verhuizing: zelf invullen met bewijs, of contact met ons.
+  const anderKantoor = await one<{ n: string }>(
+    p.pool,
+    `SELECT count(*)::text AS n FROM kantooraansluiting WHERE organization_id = $1 AND adres <> $2::inet AND bevestigd_at > now() - interval '30 days'`,
+    [organizationId, ip],
+  );
+  if (Number(anderKantoor?.n ?? 0) > 0) {
+    return { ok: false, melding: 'Jullie hebben de afgelopen 30 dagen al een ander kantooradres bevestigd. Is het kantoor verhuisd? Vul het nieuwe adres dan zelf in, of neem contact met ons op.' };
+  }
+  const alBijOns = await one<{ id: string }>(p.pool, `SELECT id FROM shodan_adres WHERE organization_id = $1 AND adres = $2::inet AND regel <> 'uitsluiten'`, [organizationId, ip]);
   if (!alBijOns) {
     const perOrg = await one<{ n: string }>(p.pool, `SELECT count(*)::text AS n FROM shodan_adres WHERE organization_id = $1 AND regel <> 'uitsluiten'`, [organizationId]);
     const max = maxPerOrganisatie();
@@ -1136,7 +1147,16 @@ export async function voegKantoorToeAanShodan(p: Platform, actor: UserActor, org
   const detail = { kantooraansluiting: k.id, provider: k.herkenning.provider.naam };
   await withTransaction(p.pool, async (q) => {
     await q.query(`SELECT pg_advisory_xact_lock(hashtext('qbicle.shodan.limiet'))`);
-    const bestaand = await one<{ id: string }>(q, `SELECT id FROM shodan_adres WHERE organization_id = $1 AND adres = $2::inet`, [organizationId, k.adres]);
+    const bestaand = await one<{ id: string; regel: ShodanRegel }>(q, `SELECT id, regel FROM shodan_adres WHERE organization_id = $1 AND adres = $2::inet`, [organizationId, k.adres]);
+    if (bestaand?.regel === 'uitsluiten') {
+      // Telt opnieuw mee: dezelfde grenzen als bij een nieuw adres.
+      const perOrg = await one<{ n: string }>(q, `SELECT count(*)::text AS n FROM shodan_adres WHERE organization_id = $1 AND regel <> 'uitsluiten'`, [organizationId]);
+      const max = maxPerOrganisatie();
+      if (Number(perOrg?.n ?? 0) + 1 > max) throw new PlatformError('conflict', `Je kunt hooguit ${max} adressen laten volgen. Verwijder eerst adressen die je niet meer gebruikt.`);
+      if (!pastErbij(await shodanAdressenInGebruik(q), 1, ipLimiet())) {
+        throw new PlatformError('conflict', 'We kunnen op dit moment geen nieuwe adressen aannemen. We breiden de capaciteit uit; probeer het over een paar dagen opnieuw.');
+      }
+    }
     if (bestaand) {
       await q.query(
         `UPDATE shodan_adres SET soort = $2, partij = $3, regel = $4, klant_bevestigd_door = $5, klant_bevestigd_at = now(), eigen_adres_bevestigd = true,

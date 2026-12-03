@@ -320,7 +320,7 @@ function KantoorKaart(props: { e: Eenvoudig; orgId: string }) {
   const { e, orgId } = props;
   const h = e.verbinding;
   const kantoorLijkt = Boolean(h && (h.soortAdres === 'aansluiting' || h.soortAdres === 'eigen-bereik'));
-  const geenVastAdres = Boolean(h && kantoorLijkt && (h.adres.waarde === 'wisselend' || h.gedeeld.waarde === 'ja'));
+  const geenVastAdres = Boolean(h && kantoorLijkt && (h.adres.waarde !== 'vast' || h.gedeeld.waarde === 'ja'));
   return (
     <section class="card stack-sm" aria-label="Je kantoor" id="kantoor">
       <span class="eyebrow">Je kantoor</span>
@@ -331,11 +331,11 @@ function KantoorKaart(props: { e: Eenvoudig; orgId: string }) {
       ) : geenVastAdres && h ? (
         <>
           <p>
-            <strong>Jullie internet op kantoor heeft geen vast adres van jezelf.</strong>
+            <strong>We kunnen niet vaststellen dat jullie internet op kantoor een vast adres heeft.</strong>
           </p>
           <p class="small">
-            Je bent verbonden via {h.provider.naam ?? 'een internetprovider'}, met een adres dat wisselt of dat de provider deelt met andere klanten. Dan is er van
-            buiten niets vast te controleren. Dit onderdeel blijft "niet gecontroleerd". Heb je wel een vast adres afgesproken met je provider? Vul het dan
+            Je bent verbonden via {h.provider.naam ?? 'een internetprovider'}. Het adres kan wisselen, of de provider deelt het met andere klanten. Dan is er
+            van buiten niets vast te controleren. Dit onderdeel blijft "niet gecontroleerd". Heb je wel een vast adres afgesproken met je provider? Vul het dan
             hieronder zelf in.
           </p>
         </>

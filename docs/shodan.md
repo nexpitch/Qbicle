@@ -180,5 +180,10 @@ https://claude.ai/artifact/BaMt4hfsXXrEQkHydGoRrC. Standaard uit; `aan` of een l
 - **Vul het adres zelf in**: het oude formulier, leeg, met het eigendomsvinkje.
 - **Geen ping.** Om te pingen moet je het adres al weten, het antwoord zegt niet van wie het is, en KPN/Ziggo-modems antwoorden
   meestal niet. We sturen niets naar een adres zolang niet vaststaat dat het van de klant is.
-- Jurist: het bewijs "klik op kantoor + 7 dagen" staat al op de agenda (docs/aansluiting.md). Vlag uit tot dat akkoord is.
-- Migratie `0113_shodan_bewijs_aansluiting.sql`: bewijsmethode `aansluiting` toegestaan.
+- Grenzen van de kantoorklik: alleen een adres dat (vermoedelijk) vast is en niet gedeeld; hooguit één ander kantooradres per
+  30 dagen per organisatie; intrekken of vervangen van het kantooradres haalt het bewijs meteen weg; na 7 dagen niet meer actief.
+- Jurist (vóór de vlag aangaat): het bewijs "klik op kantoor + 7 dagen" staat al op de agenda (docs/aansluiting.md). Restrisico
+  uit de architect-review: een beheerder op een gastnetwerk of via een proxy op een vaste KPN-lijn van een ander kan één keer per
+  30 dagen een vreemd adres bevestigen. Vraag aan jurist en Erik: is één klik plus het vinkje genoeg, of vragen we een tweede
+  bevestiging (andere dag of tweede beheerder) voordat we gegevens tonen?
+- Migratie `0114_shodan_bewijs_aansluiting.sql`: bewijsmethode `aansluiting` toegestaan.

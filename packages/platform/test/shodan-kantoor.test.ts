@@ -21,12 +21,14 @@ const rdap = (netnaam: string, organisatie: string): RdapGegevens => ({ netnaam,
 const KANTOOR = '86.80.1.10';
 const MOBIEL = '62.140.1.1';
 const ZIGGO = '84.24.1.1';
+const KANTOOR2 = '86.80.1.20';
 
 const registers = new Map<string, RdapGegevens>([
   [KANTOOR, rdap('KPN-ZAKELIJK', 'KPN B.V.')],
   [MOBIEL, rdap('KPN-MOBILE', 'KPN B.V.')],
   ['185.230.63.107', rdap('WIX-NET', 'Wix.com Ltd.')],
   [ZIGGO, rdap('ZIGGO-CM', 'Vodafone Libertel B.V.')],
+  [KANTOOR2, rdap('KPN-ZAKELIJK', 'KPN B.V.')],
 ]);
 
 class NepAansluiting implements AansluitingBron {
@@ -34,11 +36,12 @@ class NepAansluiting implements AansluitingBron {
     return registers.get(ip) ?? null;
   }
   async ptr(ip: string) {
+    if (ip === KANTOOR2) return ['x86-80-1-20.static.ftth.kpn.example'];
     return ip === KANTOOR ? ['x86-80-1-10.static.ftth.kpn.example'] : ip === ZIGGO ? ['54181801.dynamic.ziggo.example'] : [];
   }
   async asn(ip: string): Promise<AsnGegevens | null> {
     if (ip === ZIGGO) return { nummer: 33915, naam: 'TNF-AS Vodafone Libertel B.V., NL' };
-    return ip === KANTOOR || ip === MOBIEL ? { nummer: 1136, naam: ip === MOBIEL ? 'KPN-MOBILE KPN Mobile, NL' : 'KPN KPN National, NL' } : null;
+    return ip === KANTOOR || ip === KANTOOR2 || ip === MOBIEL ? { nummer: 1136, naam: ip === MOBIEL ? 'KPN-MOBILE KPN Mobile, NL' : 'KPN KPN National, NL' } : null;
   }
 }
 
@@ -90,7 +93,7 @@ describe.skipIf(!hasDb)('Van buiten gezien: eenvoudige flow (kantoor met één k
 
   it('wisselend adres (bijv. Ziggo dynamic) telt niet: niets vast te controleren, en de kantoorbevestiging blijft onaangeroerd', async () => {
     const r = await voegKantoorToeAanShodan(p, { ...anna, ip: ZIGGO }, org, { vastAlleenWij: true });
-    expect(r).toMatchObject({ ok: false, melding: expect.stringMatching(/geen vast internetadres/) });
+    expect(r).toMatchObject({ ok: false, melding: expect.stringMatching(/vast internetadres/) });
     expect((await p.pool.query(`SELECT count(*)::int AS n FROM kantooraansluiting WHERE organization_id = $1`, [org])).rows[0].n).toBe(0);
   });
 
@@ -154,6 +157,12 @@ describe.skipIf(!hasDb)('Van buiten gezien: kantoorbewijs volgt de kantoorbevest
     await p.pool.query(`UPDATE shodan_adres SET bewijs_at = now() - interval '8 days' WHERE organization_id = $1`, [org]);
     expect((await kantoor()).actief).toBe(false);
     await p.pool.query(`UPDATE shodan_adres SET bewijs_at = now() WHERE organization_id = $1`, [org]);
+  });
+
+  it('een ander kantooradres binnen 30 dagen: geweigerd, het bestaande blijft staan', async () => {
+    const r = await voegKantoorToeAanShodan(p, { ...anna, ip: KANTOOR2 }, org, { vastAlleenWij: true });
+    expect(r).toMatchObject({ ok: false, melding: expect.stringMatching(/30 dagen/) });
+    expect((await kantoor()).actief).toBe(true);
   });
 
   it('intrekken van het kantooradres haalt het bewijs meteen weg', async () => {
