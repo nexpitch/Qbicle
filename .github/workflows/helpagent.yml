@@ -102,7 +102,15 @@ jobs:
       - name: Kosten van de testset (docs/api-kosten.md)
         if: always() && env.ANTHROPIC_API_KEY != ''
         continue-on-error: true
-        run: bash scripts/api-kosten-regel.sh testset rapporten/assistent-testset-laatste.json
+        run: |
+          # api-kosten-stap (scripts/api-kosten.sh leest alleen API-KOSTEN-regels uit deze stap)
+          # Inline, geen script uit de werkmap: deze job heeft geheimen in de omgeving.
+          f=rapporten/assistent-testset-laatste.json
+          if [ ! -f "$f" ]; then echo "Geen kostenregel: geen testsetrapport."; exit 0; fi
+          json="$(jq -c '{kosten_usd: ((.kosten // 0) | tonumber), beurten: 0, fout: (.geslaagd != true),
+                          model: "sonnet + haiku", inspanning: null, plafond_usd: null, bron: "berekend"}' "$f" || true)"
+          if [ -z "$json" ]; then echo "Geen kostenregel: rapport onleesbaar."; exit 0; fi
+          echo "API-KOSTEN $json"
 
       - name: Geen sleutel, geen echte test
         if: env.ANTHROPIC_API_KEY == ''
@@ -236,9 +244,18 @@ jobs:
           echo "geslaagd=$([ $code -eq 0 ] && echo 1 || echo 0)" >> "$GITHUB_OUTPUT"
 
       - name: Kosten van de testset (docs/api-kosten.md)
-        if: always() && steps.concept.outputs.gewijzigd == '1'
+        # Alleen als de testset echt gedraaid heeft, dus nooit na een mislukte bestandscontrole.
+        if: always() && steps.eval.outcome != 'skipped' && steps.concept.outputs.gewijzigd == '1'
         continue-on-error: true
-        run: bash scripts/api-kosten-regel.sh testset rapporten/assistent-testset-laatste.json
+        run: |
+          # api-kosten-stap (scripts/api-kosten.sh leest alleen API-KOSTEN-regels uit deze stap)
+          # Inline, geen script uit de werkmap: deze job heeft geheimen in de omgeving.
+          f=rapporten/assistent-testset-laatste.json
+          if [ ! -f "$f" ]; then echo "Geen kostenregel: geen testsetrapport."; exit 0; fi
+          json="$(jq -c '{kosten_usd: ((.kosten // 0) | tonumber), beurten: 0, fout: (.geslaagd != true),
+                          model: "sonnet + haiku", inspanning: null, plafond_usd: null, bron: "berekend"}' "$f" || true)"
+          if [ -z "$json" ]; then echo "Geen kostenregel: rapport onleesbaar."; exit 0; fi
+          echo "API-KOSTEN $json"
 
       - name: PR bijwerken
         id: pr

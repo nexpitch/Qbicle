@@ -49,7 +49,8 @@ for wf in ai-pr-review.yml ai-securityreview.yml helpagent.yml; do
     gh api "repos/$REPO/actions/workflows/$wf/runs?per_page=100&page=$pagina&created=%3E%3D$VANAF" > "$TMP/runs.json"
     aantal="$(jq '.workflow_runs | length' "$TMP/runs.json")"
     (( aantal > 0 )) || break
-    jq -c '.workflow_runs[] | select(.conclusion != "skipped") | {id, attempt: .run_attempt, url: .html_url, pr: (.pull_requests[0].number // null)}' "$TMP/runs.json" > "$TMP/lijst.jsonl"
+    # Nooit runs van een fork: daar draait code van buitenstaanders die zelf regels kan schrijven.
+    jq -c '.workflow_runs[] | select(.conclusion != "skipped") | select(.head_repository.full_name == .repository.full_name) | {id, attempt: .run_attempt, url: .html_url, pr: (.pull_requests[0].number // null)}' "$TMP/runs.json" > "$TMP/lijst.jsonl"
     while IFS= read -r run; do
       id="$(jq -r .id <<<"$run")"
       gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" > "$TMP/jobs.json"
@@ -57,10 +58,15 @@ for wf in ai-pr-review.yml ai-securityreview.yml helpagent.yml; do
         gh api "repos/$REPO/actions/jobs/$job/logs" > "$TMP/log.txt" 2>/dev/null || continue
         # Tijdstempel aan het begin van elke regel weghalen.
         sed -E 's/^[0-9T:.-]+Z //' "$TMP/log.txt" > "$TMP/schoon.txt"
-        # De laatste regel telt (die van de kostenstap); een eerdere regel uit PR-code wint dan niet.
-        regel="$(grep '^API-KOSTEN {' "$TMP/schoon.txt" | tail -n1 | sed 's/^API-KOSTEN //' || true)"
+        # Alleen een API-KOSTEN-regel uit de kostenstap zelf telt (de loggroep die begint met
+        # "Run # api-kosten-stap", de laatste als PR-code er een nadoet). Een regel die PR-code
+        # elders in het logboek zet, wordt genegeerd.
+        regel="$(awk '/^##\[group\]Run # api-kosten-stap/{m=NR} {l[NR]=$0}
+                      END{ if (m) { for (i = m + 1; i <= NR; i++) { if (l[i] ~ /^##\[group\]/) break; if (l[i] ~ /^API-KOSTEN \{/) r = l[i] } print r } }' \
+                  "$TMP/schoon.txt" | sed 's/^API-KOSTEN //')"
+        if [[ -z "$regel" && "$taak" == helpagent ]]; then continue; fi
         if [[ -z "$regel" ]]; then
-          # Eindblok van claude-code-action: van '"type": "result"' tot de afsluitende '}'.
+          # Eindblok (alleen review en securityreview: daar draait geen PR-code na de action) van claude-code-action: van '"type": "result"' tot de afsluitende '}'.
           kosten="$(awk '/"type": "result"/{b=1} b&&/"total_cost_usd"/{gsub(/[^0-9.eE-]/,"",$2); print $2; exit}' "$TMP/schoon.txt")"
           [[ -n "$kosten" ]] || continue
           beurten="$(awk '/"type": "result"/{b=1} b&&/"num_turns"/{gsub(/[^0-9]/,"",$2); print $2; exit}' "$TMP/schoon.txt")"

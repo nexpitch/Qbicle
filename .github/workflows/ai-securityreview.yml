@@ -59,6 +59,7 @@ jobs:
         env:
           UITVOER: ${{ steps.claude.outputs.execution_file }}
         run: |
+          # api-kosten-stap (scripts/api-kosten.sh leest alleen API-KOSTEN-regels uit deze stap)
           # Bewust inline (geen script uit de werkmap of $RUNNER_TEMP): de agent heeft Write en zou
           # een bestand dat hierna draait kunnen aanpassen. Alleen getallen en de modelnaam.
           if [ ! -f "$UITVOER" ]; then echo "Geen kostenregel: uitvoerbestand ontbreekt."; exit 0; fi
