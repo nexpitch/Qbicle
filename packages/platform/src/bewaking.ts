@@ -7,7 +7,7 @@ import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { can } from './roles.ts';
 import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
-import { NORMAAL_VENSTER, signalenVoorAsset, sorteerSignalen, waarnemingen, type Ernst, type FeitWaarde, type Feiten } from './bewaking-regels.ts';
+import { signalenVoorAsset, sorteerSignalen, waarnemingen, type Ernst, type FeitWaarde, type Feiten } from './bewaking-regels.ts';
 import { poortStand } from './poort-bewaking.ts';
 import { dreigingsnieuwsVoor, type Dreigingsnieuws } from './dreigingsnieuws.ts';
 import { reputatieInstelling, type ReputatieInstelling } from './reputatie.ts';
@@ -84,6 +84,54 @@ export const TWEEDE_METING_MINUTEN = 10;
 export const TWEEDE_METING_UITERLIJK_UUR = 3;
 
 /**
+ * Hoeveel eerdere waarnemingen we ophalen. Per feit tellen alleen waarnemingen waarin dat
+ * feit echt gemeten is (NORMAAL_VENSTER stuks): een check of bron die een uur niets gaf,
+ * mag het venster niet leegmaken. Bij het uurritme is dit ruim twee dagen.
+ */
+export const WAARNEMING_HISTORIE = 60;
+
+/**
+ * Na hoeveel dagen dezelfde wijziging (zelfde asset, feit, ernst en nieuwe waarde) opnieuw
+ * gemaild mag worden. Daarvoor geldt: één wijziging, één mail (Erik 3-12-2026).
+ */
+export const MAIL_HERHAAL_DAGEN = 90;
+
+/**
+ * Eerst vastleggen, dan melden: legt per signaal vast dat deze wijziging gemeld wordt en
+ * geeft de ids terug die nu (voor het eerst) gemeld mogen worden (per asset of internetadres). Een wijziging die al
+ * gemeld is, ook via een eerder (vanzelf hersteld) signaal, komt niet terug. Werkt ook bij
+ * twee workers tegelijk of na een herstart: de database beslist, met één INSERT.
+ */
+export async function claimSignaalMeldingen(db: Queryable, ids: string[], dagen = MAIL_HERHAAL_DAGEN): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = await many<{ signaal_id: string }>(
+    db,
+    `INSERT INTO bewaking_mail AS m (doel_id, asset_id, adres_id, feit, vingerafdruk, organization_id, signaal_id)
+     SELECT DISTINCT ON (coalesce(s.asset_id, s.adres_id), s.feit, v.vingerafdruk)
+            coalesce(s.asset_id, s.adres_id), s.asset_id, s.adres_id, s.feit, v.vingerafdruk, s.organization_id, s.id
+       FROM bewaking_signaal s
+       CROSS JOIN LATERAL (SELECT encode(sha256(convert_to(s.ernst || '|' || coalesce(s.na::text, 'null'), 'UTF8')), 'hex') AS vingerafdruk) v
+      WHERE s.id = ANY($1::uuid[])
+      ORDER BY coalesce(s.asset_id, s.adres_id), s.feit, v.vingerafdruk, s.created_at DESC
+     ON CONFLICT (doel_id, feit, vingerafdruk) DO UPDATE SET verstuurd_at = now(), signaal_id = EXCLUDED.signaal_id
+       WHERE m.verstuurd_at < now() - make_interval(days => $2)
+     RETURNING signaal_id`,
+    [ids, dagen],
+  );
+  return new Set(rows.map((r) => r.signaal_id));
+}
+
+/**
+ * Mail ging naar niemand (alle verzendingen mislukt, of een fout vóór het versturen): de vastlegging
+ * terugdraaien. Er is geen aparte herhaalronde: een volgend signaal voor dezelfde wijziging wordt dan
+ * wel weer gemeld (net als vóór bewaking_mail).
+ */
+export async function geefSignaalMeldingenVrij(db: Queryable, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  await db.query('DELETE FROM bewaking_mail WHERE signaal_id = ANY($1::uuid[])', [ids]);
+}
+
+/**
  * Legt de waarnemingen van één scan vast en maakt signalen. Draait in de transactie
  * van de worker, direct na het opslaan van het scanrapport.
  */
@@ -113,7 +161,7 @@ export async function bewaakScan(
     const eerder = await many<{ feiten: Feiten }>(
       client,
       `SELECT feiten FROM asset_waarneming WHERE asset_id = $1 AND scan_id <> $2 ORDER BY observed_at DESC LIMIT $3`,
-      [assetId, job.id, NORMAAL_VENSTER],
+      [assetId, job.id, WAARNEMING_HISTORIE],
     );
     await client.query(
       `INSERT INTO asset_waarneming (asset_id, scan_id, observed_at, feiten) VALUES ($1, $2, $3, $4)
@@ -150,7 +198,9 @@ export async function bewaakScan(
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          ON CONFLICT (asset_id, feit) WHERE status IN ('nieuw', 'niet_herkend') DO UPDATE SET
            scan_id = EXCLUDED.scan_id, titel = EXCLUDED.titel, uitleg = EXCLUDED.uitleg, wat_nu = EXCLUDED.wat_nu,
-           na = EXCLUDED.na, gemaild_at = NULL, wacht_op_meting = false,
+           na = EXCLUDED.na, wacht_op_meting = false,
+           -- Zelfde inhoud = al gemeld; of er gemaild wordt, beslist claimSignaalMeldingen (bewaking_mail).
+           gemaild_at = CASE WHEN x.na IS NOT DISTINCT FROM EXCLUDED.na AND x.ernst = EXCLUDED.ernst THEN x.gemaild_at END,
            ernst = CASE WHEN x.status = 'niet_herkend' THEN 'crit' ELSE EXCLUDED.ernst END
          RETURNING id, wacht_op_meting`,
         [job.organizationId, assetId, job.id, s.feit, s.ernst, s.titel, s.uitleg, s.watNu, JSON.stringify(s.voor), JSON.stringify(s.na), now, tweede && s.ernst !== 'info'],
