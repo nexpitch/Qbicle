@@ -11,8 +11,8 @@ melding. De fout zat er al in sinds PR 7 en is pas door Erik zelf gevonden.
    uit een volledige run. In de PR stond "Op de Mac: ...": Erik werd zo de tester.
 2. **CI keek niet naar shell-scripts.** CI testte TypeScript, database en Docker-image;
    `scripts/*.sh` werden door niets gecontroleerd, en zeker niet op macOS.
-3. **De architect-agent draaide niet.** Hij zit in PR 165, die nog niet gemerged is. De
-   variabele `QBICLE_PR_REVIEW=aan` doet pas iets na die merge, en ook dan plaatst hij alleen
+3. **De architect-agent draaide niet.** Hij zat in PR 165, die pas op 3-12 is gemerged. De
+   variabele `QBICLE_PR_REVIEW=aan` deed daarvoor niets, en ook nu plaatst hij alleen
    een opmerking: hij houdt geen merge tegen.
 4. **Niets dwingt een check af vóór het mergen.** `main` heeft geen branch protection; een PR
    kan gemerged worden met open bevindingen of zonder dat iets echt getest is (PR 174 ging
@@ -26,7 +26,7 @@ melding. De fout zat er al in sinds PR 7 en is pas door Erik zelf gevonden.
 | 2. Echt testen | bouwende agent | draaien in de omgeving waar het echt draait (zie onder) | PR-tekst: "Op echte omgeving getest" |
 | 3. Kwaliteitscheck in PR-tekst | bouwende agent | Review, Tests, Validatie, Security aangevinkt + echt getest ja/nee/n.v.t. met toelichting | `PR-kwaliteitscheck` |
 | 4. Security | CI | Semgrep, npm audit, gitleaks, Trivy, DAST/ZAP | `Beveiliging` |
-| 5. Review door de lead | architect-agent | leest de diff, oordeel "Mergen: ja / ja na fix / nee" | `AI-securityreview per PR` (na PR 165) |
+| 5. Review door de lead | architect-agent | leest de diff, oordeel "Mergen: ja / ja na fix / nee" | `AI-securityreview per PR` |
 | 6. Mergen | Erik | alleen als alles groen is | branch protection |
 
 **Echt testen per soort werk**
@@ -57,10 +57,10 @@ checks en Erik weet vóór het mergen wat nog getest moet worden en door wie.
 
 ## Architect-agent als eindverantwoordelijke lead
 
-De architect-agent (`.claude/agents/architect.md`, PR 165) is de lead die elke PR beoordeelt
+De architect-agent (`.claude/agents/architect.md`, PR 165, gemerged 3-12-2026) is de lead die elke PR beoordeelt
 voordat Erik merget. Nodig:
 
-1. PR 165 mergen (daar zitten de agent en de workflow in).
+1. PR 165 mergen (daar zitten de agent en de workflow in): gedaan op 3-12-2026.
 2. Repository-secret `ANTHROPIC_API_KEY` (Settings → Secrets and variables → Actions → Secrets).
    Zonder sleutel slaat de review over met een melding in de samenvatting.
 3. Variabele `QBICLE_PR_REVIEW=aan` (staat sinds 3-12-2026).
@@ -80,8 +80,8 @@ GitHub → Settings → Branches → Add branch ruleset (of "Add rule") voor `ma
 - Require status checks to pass, en "Require branches to be up to date". Verplichte checks:
   `test`, `database`, `docker`, `SAST (Semgrep)`, `Afhankelijkheden (npm audit)`,
   `Geheimen (gitleaks)`, `Container (Trivy)`, `DAST (eigen beveiligingstest + ZAP)`,
-  `Scripts controleren`, `Rooktest op echte Mac`, `PR-kwaliteitscheck`; na PR 165 ook
-  `review` (architect-agent) en de migratiecheck.
+  `Scripts controleren`, `Rooktest op echte Mac`, `PR-kwaliteitscheck`, de migratiecheck uit CI,
+  en `review` (architect-agent) zodra die faalt bij "Mergen: nee" of "ja na fix".
 - Block force pushes; restrict deletions.
 
 Een check die overgeslagen wordt (bijv. de Mac-rooktest als er geen Mac-script verandert) telt

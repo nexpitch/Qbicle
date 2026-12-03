@@ -9,7 +9,9 @@
 #
 # Draait in CI op de mergecommit van een PR: heeft main intussen hetzelfde nummer gekregen,
 # dan faalt de check vóór het mergen in plaats van daarna.
-set -euo pipefail
+set -Eeuo pipefail
+# shellcheck disable=SC2154 # $code wordt in de trap zelf gezet
+trap 'code=$?; [[ ${BASH_SUBSHELL:-0} -eq 0 ]] && echo "Er ging iets mis in $0 (regel $LINENO, foutcode $code). Het script is gestopt." >&2; exit $code' ERR
 cd "$(dirname "$0")/.."
 MAP=db/migrations
 
@@ -51,13 +53,13 @@ while read -r nummer; do
     naam="$(basename "$naam")"
     if ! grep -qxF "$naam" <<<"$BEKEND_DUBBEL"; then
       echo "Fout: migratienummer $nummer komt vaker voor:"
-      ls "$MAP" | grep "^${nummer}_" | sed 's/^/  - /'
+      for d in "$MAP/$nummer"_*.sql; do echo "  - $(basename "$d")"; done
       echo "  Hernummer de nieuwe migratie. Vrij nummer: bash scripts/migraties-check.sh --volgende"
       fout=1
       break
     fi
   done
-done < <(ls "$MAP" | grep -oE '^[0-9]{4}' | sort | uniq -d)
+done < <(for d in "$MAP"/*; do basename "$d"; done | grep -oE '^[0-9]{4}' | sort | uniq -d)
 
 if [[ "$fout" == 0 ]]; then
   echo "Migratienummers in orde ($(ls "$MAP" | wc -l | tr -d ' ') bestanden)."
