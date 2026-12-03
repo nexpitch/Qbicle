@@ -7,6 +7,7 @@ import { findAuditPackage } from './catalog.ts';
 import type { Platform } from './context.ts';
 import { isUniqueViolation, many, one, withTransaction, type Queryable } from './db.ts';
 import { bouwDealRapport, type DealDomeinInvoer, type DealRapport } from './dealrapport.ts';
+import { ddPakketVoor } from './dealchecklist.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { cleanName, createOrganization, isUuid } from './organizations.ts';
 import type { Payment } from './billing.ts';
@@ -382,7 +383,7 @@ export async function getDealRapport(p: Platform, userId: string, dealId: string
   const { row, toegang } = await dealAccess(p.pool, userId, dealId);
   if (!toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
   if (row.status !== 'opgeleverd') throw new PlatformError('conflict', 'Het rapport is nog niet opgeleverd.');
-  return bouwDealRapport(await dealScans(p.pool, dealId), { now: row.delivered_at ?? new Date(), doelNaam: row.target_name });
+  return bouwDealRapport(await dealScans(p.pool, dealId), { now: row.delivered_at ?? new Date(), doelNaam: row.target_name, pakket: ddPakketVoor(row.package) });
 }
 
 /** Verwijdert scan, rapport, deelnemers en de naam van de doelonderneming. Facturen blijven (codenaam). */
@@ -475,7 +476,7 @@ export async function getDealRapportForStaff(p: Platform, dealId: string): Promi
     [dealId],
   );
   if (!row) throw notFound('Deze deal');
-  return { deal: toDeal(p, row, true), rapport: bouwDealRapport(await dealScans(p.pool, dealId), { doelNaam: row.target_name }), bedrijf: row.name };
+  return { deal: toDeal(p, row, true), rapport: bouwDealRapport(await dealScans(p.pool, dealId), { doelNaam: row.target_name, pakket: ddPakketVoor(row.package) }), bedrijf: row.name };
 }
 
 /**

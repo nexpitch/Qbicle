@@ -1,0 +1,63 @@
+# Qbicle Audit: due-diligencechecklist IT en security
+
+Erik stuurde op 3 december 2026 een gangbare due-diligencechecklist (dataroomindeling, ruim 200 regels, Engelstalig). Daarin staan 28 punten over software, IT en security. Die staan nu in het Audit-model (`packages/platform/src/dealchecklist.ts`, versie `dd-it-2026.12-v1`) en komen per deal in het rapport, op de pagina en in de PDF.
+
+## Hoe het werkt
+
+- Elk punt valt in één bak: **kluis** (de dealomgeving regelt het), **scan+verkoper** (deels van buitenaf, de rest via de verkoper) of **verkoper** (alleen via vragenlijst of documenten).
+- De stand per deal hangt af van wat de scan echt deed en van het pakket:
+  - `gecontroleerd` of `deels`: alleen als de genoemde scanner-check echt is uitgevoerd (uitkomst ok of bevinding).
+  - `opvragen bij verkoper`: in Audit Rapport en Plus, met de vraag en de documenten erbij.
+  - `niet gecontroleerd`: alles wat de scan niet zag of wat niet in het pakket zit. Nooit groen.
+- Nieuw in het rapport: **Leveranciers die we van buitenaf zien**, afgeleid uit gegevens die de scan al heeft (registrar, nameservers, MX, SPF-includes zoals Mailchimp of SendGrid, hosting). Er gaat geen extra verkeer naar de doelonderneming.
+
+## Scangrenzen
+
+Er is geen nieuwe scan bijgekomen die meer doet dan openbare gegevens lezen. Datalekken en de koppelingen met Microsoft 365 of Google blijven bij Audit Rapport, en alleen met toestemming van de verkoper. We vragen nooit om broncode, wachtwoorden of inhoud van mail.
+
+## De punten
+
+De andere regels (financiën, belasting, HR, aandelen, vastgoed) horen niet bij Audit.
+
+## Al gedekt door de kluis
+
+| Onderwerp | In de checklist | Vanaf | Wat we doen |
+|---|---|---|---|
+| Vendor due diligence (IT en security) | Vendor Due Diligence Reports | Quick Scan | Dit rapport is het IT- en securitydeel van de vendor due diligence. |
+| Geheimhouding en dataroomregels | Confidentiality Agreement / Dataroom protocol or rules | Quick Scan | Iedere deelnemer gaat akkoord met de geheimhouding; toegang en downloads komen in het logboek. |
+
+## Van buitenaf scanbaar (aangevuld door de verkoper)
+
+| Onderwerp | In de checklist | Vanaf | Wat we doen |
+|---|---|---|---|
+| Netwerk en systemen in kaart | IT network diagram | Quick Scan | Het assetregister toont alles wat van buitenaf zichtbaar is: domeinen, websites, mailservers en subdomeinen. |
+| Hoe de software en websites zijn opgebouwd | Other documentation of system design or architecture | Quick Scan | We zien welke software, platforms en hosting de websites gebruiken, en of die nog updates krijgen. |
+| IT-leveranciers | IT vendor list | Quick Scan | Uit de openbare instellingen halen we de leveranciers die we kunnen zien: registrar, DNS, mail, hosting en diensten die mail versturen. |
+| Onderhoud en updates | IT warranty agreements / Maintenance contracts | Quick Scan | We zien of software aan de buitenkant achterloopt of geen updates meer krijgt. |
+| Licenties | Software licenses | Quick Scan | De software die we op de websites herkennen staat in het rapport; of daar licenties voor zijn, zien we niet. |
+| Domeinnamen | Domain name registrations | Quick Scan | We controleren registrar, houder, registratiedatum en of het domein bijna verloopt of in de opzegfase staat. |
+| Merknaam en nagemaakte domeinen | Trade mark registrations | Quick Scan | We zoeken domeinen die op de naam lijken en gebruikt kunnen worden voor nepmail. |
+| Privacy en AVG | Data protection policy | Quick Scan | We zien hoe de websites met cookies omgaan. Cookietoestemming en privacyverklaring zitten in Audit Rapport. |
+| Informatiebeveiligingsbeleid | Security policy | Quick Scan | We kijken of er een meldpunt voor beveiligingslekken is (security.txt). |
+| Datalekken en incidenten | Breach register | Audit Rapport | Met toestemming van de verkoper controleren we of mailadressen van het bedrijf in bekende datalekken staan (alleen aantallen). |
+| Wie van buiten heeft toegang | Contractor or consultant register | Audit Rapport | Met een koppeling alleen-lezen (Microsoft 365 of Google, toestemming verkoper) zien we beheerders, gasten, MFA en oude accounts. |
+
+## Alleen via vragenlijst of documenten van de verkoper
+
+| Onderwerp | In de checklist | Vanaf | Wat we doen |
+|---|---|---|---|
+| Laptops, servers en apparaten | IT hardware inventory | Audit Rapport | Hoeveel laptops, telefoons en servers zijn er, hoe oud zijn ze, en worden ze automatisch bijgewerkt? |
+| Contract met de IT-partner | IT partner agreements | Audit Rapport | Is er een contract met de IT-partner, met afspraken over beschikbaarheid, beveiliging en overdracht bij vertrek? |
+| Contracten voor software en clouddiensten | Software agreements | Audit Rapport | Welke software- en cloudcontracten zijn er? Mogen die mee bij een overname (change of control)? |
+| Eigendom van eigen software | Intellectual Property Schedule | Audit Rapport | Heeft het bedrijf eigen software laten maken? Van wie is de code, en is er een escrowregeling? (We vragen niet om de code zelf.) |
+| ISO-certificaten | ISO standard certifications | Audit Rapport | Heeft het bedrijf een certificaat zoals ISO 27001 of NEN 7510? Wat valt eronder en tot wanneer is het geldig? |
+| Geheimhouding | Confidentiality policies | Audit Rapport | Tekenen medewerkers en leveranciers voor geheimhouding? |
+| Keurmerken en certificaten | Compliance certificates / Accreditation certificates | Audit Rapport | Zijn er keurmerken of verklaringen over beveiliging (ISAE 3402, SOC 2, Digitrust of vergelijkbaar)? |
+| Claims over IT en privacy | Litigation register | Audit Rapport | Lopen er claims of klachten over privacy, een datalek of een IT-storing? |
+| Eerdere pentests en IT-audits | Compliance reports / Audit Reports | Audit Rapport | Is er de afgelopen twee jaar een pentest of IT-audit gedaan? Zijn de punten daaruit opgelost? |
+| NIS2 en sectorregels | Business licences, regulatory approvals or registrations | Audit Rapport | Valt het bedrijf onder NIS2 of andere sectorregels? Is het geregistreerd waar dat moet? |
+| Back-ups en herstel | Business continuity plan | Audit Rapport | Waar staan de back-ups, staat er een kopie los van het netwerk, en wanneer is herstellen voor het laatst getest? |
+| Cyberrisico in het risicoregister | Risk Register | Audit Rapport | Staan cyberrisico’s in het risicoregister, en bespreekt de directie ze? |
+| Cyberverzekering | Insurance reports | Audit Rapport | Is er een cyberverzekering? Wat is het verzekerde bedrag, en zijn er claims ingediend? |
+| Bewustwording bij medewerkers | Staff training | Audit Rapport | Krijgen medewerkers training over phishing en veilig werken? |
+| Regels voor laptops, wachtwoorden en eigen apparaten | Operation manual (staff handbook) | Audit Rapport | Zijn er regels voor wachtwoorden, MFA en werken op eigen apparaten? |

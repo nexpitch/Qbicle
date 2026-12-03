@@ -73,6 +73,9 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     expect(rapport).toContain('Deal Risk Score');
     expect(rapport).toContain('Download voor de dataroom');
     expect(rapport).toContain('Niet gecontroleerd');
+    expect(rapport).toContain('Due-diligencechecklist: IT en security');
+    expect(rapport).toContain('Leveranciers die we van buitenaf zien');
+    expect(rapport).toContain('geregeld in de kluis');
     expect(rapport).toContain('Factuur downloaden');
     const pdf = await web.request(`/audit/d/${dealId}/rapport.pdf`, { headers: { cookie } });
     expect(pdf.headers.get('content-type')).toBe('application/pdf');

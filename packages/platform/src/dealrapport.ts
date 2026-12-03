@@ -1,4 +1,5 @@
 import { buildWebProfiles, type RdapInfo, type ScanReport, type WebProfiel } from '@qbicle/scanner';
+import { bouwDdChecklist, leveranciersVanBuitenaf, type DdPakket, type DdRegel, type Leverancier } from './dealchecklist.ts';
 import { ACTIONS, MODEL_VERSION, score, WEIGHTS, type Finding, type Outcome, type Source } from '@qbicle/score';
 
 /**
@@ -77,6 +78,10 @@ export interface DealRapport {
   domeinen: { domein: string; stand: 'gescand' | 'mislukt' | 'nog bezig'; uitleg: string | null; houder: string | null; registrar: string | null; geregistreerdOp: string | null }[];
   nietGecontroleerd: string[];
   websites: { website: string; hosting: string | null; software: string[] }[];
+  /** IT- en securitypunten uit de due-diligencechecklist, met wat we ermee deden. */
+  ddChecklist: DdRegel[];
+  /** Leveranciers die van buitenaf te zien zijn (registrar, DNS, mail, hosting). */
+  leveranciers: Leverancier[];
 }
 
 /** Uren (laag, hoog) per actie uit het scoremodel. Extra assets met dezelfde actie: +50% per stuk. */
@@ -140,7 +145,7 @@ function tegelVoorFindings(
 
 const euro = (uren: number) => Math.round((uren * HERSTEL_UURTARIEF_EURO) / 50) * 50;
 
-export function bouwDealRapport(domeinen: DealDomeinInvoer[], opts: { now?: Date; doelNaam?: string | null } = {}): DealRapport {
+export function bouwDealRapport(domeinen: DealDomeinInvoer[], opts: { now?: Date; doelNaam?: string | null; pakket?: DdPakket } = {}): DealRapport {
   const klaar = domeinen.filter((d) => d.status === 'klaar' && d.report);
   const reports = klaar.map((d) => d.report!);
   const findings = reports.flatMap((r) => r.findings);
@@ -331,5 +336,7 @@ export function bouwDealRapport(domeinen: DealDomeinInvoer[], opts: { now?: Date
       'Interne netwerken en apparaten: we kijken alleen van buitenaf en proberen niets uit',
     ],
     websites,
+    ddChecklist: bouwDdChecklist(checks, { pakket: opts.pakket ?? 'quick' }),
+    leveranciers: leveranciersVanBuitenaf(reports, domeinen.map((d) => d.rdap), profielen),
   };
 }

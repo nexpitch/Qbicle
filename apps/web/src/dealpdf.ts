@@ -102,6 +102,21 @@ export function dealPdf(deal: Deal, r: DealRapport): Uint8Array {
     );
   }
 
+  if (r.leveranciers?.length) {
+    kop('Leveranciers die we van buitenaf zien');
+    for (const l of r.leveranciers) tekst(`${l.rol}: ${l.naam} (${l.bron})`, { size: 9 });
+  }
+
+  if (r.ddChecklist?.length) {
+    kop('Due-diligencechecklist: IT en security');
+    for (const d of r.ddChecklist) {
+      ruimte(30);
+      tekst(`${d.onderwerp} · ${d.stand}`, { size: 9, bold: true });
+      tekst(`${d.checklist}. ${d.uitleg}`, { size: 8, kleur: '0.31 0.41 0.46' });
+      if ((d.stand === 'opvragen bij verkoper' || d.stand === 'deels') && d.vraag) tekst(`Vraag aan de verkoper: ${d.vraag}`, { size: 8 });
+    }
+  }
+
   kop('Niet gecontroleerd');
   for (const x of r.nietGecontroleerd) tekst(`- ${x}`, { size: 9 });
   y -= 10;

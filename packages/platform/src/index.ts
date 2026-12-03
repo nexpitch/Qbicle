@@ -55,6 +55,7 @@ export * from './startgids.ts';
 export * from './meldingen.ts';
 export * from './deals.ts';
 export * from './dealrapport.ts';
+export * from './dealchecklist.ts';
 export * from './bewaking.ts';
 export * from './dreigingsnieuws.ts';
 export * from './kluis.ts';

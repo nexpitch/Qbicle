@@ -5,6 +5,14 @@ import { LANDEN } from '../landen.ts';
 import { datum, euroKort, FormError, Status, type PageUser } from '../layout.tsx';
 import { STATIC_VERSION } from '../static-version.ts';
 
+const DD_STAND_KIND: Record<string, 'ok' | 'warn' | 'crit' | 'unk' | 'info'> = {
+  gecontroleerd: 'ok',
+  deels: 'info',
+  'niet gecontroleerd': 'unk',
+  'opvragen bij verkoper': 'warn',
+  'geregeld in de kluis': 'ok',
+};
+
 /**
  * Qbicle Audit: een apart product voor M&A, met een eigen ingang (/audit, in productie
  * een eigen subdomein). Eigen kop zonder de menu's van de gewone klantomgeving:
@@ -599,6 +607,72 @@ function RapportWeergave(props: { deal: Deal; rapport: DealRapport }) {
           ))}
         </ul>
       </section>
+
+      {r.leveranciers?.length ? (
+        <section class="card stack">
+          <h2>Leveranciers die we van buitenaf zien</h2>
+          <p class="small muted">Afgeleid uit openbare instellingen. Vergelijk met de leverancierslijst van de verkoper: wie hier staat en daar niet, verdient een vraag.</p>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Rol</th>
+                  <th>Leverancier</th>
+                  <th>Gezien in</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.leveranciers.map((l) => (
+                  <tr>
+                    <td>{l.rol}</td>
+                    <td>{l.naam}</td>
+                    <td class="small">{l.bron}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
+      {r.ddChecklist?.length ? (
+        <section class="card stack">
+          <h2>Due-diligencechecklist: IT en security</h2>
+          <p class="small muted">
+            De IT- en securitypunten uit een gangbare dataroomchecklist. Per punt: wat we van buitenaf zagen, en wat de verkoper nog moet aanleveren. Grijs is niet
+            hetzelfde als in orde.
+          </p>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Onderwerp</th>
+                  <th>Stand</th>
+                  <th>Toelichting</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.ddChecklist.map((d) => (
+                  <tr>
+                    <td>
+                      <b>{d.onderwerp}</b>
+                      <br />
+                      <span class="small muted">{d.checklist}</span>
+                    </td>
+                    <td>
+                      <Status kind={DD_STAND_KIND[d.stand] ?? 'unk'}>{d.stand}</Status>
+                    </td>
+                    <td class="small">
+                      {d.uitleg}
+                      {d.stand === 'opvragen bij verkoper' || d.stand === 'deels' ? (d.vraag ? <span> Vraag: {d.vraag}</span> : null) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
 
       <section class="card stack">
         <h2>Niet gecontroleerd</h2>
