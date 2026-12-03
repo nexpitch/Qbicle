@@ -136,7 +136,7 @@ export function dealPdf(deal: Deal, r: DealRapport): Uint8Array {
   } else {
     for (const c of b.claims) tekst(`${c.uitkomst}: ${c.tekst}`, { size: 9, bold: c.uitkomst === 'tegengesproken' });
     for (const k of b.koppelingen) {
-      tekst(`${k.bron === 'microsoft365' ? 'Microsoft 365' : 'Google Workspace'}${k.test ? ' (testomgeving, nagebootst)' : ''}: ${k.status}${k.gelezenOp ? `, gelezen ${k.gelezenOp.slice(0, 10)}` : ''}${k.door ? `, door ${k.door}` : ''}`, { size: 10, bold: true });
+      tekst(`${k.bron === 'microsoft365' ? 'Microsoft 365' : 'Google Workspace'}${k.test ? ' (testomgeving, nagebootst, telt niet mee)' : ''}: ${k.status}${k.gelezenOp ? `, gelezen ${k.gelezenOp.slice(0, 10)}` : ''}${k.door ? `, door ${k.door}` : ''}`, { size: 10, bold: true });
       for (const c of k.controles) tekst(`${c.titel}: ${c.stand === 'in_orde' ? 'in orde' : c.stand === 'aandacht' ? 'aandacht' : 'niet gecontroleerd'}. ${c.zin}`, { size: 9 });
     }
     for (const x of b.bibliotheken) tekst(`Bibliotheken ${x.applicatie} (${x.soort}${x.door ? `, door ${x.door}` : ''}): ${x.oordeel.zin}`, { size: 9 });

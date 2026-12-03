@@ -657,6 +657,8 @@ export async function saveDealVragenlijst(p: Platform, actor: UserActor, dealId:
     if (!auditKluisAan(row.organization_id)) throw new PlatformError('conflict', 'De vragenlijst staat nog niet aan voor dit account.');
     if (!toegang.ndaGeaccepteerd) throw new PlatformError('geen_toegang', 'Ga eerst akkoord met de geheimhouding.');
     if (toegang.rol !== 'eigenaar' && toegang.rol !== 'verkoper') throw new PlatformError('geen_toegang', 'Alleen de verkoper of de eigenaar van de deal vult de vragenlijst in.');
+    // Eerst de deal vergrendelen: indienen door de verkoper en opslaan door de koperskant lopen nooit door elkaar.
+    await q.query('SELECT 1 FROM deal WHERE id = $1 FOR UPDATE', [dealId]);
     // Heeft de verkoper ingediend, dan wijzigt de koperskant die antwoorden niet meer (ze staan op naam van de verkoper).
     if (toegang.rol !== 'verkoper') {
       const al = await one(q, `SELECT 1 FROM deal_vragenlijst WHERE deal_id = $1 AND ingediend_at IS NOT NULL AND ingediend_rol = 'verkoper' FOR UPDATE`, [dealId]);

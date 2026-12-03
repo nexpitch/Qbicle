@@ -91,6 +91,8 @@ export interface DealDocument {
   /** "mail (rol)". */
   door: string | null;
   doorId: string | null;
+  /** Rol bij het aanleveren (verkoper, eigenaar, meelezer). */
+  rol?: string | null;
   op: Date;
 }
 
@@ -99,6 +101,9 @@ const onderwerpNaam = (id: string) => DD_PUNTEN.find((p) => p.id === id)?.onderw
 export async function uploadDealDocument(p: Platform, actor: UserActor, dealId: string, input: { onderwerp: string; bestand: unknown; bestandnaam: unknown }): Promise<{ id: string }> {
   const onderwerp = input.onderwerp === 'overig' || DD_PUNTEN.some((x) => x.id === input.onderwerp) ? input.onderwerp : null;
   if (!onderwerp) throw new PlatformError('ongeldige_invoer', 'Kies bij welk onderwerp het document hoort.');
+  // Rechten en limiet eerst; pas daarna het (mogelijk zware) uitpakken en controleren.
+  await magToevoegen(p.pool, actor, dealId);
+  await perUur(p.pool, actor.userId, ['deal.document_toegevoegd'], 30, 'een document toegevoegd');
   const doc = controleerDocument(input.bestand, input.bestandnaam);
   return withTransaction(p.pool, async (q) => {
     const d = await magToevoegen(q, actor, dealId);
@@ -122,13 +127,13 @@ export async function listDealDocumenten(p: Platform, userId: string, dealId: st
 }
 
 async function documentenVan(q: Queryable, dealId: string): Promise<DealDocument[]> {
-  const rows = await many<{ id: string; onderwerp: string; bestandsnaam: string; bytes: number; sha256: string; door: string | null; geupload_door: string | null; created_at: Date }>(
+  const rows = await many<{ id: string; onderwerp: string; bestandsnaam: string; bytes: number; sha256: string; door: string | null; geupload_door: string | null; rol: string | null; created_at: Date }>(
     q,
-    `SELECT d.id, d.onderwerp, d.bestandsnaam, d.bytes, d.sha256, ${DOOR_SQL('geupload_door', 'd')} AS door, d.geupload_door, d.created_at
+    `SELECT d.id, d.onderwerp, d.bestandsnaam, d.bytes, d.sha256, ${DOOR_SQL('geupload_door', 'd')} AS door, d.geupload_door, d.rol, d.created_at
        FROM deal_document d WHERE d.deal_id = $1 ORDER BY d.created_at`,
     [dealId],
   );
-  return rows.map((r) => ({ id: r.id, onderwerp: r.onderwerp, onderwerpNaam: onderwerpNaam(r.onderwerp), bestandsnaam: r.bestandsnaam, bytes: r.bytes, sha256: r.sha256, door: r.door, doorId: r.geupload_door, op: r.created_at }));
+  return rows.map((r) => ({ id: r.id, onderwerp: r.onderwerp, onderwerpNaam: onderwerpNaam(r.onderwerp), bestandsnaam: r.bestandsnaam, bytes: r.bytes, sha256: r.sha256, door: r.door, doorId: r.geupload_door, rol: r.rol, op: r.created_at }));
 }
 
 export async function downloadDealDocument(p: Platform, actor: UserActor, dealId: string, documentId: string): Promise<{ bestand: Buffer; mime: string; naam: string }> {
@@ -239,16 +244,23 @@ async function echteDomeinen(p: Platform, dealId: string, domeinen: string[]): P
   return bewezen;
 }
 
-/** State voor de terugkeer van Microsoft: gebonden aan deal én gebruiker, met handtekening. */
-export function kluisM365State(dealId: string, userId: string, geheim: string = koppelGeheim()): string {
-  const sig = createHmac('sha256', geheim).update(`${STATE_LABEL}:${dealId}:${userId}`).digest('base64url').slice(0, 32);
-  return `${dealId}.${userId}.${sig}`;
+/** Zo lang is een toestemmingslink geldig (doorsturen naar de IT-beheerder past daarbinnen). */
+export const M365_STATE_MINUTEN = 60;
+
+/** State voor de terugkeer van Microsoft: gebonden aan deal, gebruiker en tijdstip, met handtekening. */
+export function kluisM365State(dealId: string, userId: string, geheim: string = koppelGeheim(), nu: Date = new Date()): string {
+  const t = Math.floor(nu.getTime() / 1000).toString(36);
+  const sig = createHmac('sha256', geheim).update(`${STATE_LABEL}:${dealId}:${userId}:${t}`).digest('base64url').slice(0, 32);
+  return `${dealId}.${userId}.${t}.${sig}`;
 }
 
-export function kluisM365StateOk(state: string, userId: string, geheim: string = koppelGeheim()): string | null {
-  const [dealId, uid] = state.split('.');
-  if (!dealId || !uid || !isUuid(dealId) || uid !== userId) return null;
-  const a = Buffer.from(kluisM365State(dealId, userId, geheim));
+export function kluisM365StateOk(state: string, userId: string, geheim: string = koppelGeheim(), nu: Date = new Date()): string | null {
+  const [dealId, uid, t, rest] = state.split('.');
+  if (!dealId || !uid || !t || !rest || !isUuid(dealId) || uid !== userId || !/^[0-9a-z]{1,10}$/.test(t)) return null;
+  const sec = parseInt(t, 36);
+  const leeftijd = nu.getTime() / 1000 - sec;
+  if (!(leeftijd >= -60 && leeftijd <= M365_STATE_MINUTEN * 60)) return null;
+  const a = Buffer.from(kluisM365State(dealId, userId, geheim, new Date(sec * 1000)));
   const b = Buffer.from(state);
   return a.length === b.length && timingSafeEqual(a, b) ? dealId : null;
 }
@@ -263,6 +275,7 @@ export interface DealKoppeling {
   gelezenOp: Date | null;
   door?: string | null;
   doorId?: string | null;
+  rol?: string | null;
 }
 
 async function bewaarKoppeling(
@@ -427,10 +440,11 @@ export async function stopDealKoppeling(p: Platform, actor: UserActor, dealId: s
   });
 }
 
-function koppelingUit(r: { bron: KluisBron; status: DealKoppeling['status']; tenantNaam?: string | null; tenant_naam?: string | null; melding: string | null; controles: unknown; test: boolean; gelezen_at: Date | null; door_tekst?: string | null; door?: string | null }): DealKoppeling {
+function koppelingUit(r: { bron: KluisBron; status: DealKoppeling['status']; tenantNaam?: string | null; tenant_naam?: string | null; melding: string | null; controles: unknown; test: boolean; gelezen_at: Date | null; door_tekst?: string | null; door?: string | null; rol?: string | null }): DealKoppeling {
   return {
     door: r.door_tekst ?? null,
     doorId: r.door ?? null,
+    rol: r.rol ?? null,
     bron: r.bron,
     status: r.status,
     tenantNaam: r.tenantNaam ?? r.tenant_naam ?? null,
@@ -442,9 +456,9 @@ function koppelingUit(r: { bron: KluisBron; status: DealKoppeling['status']; ten
 }
 
 async function koppelingenVan(q: Queryable, dealId: string): Promise<DealKoppeling[]> {
-  const rows = await many<{ bron: KluisBron; status: DealKoppeling['status']; tenant_naam: string | null; melding: string | null; controles: unknown; test: boolean; gelezen_at: Date | null; door: string | null; door_tekst: string | null }>(
+  const rows = await many<{ bron: KluisBron; status: DealKoppeling['status']; tenant_naam: string | null; melding: string | null; controles: unknown; test: boolean; gelezen_at: Date | null; door: string | null; rol: string | null; door_tekst: string | null }>(
     q,
-    `SELECT k.bron, k.status, k.tenant_naam, k.melding, k.controles, k.test, k.gelezen_at, k.door, ${DOOR_SQL('door', 'k')} AS door_tekst FROM deal_koppeling k WHERE k.deal_id = $1 ORDER BY k.bron`,
+    `SELECT k.bron, k.status, k.tenant_naam, k.melding, k.controles, k.test, k.gelezen_at, k.door, k.rol, ${DOOR_SQL('door', 'k')} AS door_tekst FROM deal_koppeling k WHERE k.deal_id = $1 ORDER BY k.bron`,
     [dealId],
   );
   return rows.map(koppelingUit);
@@ -461,6 +475,7 @@ export interface DealBibliotheek {
   op: Date;
   door?: string | null;
   doorId?: string | null;
+  rol?: string | null;
 }
 
 export async function uploadDealBibliotheek(
@@ -515,12 +530,12 @@ export async function deleteDealBibliotheek(p: Platform, actor: UserActor, dealI
 }
 
 async function bibliothekenVan(q: Queryable, dealId: string): Promise<DealBibliotheek[]> {
-  const rows = await many<{ id: string; applicatie: string; bestandsnaam: string; soort: string; pakketten: Pakket[]; kwetsbaar: Kwetsbaarheid[] | null; created_at: Date; door: string | null; door_tekst: string | null }>(
+  const rows = await many<{ id: string; applicatie: string; bestandsnaam: string; soort: string; pakketten: Pakket[]; kwetsbaar: Kwetsbaarheid[] | null; created_at: Date; door: string | null; rol: string | null; door_tekst: string | null }>(
     q,
-    `SELECT b.id, b.applicatie, b.bestandsnaam, b.soort, b.pakketten, b.kwetsbaar, b.created_at, b.door, ${DOOR_SQL('door', 'b')} AS door_tekst FROM deal_bibliotheek b WHERE b.deal_id = $1 ORDER BY b.created_at`,
+    `SELECT b.id, b.applicatie, b.bestandsnaam, b.soort, b.pakketten, b.kwetsbaar, b.created_at, b.door, b.rol, ${DOOR_SQL('door', 'b')} AS door_tekst FROM deal_bibliotheek b WHERE b.deal_id = $1 ORDER BY b.created_at`,
     [dealId],
   );
-  return rows.map((r) => ({ id: r.id, applicatie: r.applicatie, bestandsnaam: r.bestandsnaam, soort: r.soort, oordeel: beoordeelBibliotheken(r.pakketten, r.kwetsbaar), op: r.created_at, door: r.door_tekst, doorId: r.door }));
+  return rows.map((r) => ({ id: r.id, applicatie: r.applicatie, bestandsnaam: r.bestandsnaam, soort: r.soort, oordeel: beoordeelBibliotheken(r.pakketten, r.kwetsbaar), op: r.created_at, door: r.door_tekst, doorId: r.door, rol: r.rol }));
 }
 
 // --- Alles bij elkaar (voor de vragenlijst en het rapport) -------------------
@@ -538,12 +553,13 @@ export async function getDealBewijs(p: Platform, userId: string, dealId: string)
   const b = await dealBewijsIntern(p.pool, dealId);
   if (d.toegang.rol !== 'verkoper') return b;
   // De verkoper ziet niet wie er aan de koperskant meekijkt, en ook geen documenten die de koperskant zelf in de kluis zette.
-  const vanVerkoper = (door: string | null | undefined) => Boolean(door?.endsWith('(verkoper)'));
-  const masker = <T extends { door?: string | null; doorId?: string | null }>(x: T): T => (vanVerkoper(x.door) ? x : { ...x, door: 'koperskant', doorId: null });
+  // Op de vastgelegde rol, niet op de tekst van het label.
+  const vanVerkoper = (x: { rol?: string | null }) => x.rol === 'verkoper';
+  const masker = <T extends { door?: string | null; doorId?: string | null; rol?: string | null }>(x: T): T => (vanVerkoper(x) ? x : { ...x, door: 'koperskant', doorId: null });
   return {
-    documenten: b.documenten.filter((x) => vanVerkoper(x.door)),
+    documenten: b.documenten.filter(vanVerkoper),
     koppelingen: b.koppelingen.map(masker),
-    bibliotheken: b.bibliotheken.map(masker),
+    bibliotheken: b.bibliotheken.filter(vanVerkoper),
     verwijderd: b.verwijderd,
   };
 }

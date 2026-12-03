@@ -145,7 +145,13 @@ export function pdfRisico(buf: Buffer): string | null {
   const delen = [ruw];
   let uitgepakt = 0;
   for (const m of ruw.matchAll(/<<([^]{0,2000}?)>>\s*stream\r?\n/g)) {
-    if (!/\/ObjStm/.test(m[1]!) || !/\/FlateDecode/.test(m[1]!)) continue;
+    const dict = m[1]!.replace(/#([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+    if (!/\/ObjStm\b/.test(dict)) continue;
+    // Alleen een objectstroom met precies /FlateDecode en zonder extra parameters kunnen we lezen.
+    // Een ander filter, een filterlijst of een predictor: niet te controleren, dus weigeren.
+    const filter = dict.match(/\/Filter\s*(\[[^\]]*\]|\/[A-Za-z0-9]+)/)?.[1] ?? null;
+    if (filter === null) continue; // ongecomprimeerd: staat al in de ruwe tekst
+    if (filter !== '/FlateDecode' || /\/DecodeParms\b/.test(dict)) return 'Deze pdf kunnen we niet volledig controleren. Druk hem opnieuw af als pdf en upload dat.';
     const start = m.index! + m[0].length;
     const eind = ruw.indexOf('endstream', start);
     if (eind < 0) return 'Het bestand is geen geldige pdf.';

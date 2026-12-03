@@ -112,6 +112,13 @@ describe('bewijs: documenten', () => {
     const stroom = deflateSync(Buffer.from('<< /Names << /EmbeddedFiles 5 0 R >> >>'));
     const objStm = Buffer.concat([Buffer.from(`%PDF-1.7\n4 0 obj << /Type /ObjStm /Filter /FlateDecode /Length ${stroom.length} >> stream\n`), stroom, Buffer.from('\nendstream endobj')]);
     expect(pdfRisico(objStm)).toMatch(/ingesloten/);
+    // Objectstromen die we niet kunnen lezen: weigeren in plaats van overslaan.
+    const stm = (dict: string) => Buffer.from(`%PDF-1.7\n4 0 obj << /Type /ObjStm ${dict} /Length 4 >> stream\nabcd\nendstream endobj`);
+    expect(pdfRisico(stm('/Filter /ASCIIHexDecode'))).toMatch(/niet volledig/);
+    expect(pdfRisico(stm('/Filter /LZWDecode'))).toMatch(/niet volledig/);
+    expect(pdfRisico(stm('/Filter [/FlateDecode /ASCII85Decode]'))).toMatch(/niet volledig/);
+    expect(pdfRisico(stm('/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 5 >>'))).toMatch(/niet volledig/);
+    expect(pdfRisico(Buffer.from('%PDF-1.7\n4 0 obj << /Type /Obj#53tm /Filter /RunLengthDecode /Length 4 >> stream\nabcd\nendstream endobj'))).toMatch(/niet volledig/);
     expect(() => controleerDocument(b64('%PDF-1.4\n<< /AA << /O << /S /JavaScript >> >> >>'), 'a.pdf')).toThrow(/JavaScript/);
   });
 
@@ -181,6 +188,11 @@ describe('bewijs: koppeling alleen-lezen', () => {
     expect(kluisM365StateOk(s, DEAL, 'geheim')).toBeNull();
     expect(kluisM365StateOk(s.slice(0, -1) + (s.endsWith('A') ? 'B' : 'A'), USER, 'geheim')).toBeNull();
     expect(kluisM365StateOk(s, USER, 'ander')).toBeNull();
+    // Na een uur verlopen.
+    const toen = new Date('2026-12-03T10:00:00Z');
+    const oud = kluisM365State(DEAL, USER, 'geheim', toen);
+    expect(kluisM365StateOk(oud, USER, 'geheim', new Date('2026-12-03T10:59:00Z'))).toBe(DEAL);
+    expect(kluisM365StateOk(oud, USER, 'geheim', new Date('2026-12-03T11:01:00Z'))).toBeNull();
   });
 
   it('eigendomsbewijs: alleen domeinen met het juiste TXT-record tellen; DNS-fout telt nooit', async () => {

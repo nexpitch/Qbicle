@@ -1498,7 +1498,7 @@ function BewijsRapport(props: { r: DealRapport; dealId: string }) {
         <div class="stack">
           <h3>
             {BRON_NAAM[k.bron]}
-            {k.test ? ' (testomgeving, nagebootste gegevens)' : ''}
+            {k.test ? ' (testomgeving, nagebootste gegevens, telt niet mee)' : ''}
           </h3>
           <KoppelStand k={{ ...k, gelezenOp: k.gelezenOp ? new Date(k.gelezenOp) : null }} />
         </div>

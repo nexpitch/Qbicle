@@ -174,7 +174,8 @@ export function bouwDealRapport(
 ): DealRapport {
   const klaar = domeinen.filter((d) => d.status === 'klaar' && d.report);
   const b = opts.bewijs ?? { documenten: [], koppelingen: [], bibliotheken: [], verwijderd: 0 };
-  const gelezen = b.koppelingen.filter((k) => k.status === 'gelezen');
+  // Nagebootste koppelingen (testomgeving) tellen nooit mee als meting: alleen beweren wat we echt lazen.
+  const gelezen = b.koppelingen.filter((k) => k.status === 'gelezen' && !k.test);
   const bibliotheken = b.bibliotheken.map((x) => ({ applicatie: x.applicatie, soort: x.soort, bestandsnaam: x.bestandsnaam, oordeel: x.oordeel, op: x.op.toISOString(), door: x.door ?? null }));
   const claims = opts.vragenlijst ? toetsClaims(opts.vragenlijst.invoer.antwoorden, gelezen.flatMap((k) => k.controles)) : [];
   const reports = klaar.map((d) => d.report!);

@@ -216,7 +216,9 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
 
     const metBewijs = await (await web.request(`/audit/d/${dealId}`, { headers: { cookie } })).text();
     expect(metBewijs).toContain('Bewijs in de kluis');
-    expect(metBewijs).toContain('Antwoorden getoetst met de koppeling');
+    // Een nagebootste koppeling (testomgeving) telt niet mee als bewijs voor de antwoorden.
+    expect(metBewijs).toContain('testomgeving, nagebootste gegevens, telt niet mee');
+    expect(metBewijs).not.toContain('Antwoorden getoetst met de koppeling');
     expect(metBewijs).toContain('bewijs aangeleverd');
     expect(metBewijs).toContain('ghostscript-js (AGPL-3.0)');
     expect(metBewijs).toContain('polis cyber.pdf');
