@@ -96,7 +96,7 @@ echo "Bonjour-aankondigingen verzamelen (ongeveer 15 seconden)..."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # Elke dns-sd-vraag loopt tot hij gestopt wordt; daarom na een paar seconden stoppen.
-listen() { local secs="$1" out="$2"; shift 2; "$@" > "$out" 2>/dev/null & local pid=$!; sleep "$secs"; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; }
+listen() { local secs="$1" out="$2"; shift 2; "$@" > "$out" 2>/dev/null & local pid=$!; sleep "$secs"; kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; return 0; }
 listen 4 "$tmp/types" dns-sd -B _services._dns-sd._udp local.
 n=0
 for t in $(awk '$2=="Add" && NF>=7 { split($6, a, "."); print $7 "." a[1] }' "$tmp/types" | grep -E '^_[A-Za-z0-9-]+\._(tcp|udp)$' | sort -u | head -40); do
