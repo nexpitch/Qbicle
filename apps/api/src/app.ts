@@ -489,6 +489,22 @@ async function wpJson(c: Context): Promise<Record<string, unknown>> {
   }
 }
 
+/**
+ * Hooguit een paar grote uploads tegelijk per proces (lezen, base64, uitpakken kosten geheugen en CPU).
+ * Daarboven direct 503, vóórdat de aanvraag wordt ingelezen.
+ */
+const MAX_UPLOADS_TEGELIJK = 3;
+let uploadsBezig = 0;
+const uploadPlek: MiddlewareHandler = async (c, next) => {
+  if (uploadsBezig >= MAX_UPLOADS_TEGELIJK) return c.json({ fout: 'druk', bericht: 'Het is even druk. Probeer het over een minuut opnieuw.' }, 503);
+  uploadsBezig++;
+  try {
+    await next();
+  } finally {
+    uploadsBezig--;
+  }
+};
+
 /** Grens op de grootte van de aanvraag, vóórdat we iets in het geheugen lezen. */
 const grens = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ fout: 'te_groot', bericht: 'Het bestand is te groot.' }, 413) });
 
@@ -1204,7 +1220,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     await saveDealKoperPlan(p, user(c), param(c, 'deal'), await body(c, schemas.dealVragenlijst));
     return c.json({ bericht: 'Opgeslagen.' });
   });
-  v1.post('/audit/deals/:deal/documenten', requireUser, grens(7_200_000), async (c) => {
+  v1.post('/audit/deals/:deal/documenten', requireUser, uploadPlek, grens(7_200_000), async (c) => {
     const input = await body(c, schemas.dealDocument);
     const r = await uploadDealDocument(p, user(c), param(c, 'deal'), { onderwerp: input.onderwerp, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null });
     return c.json({ id: r.id, bericht: 'Document in de kluis gezet.' }, 201);
@@ -1213,7 +1229,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     await deleteDealDocument(p, user(c), param(c, 'deal'), param(c, 'doc'));
     return c.body(null, 204);
   });
-  v1.post('/audit/deals/:deal/bibliotheken', requireUser, grens(4_300_000), async (c) => {
+  v1.post('/audit/deals/:deal/bibliotheken', requireUser, uploadPlek, grens(4_300_000), async (c) => {
     const input = await body(c, schemas.dealBibliotheek);
     const r = await uploadDealBibliotheek(p, user(c), param(c, 'deal'), { applicatie: input.applicatie, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null, osv: Boolean(input.osv) });
     return c.json({ id: r.id, bericht: `Gelezen: ${r.oordeel.zin}` }, 201);

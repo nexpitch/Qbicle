@@ -18,7 +18,7 @@ import {
   type KluisControle,
 } from '../src/dealbewijs.ts';
 import { bouwDealRapport } from '../src/dealrapport.ts';
-import { bewezenDealDomeinen, tenantVanDomein, kluisDomeinRecord, kluisKoppelModus, kluisM365State, kluisM365StateOk } from '../src/dealkluis.ts';
+import { bewezenDealDomeinen, tenantVanDomein, toestemmingNaAanmaken, kluisDomeinRecord, kluisKoppelModus, kluisM365State, kluisM365StateOk } from '../src/dealkluis.ts';
 import { beoordeelVolwassenheid, beoordeelVragenlijst, leesVragenlijst } from '../src/dealvragenlijst.ts';
 
 const b64 = (s: string | Buffer) => Buffer.from(s).toString('base64');
@@ -102,6 +102,11 @@ describe('bewijs: documenten', () => {
     expect(officeRisico(zip([{ naam: 'xl/worksheets/sheet1.xml', inhoud: "<c><f>cmd|' /c calc'!A0</f></c>" }]))).toMatch(/internet/);
     expect(officeRisico(zip([{ naam: 'xl/connections.xml', inhoud: '<connections/>' }]))).toMatch(/internet/);
     expect(officeRisico(zip([{ naam: 'xl/externalLinks/externalLink1.xml', inhoud: '<x/>' }]))).toMatch(/internet/);
+    // Ander voorvoegsel voor dezelfde namespace, en onderdelen buiten word/document.xml.
+    expect(officeRisico(zip([{ naam: 'word/document.xml', inhoud: '<x:instrText> INCLUDEPICTURE "http://x.example/p" </x:instrText>' }]))).toMatch(/internet/);
+    expect(officeRisico(zip([{ naam: 'word/glossary/document.xml', inhoud: '<w:instrText> DDEAUTO x </w:instrText>' }]))).toMatch(/internet/);
+    expect(officeRisico(zip([{ naam: 'word/document.xml', inhoud: "<w:fldSimple x:instr='INCLUDETEXT a'/>" }]))).toMatch(/internet/);
+    expect(officeRisico(zip([{ naam: 'xl/worksheets/sheet1.xml', inhoud: "<x:c><x:f>cmd|' /c calc'!A0</x:f></x:c>" }]))).toMatch(/internet/);
   });
 
   it('weigert pdf met JavaScript, starten of ingesloten bestanden, ook verstopt', () => {
@@ -123,6 +128,12 @@ describe('bewijs: documenten', () => {
     const js = deflateSync(Buffer.from('<< /OpenAction << /S /JavaScript /JS (x) >> >>'));
     const opgevuld = Buffer.concat([Buffer.from(`%PDF-1.7\n4 0 obj << /Type /ObjStm /Pad (${'A'.repeat(5000)}) /Filter /FlateDecode /Length ${js.length} >> stream\n`), js, Buffer.from('\nendstream endobj')]);
     expect(pdfRisico(opgevuld)).toMatch(/JavaScript/);
+    // Filter via een verwijzing, of een objectstroom zonder /Type (alleen /N en /First): weigeren of lezen.
+    expect(pdfRisico(Buffer.concat([Buffer.from(`%PDF-1.7\n4 0 obj << /Type /ObjStm /N 1 /First 4 /Filter 9 0 R /Length ${js.length} >> stream\n`), js, Buffer.from('\nendstream endobj')]))).toMatch(/niet volledig/);
+    expect(pdfRisico(Buffer.concat([Buffer.from(`%PDF-1.7\n4 0 obj << /N 1 /First 4 /Filter /FlateDecode /Length ${js.length} >> stream\n`), js, Buffer.from('\nendstream endobj')]))).toMatch(/JavaScript/);
+    expect(pdfRisico(Buffer.from(`%PDF-1.7\n4 0 obj << /N 1 /First 4 /Filter /LZWDecode /Length 4 >> stream\nabcd\nendstream endobj`))).toMatch(/niet volledig/);
+    // Een gewone afbeelding met /N (kleurprofiel) en een ander filter is geen objectstroom.
+    expect(pdfRisico(Buffer.from(`%PDF-1.7\n5 0 obj << /N 3 /Filter /DCTDecode /Length 4 >> stream\nabcd\nendstream endobj`))).toBeNull();
     // /ObjStm genoemd maar geen stroom gelezen: weigeren.
     expect(pdfRisico(Buffer.from('%PDF-1.7\n4 0 obj << /Type /ObjStm /Filter /FlateDecode >> endobj'))).toMatch(/niet volledig/);
   });
@@ -140,6 +151,16 @@ describe('bewijs: documenten', () => {
     expect(auditKluisAan(DEAL, { QBICLE_AUDIT_KLUIS: 'aan' })).toBe(true);
     expect(auditKluisAan(DEAL, { QBICLE_AUDIT_KLUIS: `x, ${DEAL}` })).toBe(true);
     expect(auditKluisAan(DEAL, { QBICLE_AUDIT_KLUIS: 'x' })).toBe(false);
+  });
+
+  it('Microsoft: alleen lezen met een toestemming van na het aanmaken van de deal', async () => {
+    const id = '11111111-2222-4333-8444-555555555555';
+    const deal = new Date('2026-12-03T10:00:00Z');
+    const met = (tijden: string[]) => ({ alles: async () => tijden.map((t) => ({ createdDateTime: t })) }) as never;
+    await expect(toestemmingNaAanmaken(met(['2026-12-03T11:00:00Z']), id, deal)).resolves.toBeUndefined();
+    await expect(toestemmingNaAanmaken(met(['2026-11-01T11:00:00Z']), id, deal)).rejects.toThrow(/toestemming/);
+    await expect(toestemmingNaAanmaken(met([]), id, deal)).rejects.toThrow(/toestemming/);
+    await expect(toestemmingNaAanmaken(met(['2026-12-03T11:00:00Z']), 'geen-id', deal)).rejects.toThrow();
   });
 
   it('Microsoft: tenant van een domein uit de openbare configuratie, fout = onbekend', async () => {
@@ -212,10 +233,10 @@ describe('bewijs: koppeling alleen-lezen', () => {
     const records = new Map<string, string[]>();
     const dns = { resolveTxt: async (n: string) => { if (n.includes('kapot')) throw new Error('SERVFAIL'); return records.get(n) ?? []; } };
     const a = kluisDomeinRecord(DEAL, 'doel.nl', 'geheim');
-    expect(a.naam).toBe('_qbicle-audit.doel.nl');
+    expect(a.naam).toBe('_qbicle-verificatie.doel.nl');
     expect(kluisDomeinRecord(USER, 'doel.nl', 'geheim').waarde).not.toBe(a.waarde);
     records.set(a.naam, [`"${a.waarde}"`]);
-    records.set('_qbicle-audit.ander.nl', [kluisDomeinRecord(USER, 'ander.nl', 'geheim').waarde]);
+    records.set('_qbicle-verificatie.ander.nl', [kluisDomeinRecord(USER, 'ander.nl', 'geheim').waarde]);
     expect(await bewezenDealDomeinen({ dns }, DEAL, ['doel.nl', 'ander.nl', 'kapot.nl'], 'geheim')).toEqual(['doel.nl']);
   });
 

@@ -101,7 +101,7 @@ export function officeRisico(buf: Buffer): string | null {
     if (buf.subarray(lokaal + 30, lokaal + 30 + lokaalNaamLen).toString('utf8').toLowerCase() !== naam) return ongeldig;
     if (/vbaproject\.bin$|vbadata\.xml$|\/embeddings\/|oleobject|\/activex\//.test(naam)) return 'Upload Word- of Excel-bestanden zonder macro’s of ingesloten objecten (sla op als pdf als je twijfelt).';
     if (/^xl\/connections\.xml$|^xl\/externallinks\/|^xl\/querytables\//.test(naam)) return NAAR_BUITEN;
-    const inhoud = naam.endsWith('.rels') || /^word\/[^/]+\.xml$|^xl\/worksheets\/[^/]+\.xml$/.test(naam);
+    const inhoud = naam.endsWith('.rels') || /^(word|xl)\/.+\.xml$/.test(naam);
     if (inhoud) {
       // Te groot om te controleren = weigeren, niet overslaan.
       const max = naam.endsWith('.rels') ? 1_000_000 : 20_000_000;
@@ -121,10 +121,10 @@ export function officeRisico(buf: Buffer): string | null {
       if (/TargetMode\s*=\s*["']External["']/i.test(xml)) return NAAR_BUITEN;
       if (naam.startsWith('word/')) {
         // Veldcodes kunnen over meerdere stukjes tekst verdeeld zijn: eerst samenvoegen.
-        const velden = [...xml.matchAll(/<w:instrText[^>]*>([^<]*)<\/w:instrText>/g)].map((m) => m[1]).join('') + ' ' + [...xml.matchAll(/w:instr\s*=\s*"([^"]*)"/g)].map((m) => m[1]).join(' ');
+        const velden = [...xml.matchAll(/<(?:[\w.-]+:)?instrText\b[^>]*>([^<]*)<\/(?:[\w.-]+:)?instrText>/g)].map((m) => m[1]).join('') + ' ' + [...xml.matchAll(/(?:[\w.-]+:)?instr\s*=\s*["']([^"']*)["']/g)].map((m) => m[1]).join(' ');
         if (/\b(INCLUDEPICTURE|INCLUDETEXT|LINK|IMPORT|DDE|DDEAUTO)\b/i.test(velden)) return NAAR_BUITEN;
       }
-      if (naam.startsWith('xl/worksheets/') && /<f\b[^>]*>[^<]*\|[^<]*!/.test(xml)) return NAAR_BUITEN;
+      if (naam.startsWith('xl/') && /<(?:[\w.-]+:)?f\b[^>]*>[^<]*\|[^<]*!/.test(xml)) return NAAR_BUITEN;
     }
     pos += 46 + naamLen + extraLen + commentLen;
   }
@@ -171,13 +171,17 @@ export function pdfRisico(buf: Buffer): string | null {
     const eind = ruw.indexOf('endstream', data);
     if (eind < 0) return ongeldig;
     pos = vorigeEind = eind + 9;
-    if (!/\/ObjStm\b/.test(dict)) continue;
-    objStms++;
-    // Alleen een objectstroom met precies /FlateDecode en zonder extra parameters kunnen we lezen.
-    // Een ander filter, een filterlijst of een predictor: niet te controleren, dus weigeren.
-    const filter = dict.match(/\/Filter\s*(\[[^\]]*\]|\/[A-Za-z0-9]+)/)?.[1] ?? null;
-    if (filter === null) continue; // ongecomprimeerd: staat al in de ruwe tekst
-    if (filter !== '/FlateDecode' || /\/DecodeParms\b/.test(dict)) return nietTeLezen;
+    // Een objectstroom herkennen we aan /ObjStm of aan /First (lezers kijken alleen naar /N en /First;
+    // /N alleen komt ook in kleurprofielen voor).
+    const metNaam = /\/ObjStm\b/.test(dict);
+    if (!metNaam && !/\/First\b/.test(dict)) continue;
+    if (metNaam) objStms++;
+    // Alleen een objectstroom met precies een directe /FlateDecode en zonder parameters kunnen we lezen.
+    // Een ander filter, een filterlijst, een verwijzing (9 0 R) of een predictor: weigeren.
+    if (/\/DecodeParms\b|\/DP\b/.test(dict)) return nietTeLezen;
+    const filters = dict.match(/\/Filter\b/g)?.length ?? 0;
+    if (filters > 1 || (filters === 1 && !/\/Filter\s*\/FlateDecode\b/.test(dict))) return nietTeLezen;
+    if (!/\/Filter\b/.test(dict)) continue; // ongecomprimeerd: staat al in de ruwe tekst
     try {
       const s = inflateSync(buf.subarray(data, eind), { maxOutputLength: 10_000_000 }).toString('latin1');
       uitgepakt += s.length;

@@ -192,9 +192,9 @@ export async function createDeal(
 }
 
 /** Toegang tot een deal, voor de andere Audit-modules (bewijs in de kluis). */
-export async function dealToegangIntern(q: Queryable, userId: string, dealId: string): Promise<{ organizationId: string; domeinen: string[]; toegang: DealToegang }> {
+export async function dealToegangIntern(q: Queryable, userId: string, dealId: string): Promise<{ organizationId: string; domeinen: string[]; aangemaaktOp: Date; toegang: DealToegang }> {
   const { row, toegang } = await dealAccess(q, userId, dealId);
-  return { organizationId: row.organization_id, domeinen: row.target_domains, toegang };
+  return { organizationId: row.organization_id, domeinen: row.target_domains, aangemaaktOp: row.created_at, toegang };
 }
 
 async function dealAccess(q: Queryable, userId: string, dealId: string): Promise<{ row: DealRow; toegang: DealToegang }> {
@@ -414,6 +414,8 @@ async function purgeDeal(q: Queryable, dealId: string): Promise<void> {
   await q.query('DELETE FROM deal_document WHERE deal_id = $1', [dealId]);
   await q.query('DELETE FROM deal_koppeling WHERE deal_id = $1', [dealId]);
   await q.query('DELETE FROM deal_bibliotheek WHERE deal_id = $1', [dealId]);
+  // Vrije tekst uit oudere logregels (namen van applicaties) wissen: alles van de deal verdwijnt.
+  await q.query(`UPDATE audit_log SET detail = detail - 'applicatie' WHERE subject = $1 AND detail ? 'applicatie'`, [dealId]);
   await q.query('DELETE FROM deal_scan WHERE deal_id = $1', [dealId]);
   await q.query('DELETE FROM deal_invite WHERE deal_id = $1', [dealId]);
   await q.query('DELETE FROM deal_member WHERE deal_id = $1', [dealId]);

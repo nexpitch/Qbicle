@@ -212,6 +212,8 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     const bib = await post(`/api/v1/audit/deals/${dealId}/bibliotheken`, { applicatie: 'Klantportaal', bestand: Buffer.from(JSON.stringify(lock)).toString('base64'), bestandnaam: 'package-lock.json' }, verkoper);
     expect(bib.status).toBe(201);
     expect(((await bib.json()) as any).bericht).toContain('2 bibliotheken');
+    // Geen vrije tekst (naam van de applicatie) in het logboek.
+    expect(await one(p.pool, `SELECT 1 FROM audit_log WHERE subject = $1 AND detail::text LIKE '%Klantportaal%'`, [dealId])).toBeFalsy();
     expect((await post(`/api/v1/audit/deals/${dealId}/bibliotheken`, { applicatie: 'Klantportaal', bestand: Buffer.from('<?php echo 1;').toString('base64'), bestandnaam: 'index.php' }, verkoper)).status).toBe(400);
 
     const metBewijs = await (await web.request(`/audit/d/${dealId}`, { headers: { cookie } })).text();
@@ -253,15 +255,17 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     // Echte koppeling: pas na het TXT-record op een dealdomein (eigendomsbewijs).
     Object.assign(process.env, { QBICLE_AUDIT_ECHTE_KOPPELINGEN: 'aan', QBICLE_ECHTE_KOPPELINGEN: 'google-workspace', QBICLE_AUDIT_GOOGLE_SLEUTEL: '{"type":"geen"}' });
     try {
+      // Een echte koppeling start alleen de verkoper, nooit de koperskant.
+      expect((await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, cookie)).status).toBe(403);
       const zonderTxt = await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, verkoper);
       expect(zonderTxt.status).toBe(409);
       expect(((await zonderTxt.json()) as any).bericht).toContain('TXT-record');
       // Ook een mislukte eigendomscontrole staat in het logboek (en telt mee in de limiet per uur).
       expect(await one(p.pool, `SELECT 1 FROM audit_log WHERE action = 'deal.koppeling_mislukt' AND subject = $1 AND detail->>'reden' = 'geen eigendomsbewijs'`, [dealId])).toBeTruthy();
       const stap = await (await web.request(`/audit/d/${dealId}/bewijs`, { headers: { cookie: verkoper } })).text();
-      const waarde = stap.match(/qbicle-audit=[0-9a-f]{32}/)![0];
-      expect(stap).toContain('_qbicle-audit.doel.nl');
-      p.dns.set('_qbicle-audit.doel.nl', [waarde]);
+      const waarde = stap.match(/qbicle=[0-9a-f]{32}/)![0];
+      expect(stap).toContain('_qbicle-verificatie.doel.nl');
+      p.dns.set('_qbicle-verificatie.doel.nl', [waarde]);
       // Geen orakel: een beheerder van een ander bedrijf proberen we niet eens.
       const ander = await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@ander.nl' }, verkoper);
       expect(ander.status).toBe(400);

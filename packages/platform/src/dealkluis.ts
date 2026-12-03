@@ -108,6 +108,7 @@ export async function uploadDealDocument(p: Platform, actor: UserActor, dealId: 
   const doc = controleerDocument(input.bestand, input.bestandnaam);
   return withTransaction(p.pool, async (q) => {
     const d = await magToevoegen(q, actor, dealId);
+    await slotGebruiker(q, actor.userId);
     await perUur(q, actor.userId, ['deal.document_toegevoegd'], 30, 'een document toegevoegd');
     await q.query('SELECT 1 FROM deal WHERE id = $1 FOR UPDATE', [dealId]);
     const n = (await one<{ n: number }>(q, 'SELECT count(*)::int AS n FROM deal_document WHERE deal_id = $1', [dealId]))!.n;
@@ -194,11 +195,12 @@ const STATE_LABEL = 'audit-kluis-m365';
  * echt als de verkoper een TXT-record op het domein zet (alleen de beheerder van het
  * domein kan dat), en alleen voor de domeinen met dat record.
  */
-export const KLUIS_TXT_LABEL = '_qbicle-audit';
+// Neutrale naam: het record staat openbaar in DNS en mag niet verraden dat het om een overname gaat.
+export const KLUIS_TXT_LABEL = '_qbicle-verificatie';
 
 export function kluisDomeinRecord(dealId: string, domein: string, geheim: string = koppelGeheim()): { naam: string; waarde: string } {
   const code = createHmac('sha256', geheim).update(`audit-domein:${dealId}:${domein.toLowerCase()}`).digest('hex').slice(0, 32);
-  return { naam: `${KLUIS_TXT_LABEL}.${domein}`, waarde: `qbicle-audit=${code}` };
+  return { naam: `${KLUIS_TXT_LABEL}.${domein}`, waarde: `qbicle=${code}` };
 }
 
 /** Domeinen van de deal waarop het TXT-record staat. Een DNS-fout telt nooit als bewezen. */
@@ -213,13 +215,18 @@ export async function bewezenDealDomeinen(p: Pick<Platform, 'dns'>, dealId: stri
 }
 
 /** Hooguit `max` keer per uur per gebruiker (tegen uitproberen en onnodige externe aanvragen). */
+/** Slot per gebruiker tot het einde van de transactie: gelijktijdige aanvragen tellen dan wel goed mee. */
+async function slotGebruiker(q: Queryable, userId: string) {
+  await q.query(`SELECT pg_advisory_xact_lock(hashtext('qbicle-kluis:' || $1))`, [userId]);
+}
+
 async function perUur(q: Queryable, userId: string, acties: string[], max: number, wat: string) {
   const r = await one<{ n: number }>(q, `SELECT count(*)::int AS n FROM audit_log WHERE actor_user_id = $1 AND action = ANY($2) AND at > now() - interval '1 hour'`, [userId, acties]);
   if ((r?.n ?? 0) >= max) throw new PlatformError('conflict', `Je hebt het afgelopen uur al ${max} keer ${wat}. Probeer het later opnieuw.`);
 }
 
 /** Eén melding voor elke mislukte eigendoms- of rechtencontrole: verschillen zouden verraden of een bedrijf de Audit-app ooit toeliet. */
-export const KOPPELING_MISLUKT = 'Lezen is niet gelukt. Controleer of een beheerder van het bedrijf toestemming gaf en of het TXT-record op het domein staat.';
+export const KOPPELING_MISLUKT = 'Lezen is niet gelukt. Controleer of een beheerder van het bedrijf voor deze deal toestemming gaf (gaf het bedrijf eerder al eens toestemming: trek die in en geef opnieuw toestemming) en of het TXT-record op het domein staat.';
 
 /**
  * Microsoft: het tenant-ID van een domein staat in de openbare OpenID-configuratie. We lezen
@@ -326,6 +333,22 @@ async function schrijfKoppeling(
   });
 }
 
+/** Een echte koppeling start alleen de verkoper: de koperskant kan geen tenant van een ander laten uitlezen. */
+function alleenVerkoper(rol: string) {
+  if (rol !== 'verkoper') throw new PlatformError('geen_toegang', 'Alleen de verkoper kan een echte koppeling starten.');
+}
+
+/**
+ * Microsoft: de app-toestemming (appRoleAssignment) in de tenant moet van na het aanmaken van de deal zijn.
+ * Niet te lezen of ouder: niet lezen (zelfde algemene melding).
+ */
+export async function toestemmingNaAanmaken(graph: Pick<GraphClient, 'alles'>, clientId: string, aangemaaktOp: Date): Promise<void> {
+  if (!/^[0-9a-f-]{36}$/i.test(clientId)) throw new GraphFout('geen_recht', KOPPELING_MISLUKT);
+  const toewijzingen = await graph.alles<{ createdDateTime?: string | null }>(`/servicePrincipals(appId='${clientId}')/appRoleAssignments?$select=createdDateTime`, 200);
+  const tijden = toewijzingen.map((t) => Date.parse(t.createdDateTime ?? '')).filter((t) => Number.isFinite(t));
+  if (!tijden.length || Math.min(...tijden) < aangemaaktOp.getTime()) throw new GraphFout('geen_recht', KOPPELING_MISLUKT);
+}
+
 /** Vooraf: een koppeling van een ander lezen we niet opnieuw (zelfde regel als bij bewaren). */
 async function eigenKoppeling(q: Queryable, actor: UserActor, dealId: string, bron: KluisBron) {
   const oud = await one<KoppelingVan>(q, KOPPELING_VAN_SQL, [dealId, bron]);
@@ -356,12 +379,16 @@ export async function verbindDealM365(p: Platform, actor: UserActor, dealId: str
     k = { tenant, tenantNaam: 'Voorbeeld BV (nagebootst)', status: 'gelezen', melding: 'Testomgeving: nagebootste gegevens, geen echte tenant.', controles: kluisControlesM365(beoordeelM365(testRuwM365('normaal'), M365_TEST_NU)), test: true };
   } else {
     try {
+      alleenVerkoper(d.toegang.rol);
       await perUur(p.pool, actor.userId, ['deal.koppeling_gelezen', 'deal.koppeling_mislukt'], 10, 'een koppeling geprobeerd');
       await eigenKoppeling(p.pool, actor, dealId, 'microsoft365');
       const domeinen = await gelogd(p, actor, d.organizationId, dealId, 'microsoft365', () => echteDomeinen(p, dealId, d.domeinen));
       const tenants = await Promise.all(domeinen.map((x) => tenantVanDomein(x, { fetch: opts.fetch })));
       if (!tenants.includes(tenant.toLowerCase())) throw new GraphFout('geen_recht', KOPPELING_MISLUKT);
-      const graph = opts.client ?? new GraphClient({ tenantId: tenant, clientId: process.env.QBICLE_AUDIT_M365_CLIENT_ID!, clientSecret: process.env.QBICLE_AUDIT_M365_CLIENT_SECRET! });
+      const clientId = process.env.QBICLE_AUDIT_M365_CLIENT_ID!;
+      const graph = opts.client ?? new GraphClient({ tenantId: tenant, clientId, clientSecret: process.env.QBICLE_AUDIT_M365_CLIENT_SECRET! });
+      // De toestemming moet voor déze deal gegeven zijn: niet een oude toestemming die nooit is ingetrokken.
+      await toestemmingNaAanmaken(graph, clientId, d.aangemaaktOp);
       const r = await leesM365VoorOrganisatie(graph, domeinen);
       const teVeel = r.uitkomst.teVeelRechten.length ? ` Let op: de app heeft meer rechten dan nodig (${r.uitkomst.teVeelRechten.join(', ')}); die gebruiken we niet.` : '';
       k = { tenant, tenantNaam: r.tenantNaam || null, status: 'gelezen', melding: `Tenant hoort bij ${r.gedeeldeDomeinen.join(', ')}.${teVeel}`.slice(0, 500), controles: kluisControlesM365(r.uitkomst), test: false };
@@ -407,6 +434,7 @@ export async function verbindDealGoogle(p: Platform, actor: UserActor, dealId: s
     k = { tenant: adres, tenantNaam: 'voorbeeld.nl (nagebootst)', status: 'gelezen', melding: 'Testomgeving: nagebootste gegevens, geen echte Workspace.', controles: kluisControlesGoogle(beoordeelWorkspace(testRuwWorkspace(), GOOGLE_TEST_NU)), test: true };
   } else {
     try {
+      alleenVerkoper(d.toegang.rol);
       await perUur(p.pool, actor.userId, ['deal.koppeling_gelezen', 'deal.koppeling_mislukt'], 10, 'een koppeling geprobeerd');
       await eigenKoppeling(p.pool, actor, dealId, 'google');
       const domeinen = await gelogd(p, actor, d.organizationId, dealId, 'google', async () => {
@@ -500,7 +528,13 @@ export async function uploadDealBibliotheek(
   // Eerst de limieten, dan pas een externe aanvraag.
   const aantal = await one<{ n: number }>(p.pool, 'SELECT count(*)::int AS n FROM deal_bibliotheek WHERE deal_id = $1', [dealId]);
   if ((aantal?.n ?? 0) >= MAX_BIBLIOTHEKEN_PER_DEAL) throw new PlatformError('conflict', `Er staan al ${MAX_BIBLIOTHEKEN_PER_DEAL} lijsten in deze kluis. Verwijder er eerst een.`);
-  await perUur(p.pool, actor.userId, ['deal.bibliotheken_toegevoegd'], 20, 'een lijst getoetst');
+  // Een plek reserveren (met slot): gelijktijdige uploads kunnen samen niet boven de limiet uitkomen,
+  // ook niet voor de aanvraag bij OSV.
+  await withTransaction(p.pool, async (q) => {
+    await slotGebruiker(q, actor.userId);
+    await perUur(q, actor.userId, ['deal.bibliotheken_aanvraag'], 20, 'een lijst getoetst');
+    await audit(q, actor, { organizationId: toegang.organizationId, action: 'deal.bibliotheken_aanvraag', subject: dealId, detail: { osv: Boolean(input.osv) } });
+  });
   // OSV alleen als de uploader dat zelf aanzet: pakketnamen gaan dan naar een externe partij.
   const intern = interneWoorden(toegang.domeinen, doel?.target_name ?? null);
   const kwetsbaar = process.env.QBICLE_OSV === 'uit' || !input.osv ? null : await zoekKwetsbaarheden(m.pakketten, { fetch: opts.fetch, intern });
@@ -515,7 +549,7 @@ export async function uploadDealBibliotheek(
       `INSERT INTO deal_bibliotheek (deal_id, applicatie, bestandsnaam, soort, pakketten, kwetsbaar, door, rol, getoetst) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, created_at`,
       [dealId, applicatie, naam, m.soort, JSON.stringify(m.pakketten), kwetsbaar === null ? null : JSON.stringify(kwetsbaar), actor.userId, d.toegang.rol, getoetst],
     ))!;
-    await audit(q, actor, { organizationId: d.organizationId, action: 'deal.bibliotheken_toegevoegd', subject: dealId, detail: { applicatie, pakketten: m.pakketten.length, kwetsbaar: kwetsbaar?.length ?? null } });
+    await audit(q, actor, { organizationId: d.organizationId, action: 'deal.bibliotheken_toegevoegd', subject: dealId, detail: { id: r.id, pakketten: m.pakketten.length, kwetsbaar: kwetsbaar?.length ?? null } });
     return { id: r.id, applicatie, bestandsnaam: naam, soort: m.soort, oordeel: beoordeelBibliotheken(m.pakketten, kwetsbaar, getoetst), op: r.created_at };
   });
 }

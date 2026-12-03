@@ -1190,7 +1190,7 @@ export function AuditBewijsPage(props: {
           <div class="stack">
             <h3>Stap 1: laat zien dat het domein van het bedrijf is</h3>
             <p class="small">
-              Zet bij de domeinbeheerder dit TXT-record. Alleen wie het domein beheert kan dat, en zonder record lezen we niets. Daarna lezen we alleen voor domeinen met het record.
+              Zet bij de domeinbeheerder dit TXT-record. Alleen wie het domein beheert kan dat, en zonder record lezen we niets. Daarna lezen we alleen voor domeinen met het record. De naam zegt niets over een overname. Na het lezen mag het record weer weg, en trek dan ook de toestemming voor de app in (Microsoft: Enterprise-apps, Google: domeinbrede delegatie).
             </p>
             <div class="table-wrap">
               <table class="table">
