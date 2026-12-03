@@ -438,12 +438,22 @@ export interface Manifest {
 const PURL_ECO: Record<string, Ecosysteem> = { npm: 'npm', composer: 'Packagist', pypi: 'PyPI', golang: 'Go', gem: 'RubyGems', maven: 'Maven', nuget: 'NuGet' };
 
 function uitPurl(purl: unknown): { ecosysteem: Ecosysteem; naam: string; versie: string | null } | null {
-  if (typeof purl !== 'string') return null;
+  if (typeof purl !== 'string' || purl.length > 500) return null;
   const m = purl.match(/^pkg:([a-z]+)\/(.+?)(?:@([^?#]+))?(?:[?#].*)?$/);
   if (!m || !PURL_ECO[m[1]!]) return null;
-  const naam = decodeURIComponent(m[2]!).replace(/^%40/, '@');
+  // Een kapotte %-code: dit pakket overslaan, geen serverfout.
+  const decode = (x: string) => {
+    try {
+      return decodeURIComponent(x);
+    } catch {
+      return null;
+    }
+  };
+  const naam = decode(m[2]!)?.replace(/^%40/, '@');
+  const versie = m[3] ? decode(m[3]) : null;
+  if (!naam || (m[3] && versie === null)) return null;
   const eco = PURL_ECO[m[1]!]!;
-  return { ecosysteem: eco, naam: eco === 'Maven' ? naam.replace('/', ':') : naam, versie: m[3] ? decodeURIComponent(m[3]) : null };
+  return { ecosysteem: eco, naam: eco === 'Maven' ? naam.replace('/', ':') : naam, versie };
 }
 
 const licentieVan = (x: unknown): string | null => {

@@ -1,9 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { neemUploadPlek } from '../src/app.ts';
+import { minimumSnelheid, neemUploadPlek } from '../src/app.ts';
 
 const wacht = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('uploadplek', () => {
+  it('te traag: na de wachttijd minder dan het minimum binnen en nog niet compleet = afbreken', async () => {
+    let af = 0;
+    const traag = { complete: false, socket: { bytesRead: 0 } };
+    minimumSnelheid(traag, () => af++, 10, 100);
+    traag.socket.bytesRead = 50;
+    await wacht(30);
+    expect(af).toBe(1);
+    // Snel genoeg, of al compleet (bijvoorbeeld nog bezig met de toets bij OSV): niet afbreken.
+    const snel = { complete: false, socket: { bytesRead: 0 } };
+    minimumSnelheid(snel, () => af++, 10, 100);
+    snel.socket.bytesRead = 500;
+    const klaar = { complete: true, socket: { bytesRead: 0 } };
+    minimumSnelheid(klaar, () => af++, 10, 100);
+    minimumSnelheid(undefined, () => af++, 10, 100);
+    await wacht(30);
+    expect(af).toBe(1);
+  });
+
   it('te lang: verbinding afbreken, maar de plek per gebruiker blijft bezet tot de aanvraag echt klaar is', async () => {
     let afgebroken = 0;
     const vrij = neemUploadPlek('u1', 'd1', () => afgebroken++, { plek: 10, vangnet: 1_000 })!;

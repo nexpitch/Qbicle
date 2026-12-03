@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { approveDeal, extractToken, listOrganizationsForUser, one, onthoudLezing, toestemmingNietVoor } from '@qbicle/platform';
+import { approveDeal, extractToken, listOrganizationsForUser, one } from '@qbicle/platform';
+import { onthoudLezing, toestemmingNietVoor } from '../../../packages/platform/src/dealkluis.ts';
 import { createTestPlatform, hasDb, type TestPlatform } from '../../../packages/platform/test/support/db.ts';
 import { loginAs } from '../../../packages/platform/test/support/users.ts';
 import { fakeNet, healthyConfig } from '../../../packages/scanner/test/fake-net.ts';
@@ -281,6 +282,12 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
       expect(ander.status).toBe(400);
       // Met record komen we langs het bewijs; daarna faalt hier de (nep)sleutel, dus "niet gelukt", geen gegevens.
       expect((await post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, verkoper)).status).toBe(422);
+      // Van de beheerder bewaren we alleen het domein, nooit het mailadres.
+      expect(JSON.stringify((await p.pool.query(`SELECT tenant FROM deal_koppeling WHERE deal_id = $1`, [dealId])).rows)).not.toContain('beheer@');
+      // Tegelijk binnenkomende pogingen tellen ook mee: nooit meer dan 10 aanvragen per uur.
+      const tegelijk = await Promise.all(Array.from({ length: 12 }, () => post(`/api/v1/audit/deals/${dealId}/koppelingen/google`, { beheerder: 'beheer@doel.nl' }, verkoper)));
+      expect(tegelijk.filter((r) => r.status === 409).length).toBeGreaterThanOrEqual(2);
+      expect((await one<{ n: number }>(p.pool, `SELECT count(*)::int AS n FROM audit_log WHERE action = 'deal.koppeling_aanvraag' AND subject = $1`, [dealId]))!.n).toBeLessThanOrEqual(10);
       // Een mislukte poging overschrijft de eerder gelezen uitkomst niet.
       expect((await one<{ status: string }>(p.pool, `SELECT status FROM deal_koppeling WHERE deal_id = $1 AND bron = 'google'`, [dealId]))!.status).toBe('gelezen');
     } finally {
