@@ -492,28 +492,36 @@ async function wpJson(c: Context): Promise<Record<string, unknown>> {
 
 /**
  * Hooguit een paar grote uploads tegelijk per proces (lezen, base64, uitpakken kosten geheugen en CPU),
- * en per gebruiker één tegelijk. Een plek komt na UPLOAD_PLEK_MS altijd vrij, ook als iemand de
- * aanvraag heel langzaam stuurt. Rechten worden vóór het nemen van een plek gecontroleerd.
+ * en per gebruiker één tegelijk. Duurt een aanvraag langer dan UPLOAD_PLEK_MS (bijvoorbeeld heel
+ * langzaam versturen), dan breken we de verbinding af; de plek komt pas vrij als de aanvraag echt
+ * klaar is. Alleen als vangnet komt de plek in de procesteller na UPLOAD_VANGNET_MS toch vrij.
+ * Rechten worden vóór het nemen van een plek gecontroleerd.
  */
 const MAX_UPLOADS_TEGELIJK = 3;
 const UPLOAD_PLEK_MS = 30_000;
+const UPLOAD_VANGNET_MS = 120_000;
 let uploadsBezig = 0;
 const uploadsPerGebruiker = new Set<string>();
-function neemUploadPlek(userId: string): (() => void) | null {
+export function neemUploadPlek(userId: string, afbreken: () => void, ms = { plek: UPLOAD_PLEK_MS, vangnet: UPLOAD_VANGNET_MS }): (() => void) | null {
   if (uploadsBezig >= MAX_UPLOADS_TEGELIJK || uploadsPerGebruiker.has(userId)) return null;
   uploadsBezig++;
   uploadsPerGebruiker.add(userId);
-  let vrij = false;
-  const geefVrij = () => {
-    if (vrij) return;
-    vrij = true;
-    clearTimeout(timer);
+  let telVrij = false;
+  const procesVrij = () => {
+    if (telVrij) return;
+    telVrij = true;
     uploadsBezig--;
+  };
+  const teLang = setTimeout(afbreken, ms.plek);
+  const vangnet = setTimeout(procesVrij, ms.vangnet);
+  teLang.unref?.();
+  vangnet.unref?.();
+  return () => {
+    clearTimeout(teLang);
+    clearTimeout(vangnet);
+    procesVrij();
     uploadsPerGebruiker.delete(userId);
   };
-  const timer = setTimeout(geefVrij, UPLOAD_PLEK_MS);
-  timer.unref?.();
-  return geefVrij;
 }
 
 /** Grens op de grootte van de aanvraag, vóórdat we iets in het geheugen lezen. */
@@ -1237,7 +1245,9 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     await next();
   };
   const uploadPlek: MiddlewareHandler<Env> = async (c, next) => {
-    const geefVrij = neemUploadPlek(user(c).userId);
+    // Te lang bezig: verbinding dicht, zodat het lezen stopt en het geheugen vrijkomt (alleen onder de echte server).
+    const incoming = (c.env as { incoming?: { destroy?: (e?: Error) => void } } | undefined)?.incoming;
+    const geefVrij = neemUploadPlek(user(c).userId, () => incoming?.destroy?.(new Error('upload te langzaam')));
     if (!geefVrij) return c.json({ fout: 'druk', bericht: 'Er loopt al een upload, of het is even druk. Probeer het over een minuut opnieuw.' }, 503);
     try {
       await next();

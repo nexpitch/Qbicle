@@ -116,6 +116,13 @@ describe.skipIf(!hasDb)('Qbicle Audit: eigen ingang', () => {
     expect((await post(`/api/v1/audit/deals/${dealId}/documenten`, { onderwerp: 'verzekering', bestand: 'A'.repeat(7_300_000) }, cookie)).status).toBe(409);
     expect((await post(`/api/v1/audit/deals/00000000-0000-4000-8000-000000000000/documenten`, { onderwerp: 'verzekering', bestand: 'A'.repeat(7_300_000) }, cookie)).status).toBe(404);
     process.env.QBICLE_AUDIT_KLUIS = 'aan';
+    // Vóór de betaling geen bewijs in de kluis (anders is het gratis bestandsopslag).
+    const statusNu = (await one<{ status: string }>(p.pool, 'SELECT status FROM deal WHERE id = $1', [dealId]))!.status;
+    await p.pool.query(`UPDATE deal SET status = 'wacht_op_betaling' WHERE id = $1`, [dealId]);
+    const onbetaald = await post(`/api/v1/audit/deals/${dealId}/documenten`, { onderwerp: 'verzekering', bestand: 'JVBERi0=' }, cookie);
+    expect(onbetaald.status).toBe(409);
+    expect(((await onbetaald.json()) as any).bericht).toContain('Na de betaling');
+    await p.pool.query(`UPDATE deal SET status = $2 WHERE id = $1`, [dealId, statusNu]);
 
     // Vragenlijst: zonder antwoorden is alles "niet gecontroleerd".
     expect(await (await web.request(`/audit/d/${dealId}`, { headers: { cookie } })).text()).toContain('De verkoper heeft de vragenlijst nog niet ingediend');

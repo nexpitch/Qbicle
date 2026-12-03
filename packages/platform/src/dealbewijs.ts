@@ -100,8 +100,10 @@ export function officeRisico(buf: Buffer): string | null {
     if (lokaal + 30 > buf.length || buf.readUInt32LE(lokaal) !== 0x04034b50) return ongeldig;
     const lokaalNaamLen = buf.readUInt16LE(lokaal + 26);
     if (buf.subarray(lokaal + 30, lokaal + 30 + lokaalNaamLen).toString('utf8').toLowerCase() !== naam) return ongeldig;
-    if (/vbaproject\.bin$|vbadata\.xml$|\/embeddings\/|oleobject|\/activex\//.test(naam)) return 'Upload Word- of Excel-bestanden zonder macro’s of ingesloten objecten (sla op als pdf als je twijfelt).';
+    if (/vbaproject\.bin$|vbadata\.xml$|\/embeddings\/|oleobject|\/activex\//.test(naam)) return INGESLOTEN;
     if (/^xl\/connections\.xml$|^xl\/externallinks\/|^xl\/querytables\//.test(naam)) return NAAR_BUITEN;
+    // Lijst van toegestane onderdelen: al het andere (altChunk als .rtf/.mht/.html, geneste docx) weigeren we.
+    if (!toegestaanOnderdeel(naam)) return INGESLOTEN;
     const inhoud = naam.endsWith('.rels') || /^(word|xl)\/.+\.xml$/.test(naam);
     if (inhoud) {
       // Te groot om te controleren = weigeren, niet overslaan.
@@ -120,6 +122,7 @@ export function officeRisico(buf: Buffer): string | null {
       uitgepakt += xml.length;
       if (uitgepakt > 40_000_000) return ongeldig;
       if (/TargetMode\s*=\s*["']External["']/i.test(xml)) return NAAR_BUITEN;
+      if (naam.endsWith('.rels') && /relationships\/afchunk/i.test(xml)) return INGESLOTEN;
       if (naam.startsWith('word/') && /\b(INCLUDEPICTURE|INCLUDETEXT|LINK|IMPORT|DDE|DDEAUTO)\b/i.test(veldcodes(xml))) return NAAR_BUITEN;
       if (naam.startsWith('xl/') && heeftDdeFormule(xml)) return NAAR_BUITEN;
     }
@@ -127,6 +130,21 @@ export function officeRisico(buf: Buffer): string | null {
     pos += 46 + naamLen + extraLen + commentLen;
   }
   return null;
+}
+
+const INGESLOTEN = 'Upload Word- of Excel-bestanden zonder macro’s of ingesloten objecten (sla op als pdf als je twijfelt).';
+
+/**
+ * Onderdelen die in een gewoon Word- of Excel-bestand horen: xml en relaties, afbeeldingen,
+ * ingesloten lettertypen en printerinstellingen. Mappen (naam eindigt op /) zijn leeg.
+ */
+function toegestaanOnderdeel(naam: string): boolean {
+  if (naam.endsWith('/')) return true;
+  if (/\.(xml|rels)$/.test(naam)) return true;
+  if (/^(word|xl|docprops)\/(media\/)?[^/]+\.(png|jpe?g|gif|emf|wmf|bmp|tiff?)$/.test(naam)) return true;
+  if (/^word\/fonts\/[^/]+\.odttf$/.test(naam)) return true;
+  if (/^(word|xl)\/printersettings\/printersettings\d+\.bin$/.test(naam)) return true;
+  return false;
 }
 
 /** Een controle mag niet langer duren dan dit; daarna weigeren we (fail closed). */

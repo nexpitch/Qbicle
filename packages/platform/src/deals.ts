@@ -192,9 +192,9 @@ export async function createDeal(
 }
 
 /** Toegang tot een deal, voor de andere Audit-modules (bewijs in de kluis). */
-export async function dealToegangIntern(q: Queryable, userId: string, dealId: string): Promise<{ organizationId: string; domeinen: string[]; aangemaaktOp: Date; toegang: DealToegang }> {
+export async function dealToegangIntern(q: Queryable, userId: string, dealId: string): Promise<{ organizationId: string; domeinen: string[]; aangemaaktOp: Date; status: DealStatus; toegang: DealToegang }> {
   const { row, toegang } = await dealAccess(q, userId, dealId);
-  return { organizationId: row.organization_id, domeinen: row.target_domains, aangemaaktOp: row.created_at, toegang };
+  return { organizationId: row.organization_id, domeinen: row.target_domains, aangemaaktOp: row.created_at, status: row.status, toegang };
 }
 
 async function dealAccess(q: Queryable, userId: string, dealId: string): Promise<{ row: DealRow; toegang: DealToegang }> {
@@ -438,11 +438,18 @@ export async function deleteDeal(p: Platform, actor: UserActor, dealId: string):
   });
 }
 
+/** Een deal die nooit is betaald, wissen we zoveel dagen na het aanmaken. */
+export const ONBETAALD_BEWAREN_DAGEN = 30;
+
 /** Bewaartermijn: deals na hun termijn opruimen (de worker roept dit regelmatig aan). */
 export async function purgeExpiredDeals(pool: pg.Pool): Promise<number> {
   const due = await many<{ id: string; organization_id: string }>(
     pool,
-    `SELECT id, organization_id FROM deal WHERE deleted_at IS NULL AND delete_after IS NOT NULL AND delete_after < now() LIMIT 100`,
+    // Ook nooit betaalde deals (met wat er in de kluis staat) na een vaste termijn, anders blijven ze voor altijd staan.
+    `SELECT id, organization_id FROM deal WHERE deleted_at IS NULL
+        AND ((delete_after IS NOT NULL AND delete_after < now()) OR (status = 'wacht_op_betaling' AND created_at < now() - make_interval(days => $1)))
+      LIMIT 100`,
+    [ONBETAALD_BEWAREN_DAGEN],
   );
   for (const d of due) {
     await withTransaction(pool, async (q) => {

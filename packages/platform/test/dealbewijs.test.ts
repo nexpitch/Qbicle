@@ -419,6 +419,16 @@ describe('controle van uploads blijft snel bij kwaadwillige bestanden', () => {
     expect(leesManifest('Gemfile.lock', 'GEM\n  specs:\n    rack (2.2.8)\n').pakketten[0]?.naam).toBe('rack');
   });
 
+  it('Office: alleen bekende onderdelen; altChunk en geneste bestanden weigeren we', () => {
+    const doc = { naam: 'word/document.xml', inhoud: '<w:document/>' };
+    expect(officeRisico(zip([doc, { naam: 'word/media/image1.png', inhoud: 'png' }, { naam: 'xl/printerSettings/printerSettings1.bin', inhoud: 'x' }]))).toBeNull();
+    expect(officeRisico(zip([doc, { naam: 'word/afchunk.rtf', inhoud: '{\\rtf1 {\\object\\objdata 00}}' }]))).toMatch(/ingesloten/);
+    expect(officeRisico(zip([doc, { naam: 'word/sub.docx', inhoud: 'PK' }]))).toMatch(/ingesloten/);
+    expect(officeRisico(zip([doc, { naam: 'word/afchunk.mht', inhoud: 'x' }]))).toMatch(/ingesloten/);
+    const chunk = '<Relationships><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk" Target="afchunk.xml"/></Relationships>';
+    expect(officeRisico(zip([doc, { naam: 'word/_rels/document.xml.rels', inhoud: chunk }]))).toMatch(/ingesloten/);
+  });
+
   it('pdf met duizenden lege streams zonder obj is binnen de tijd', () => {
     const pdf = Buffer.from('%PDF-1.7\n' + 'stream\nendstream\n'.repeat(200_000) + '%%EOF', 'latin1');
     const t = Date.now();
