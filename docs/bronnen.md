@@ -107,5 +107,6 @@ Handmatig: `npm run bronnen:bijwerken -- --samenvatting s.md --uitkomst u.json`.
 | `cloud-partijen` | Catalogus cloudpartijen | eigen lijst | kwartaal | nee |
 | `regels-cookies-privacy` | Wet- en regelgeving cookies en privacy | regels | kwartaal | nee |
 | `regels-toegankelijkheid` | WCAG en EAA | regels | kwartaal | nee |
+| `anthropic-prijzen` | Prijzen en modellen Claude API | live | maandelijks | nee |
 
 De actuele controledatums staan in `config/bronnen.json` en in de cockpit.

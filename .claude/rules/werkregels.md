@@ -32,9 +32,13 @@ Aanvulling op CLAUDE.md. Staat los daarvan zodat het niet botst met andere PR's.
   oplossen, of zeggen waarom het niet kan. Niet "klaar" melden zonder groene controle.
 
 ## Model en inspanning
-- Kies per opdracht, niet altijd het sterkste model: tekst, docs en kleine UI-wijzigingen
-  op een lichter model; auth, betalen, scanner, koppelingen en securityreview op het
-  sterkste model met hoge inspanning.
+- Kies per opdracht volgens de tabel in `docs/modelkeuze.md`, niet altijd het sterkste model:
+  Haiku 5.5 voor bulk in productcode; Sonnet 5.5 (low/medium) voor tekst, docs, kleine UI en
+  datalijsten; Sonnet 5.5 (medium/high) voor gewone functies en onderzoek; Opus 5.5 (high) voor
+  auth, betalen, scanner, koppelingen, migraties en securityreview. Fable alleen op vraag van Erik.
+- Nieuwe API-aanroep in code of workflow: inspanning expliciet, caching op vaste prompt, Batch
+  API als het niet live hoeft, budgetplafond voor agents in CI. Zet hem in de inventaris van
+  `docs/modelkeuze.md`.
 
 ## Plugins en koppelingen
 - Installeer of verwijder nooit zelf een plugin, skill of MCP-server. Advies gaat via de
