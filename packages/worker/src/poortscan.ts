@@ -15,7 +15,7 @@ import {
   type Regel,
   type Verbind,
 } from '@qbicle/poortscan';
-import { bewaakPoortscan, many, meldViaKanalen, one, sterkBevestigdeDomeinen, type IpBron, type Kluis, type Mailer, type PoortBewaakResultaat } from '@qbicle/platform';
+import { bewaakPoortscan, claimSignaalMeldingen, geefSignaalMeldingenVrij, many, meldViaKanalen, one, sterkBevestigdeDomeinen, type IpBron, type Kluis, type Mailer, type PoortBewaakResultaat } from '@qbicle/platform';
 
 /**
  * Runner voor poortscans met scanopdracht. Los van de gewone scan-worker, zodat de
@@ -211,7 +211,11 @@ export async function voerVolgendePoortscanUit(ctx: PoortscanContext): Promise<R
 }
 
 /** Eén melding per run, ook als er meer poorten open gingen. */
-async function meldPoorten(ctx: PoortscanContext, organizationId: string, r: PoortBewaakResultaat): Promise<void> {
+async function meldPoorten(ctx: PoortscanContext, organizationId: string, bewaakt: PoortBewaakResultaat): Promise<void> {
+  // Eén wijziging, één melding: wat al gemeld is, valt eraf.
+  const nieuw = await claimSignaalMeldingen(ctx.pool, bewaakt.melden.map((m) => m.id));
+  const r = { ...bewaakt, melden: bewaakt.melden.filter((m) => nieuw.has(m.id)) };
+  if (!r.melden.length) return;
   const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${organizationId}/bewaking`;
   const urgent = r.melden.some((m) => m.ernst === 'crit');
   if (ctx.kluis) {
@@ -247,5 +251,6 @@ async function meldPoorten(ctx: PoortscanContext, organizationId: string, r: Poo
     }
   }
   if (verstuurd) await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [r.melden.map((m) => m.id)]);
+  else if (to.length) await geefSignaalMeldingenVrij(ctx.pool, r.melden.map((m) => m.id));
 }
 

@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { haalDreigingenOp, many, nieuwsIntervalUur, one, toetsDreigingen, webBronnen, type NieuwsBronnen, type ToetsResultaat } from '@qbicle/platform';
+import { claimSignaalMeldingen, geefSignaalMeldingenVrij, haalDreigingenOp, many, nieuwsIntervalUur, one, toetsDreigingen, webBronnen, type NieuwsBronnen, type ToetsResultaat } from '@qbicle/platform';
 import { recordError } from '@qbicle/ops';
 import { meldKanalen, type WorkerContext } from './worker.ts';
 
@@ -54,7 +54,11 @@ export async function runDreigingsnieuws(ctx: WorkerContext, bronnen: NieuwsBron
 }
 
 /** Eén mail per klant, alleen bij crit of warn. Een mislukte mail stopt de ronde niet. */
-async function mailNieuws(ctx: WorkerContext, t: ToetsResultaat): Promise<void> {
+async function mailNieuws(ctx: WorkerContext, toets: ToetsResultaat): Promise<void> {
+  if (!toets.melden.length) return;
+  // Eén wijziging, één melding: wat al gemeld is, valt eraf.
+  const nieuw = await claimSignaalMeldingen(ctx.pool, toets.melden.map((m) => m.id));
+  const t = { ...toets, melden: toets.melden.filter((m) => nieuw.has(m.id)) };
   if (!t.melden.length) return;
   await meldKanalen(ctx, t.organizationId, {
     ernst: t.melden.some((m) => m.ernst === 'crit') ? 'crit' : 'warn',
@@ -90,4 +94,5 @@ async function mailNieuws(ctx: WorkerContext, t: ToetsResultaat): Promise<void> 
     }
   }
   if (verstuurd) await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [t.melden.map((m) => m.id)]);
+  else if (to.length) await geefSignaalMeldingenVrij(ctx.pool, t.melden.map((m) => m.id));
 }

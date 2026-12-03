@@ -127,8 +127,18 @@ export function waarnemingen(report: ScanReport): Waarneming[] {
  */
 export function ctFeiten(ct: CtWaarneming | null | undefined): Feiten {
   if (!ct) return {};
-  return { 'ct.namen': uniekGesorteerd(ct.namen), 'ct.uitgevers': uniekGesorteerd(ct.uitgevers) };
+  const namen = uniekGesorteerd(ct.namen);
+  // Een lege lijst is bijna altijd een hapering van het logboek (crt.sh geeft dan "[]"),
+  // geen echte toestand. Dus: geen feit. Anders lijkt de volgende echte lijst "nieuw".
+  if (!namen.length) return {};
+  return { 'ct.namen': namen, 'ct.uitgevers': uniekGesorteerd(ct.uitgevers) };
 }
+
+/**
+ * Feiten uit een bron die soms maar een deel teruggeeft (de certificaatlogboeken). Daar
+ * telt een waarde pas als nieuw als hij in geen enkele waarneming in het venster voorkwam.
+ */
+const VERZAMEL_FEITEN = new Set(['ct.namen', 'ct.uitgevers']);
 
 const sleutel = (v: FeitWaarde) => JSON.stringify(v);
 
@@ -143,6 +153,21 @@ export function vergelijk(normaal: (FeitWaarde | undefined)[], nu: FeitWaarde | 
   if (eerder.length === 0) return null;
   if (eerder.some((v) => sleutel(v) === sleutel(nu))) return null;
   return eerder[0]!;
+}
+
+/**
+ * Als vergelijk, maar voor een lijst uit een bron die soms een deel teruggeeft: alleen
+ * waarden die in geen enkele eerdere waarneming stonden, zijn nieuw. Geeft dan alles wat
+ * eerder gezien is terug (voor "was"), anders null.
+ */
+export function vergelijkVerzameling(normaal: (FeitWaarde | undefined)[], nu: FeitWaarde | undefined): FeitWaarde | null {
+  if (nu === undefined) return null;
+  const eerder = normaal.filter((v): v is FeitWaarde => v !== undefined);
+  if (eerder.length === 0) return null;
+  const gezien = new Set(eerder.flatMap((v) => (Array.isArray(v) ? v : [v])));
+  const nuLijst = Array.isArray(nu) ? nu : [nu];
+  if (nuLijst.every((x) => gezien.has(x))) return null;
+  return [...gezien].sort();
 }
 
 export interface Signaal {
@@ -362,10 +387,12 @@ export const sorteerSignalen = <T extends { ernst: Ernst }>(xs: T[]) => [...xs].
 
 /** Alle signalen voor één asset: huidige feiten tegen de eerdere waarnemingen (nieuwste eerst). */
 export function signalenVoorAsset(asset: AssetRef, nu: Feiten, eerder: Feiten[], extra: { caa?: FeitWaarde | undefined } = {}): Signaal[] {
-  const venster = eerder.slice(0, NORMAAL_VENSTER);
   const afwijkingen = new Map<string, FeitWaarde>();
   for (const [feit, waarde] of Object.entries(nu)) {
-    const voor = vergelijk(venster.map((f) => f[feit]), waarde);
+    // Per feit de laatste NORMAAL_VENSTER waarnemingen waarin het echt gemeten is: een check of
+    // bron die even niets gaf, maakt het venster niet leeg (en "niets weten" is geen normaal).
+    const venster = eerder.map((f) => f[feit]).filter((v): v is FeitWaarde => v !== undefined).slice(0, NORMAAL_VENSTER);
+    const voor = VERZAMEL_FEITEN.has(feit) ? vergelijkVerzameling(venster, waarde) : vergelijk(venster, waarde);
     if (voor !== null) afwijkingen.set(feit, voor);
   }
   const veranderd = new Set(afwijkingen.keys());
