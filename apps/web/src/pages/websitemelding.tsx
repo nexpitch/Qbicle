@@ -59,7 +59,7 @@ export function WebsiteMeldingKaart(props: { orgId: string; info: WebsiteMelding
             <input type="checkbox" name="aan" value="traag" data-meerdere checked={info.traag} disabled={uit} />
             <span class="stack-xs">
               <strong>Website erg traag</strong>
-              <span class="small muted">Als je website een kwartier veel trager is dan normaal. Vaak een probleem bij de server of hosting.</span>
+              <span class="small muted">Als je website drie metingen op rij veel trager is dan normaal. Vaak een probleem bij de server of hosting.</span>
             </span>
           </label>
         </div>
@@ -170,18 +170,18 @@ export function WebsiteMeldingKaart(props: { orgId: string; info: WebsiteMelding
 }
 
 /** Pagina achter de link in de bevestigings- of afmeldmail van een contactpersoon. Eerst een knop, zodat linkscanners niets doen. */
-export function WebsiteOntvangerPage(props: { soort: 'bevestigen' | 'afmelden'; token: string; klaar: string | null }) {
+export function WebsiteOntvangerPage(props: { soort: 'bevestigen' | 'afmelden'; token: string; klaar: boolean }) {
   const bevestigen = props.soort === 'bevestigen';
   return (
     <Layout title={bevestigen ? 'Meldingen bevestigen' : 'Afmelden'} minimal>
       <section class="card narrow stack">
-        {props.klaar !== null ? (
+        {props.klaar ? (
           <>
             <h1>{bevestigen ? 'Gelukt' : 'Je bent afgemeld'}</h1>
             <p>
               {bevestigen
-                ? `Je krijgt voortaan een mail als de website van ${props.klaar} plat ligt of erg traag is. Onder elke mail staat een link om je af te melden.`
-                : `Je krijgt geen meldingen meer over de website van ${props.klaar}.`}
+                ? 'Je krijgt voortaan een mail als de website plat ligt of erg traag is. Onder elke mail staat een link om je af te melden.'
+                : 'Je krijgt geen meldingen meer over deze website.'}
             </p>
           </>
         ) : (
@@ -189,10 +189,10 @@ export function WebsiteOntvangerPage(props: { soort: 'bevestigen' | 'afmelden'; 
             <h1>{bevestigen ? 'Meldingen over een website ontvangen?' : 'Geen meldingen meer ontvangen?'}</h1>
             <p>
               {bevestigen
-                ? 'Een klant van Qbicle wil je een mail laten sturen als hun website plat ligt of erg traag is.'
+                ? 'De eigenaar van een website wil je via Qbicle een mail laten sturen als die website plat ligt of erg traag is.'
                 : 'Na afmelden sturen we niets meer naar dit adres over deze website.'}
             </p>
-            <form data-api={`/api/v1/meldingen/website/${props.soort}`} data-next={`/meldingen/website/${props.soort}/${props.token}?klaar={organisatie}`}>
+            <form data-api={`/api/v1/meldingen/website/${props.soort}`} data-next={`/meldingen/website/${props.soort}/${props.token}?klaar=1`}>
               <FormError />
               <input type="hidden" name="token" value={props.token} />
               <button class="btn" type="submit">

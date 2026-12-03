@@ -28,7 +28,15 @@ export const CONTACT_BEVESTIG_DAGEN = 7;
 /** Hooguit zoveel ontvangers per mail. */
 export const MAX_ONTVANGERS = 10;
 
+/** Hooguit zoveel bevestigingsmails per contactadres, tot het adres verandert. */
+export const MAX_UITNODIGINGEN = 2;
+
 const tokenHash = (token: string) => createHash('sha256').update('qbicle-websitemelding:' + token, 'utf8').digest();
+/** Hash van een e-mailadres voor de afmeldlijst. Zelfde formule als EMAIL_HASH_SQL. */
+export const emailHash = (email: string) => createHash('sha256').update('qbicle-websitemelding-afmelding:' + email.trim().toLowerCase(), 'utf8').digest();
+const EMAIL_HASH_SQL = (kolom: string) => `sha256(convert_to('qbicle-websitemelding-afmelding:' || lower(trim(${kolom}::text)), 'UTF8'))`;
+const NIET_AFGEMELD_SQL = (org: string, kolom: string) =>
+  `NOT EXISTS (SELECT 1 FROM website_melding_afmelding af WHERE af.organization_id = ${org} AND af.email_hash = ${EMAIL_HASH_SQL(kolom)})`;
 const nieuweCode = () => randomBytes(24).toString('base64url');
 const CODE = /^[A-Za-z0-9_-]{20,64}$/;
 
@@ -109,7 +117,8 @@ export async function getWebsiteMelding(p: Platform, userId: string, organizatio
     id: string; kind: ContactKind; name: string; email: string | null; bevestigd: boolean; afgemeld: boolean; gevraagd: boolean; gekozen: boolean;
   }>(
     p.pool,
-    `SELECT c.id, c.kind, c.name, c.email::text, c.meldingen_bevestigd_at IS NOT NULL AS bevestigd, c.meldingen_afgemeld_at IS NOT NULL AS afgemeld,
+    `SELECT c.id, c.kind, c.name, c.email::text, c.meldingen_bevestigd_at IS NOT NULL AS bevestigd,
+            (c.meldingen_afgemeld_at IS NOT NULL OR (c.email IS NOT NULL AND NOT ${NIET_AFGEMELD_SQL('c.organization_id', 'c.email')})) AS afgemeld,
             (c.meldingen_token_hash IS NOT NULL AND c.meldingen_token_verloopt > now()) AS gevraagd,
             EXISTS (SELECT 1 FROM website_melding_ontvanger o WHERE o.organization_id = c.organization_id AND o.contact_id = c.id) AS gekozen
        FROM org_contact c WHERE c.organization_id = $1
@@ -233,60 +242,101 @@ export async function setWebsiteMelding(
     client.release();
   }
 
-  // Nieuwe contactpersonen: één bevestigingsmail. Niet bij wie al bevestigde, zich afmeldde of een geldige link heeft.
-  const vragen = await many<{ id: string; email: string; name: string }>(
-    p.pool,
-    `SELECT id, email::text, name FROM org_contact
-      WHERE organization_id = $1 AND id = ANY($2::uuid[]) AND email IS NOT NULL
-        AND meldingen_bevestigd_at IS NULL AND meldingen_afgemeld_at IS NULL
-        AND (meldingen_token_hash IS NULL OR meldingen_token_verloopt <= now())`,
-    [organizationId, contacts],
-  );
-  const org = await one<{ name: string }>(p.pool, 'SELECT name FROM organization WHERE id = $1', [organizationId]);
-  const door = await one<{ naam: string }>(p.pool, `SELECT coalesce(NULLIF(trim(display_name), ''), email::text) AS naam FROM app_user WHERE id = $1`, [actor.userId]);
-  let gevraagd = 0;
-  for (const c of vragen) {
-    // Hooguit 10 uitnodigingen per organisatie per dag: Qbicle mag geen spamkanaal worden.
-    try {
-      await hit(p.pool, LIMITS.websiteUitnodigingPerOrg, organizationId);
-    } catch {
-      break;
-    }
-    const code = nieuweCode();
-    await p.pool.query(
-      `UPDATE org_contact SET meldingen_token_hash = $2, meldingen_token_verloopt = now() + make_interval(days => $3) WHERE id = $1`,
-      [c.id, tokenHash(code), CONTACT_BEVESTIG_DAGEN],
-    );
-    try {
-      await p.mailer.send({
-        to: c.email,
-        naam: c.name,
-        subject: `Wil je meldingen ontvangen over de website van ${org?.name ?? 'een klant van Qbicle'}?`,
-        label: 'Bevestigen',
-        reden: `Je krijgt deze mail omdat ${door?.naam ?? 'iemand'} van ${org?.name ?? 'een organisatie'} je als contactpersoon heeft opgegeven.`,
-        text:
-          `${door?.naam ?? 'Iemand'} van ${org?.name ?? 'een organisatie'} wil je een mail laten sturen als hun website plat ligt of erg traag is.\n\n` +
-          `Klik op de link als je dat wilt. Doe je niets, dan sturen we je niets.\n\n` +
-          `Ja, stuur mij meldingen: ${p.config.appOrigin}/meldingen/website/bevestigen/${code}\n\n` +
-          `De link werkt ${CONTACT_BEVESTIG_DAGEN} dagen. Onder elke melding staat een link om je af te melden.`,
-        tag: 'qbicle-websitemelding',
-      });
-      gevraagd++;
-    } catch {
-      // LoggingMailer legt de fout vast in de cockpit; de klant ziet "Nog niet gevraagd" en kan opnieuw opslaan.
-      await p.pool.query('UPDATE org_contact SET meldingen_token_hash = NULL, meldingen_token_verloopt = NULL WHERE id = $1', [c.id]);
-    }
-  }
+  const { gevraagd, nietGevraagd } = await nodigContactenUit(p, actor.userId, organizationId, contacts);
   await audit(p.pool, actor, {
     organizationId,
     action: 'websitemelding.gewijzigd',
     detail: { plat: aan.has('plat'), traag: aan.has('traag'), gebruikers: users.length, contacten: contacts.length, uit: bewaakt ? undefined : null, gevraagd },
   });
   const info = await getWebsiteMelding(p, actor.userId, organizationId);
-  const bericht = gevraagd
-    ? `Opgeslagen. ${gevraagd === 1 ? 'De contactpersoon krijgt' : `${gevraagd} contactpersonen krijgen`} eerst een mail om te bevestigen.`
-    : 'Opgeslagen.';
+  const bericht =
+    (gevraagd
+      ? `Opgeslagen. ${gevraagd === 1 ? 'De contactpersoon krijgt' : `${gevraagd} contactpersonen krijgen`} eerst een mail om te bevestigen.`
+      : 'Opgeslagen.') + (nietGevraagd ? ` ${nietGevraagd}` : '');
   return { ...info, bericht };
+}
+
+/**
+ * Bevestigingsmail aan nieuw gekozen contactpersonen. Regels tegen misbruik (Qbicle mag geen spamkanaal worden):
+ * - alleen voor een organisatie met een bevestigd domein en een proef of actief abonnement;
+ * - niet aan wie al bevestigde, zich afmeldde (ook eerder, onder hetzelfde adres) of een geldige link heeft;
+ * - hooguit MAX_UITNODIGINGEN per adres, tot het adres verandert;
+ * - limieten per organisatie, per gebruiker en over alle klanten samen;
+ * - geen vrije tekst van de klant in de mail (geen organisatienaam, geen naam van wie uitnodigt),
+ *   alleen het bevestigde domein. Met een afmeldlink, ook vóór het bevestigen.
+ */
+async function nodigContactenUit(p: Platform, userId: string, organizationId: string, contacts: string[]): Promise<{ gevraagd: number; nietGevraagd: string | null }> {
+  if (!contacts.length) return { gevraagd: 0, nietGevraagd: null };
+  const vragen = await many<{ id: string; email: string; name: string; afmeld_code: string | null }>(
+    p.pool,
+    `SELECT id, email::text, name, meldingen_afmeld_code AS afmeld_code FROM org_contact c
+      WHERE organization_id = $1 AND id = ANY($2::uuid[]) AND email IS NOT NULL
+        AND meldingen_bevestigd_at IS NULL AND meldingen_afgemeld_at IS NULL
+        AND (meldingen_token_hash IS NULL OR meldingen_token_verloopt <= now())
+        AND meldingen_uitnodigingen < $3
+        AND ${NIET_AFGEMELD_SQL('c.organization_id', 'c.email')}`,
+    [organizationId, contacts, MAX_UITNODIGINGEN],
+  );
+  if (!vragen.length) return { gevraagd: 0, nietGevraagd: null };
+  const mag = await one<{ domein: string | null; abonnement: boolean }>(
+    p.pool,
+    `SELECT (SELECT d.name FROM domain d WHERE d.organization_id = $1 AND d.verified_at IS NOT NULL ORDER BY d.verified_at LIMIT 1) AS domein,
+            EXISTS (SELECT 1 FROM subscription s WHERE s.organization_id = $1 AND s.status IN ('proef', 'actief')) AS abonnement`,
+    [organizationId],
+  );
+  if (!mag?.domein || !mag.abonnement) {
+    return {
+      gevraagd: 0,
+      nietGevraagd: !mag?.domein
+        ? 'Contactpersonen krijgen pas een mail om te bevestigen als je domein bevestigd is.'
+        : 'Contactpersonen krijgen pas een mail om te bevestigen als je abonnement of proefperiode loopt.',
+    };
+  }
+  let gevraagd = 0;
+  let geremd = false;
+  for (const c of vragen) {
+    try {
+      await hit(p.pool, LIMITS.websiteUitnodigingTotaal, 'alles');
+      await hit(p.pool, LIMITS.websiteUitnodigingPerGebruiker, userId);
+      await hit(p.pool, LIMITS.websiteUitnodigingPerOrg, organizationId);
+    } catch {
+      geremd = true;
+      break;
+    }
+    const code = nieuweCode();
+    const afmeldCode = c.afmeld_code ?? nieuweCode();
+    await p.pool.query(
+      `UPDATE org_contact SET meldingen_token_hash = $2, meldingen_token_verloopt = now() + make_interval(days => $3),
+              meldingen_afmeld_code = $4, meldingen_uitnodigingen = meldingen_uitnodigingen + 1
+        WHERE id = $1`,
+      [c.id, tokenHash(code), CONTACT_BEVESTIG_DAGEN, afmeldCode],
+    );
+    const afmelden = `${p.config.appOrigin}/meldingen/website/afmelden/${afmeldCode}`;
+    try {
+      await p.mailer.send({
+        to: c.email,
+        naam: c.name,
+        subject: 'Wil je een mail krijgen als een website plat ligt?',
+        label: 'Bevestigen',
+        reden: `Je krijgt deze mail omdat de eigenaar van ${mag.domein} je bij Qbicle als contactpersoon heeft opgegeven.`,
+        text:
+          `De eigenaar van ${mag.domein} wil je een mail laten sturen als die website plat ligt of erg traag is. Qbicle bewaakt die website.\n\n` +
+          `Klik op de link als je dat wilt. Doe je niets, dan sturen we je niets.\n\n` +
+          `Ja, stuur mij meldingen: ${p.config.appOrigin}/meldingen/website/bevestigen/${code}\n\n` +
+          `De link werkt ${CONTACT_BEVESTIG_DAGEN} dagen. Wil je nooit meer zo'n mail over deze website? Meld je af: ${afmelden}`,
+        headers: { 'List-Unsubscribe': `<${afmelden}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
+        tag: 'qbicle-websitemelding',
+      });
+      gevraagd++;
+    } catch {
+      // LoggingMailer legt de fout vast in de cockpit; de klant ziet "krijgt eerst een mail" en kan opnieuw opslaan.
+      await p.pool.query(
+        'UPDATE org_contact SET meldingen_token_hash = NULL, meldingen_token_verloopt = NULL, meldingen_uitnodigingen = greatest(meldingen_uitnodigingen - 1, 0) WHERE id = $1',
+        [c.id],
+      );
+    }
+  }
+  return { gevraagd, nietGevraagd: geremd ? 'Vandaag zijn er al veel bevestigingsmails verstuurd; de rest volgt als je morgen opnieuw opslaat.' : null };
 }
 
 export interface WebsiteOntvanger {
@@ -320,7 +370,7 @@ export async function websiteOntvangers(q: Queryable, organizationId: string): P
      SELECT c.email::text, c.name, c.meldingen_afmeld_code
        FROM website_melding_ontvanger o JOIN org_contact c ON c.id = o.contact_id
       WHERE o.organization_id = $1 AND c.email IS NOT NULL AND c.meldingen_bevestigd_at IS NOT NULL AND c.meldingen_afgemeld_at IS NULL
-        AND c.meldingen_afmeld_code IS NOT NULL
+        AND c.meldingen_afmeld_code IS NOT NULL AND ${NIET_AFGEMELD_SQL('o.organization_id', 'c.email')}
      ORDER BY 1 LIMIT $2`,
     [organizationId, MAX_ONTVANGERS],
   );
@@ -334,13 +384,24 @@ export async function websiteOntvangers(q: Queryable, organizationId: string): P
   return [...gezien.values()];
 }
 
-/** Testmail naar de huidige ontvangers, zodat de klant ziet hoe het eruitziet en of het aankomt. */
+/**
+ * Testmail naar de ontvangers binnen de organisatie (gebruikers), zodat de klant ziet hoe het eruitziet en of het
+ * aankomt. Contactpersonen buiten het bedrijf krijgen geen testmail: dat zou een spamkanaal worden.
+ */
 export async function testWebsiteMelding(p: Platform, actor: Actor & { userId: string }, organizationId: string): Promise<{ verstuurd: number; bericht: string }> {
   await authorize(p.pool, actor.userId, organizationId, 'org:wijzigen');
   eisVlag(organizationId);
   await hit(p.pool, LIMITS.websiteTestmailPerOrg, organizationId);
-  const ontvangers = await websiteOntvangers(p.pool, organizationId);
-  if (!ontvangers.length) throw new PlatformError('conflict', 'Er is nog niemand die de mail kan krijgen. Kies een ontvanger en sla op.');
+  const alle = await websiteOntvangers(p.pool, organizationId);
+  const ontvangers = alle.filter((o) => !o.afmeldcode);
+  if (!ontvangers.length) {
+    throw new PlatformError(
+      'conflict',
+      alle.length
+        ? 'Een testmail gaat alleen naar collega\'s in Qbicle, niet naar contactpersonen. Kies ook een collega en sla op.'
+        : 'Er is nog niemand die de mail kan krijgen. Kies een ontvanger en sla op.',
+    );
+  }
   const site = await one<{ value: string }>(
     p.pool,
     `SELECT a.value FROM asset a JOIN domain d ON d.id = a.domain_id WHERE a.organization_id = $1 AND a.type = 'website' AND d.verified_at IS NOT NULL ORDER BY a.value LIMIT 1`,
@@ -355,7 +416,6 @@ export async function testWebsiteMelding(p: Platform, actor: Actor & { userId: s
       {
         bekijk: `${p.config.appOrigin}/o/${organizationId}/bewaking`,
         instellingen: `${p.config.appOrigin}/o/${organizationId}/koppelingen/meldingen#website`,
-        afmelden: o.afmeldcode ? `${p.config.appOrigin}/meldingen/website/afmelden/${o.afmeldcode}` : undefined,
       },
       now,
     );
@@ -374,7 +434,7 @@ export async function testWebsiteMelding(p: Platform, actor: Actor & { userId: s
     }
   }
   await audit(p.pool, actor, { organizationId, action: 'websitemelding.getest', detail: { verstuurd } });
-  return { verstuurd, bericht: verstuurd ? `Testmail verstuurd naar ${verstuurd} ${verstuurd === 1 ? 'ontvanger' : 'ontvangers'}.` : 'De testmail kon niet worden verstuurd. Probeer het later opnieuw.' };
+  return { verstuurd, bericht: verstuurd ? `Testmail verstuurd naar ${verstuurd} ${verstuurd === 1 ? 'collega' : 'collega\'s'}. Contactpersonen krijgen geen testmail.` : 'De testmail kon niet worden verstuurd. Probeer het later opnieuw.' };
 }
 
 /** De contactpersoon klikt op de bevestigingslink. Openbaar, zonder inlog. */
@@ -386,6 +446,7 @@ export async function bevestigWebsiteContact(p: Platform, code: string): Promise
             meldingen_afmeld_code = coalesce(c.meldingen_afmeld_code, $2)
        FROM organization o
       WHERE c.meldingen_token_hash = $1 AND c.meldingen_token_verloopt > now() AND c.meldingen_afgemeld_at IS NULL AND o.id = c.organization_id
+        AND ${NIET_AFGEMELD_SQL('c.organization_id', 'c.email')}
       RETURNING c.id, c.organization_id, o.name`,
     [tokenHash(code), nieuweCode()],
   );
@@ -397,15 +458,19 @@ export async function bevestigWebsiteContact(p: Platform, code: string): Promise
 /** Afmelden via de link onder elke melding. Openbaar. Het contact blijft bestaan, maar krijgt niets meer. */
 export async function afmeldenWebsiteContact(p: Platform, code: string): Promise<{ organisatie: string } | null> {
   if (!CODE.test(code)) return null;
-  const r = await one<{ id: string; organization_id: string; name: string }>(
+  const r = await one<{ id: string; organization_id: string; name: string; email: string | null }>(
     p.pool,
     `UPDATE org_contact c SET meldingen_afgemeld_at = now(), meldingen_token_hash = NULL, meldingen_token_verloopt = NULL
        FROM organization o
       WHERE c.meldingen_afmeld_code = $1 AND o.id = c.organization_id
-      RETURNING c.id, c.organization_id, o.name`,
+      RETURNING c.id, c.organization_id, o.name, c.email::text`,
     [code],
   );
   if (!r) return null;
+  // Blijvend: ook als het adres van het contact later wordt gewijzigd en teruggezet, of het contact opnieuw wordt aangemaakt.
+  if (r.email) {
+    await p.pool.query(`INSERT INTO website_melding_afmelding (organization_id, email_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [r.organization_id, emailHash(r.email)]);
+  }
   await audit(p.pool, { userId: null }, { organizationId: r.organization_id, action: 'websitemelding.contact_afgemeld', subject: r.id });
   return { organisatie: r.name };
 }

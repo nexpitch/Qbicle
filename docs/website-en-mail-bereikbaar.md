@@ -90,13 +90,15 @@ lijst organisatie-id's voor de bèta) gelden voor die organisaties deze regels:
 |---|---|
 | Meten | Eén gewoon verzoek naar de homepage, zoals een bezoeker. Start en MKB elke 5 minuten, Business elke minuut. Traagheid komt uit dezelfde meting: geen extra verzoeken. |
 | Plat | Eerste keer mis: na 1 minuut opnieuw. Twee keer mis op rij = plat, één mail ("Belangrijk: … is niet bereikbaar"). |
-| Zijn wij het zelf? | Geven onze controleadressen (`QBICLE_BEREIK_CONTROLE`, standaard Google en Cloudflare) geen antwoord, of ligt in één ronde meer dan een vijfde van minstens 10 websites plat, dan telt de mislukte meting niet. Geen klantmail; wel een fout in de cockpit (`bereikbaarheid:eigen-fout`). |
+| Zijn wij het zelf? | Geven onze controleadressen (`QBICLE_BEREIK_CONTROLE`, standaard Google en Cloudflare) geen antwoord, dan telt de mislukte meting niet. Ligt in één ronde meer dan een vijfde van minstens 10 websites plat terwijl ons internet werkt, dan wachten we hooguit 3 rondes (ongeveer 3 minuten) en melden we daarna toch: een grote hostingstoring mag niet ongemerkt blijven. Geen klantmail in die tijd; wel een fout in de cockpit (`bereikbaarheid:eigen-fout`). |
 | Weer in orde | Pas na 3 goede metingen op rij. Eén herstelmail met hoe lang het duurde, alleen als de storingsmail ook ging. |
 | Flapperen | Komt hij binnen een uur na herstel terug, dan is het dezelfde storing (`haperingen` + 1) met een mail "opnieuw niet bereikbaar". |
 | Traag | Eigen normaal = middelste responstijd van 7 dagen. Eerste 2 dagen leren (alleen boven 10 s). Traag = 3 metingen op rij ≥ 3× normaal én ≥ 3 s, of ≥ 10 s. Weer normaal = 3 metingen op rij < 1,5× normaal. Plat gaat voor traag. |
 | Hooguit 4 per dag | Per website hooguit 4 storingsmails per dag (Nederlandse tijd). Daarboven geen mail (en dus ook geen herstelmail); de volgende ochtend vanaf 08:00 één samenvatting "… haperde gisteren 7 keer". |
 | Ontvangers | Standaard eigenaren en beheerders (die hun meldingenmail aan hebben). De klant kan vinkjes zetten bij gebruikers en contactpersonen (hooguit 10). |
-| Contactpersonen | Krijgen eerst één bevestigingsmail (link 7 dagen geldig). Zonder klik sturen we niets. Onder elke melding een afmeldlink (ook als `List-Unsubscribe`). Afgemeld = geen nieuwe uitnodiging, tot het e-mailadres van het contact verandert. |
+| Contactpersonen | Krijgen eerst één bevestigingsmail (link 7 dagen geldig), alleen als de organisatie een bevestigd domein en een lopende proef of abonnement heeft. Hooguit 2 per adres; limieten per organisatie (10/dag), per gebruiker (10/dag) en totaal (300/dag). Geen vrije tekst van de klant in die mail, alleen het bevestigde domein. Zonder klik sturen we niets. In de bevestigingsmail en onder elke melding een afmeldlink (ook als `List-Unsubscribe` met één klik, RFC 8058). Afgemeld is blijvend voor die organisatie, ook als het adres wordt gewijzigd en teruggezet (`website_melding_afmelding`, hash van het adres). |
+| Testmail | Alleen naar collega's (gebruikers), nooit naar contactpersonen buiten het bedrijf. Hooguit 5 per uur. |
+| Mail mislukt | Mislukt het versturen, of stopt de worker tussen meten en mailen, dan probeert de volgende ronde het opnieuw (hooguit 5 keer), ook voor de herstelmail. Een open storing die 6 uur niet gemeten is, sluit stil. |
 | Per website | Vinkje uit = we meten wel, maar mailen niet (bijv. een testsite). |
 
 Waar het staat:
@@ -108,15 +110,15 @@ Waar het staat:
   `POST /api/v1/meldingen/website/bevestigen` en `…/afmelden` (openbaar, de code is de toegang).
 - Code: regels en teksten `packages/platform/src/websitemelding-regels.ts`, instellingen
   `packages/platform/src/websitemelding.ts`, meten en mailen `packages/worker/src/websitemelding.ts`
-  (aangeroepen vanuit `bereikbaarheid.ts`).
-- Tabellen (migratie 0113): `website_melding`, `website_melding_ontvanger`, `website_melding_uit`,
+  (aangeroepen vanuit `bereikbaarheid.ts`, in een eigen timer van een minuut in `cli.ts`, los van de scanwachtrij).
+- Tabellen (migratie 0114): `website_melding`, `website_melding_ontvanger`, `website_melding_uit`, `website_melding_afmelding`,
   `website_snelheid_uur` (30 dagen), `website_storing` (12 maanden), `website_melding_mail` (90 dagen), en
   op `org_contact` de velden `meldingen_bevestigd_at`, `meldingen_afgemeld_at`, `meldingen_token_hash`,
-  `meldingen_token_verloopt`, `meldingen_afmeld_code`. Signalen `web.bereikbaar` (crit) en `web.traag` (warn)
+  `meldingen_token_verloopt`, `meldingen_afmeld_code`, `meldingen_uitnodigingen`. Signalen `web.bereikbaar` (crit) en `web.traag` (warn)
   op de bewakingspagina.
 - Tests: `packages/platform/test/websitemelding-regels.test.ts`, `packages/worker/test/websitemelding.test.ts`.
 
-Aanzetten: na merge `git pull`, klantomgeving herstarten (migratie 0113) en `bash scripts/app-rol.sh`; dan in
+Aanzetten: na merge `git pull`, klantomgeving herstarten (migratie 0114) en `bash scripts/app-rol.sh`; dan in
 `.env` `QBICLE_WEBSITE_MELDING=<eigen org-id>` om het eerst zelf te proberen, en de worker herstarten.
 
 Jurist (agenda onderwerp 17, aanvulling 3-12): mailen naar contactpersonen van derden, geen

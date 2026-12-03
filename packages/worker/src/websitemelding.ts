@@ -49,7 +49,14 @@ export interface WebsiteGebeurtenis {
   assetId: string;
   host: string;
   inhoud: WebsiteMailInhoud;
+  /** Tweede (of latere) poging na een mislukte verzending: Teams en Slack niet nog eens. */
+  opnieuw?: boolean;
 }
+
+/** Zo vaak proberen we een mislukte storings- of herstelmail opnieuw (elke ronde één keer). */
+export const MAX_MAIL_POGINGEN = 5;
+/** Een open storing zonder meting in zoveel uur sluiten we stil. */
+export const OUDE_STORING_UREN = 6;
 
 const hostVan = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '');
 
@@ -153,7 +160,9 @@ export async function verwerkMeting(q: Q, d: NieuwDoel, u: NieuweUitkomst, now: 
         q,
         `UPDATE website_storing SET hersteld_at = NULL, laatst_at = $2, haperingen = haperingen + 1, fout = $4,
                 -- Was het herstel al gemaild, dan is dit een nieuwe mail waard ("opnieuw niet bereikbaar").
-                gemeld_at = CASE WHEN herstel_gemeld_at IS NOT NULL THEN NULL ELSE gemeld_at END, herstel_gemeld_at = NULL
+                gemeld_at = CASE WHEN herstel_gemeld_at IS NOT NULL THEN NULL ELSE gemeld_at END,
+                overgeslagen_at = CASE WHEN herstel_gemeld_at IS NOT NULL THEN NULL ELSE overgeslagen_at END,
+                mail_pogingen = CASE WHEN herstel_gemeld_at IS NOT NULL THEN 0 ELSE mail_pogingen END, herstel_gemeld_at = NULL
           WHERE id = (SELECT id FROM website_storing WHERE asset_id = $1 AND soort = 'plat' AND hersteld_at > $2::timestamptz - make_interval(mins => $3)
                        ORDER BY hersteld_at DESC LIMIT 1)
           RETURNING id, begon_at, haperingen`,
@@ -178,7 +187,8 @@ export async function verwerkMeting(q: Q, d: NieuwDoel, u: NieuweUitkomst, now: 
           organizationId: d.organizationId,
           assetId: d.assetId,
           host,
-          inhoud: { soort: 'plat', host, organisatie: '', begon: new Date(storing.begon_at), fout: u.fout, haperingen: storing.haperingen },
+          // "Sinds": sinds wanneer hij nu plat ligt. Bij een heropende storing niet het begin van de eerste keer.
+          inhoud: { soort: 'plat', host, organisatie: '', begon: new Date(st.sinds), fout: u.fout, haperingen: storing.haperingen },
         });
       }
     }
@@ -221,7 +231,7 @@ export async function verwerkMeting(q: Q, d: NieuwDoel, u: NieuweUitkomst, now: 
     if (!s) return uit;
     await openSignaal(
       q, d, host, 'web.traag', 'warn', `${host} is erg traag`,
-      `De server doet er nu ${(nu / 1000).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} seconden over om te antwoorden${!leren && normaal ? `, normaal ${(normaal / 1000).toLocaleString('nl-NL', { maximumFractionDigits: 1 })}` : ''}. Dat duurt al een kwartier.`,
+      `De server doet er nu ${(nu / 1000).toLocaleString('nl-NL', { maximumFractionDigits: 1 })} seconden over om te antwoorden${!leren && normaal ? `, normaal ${(normaal / 1000).toLocaleString('nl-NL', { maximumFractionDigits: 1 })}` : ''}. We maten dit drie keer op rij.`,
       'Vaak ligt het aan de server of de hosting. Vraag je webbouwer of hostingpartij om te kijken. Is het weer normaal, dan zie je dat hier vanzelf.',
       now,
     );
@@ -296,7 +306,9 @@ async function stuur(ctx: WorkerContext, org: string, inhoud: WebsiteMailInhoud,
         text: mail.text,
         opmaak: mail.opmaak,
         tag: 'qbicle-websitemelding',
-        ...(o.afmeldcode ? { headers: { 'List-Unsubscribe': `<${links(ctx, org, o.afmeldcode).afmelden}>` } } : {}),
+        ...(o.afmeldcode
+          ? { headers: { 'List-Unsubscribe': `<${links(ctx, org, o.afmeldcode).afmelden}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } }
+          : {}),
       });
       ok = true;
     } catch {
@@ -319,13 +331,16 @@ export async function meldWebsiteGebeurtenis(ctx: WorkerContext, g: WebsiteGebeu
        FROM organization o LEFT JOIN website_melding w ON w.organization_id = o.id WHERE o.id = $1`,
     [g.organizationId, g.assetId],
   );
-  if (!inst || inst.uit) return 'uit';
   const wasSoort = g.soort === 'hersteld' ? g.inhoud.wasSoort : g.soort;
-  if ((wasSoort === 'plat' && !inst.plat_aan) || (wasSoort === 'traag' && !inst.traag_aan)) return 'uit';
+  if (!inst || inst.uit || (wasSoort === 'plat' && !inst.plat_aan) || (wasSoort === 'traag' && !inst.traag_aan)) {
+    // Bewust niet gemaild: niet opnieuw proberen.
+    if (g.soort !== 'hersteld') await ctx.pool.query(`UPDATE website_storing SET overgeslagen_at = $2 WHERE id = $1 AND gemeld_at IS NULL`, [g.storingId, now]);
+    return 'uit';
+  }
   const inhoud = { ...g.inhoud, organisatie: inst.naam };
 
   // Teams, Slack en andere meldkanalen: zoals bij de andere bewaking (eigen regels tegen spam).
-  if (g.soort !== 'hersteld') {
+  if (g.soort !== 'hersteld' && !g.opnieuw) {
     await meldKanalen(ctx, g.organizationId, {
       ernst: g.soort === 'plat' ? 'crit' : 'warn',
       titel: g.soort === 'plat' ? `${g.host} is niet bereikbaar` : `${g.host} is erg traag`,
@@ -343,8 +358,8 @@ export async function meldWebsiteGebeurtenis(ctx: WorkerContext, g: WebsiteGebeu
     );
     if (!claim) return 'niets';
     const ok = await stuur(ctx, g.organizationId, inhoud, now);
-    if (!ok) await ctx.pool.query(`UPDATE website_storing SET herstel_gemeld_at = NULL WHERE id = $1`, [g.storingId]);
-    await logMail(ctx.pool, g, 'hersteld', ok, now);
+    await mislukt(ctx.pool, g.storingId, ok, 'herstel_gemeld_at');
+    if (ok) await logMail(ctx.pool, g, 'hersteld', true, now);
     return ok ? 'verstuurd' : 'niets';
   }
 
@@ -357,14 +372,54 @@ export async function meldWebsiteGebeurtenis(ctx: WorkerContext, g: WebsiteGebeu
   );
   if ((vandaag?.n ?? 0) >= MAX_MAILS_PER_DAG) {
     // Niet mailen; dan ook geen herstelmail. Komt in de samenvatting van morgenochtend.
-    await ctx.pool.query(`UPDATE website_storing SET gemeld_at = NULL WHERE id = $1`, [g.storingId]);
+    await ctx.pool.query(`UPDATE website_storing SET gemeld_at = NULL, overgeslagen_at = $2 WHERE id = $1`, [g.storingId, now]);
     await logMail(ctx.pool, g, g.soort, false, now);
     return 'overgeslagen';
   }
   const ok = await stuur(ctx, g.organizationId, inhoud, now);
-  if (!ok) await ctx.pool.query(`UPDATE website_storing SET gemeld_at = NULL WHERE id = $1`, [g.storingId]);
-  else await logMail(ctx.pool, g, g.soort, true, now);
+  await mislukt(ctx.pool, g.storingId, ok, 'gemeld_at');
+  if (ok) await logMail(ctx.pool, g, g.soort, true, now);
   return ok ? 'verstuurd' : 'niets';
+}
+
+/** Na verzenden: gelukt = teller terug op 0; mislukt = claim terugdraaien en een poging erbij (meldOnverstuurd probeert het opnieuw). */
+async function mislukt(q: Q, storingId: string, ok: boolean, kolom: 'gemeld_at' | 'herstel_gemeld_at'): Promise<void> {
+  if (ok) await q.query(`UPDATE website_storing SET mail_pogingen = 0 WHERE id = $1`, [storingId]);
+  else await q.query(`UPDATE website_storing SET ${kolom} = NULL, mail_pogingen = mail_pogingen + 1 WHERE id = $1`, [storingId]);
+}
+
+/**
+ * Mails die nog moeten maar niet gingen: de verzending mislukte, of de worker stopte tussen meten en mailen.
+ * Een gebeurtenis ontstaat alleen bij een overgang, dus zonder deze stap hoort de klant niets zolang de site plat ligt.
+ * Alleen open storingen die nog gemeten worden en herstel van de afgelopen 2 uur; hooguit MAX_MAIL_POGINGEN keer.
+ */
+export async function meldOnverstuurd(ctx: WorkerContext, orgs: { alles: boolean; orgs: string[] }, now = new Date()): Promise<number> {
+  const rows = await many<{
+    id: string; organization_id: string; asset_id: string; value: string; soort: 'plat' | 'traag'; begon_at: Date; hersteld_at: Date | null;
+    haperingen: number; ms: number | null; normaal_ms: number | null; fout: string | null; sinds: Date | null;
+  }>(
+    ctx.pool,
+    `SELECT s.id, s.organization_id, s.asset_id, a.value, s.soort, s.begon_at, s.hersteld_at, s.haperingen, s.ms, s.normaal_ms, s.fout,
+            CASE WHEN b.ok = false THEN b.sinds END AS sinds
+       FROM website_storing s JOIN asset a ON a.id = s.asset_id LEFT JOIN website_bereikbaarheid b ON b.asset_id = s.asset_id
+      WHERE ($2::boolean OR s.organization_id = ANY($3::uuid[])) AND s.mail_pogingen < $4
+        AND ((s.hersteld_at IS NULL AND s.gemeld_at IS NULL AND s.overgeslagen_at IS NULL AND s.laatst_at > $1::timestamptz - interval '30 minutes')
+          OR (s.hersteld_at IS NOT NULL AND s.gemeld_at IS NOT NULL AND s.herstel_gemeld_at IS NULL AND s.hersteld_at > $1::timestamptz - interval '2 hours'))
+      ORDER BY s.laatst_at LIMIT 100`,
+    [now, orgs.alles, orgs.orgs, MAX_MAIL_POGINGEN],
+  );
+  let n = 0;
+  for (const r of rows) {
+    const host = hostVan(r.value);
+    const basis = { storingId: r.id, organizationId: r.organization_id, assetId: r.asset_id, host, opnieuw: true };
+    const g: WebsiteGebeurtenis = r.hersteld_at
+      ? { ...basis, soort: 'hersteld', inhoud: { soort: 'hersteld', wasSoort: r.soort, host, organisatie: '', begon: new Date(r.begon_at), hersteld: new Date(r.hersteld_at), haperingen: r.haperingen } }
+      : r.soort === 'plat'
+        ? { ...basis, soort: 'plat', inhoud: { soort: 'plat', host, organisatie: '', begon: new Date(r.sinds ?? r.begon_at), fout: r.fout, haperingen: r.haperingen } }
+        : { ...basis, soort: 'traag', inhoud: { soort: 'traag', host, organisatie: '', ms: r.ms ?? 0, normaalMs: r.normaal_ms } };
+    if ((await meldWebsiteGebeurtenis(ctx, g, now)) === 'verstuurd') n++;
+  }
+  return n;
 }
 
 async function logMail(q: Q, g: { organizationId: string; assetId: string; storingId: string | null }, soort: WebsiteMailSoort, verstuurd: boolean, at: Date): Promise<void> {
@@ -401,7 +456,13 @@ export async function verstuurSamenvattingen(ctx: WorkerContext, orgs: { alles: 
   );
   let n = 0;
   for (const r of rows) {
-    const inst = await one<{ uit: boolean }>(ctx.pool, `SELECT EXISTS (SELECT 1 FROM website_melding_uit WHERE asset_id = $1) AS uit`, [r.asset_id]);
+    // Zelfde regels als de gewone mail: website uitgezet, of beide schakelaars uit = geen samenvatting.
+    const inst = await one<{ uit: boolean }>(
+      ctx.pool,
+      `SELECT (EXISTS (SELECT 1 FROM website_melding_uit WHERE asset_id = $1)
+               OR coalesce((SELECT NOT (w.plat_aan OR w.traag_aan) FROM website_melding w WHERE w.organization_id = $2), false)) AS uit`,
+      [r.asset_id, r.organization_id],
+    );
     // Eerst vastleggen: ook als de mail mislukt, niet elke minuut opnieuw proberen.
     await logMail(ctx.pool, { organizationId: r.organization_id, assetId: r.asset_id, storingId: null }, 'samenvatting', !inst?.uit, now);
     if (inst?.uit) continue;
@@ -411,8 +472,20 @@ export async function verstuurSamenvattingen(ctx: WorkerContext, orgs: { alles: 
   return n;
 }
 
-/** Oude responstijden opruimen (30 dagen) en oude mailregels (90 dagen). Goedkoop; elke ronde mag. */
+/**
+ * Oude responstijden opruimen (30 dagen) en oude mailregels (90 dagen). Goedkoop; elke ronde mag.
+ * Een open storing die al uren niet meer gemeten is (vlag uit- en weer aangezet, website weg) sluiten we
+ * stil, zonder herstelmail: anders volgt weken later "lag 3 weken plat".
+ */
 export async function ruimWebsiteMeldingOp(q: Q, now = new Date()): Promise<void> {
+  const oud = await many<{ asset_id: string; soort: 'plat' | 'traag' }>(
+    q,
+    `UPDATE website_storing SET hersteld_at = laatst_at, herstel_gemeld_at = coalesce(herstel_gemeld_at, $1), overgeslagen_at = coalesce(overgeslagen_at, $1)
+      WHERE hersteld_at IS NULL AND laatst_at < $1::timestamptz - make_interval(hours => $2)
+      RETURNING asset_id, soort`,
+    [now, OUDE_STORING_UREN],
+  );
+  for (const o of oud) await sluitSignaal(q, o.asset_id, o.soort === 'plat' ? 'web.bereikbaar' : 'web.traag', now);
   await q.query(`DELETE FROM website_snelheid_uur WHERE uur < $1::timestamptz - interval '30 days'`, [now]);
   await q.query(`DELETE FROM website_melding_mail WHERE at < $1::timestamptz - interval '90 days'`, [now]);
   await q.query(`DELETE FROM website_storing WHERE begon_at < $1::timestamptz - interval '12 months' AND hersteld_at IS NOT NULL`, [now]);

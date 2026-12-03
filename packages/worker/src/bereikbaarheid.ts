@@ -1,7 +1,7 @@
 import type pg from 'pg';
-import { BEREIKBAAR_FOUTEN_VOOR_MELDING, BEREIKBAAR_MINUTEN, BUSINESS_MINUTEN, isEigenFout, many, one, websiteMeldingStand } from '@qbicle/platform';
+import { BEREIKBAAR_FOUTEN_VOOR_MELDING, BEREIKBAAR_MINUTEN, BUSINESS_MINUTEN, isEigenFout, isMassaUitval, many, one, websiteMeldingStand } from '@qbicle/platform';
 import { meldSignalen, type WorkerContext } from './worker.ts';
-import { eigenInternetOk, meldEigenFout, meldWebsiteGebeurtenis, ruimWebsiteMeldingOp, verstuurSamenvattingen, verwerkMeting, type WebsiteGebeurtenis } from './websitemelding.ts';
+import { eigenInternetOk, meldEigenFout, meldOnverstuurd, meldWebsiteGebeurtenis, ruimWebsiteMeldingOp, verstuurSamenvattingen, verwerkMeting, type WebsiteGebeurtenis } from './websitemelding.ts';
 
 /**
  * Websites bereikbaar: elke 5 minuten één verzoek naar de homepage van elke website van
@@ -54,6 +54,7 @@ export async function bereikDoelen(
        LEFT JOIN website_bereikbaarheid b ON b.asset_id = a.id
        CROSS JOIN LATERAL (SELECT ($3::boolean OR a.organization_id = ANY($4::uuid[])) AS nieuw) n
        CROSS JOIN LATERAL (SELECT sub.plan FROM subscription sub WHERE sub.organization_id = a.organization_id
+                             -- Hooguit één zo'n abonnement per organisatie (unieke index uit 0005).
                              AND sub.status IN ('proef', 'actief', 'achterstallig', 'opgezegd') LIMIT 1) s
       WHERE a.type = 'website' AND a.visibility <> 'alleen-ct'
         AND d.verified_at IS NOT NULL
@@ -62,7 +63,8 @@ export async function bereikDoelen(
         AND (b.laatst_at IS NULL
              OR b.laatst_at < $1::timestamptz - make_interval(secs => (CASE WHEN n.nieuw AND s.plan = 'business' THEN $5::int ELSE $2::int END) * 60 - 20)
              OR (n.nieuw AND b.herhaal_at <= $1::timestamptz))
-      ORDER BY b.laatst_at NULLS FIRST
+      -- Herhaalmetingen (na een eerste fout) eerst, dan wie het langst niet gemeten is.
+      ORDER BY (n.nieuw AND b.herhaal_at <= $1::timestamptz) DESC, b.laatst_at NULLS FIRST
       LIMIT 2000`,
     [now, minuten, stand.alles, stand.orgs, BUSINESS_MINUTEN],
   );
@@ -222,6 +224,8 @@ export async function runBereikbaarheid(
   }
 }
 
+const massaOpRij = new WeakMap<object, number>();
+
 /** De nieuwe regels (vlag QBICLE_WEBSITE_MELDING) voor de metingen van deze ronde. */
 async function rondeNieuw(
   ctx: WorkerContext,
@@ -232,10 +236,14 @@ async function rondeNieuw(
   opts: { fetch?: typeof fetch; env?: NodeJS.ProcessEnv },
 ): Promise<void> {
   const neer = nieuw.filter((x) => !x.u.ok).length;
+  const ronde = { gecontroleerd: nieuw.length, neer };
   let eigenFout = false;
+  // Hoeveel rondes op rij al verdacht veel websites plat lagen (per pool, zodat tests elkaar niet raken).
+  const eerder = massaOpRij.get(ctx.pool) ?? 0;
+  massaOpRij.set(ctx.pool, isMassaUitval(ronde) ? eerder + 1 : 0);
   if (neer) {
     const eigen = await eigenInternetOk(opts.fetch, opts.env);
-    eigenFout = isEigenFout({ gecontroleerd: nieuw.length, neer }, eigen);
+    eigenFout = isEigenFout(ronde, eigen, eerder);
     if (eigenFout) {
       ctx.log?.(`Bereikbaarheid: ${neer} van ${nieuw.length} websites niet bereikbaar; dat ligt waarschijnlijk bij ons. Geen klantmails.`);
       await meldEigenFout(ctx.pool, { gecontroleerd: nieuw.length, neer }, eigen);
@@ -252,6 +260,7 @@ async function rondeNieuw(
     if (g.soort === 'hersteld') res.hersteld++;
     else if (uitslag === 'verstuurd') res.gemeld++;
   }
+  await meldOnverstuurd(ctx, stand, now);
   await verstuurSamenvattingen(ctx, stand, now);
   await ruimWebsiteMeldingOp(ctx.pool, now);
 }

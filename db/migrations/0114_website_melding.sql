@@ -15,6 +15,8 @@
 --    en of de mail en de herstelmail al gingen. Eerst vastleggen, dan mailen.
 -- 8. website_melding_mail: elke verstuurde (of overgeslagen) mail, voor "hooguit 4 per dag" en de
 --    samenvatting de volgende ochtend.
+-- 9. website_melding_afmelding: wie zich afmeldde, blijft afgemeld voor die organisatie, ook als het
+--    e-mailadres van het contact wordt gewijzigd en weer teruggezet. Alleen een hash van het adres.
 
 CREATE TABLE website_melding (
   organization_id     uuid PRIMARY KEY REFERENCES organization(id) ON DELETE CASCADE,
@@ -50,7 +52,9 @@ ALTER TABLE org_contact
   ADD COLUMN meldingen_token_hash     bytea,
   ADD COLUMN meldingen_token_verloopt timestamptz,
   -- Afmeldcode onder elke melding. Kan alleen afmelden, niets anders; daarom leesbaar bewaard.
-  ADD COLUMN meldingen_afmeld_code    text CHECK (meldingen_afmeld_code ~ '^[A-Za-z0-9_-]{20,64}$');
+  ADD COLUMN meldingen_afmeld_code    text CHECK (meldingen_afmeld_code ~ '^[A-Za-z0-9_-]{20,64}$'),
+  -- Hoeveel bevestigingsmails dit adres kreeg (hooguit 2, tot het adres verandert).
+  ADD COLUMN meldingen_uitnodigingen  smallint NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX org_contact_meldingen_token_idx ON org_contact (meldingen_token_hash) WHERE meldingen_token_hash IS NOT NULL;
 CREATE UNIQUE INDEX org_contact_meldingen_afmeld_idx ON org_contact (meldingen_afmeld_code) WHERE meldingen_afmeld_code IS NOT NULL;
 
@@ -90,7 +94,11 @@ CREATE TABLE website_storing (
   normaal_ms         int,
   fout               text CHECK (char_length(fout) <= 200),
   gemeld_at          timestamptz,
-  herstel_gemeld_at  timestamptz
+  herstel_gemeld_at  timestamptz,
+  -- Bewust niet gemaild (dagmaximum, schakelaar of website uit): niet opnieuw proberen.
+  overgeslagen_at    timestamptz,
+  -- Mislukte verzendpogingen; de worker probeert het daarna nog een paar keer.
+  mail_pogingen      smallint NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX website_storing_open_idx ON website_storing (asset_id, soort) WHERE hersteld_at IS NULL;
 CREATE INDEX website_storing_org_idx ON website_storing (organization_id, begon_at DESC);
@@ -107,11 +115,19 @@ CREATE TABLE website_melding_mail (
 );
 CREATE INDEX website_melding_mail_asset_idx ON website_melding_mail (asset_id, at DESC);
 
+CREATE TABLE website_melding_afmelding (
+  organization_id  uuid NOT NULL REFERENCES organization(id) ON DELETE CASCADE,
+  -- sha256 van het e-mailadres in kleine letters (zie websitemelding.ts, emailHash).
+  email_hash       bytea NOT NULL,
+  at               timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (organization_id, email_hash)
+);
+
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qbicle_app') THEN
     GRANT SELECT, INSERT, UPDATE, DELETE ON website_melding, website_melding_ontvanger, website_melding_uit,
-      website_snelheid_uur, website_storing, website_melding_mail TO qbicle_app;
+      website_snelheid_uur, website_storing, website_melding_mail, website_melding_afmelding TO qbicle_app;
     GRANT USAGE, SELECT ON SEQUENCE website_melding_mail_id_seq TO qbicle_app;
   END IF;
 END

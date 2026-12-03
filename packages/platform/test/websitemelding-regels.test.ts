@@ -57,6 +57,10 @@ describe('mail bij websitestoring: regels', () => {
     expect(isEigenFout({ gecontroleerd: 20, neer: 4 }, true)).toBe(false);
     expect(isEigenFout({ gecontroleerd: 20, neer: 5 }, true)).toBe(true);
     expect(isEigenFout({ gecontroleerd: 20, neer: 1 }, null)).toBe(false);
+    // Werkt ons internet wel, dan hooguit drie rondes wachten: een grote hostingstoring moet toch gemeld worden.
+    expect(isEigenFout({ gecontroleerd: 20, neer: 10 }, true, 2)).toBe(true);
+    expect(isEigenFout({ gecontroleerd: 20, neer: 10 }, true, 3)).toBe(false);
+    expect(isEigenFout({ gecontroleerd: 20, neer: 10 }, false, 30)).toBe(true);
   });
 
   it('teksten: getallen en duur in gewone taal', () => {

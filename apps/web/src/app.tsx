@@ -177,7 +177,7 @@ import { MeldingenPage } from './pages/meldingen.tsx';
 import { DatalekAdresBevestigdPage, DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
 import { MailNamensJouPage, MailNamensJouUitPage } from './pages/mailnamensjou.tsx';
 import { dmarcAan, getMailNamensJou } from '@qbicle/platform';
-import { audit as auditLog, datalekcheckInPakket, getLosseAdressen, datalekGratisAan, recenteLekken, datalekAankondiging, datalekBewijs, getDatalekInstelling, datalekLancering, datalekZichtbaar, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
+import { audit as auditLog, datalekcheckInPakket, getLosseAdressen, datalekGratisAan, recenteLekken, datalekAankondiging, datalekBewijs, getDatalekInstelling, datalekLancering, datalekZichtbaar, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden, afmeldenWebsiteContact } from '@qbicle/platform';
 import { StandPage } from './pages/stand.tsx';
 import { BackupPage, BackupUitPage } from './pages/backup.tsx';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien } from '@qbicle/platform';
@@ -1264,9 +1264,15 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     app.get(`/meldingen/website/${soort}/:token`, (c) => {
       c.header('X-Robots-Tag', 'noindex');
       c.header('Referrer-Policy', 'no-referrer');
-      return c.html(<WebsiteOntvangerPage soort={soort} token={c.req.param('token')} klaar={c.req.query('klaar') ?? null} />);
+      // Na de klik een vaste tekst: geen naam uit de link tonen (die is te vervalsen).
+      return c.html(<WebsiteOntvangerPage soort={soort} token={c.req.param('token')} klaar={c.req.query('klaar') !== undefined} />);
     });
   }
+  // Afmelden met één klik vanuit het mailprogramma (RFC 8058, List-Unsubscribe-Post). De code in de link is de toegang.
+  app.post('/meldingen/website/afmelden/:token', async (c) => {
+    const r = await afmeldenWebsiteContact(p, c.req.param('token'));
+    return c.text(r ? 'Afgemeld.' : 'Link niet (meer) geldig.', r ? 200 : 404);
+  });
   for (const soort of ['bevestigen', 'afmelden'] as const) {
     app.get(`/meldingen/${soort}/:token`, (c) => {
       c.header('X-Robots-Tag', 'noindex');

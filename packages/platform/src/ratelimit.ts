@@ -19,6 +19,9 @@ export const LIMITS = {
   /** Mail bij websitestoring: testmails en bevestigingsmails aan contactpersonen (tegen spam via Qbicle). */
   websiteTestmailPerOrg: { bucket: 'websitemelding-test-org', max: 5, windowSeconds: 3600 },
   websiteUitnodigingPerOrg: { bucket: 'websitemelding-uitnodiging-org', max: 10, windowSeconds: 86400 },
+  websiteUitnodigingPerGebruiker: { bucket: 'websitemelding-uitnodiging-gebruiker', max: 10, windowSeconds: 86400 },
+  /** Over alle klanten samen: een rem als er toch misbruik ontstaat. */
+  websiteUitnodigingTotaal: { bucket: 'websitemelding-uitnodiging-totaal', max: 300, windowSeconds: 86400 },
   dnsCheckPerDomein: { bucket: 'dnscheck-domein', max: 10, windowSeconds: 3600 },
   verificatiemailPerDomein: { bucket: 'verificatiemail-domein', max: 5, windowSeconds: 86400 },
   scanPerDomein: { bucket: 'scan-domein', max: 6, windowSeconds: 86400 },

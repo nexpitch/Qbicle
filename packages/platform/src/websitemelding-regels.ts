@@ -57,6 +57,12 @@ export const SNELHEID_OP_RIJ = 3;
 export const EIGEN_FOUT_DEEL = 0.2;
 /** ... maar alleen als er genoeg websites in de ronde zaten om dat te zeggen. */
 export const EIGEN_FOUT_MIN_WEBSITES = 10;
+/**
+ * Werkt ons eigen internet wel, maar ligt een groot deel tegelijk plat (bijv. één grote hoster)? Dan wachten we
+ * hooguit zoveel rondes op rij (elke ronde is ongeveer een minuut) en mailen we daarna toch. Een echte grote
+ * hostingstoring mag niet ongemerkt blijven.
+ */
+export const EIGEN_FOUT_MAX_RONDES = 3;
 /** Business: elke minuut. Start en MKB: elke 5 minuten (BEREIKBAAR_MINUTEN). */
 export const BUSINESS_MINUTEN = 1;
 
@@ -88,10 +94,19 @@ export function beoordeelSnelheid(recent: readonly number[], normaal: number | n
   return 'onbekend';
 }
 
-/** Ligt het aan ons? Te veel websites tegelijk plat in één ronde, of ons eigen internet werkt niet. */
-export function isEigenFout(ronde: { gecontroleerd: number; neer: number }, eigenInternetOk: boolean | null): boolean {
-  if (eigenInternetOk === false) return true;
+/** Zijn in deze ronde verdacht veel websites tegelijk plat? */
+export function isMassaUitval(ronde: { gecontroleerd: number; neer: number }): boolean {
   return ronde.gecontroleerd >= EIGEN_FOUT_MIN_WEBSITES && ronde.neer / ronde.gecontroleerd > EIGEN_FOUT_DEEL;
+}
+
+/**
+ * Ligt het aan ons? Ons eigen internet werkt niet: altijd. Te veel websites tegelijk plat terwijl ons internet
+ * werkt: alleen de eerste EIGEN_FOUT_MAX_RONDES rondes op rij (`massaRondesEerder` = zoveel rondes ervoor waren
+ * het ook al), daarna melden we gewoon.
+ */
+export function isEigenFout(ronde: { gecontroleerd: number; neer: number }, eigenInternetOk: boolean | null, massaRondesEerder = 0): boolean {
+  if (eigenInternetOk === false) return true;
+  return isMassaUitval(ronde) && massaRondesEerder < EIGEN_FOUT_MAX_RONDES;
 }
 
 // --- Teksten ---------------------------------------------------------------------------------
@@ -172,7 +187,7 @@ export function websiteMail(
       ernst = 'crit';
       ernstLabel = 'Direct nakijken';
       alineas.push(
-        `We probeerden het twee keer, met een minuut ertussen, en kregen geen goed antwoord.${m.fout ? ` ${m.fout}` : ''} Bezoekers lopen hier nu waarschijnlijk ook tegenaan.`,
+        `We probeerden het twee keer op rij en kregen geen goed antwoord.${m.fout ? ` ${m.fout}` : ''} Bezoekers lopen hier nu waarschijnlijk ook tegenaan.`,
         'Bel of mail je webbouwer of hostingpartij. Werkt de website weer, dan krijg je vanzelf een mail.',
       );
       break;
@@ -184,7 +199,7 @@ export function websiteMail(
       ernstLabel = 'Aandacht';
       getal = { waarde: seconden(m.ms ?? 0) };
       alineas.push(
-        'Dat duurt al een kwartier. Vaak ligt het aan de server of de hosting. Stuur deze mail door naar je webbouwer of hostingpartij.',
+        'We maten dit drie keer op rij. Vaak ligt het aan de server of de hosting. Stuur deze mail door naar je webbouwer of hostingpartij.',
       );
       break;
     }

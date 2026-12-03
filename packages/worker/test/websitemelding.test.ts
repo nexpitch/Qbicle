@@ -148,7 +148,12 @@ describe.skipIf(!hasDb)('mail bij websitestoring', () => {
     const r = await setWebsiteMelding(p, anna, org, { aan: ['plat', 'traag'], ontvangers: [`u:${anna.userId}`, contact.sleutel] });
     expect(r.bericht).toBe('Opgeslagen. De contactpersoon krijgt eerst een mail om te bevestigen.');
     const uitnodiging = p.mailer.last('support@pixelwerk.nl')!;
-    expect(uitnodiging.subject).toBe('Wil je meldingen ontvangen over de website van Bakkerij Jansen?');
+    // Geen vrije tekst van de klant in de mail (geen organisatienaam), wel het bevestigde domein en een afmeldlink.
+    expect(uitnodiging.subject).toBe('Wil je een mail krijgen als een website plat ligt?');
+    expect(uitnodiging.text).not.toContain('Bakkerij Jansen');
+    expect(uitnodiging.text).toContain('De eigenaar van bakkerij.nl');
+    expect(uitnodiging.text).toMatch(/\/meldingen\/website\/afmelden\/[A-Za-z0-9_-]{20,}/);
+    expect(uitnodiging.headers?.['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
     const code = uitnodiging.text.match(/\/meldingen\/website\/bevestigen\/([A-Za-z0-9_-]+)/)![1]!;
     // Nog een keer opslaan: geen tweede uitnodiging zolang de link geldig is.
     await setWebsiteMelding(p, anna, org, { aan: ['plat', 'traag'], ontvangers: [`u:${anna.userId}`, contact.sleutel] });
@@ -173,6 +178,7 @@ describe.skipIf(!hasDb)('mail bij websitestoring', () => {
     const naarContact = mails().find((m) => m.to === 'support@pixelwerk.nl')!;
     expect(naarContact.opmaak?.afmelden).toMatch(/^https:\/\/app\.qbicle\.test\/meldingen\/website\/afmelden\/[A-Za-z0-9_-]{20,}$/);
     expect(naarContact.headers?.['List-Unsubscribe']).toContain('/meldingen/website/afmelden/');
+    expect(naarContact.headers?.['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
     expect(mails().find((m) => m.to === anna.email)!.opmaak?.afmelden).toBeUndefined();
 
     const afmeld = naarContact.opmaak!.afmelden!.split('/').at(-1)!;
@@ -183,9 +189,94 @@ describe.skipIf(!hasDb)('mail bij websitestoring', () => {
     p.mailer.sent.length = 0;
     await setWebsiteMelding(p, anna, org, { aan: ['plat', 'traag'], ontvangers: [`u:${anna.userId}`, contact.sleutel] });
     expect(p.mailer.sent.filter((m) => m.to === 'support@pixelwerk.nl')).toHaveLength(0);
-    // Testmail: alleen naar wie nu meldingen krijgt.
+    // Testmail: alleen naar collega's die nu meldingen krijgen.
     expect(await testWebsiteMelding(p, anna, org)).toMatchObject({ verstuurd: 1 });
     expect(p.mailer.last()!.subject).toBe('Testmail: Belangrijk: www.bakkerij.nl is niet bereikbaar');
+
+    // Blijvend afgemeld: adres wijzigen en weer terugzetten (A -> B -> A) geeft geen nieuwe uitnodiging.
+    await setContact(p, anna, org, 'technisch', { naam: 'Pixelwerk', email: 'ander@pixelwerk.nl' });
+    await setContact(p, anna, org, 'technisch', { naam: 'Pixelwerk', email: 'Support@Pixelwerk.nl' });
+    p.mailer.sent.length = 0;
+    await setWebsiteMelding(p, anna, org, { aan: ['plat', 'traag'], ontvangers: [`u:${anna.userId}`, contact.sleutel] });
+    expect(p.mailer.sent.filter((m) => m.to.toLowerCase() === 'support@pixelwerk.nl')).toHaveLength(0);
+    expect((await getWebsiteMelding(p, anna.userId, org)).ontvangers.find((o) => o.extern)).toMatchObject({ status: 'afgemeld' });
+  });
+
+  it('bevestigingsmail: niet zonder lopend abonnement, hooguit twee per adres, afmelden kan vóór bevestigen', async () => {
+    await setContact(p, anna, org, 'technisch', { naam: 'Pixelwerk', email: 'support@pixelwerk.nl' });
+    const contact = (await getWebsiteMelding(p, anna.userId, org)).ontvangers.find((o) => o.extern)!;
+    const kies = () => setWebsiteMelding(p, anna, org, { aan: ['plat'], ontvangers: [`u:${anna.userId}`, contact.sleutel] });
+    const naarContact = () => p.mailer.sent.filter((m) => m.to === 'support@pixelwerk.nl');
+
+    await p.pool.query(`UPDATE subscription SET status = 'beeindigd' WHERE organization_id = $1`, [org]);
+    expect((await kies()).bericht).toContain('pas een mail om te bevestigen als je abonnement of proefperiode loopt');
+    expect(naarContact()).toHaveLength(0);
+    await p.pool.query(`UPDATE subscription SET status = 'proef' WHERE organization_id = $1`, [org]);
+
+    // Twee keer uitnodigen (link verlopen tussendoor), daarna niet meer tot het adres verandert.
+    await kies();
+    await p.pool.query(`UPDATE org_contact SET meldingen_token_verloopt = now() - interval '1 minute' WHERE organization_id = $1`, [org]);
+    await kies();
+    await p.pool.query(`UPDATE org_contact SET meldingen_token_verloopt = now() - interval '1 minute' WHERE organization_id = $1`, [org]);
+    await kies();
+    expect(naarContact()).toHaveLength(2);
+
+    // Afmelden met de link uit de uitnodiging, zonder ooit te bevestigen.
+    const afmeld = naarContact()[1]!.text.match(/\/meldingen\/website\/afmelden\/([A-Za-z0-9_-]+)/)![1]!;
+    expect(await afmeldenWebsiteContact(p, afmeld)).toEqual({ organisatie: 'Bakkerij Jansen' });
+    const bevestig = naarContact()[1]!.text.match(/\/meldingen\/website\/bevestigen\/([A-Za-z0-9_-]+)/)![1]!;
+    expect(await bevestigWebsiteContact(p, bevestig)).toBeNull();
+  });
+
+  it('testmail gaat niet naar contactpersonen buiten het bedrijf', async () => {
+    await setContact(p, anna, org, 'technisch', { naam: 'Pixelwerk', email: 'support@pixelwerk.nl' });
+    const contact = (await getWebsiteMelding(p, anna.userId, org)).ontvangers.find((o) => o.extern)!;
+    await setWebsiteMelding(p, anna, org, { aan: ['plat'], ontvangers: [contact.sleutel] });
+    const code = p.mailer.last('support@pixelwerk.nl')!.text.match(/\/meldingen\/website\/bevestigen\/([A-Za-z0-9_-]+)/)![1]!;
+    await bevestigWebsiteContact(p, code);
+    p.mailer.sent.length = 0;
+    await expect(testWebsiteMelding(p, anna, org)).rejects.toThrow('alleen naar collega');
+    expect(p.mailer.sent).toHaveLength(0);
+  });
+
+  it('mislukte mail: volgende ronde opnieuw proberen, ook de herstelmail; Teams en Slack niet dubbel', async () => {
+    const echt = ctx;
+    ctx = { ...echt, mailer: { send: async () => { throw new Error('mailer weg'); } } } as unknown as WorkerContext;
+    site = 503;
+    await ronde(0);
+    await ronde(1); // storing, maar de mail mislukt
+    ctx = echt;
+    await ronde(2); // geen meting aan de beurt, wel de mail van de vorige ronde
+    expect(mails().map((m) => m.subject)).toEqual(['Belangrijk: www.bakkerij.nl is niet bereikbaar']);
+    await ronde(3);
+    expect(mails()).toHaveLength(1); // niet nog eens
+
+    site = 200;
+    await ronde(6);
+    await ronde(11);
+    ctx = { ...echt, mailer: { send: async () => { throw new Error('mailer weg'); } } } as unknown as WorkerContext;
+    await ronde(16); // hersteld, maar de herstelmail mislukt
+    ctx = echt;
+    await ronde(17);
+    expect(mails().map((m) => m.subject)).toEqual(['Belangrijk: www.bakkerij.nl is niet bereikbaar', 'www.bakkerij.nl werkt weer']);
+  });
+
+  it('veel websites tegelijk plat terwijl ons internet werkt: eerst wachten, na drie rondes toch melden', async () => {
+    // Negen extra websites van dezelfde klant, allemaal plat bij dezelfde hoster.
+    const d = await one<{ id: string }>(p.pool, `SELECT domain_id AS id FROM asset WHERE id = $1`, [asset]);
+    for (let k = 0; k < 9; k++) {
+      await p.pool.query(
+        `INSERT INTO asset (organization_id, domain_id, type, value, source, visibility, last_seen) VALUES ($1, $2, 'website', $3, 'dns', 'primair', $4)`,
+        [org, d!.id, `https://s${k}.bakkerij.nl`, om(0)],
+      );
+    }
+    site = 503;
+    for (let m = 0; m < 3; m++) await ronde(m);
+    expect(mails()).toHaveLength(0);
+    expect(await one(p.pool, `SELECT 1 FROM website_storing`)).toBeUndefined();
+    await ronde(3);
+    await ronde(4);
+    expect(mails().length).toBeGreaterThan(0);
   });
 
   it('ontvangers alleen uit de eigen organisatie, en minstens één als een schakelaar aan staat', async () => {
@@ -258,6 +349,23 @@ describe.skipIf(!hasDb)('mail bij websitestoring', () => {
     expect(mails().map((m) => m.subject)).toEqual(['www.bakkerij.nl haperde gisteren 6 keer']);
     await runBereikbaarheid(ctx, { fetch: f, now: new Date('2026-12-04T07:10:00Z'), stand });
     expect(mails()).toHaveLength(1); // maar één keer
+  });
+
+  it('samenvatting niet als beide schakelaars inmiddels uit staan', async () => {
+    for (let k = 0; k < 6; k++) {
+      const b = k * 90;
+      site = 503;
+      await ronde(b);
+      await ronde(b + 1);
+      site = 200;
+      await ronde(b + 6);
+      await ronde(b + 11);
+      await ronde(b + 16);
+    }
+    await setWebsiteMelding(p, anna, org, { aan: [], ontvangers: [] });
+    p.mailer.sent.length = 0;
+    await runBereikbaarheid(ctx, { fetch: f, now: new Date('2026-12-04T07:05:00Z'), stand });
+    expect(mails()).toHaveLength(0);
   });
 
   it('Business: elke minuut meten', async () => {
