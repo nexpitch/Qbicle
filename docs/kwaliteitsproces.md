@@ -76,11 +76,13 @@ geen nieuw probleem? Zo nee, dan blijft de check rood ("ja na fix") zonder volle
 ja, dan volgt in dezelfde run de volledige review van de hele PR. Een akkoord komt dus altijd uit
 een volledige review; de lichte ronde kan alleen afkeuren of doorsturen.
 
-**Model (besluit Erik 4-12-2026, kosten).** Standaard Sonnet. Opus alleen als de PR een kritiek
-onderdeel raakt (CI en agentinstructies, database, API, koppelingen, scanner, connector, worker,
-inloggen, rechten, betalen, uploads, scripts, Docker, afhankelijkheden, config). Een PR met alleen
-documentatie krijgt geen agent. Met de repositoryvariabele `QBICLE_REVIEW_ZWAAR=nooit` draait per
-PR alleen Sonnet; de grondige review gebeurt dan vóór de bèta en vóór de freeze.
+**Model en strengheid (besluit Erik 4-12-2026: "in deze fase is goed = goed genoeg").** Per PR
+draait altijd Sonnet. Alleen bevindingen met ernst hoog of kritiek houden een merge tegen; middel
+en laag staan onder "Voor de eindreview". Een PR met alleen documentatie krijgt geen agent.
+Grondig gebeurt in de eindreview vóór de freeze (8 januari): de AI-securityreview
+(`ai-securityreview.yml`, Opus, hele codebase) handmatig starten en de verzamelde punten
+"Voor de eindreview" langslopen, vóór de pentest van 12-16 januari. Met de repositoryvariabele
+`QBICLE_REVIEW_ZWAAR=kritiek` krijgt een PR die een kritiek onderdeel raakt weer Opus.
 
 Kosten: API-gebruik per PR, met Sonnet voor gewone en Opus voor gevoelige PR's (API, cockpit,
 koppelingen, scanner, database, betalen). Reken op enkele tientallen centen tot een paar euro per
