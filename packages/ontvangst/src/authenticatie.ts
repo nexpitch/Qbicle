@@ -23,7 +23,46 @@ export interface DkimUitslag {
   domein: string;
 }
 
+/**
+ * De DKIM-uitslagen uit onze eigen Authentication-Results, alleen als ze precies passen bij de
+ * DKIM-Signature-kopregels van het bericht: evenveel uitslagen als handtekeningen, elke uitslag bij
+ * een eigen handtekening van hetzelfde domein (en met header.b het begin van die b=). Zo telt een
+ * `dkim=pass` die via een HELO-naam of envelopadres in de regel is geschoven niet: er staat dan
+ * een uitslag meer dan er handtekeningen zijn, of twee uitslagen bij één handtekening.
+ */
 export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string | undefined): DkimUitslag[] {
+  const uit = leesAuthenticatieRegel(koppen, authservId);
+  if (!koppen || !uit.length) return [];
+  if (uit.some((u) => u.resultaat === 'none')) return []; // "geen handtekening" naast een uitslag: tegenspraak
+  const sigs = (koppen.get('dkim-signature') ?? []).map(leesHandtekening);
+  if (uit.length !== sigs.length) return [];
+  const metB = uit.filter((u) => u.b);
+  if (metB.length && metB.length !== uit.length) return [];
+  const gebruikt = new Set<number>();
+  for (const u of uit) {
+    const i = sigs.findIndex((sig, j) => !gebruikt.has(j) && sig.d === u.domein && (!u.b || (u.b.length >= 8 && sig.b.startsWith(u.b))));
+    if (i < 0) return [];
+    gebruikt.add(i);
+  }
+  return uit.map(({ resultaat, domein }) => ({ resultaat, domein }));
+}
+
+function leesHandtekening(waarde: string): { d: string; b: string } {
+  const tags = new Map<string, string>();
+  for (const deel of waarde.split(';')) {
+    const i = deel.indexOf('=');
+    if (i <= 0) continue;
+    const naam = deel.slice(0, i).trim().toLowerCase();
+    if (!tags.has(naam)) tags.set(naam, deel.slice(i + 1).replace(/\s+/g, ''));
+  }
+  return { d: (tags.get('d') ?? '').toLowerCase().replace(/\.$/, ''), b: tags.get('b') ?? '' };
+}
+
+/**
+ * Alleen de regel zelf lezen, zonder koppeling aan de handtekeningen. Voor tests van de tokenizer;
+ * productiecode gebruikt `leesAuthenticatie`.
+ */
+export function leesAuthenticatieRegel(koppen: Koppen | undefined, authservId: string | undefined): (DkimUitslag & { b?: string })[] {
   const id = (authservId ?? '').trim().toLowerCase();
   if (!koppen || !id) return [];
   // Kopregels afgekapt bij het inlezen: dan kan de echte regel ontbreken. Niets vertrouwen.
@@ -39,7 +78,7 @@ export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string
   if (regel.toLowerCase().split(id).length !== 2) return [];
   const delen = tokeniseer(regel);
   if (!delen || delen[0]?.split(/\s+/)[0]?.toLowerCase() !== id) return [];
-  const uit: DkimUitslag[] = [];
+  const uit: (DkimUitslag & { b?: string })[] = [];
   const eenmalig = new Set<string>();
   for (const deel of delen.slice(1)) {
     const res = leesResultaat(deel);
@@ -52,8 +91,15 @@ export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string
     // Een HELO-naam of envelopadres hoort alleen tekens van een hostnaam of adres te bevatten.
     for (const [naam, waarde] of res.props) if (naam.startsWith('smtp.') && !/^[a-z0-9._@+=-]{1,320}$/i.test(waarde)) return [];
     if (res.methode !== 'dkim') continue;
+    if (res.resultaat === 'none') {
+      uit.push({ resultaat: 'none', domein: '' });
+      continue;
+    }
     const d = res.props.get('header.d') ?? res.props.get('header.i')?.split('@')[1];
-    if (d && /^[a-z0-9.-]{1,253}$/i.test(d)) uit.push({ resultaat: res.resultaat, domein: d.toLowerCase().replace(/\.$/, '') });
+    // Een dkim-uitslag zonder (geldig) domein begrijpen we niet: niets vertrouwen.
+    if (!d || !/^[a-z0-9.-]{1,253}$/i.test(d)) return [];
+    const b = res.props.get('header.b');
+    uit.push({ resultaat: res.resultaat, domein: d.toLowerCase().replace(/\.$/, ''), ...(b ? { b } : {}) });
   }
   return uit;
 }

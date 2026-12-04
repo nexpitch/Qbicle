@@ -115,8 +115,12 @@ describe('vergrendeling van de rapportcontrole', () => {
     const { readFileSync, readdirSync, statSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = join(import.meta.dirname, '../src');
-    expect(readFileSync(join(src, 'rapportcontrole-slot.ts'), 'utf8')).toContain('export const rapportControle = { liveGetest: false };');
+    expect(readFileSync(join(src, 'rapportcontrole-slot.ts'), 'utf8')).toContain('export const rapportControle: { readonly liveGetest: boolean } = Object.freeze({ liveGetest: false });');
     expect(readFileSync(join(src, 'index.ts'), 'utf8')).not.toContain('rapportcontrole-slot');
+    const { rapportControle } = await import('../src/rapportcontrole-slot.ts');
+    expect(Object.isFrozen(rapportControle)).toBe(true);
+    expect(() => Object.assign(rapportControle, { liveGetest: true })).toThrow();
+    expect(rapportControle.liveGetest).toBe(false);
     // Hele repo: apps, packages en scripts, behalve tests en node_modules.
     const wortel = join(import.meta.dirname, '../../..');
     const overslaan = new Set(['node_modules', 'test', 'tests', '.git', 'dist', 'build', 'coverage']);

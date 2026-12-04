@@ -131,9 +131,14 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    (onleesbare echte regel + nagemaakte regel); (e) een ondertekende mail met een extra `From`
    erboven telt niet (welke vorm geeft Brevo door voor dubbele kopregels?); (f) een meegestuurde
    `Authentication-Results` **zonder** onze id (`x=y; dkim=pass header.d=google.com`) telt niet.
+   DKIM-uitslagen tellen alleen als ze precies passen bij de `DKIM-Signature`-kopregels van het
+   bericht (evenveel uitslagen als handtekeningen, elk bij een eigen handtekening van hetzelfde
+   domein, met `header.b` het begin van die `b=`). Zo telt een via de HELO-naam ingeschoven
+   `dkim=pass` niet. Live-test: geeft Brevo `DKIM-Signature` in `Headers` door? Zo niet, dan telt
+   niets en blijft de controle dicht.
    De code wijst al af: `spf`, `dmarc` of `iprev` twee keer in één regel, een eigenschap twee keer
    in één resultaat, een `smtp.helo`/`smtp.mailfrom` met tekens die niet in een hostnaam of adres
-   horen, en elke dubbele sleutel in de ruwe webhook-tekst (ook `From`, ook via `\uXXXX`). Na de
+   horen, en elke dubbele sleutel in de ruwe webhook-tekst (ook `From`, ook via `\uXXXX`; per bericht, zodat een ander bericht in dezelfde webhook een echt rapport niet laat terugvallen). Na de
    live-test beslissen of een geldige `dkim=pass` ook `header.s`/`header.b` en een
    `dmarc=pass header.from=<zelfde domein>` moet hebben (alleen als Brevo die echt meestuurt).
    Leg vast dat Brevo dubbele kopregels als lijst (`string[]`) doorgeeft; plakt Brevo ze aan elkaar
@@ -152,7 +157,7 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    een echt bericht als "dubbel" laten overslaan. Vervolg na de live-test: laten zien onder
    "Technisch" en in de cockpit als niet-gecontroleerde rapporten de kaart tegenhouden, en een
    gecontroleerd bericht laten voorgaan op een eerder ongecontroleerd met dezelfde Message-ID.
-   Daarna pas `rapportControle.liveGetest = true` in `packages/platform/src/dmarc.ts` (een PR met
+   Daarna pas `liveGetest: true` in `packages/platform/src/rapportcontrole-slot.ts` (bevroren object; een PR met
    review, met de echte Brevo-`Headers` als testbestand); tot dan telt niets als gecontroleerd, wat
    de omgevingsvariabelen ook zeggen.
    Zonder `QBICLE_ONTVANGST_AUTHSERV` blijft "kan veilig" uit, wat `QBICLE_DMARC_VOLGENDE_STAP` ook zegt,

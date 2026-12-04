@@ -39,7 +39,7 @@ Registreren gebeurt in `createApi` (apps/api).
 Elk bericht krijgt zijn kopregels mee (`koppen`; uit ruwe MIME of uit `Headers` van Brevo).
 `leesAuthenticatie` vertrouwt alleen een `Authentication-Results` met de authserv-id van onze eigen
 mailserver (`QBICLE_ONTVANGST_AUTHSERV`), en alleen als **precies één** regel die id noemt (geteld op de
-ruwe tekst, ook onleesbare regels). Twijfel (twee regels, een onleesbare regel, afgekapte kopregels, een dubbele sleutel in de ruwe webhook-tekst, `spf`/`dmarc`/`iprev` twee keer, een vreemde HELO-naam)
+ruwe tekst, ook onleesbare regels). Twijfel (twee regels, een onleesbare regel, afgekapte kopregels, een dubbele sleutel in de ruwe webhook-tekst, `spf`/`dmarc`/`iprev` twee keer, een vreemde HELO-naam, of DKIM-uitslagen die niet precies bij de DKIM-Signature-kopregels passen)
 betekent: niets vertrouwen. Op de volgorde van de kopregels vertrouwen we niet. Mail namens jou gebruikt dit om rapporten van bekende ontvangers te
 herkennen (docs/mail-namens-jou.md).
 

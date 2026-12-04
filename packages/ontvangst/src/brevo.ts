@@ -119,56 +119,75 @@ export function leesBrevoItem(item: BrevoItem, opts: BrevoOpties = {}, ontvangen
 /** De hele webhook-body. Een ongeldige body is een fout; een leeg `items` is gewoon niets. */
 export function leesBrevoWebhook(body: unknown, opts: BrevoOpties = {}, ontvangen = new Date()): InkomendBericht[] {
   if (!body || typeof body !== 'object' || !Array.isArray((body as { items?: unknown }).items)) throw new OntvangstFout('Geen geldige Brevo-webhook.');
-  const items = (body as { items: unknown[] }).items.slice(0, 50).filter((i): i is BrevoItem => Boolean(i) && typeof i === 'object');
-  const berichten = items.map((i) => leesBrevoItem(i, opts, ontvangen));
-  if (opts.ruw !== undefined && dubbeleKopsleutels(opts.ruw)) for (const b of berichten) b.koppen?.set(AFGEKAPT, ['1']);
+  // Dubbele sleutels per item: een ander bericht in dezelfde webhook kan zo een echt rapport niet
+  // laten terugvallen. Een dubbele sleutel buiten de items (of onleesbare tekst): alle berichten.
+  const dubbel = opts.ruw !== undefined ? dubbeleKopsleutels(opts.ruw) : new Set<number>();
+  const berichten: InkomendBericht[] = [];
+  (body as { items: unknown[] }).items.slice(0, 50).forEach((i, n) => {
+    if (!i || typeof i !== 'object') return;
+    const b = leesBrevoItem(i as BrevoItem, opts, ontvangen);
+    if (dubbel === 'alles' || dubbel.has(n)) b.koppen?.set(AFGEKAPT, ['1']);
+    berichten.push(b);
+  });
   return berichten;
 }
 
 /**
- * Heeft een object in de ruwe tekst een sleutel twee keer (JSON.parse houdt dan alleen de laatste)?
- * Geldt voor elke sleutel, dus ook voor `From` en elke andere kopregel. Escapes (\uXXXX) in een
- * sleutel lezen we eerst uit, zodat `Authentication\u002dResults` als dezelfde sleutel telt. Kunnen
- * we de tekst niet lezen, dan gaan we ervan uit dat er iets mis is.
+ * Welke items (positie in `items`) hebben in de ruwe tekst een sleutel twee keer in hetzelfde object?
+ * JSON.parse houdt dan alleen de laatste. Geldt voor elke sleutel, dus ook `From` en elke andere
+ * kopregel. Escapes (\uXXXX) in een sleutel lezen we eerst uit, zodat `Authentication\u002dResults`
+ * als dezelfde sleutel telt. 'alles' = een dubbele sleutel buiten de items, of tekst die we niet
+ * kunnen lezen: dan vertrouwen we geen enkel bericht.
  */
-export function dubbeleKopsleutels(ruw: string): boolean {
-  if (ruw.length > 50_000_000) return true;
-  const stapel: (Set<string> | null)[] = [];
-  let i = 0;
+export function dubbeleKopsleutels(ruw: string): Set<number> | 'alles' {
+  if (ruw.length > 50_000_000) return 'alles';
+  type Laag = { obj: boolean; sleutels: Set<string>; laatste?: string; item?: number; isItems?: boolean; teller: number; nieuw: boolean };
+  const stapel: Laag[] = [];
+  const dubbel = new Set<number>();
   let verwachtSleutel = false;
-  while (i < ruw.length) {
+  for (let i = 0; i < ruw.length; i++) {
     const c = ruw[i]!;
+    if (c === ' ' || c === '\n' || c === '\r' || c === '\t') continue;
+    const top = stapel[stapel.length - 1];
+    // Begin van een waarde direct in de items-array: volgende positie.
+    if (top?.isItems && top.nieuw && c !== ',' && c !== ']') {
+      top.teller++;
+      top.nieuw = false;
+    }
     if (c === '"') {
       let j = i + 1;
       while (j < ruw.length && ruw[j] !== '"') j += ruw[j] === '\\' ? 2 : 1;
-      if (j >= ruw.length) return true;
-      const top = stapel[stapel.length - 1];
-      if (verwachtSleutel && top) {
+      if (j >= ruw.length) return 'alles';
+      if (verwachtSleutel && top?.obj) {
         let sleutel: string;
         try {
           sleutel = JSON.parse(ruw.slice(i, j + 1)) as string;
         } catch {
-          return true;
+          return 'alles';
         }
-        if (top.has(sleutel)) return true;
-        top.add(sleutel);
+        if (top.sleutels.has(sleutel)) {
+          if (top.item === undefined) return 'alles';
+          dubbel.add(top.item);
+        }
+        top.sleutels.add(sleutel);
+        top.laatste = sleutel;
         verwachtSleutel = false;
       }
-      i = j + 1;
+      i = j;
       continue;
     }
-    if (c === '{') {
-      stapel.push(new Set());
-      verwachtSleutel = true;
-    } else if (c === '[') {
-      stapel.push(null);
+    if (c === '{' || c === '[') {
+      const item = top?.isItems ? top.teller : top?.item;
+      const isItems = c === '[' && stapel.length === 1 && top?.obj === true && top.laatste === 'items';
+      stapel.push({ obj: c === '{', sleutels: new Set(), teller: -1, nieuw: isItems, ...(item !== undefined ? { item } : {}), ...(isItems ? { isItems } : {}) });
+      verwachtSleutel = c === '{';
     } else if (c === '}' || c === ']') {
       stapel.pop();
       verwachtSleutel = false;
     } else if (c === ',') {
-      verwachtSleutel = stapel[stapel.length - 1] instanceof Set;
+      verwachtSleutel = top?.obj === true;
+      if (top?.isItems) top.nieuw = true;
     }
-    i++;
   }
-  return stapel.length !== 0;
+  return stapel.length !== 0 ? 'alles' : dubbel;
 }

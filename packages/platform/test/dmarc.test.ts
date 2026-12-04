@@ -21,7 +21,9 @@ import {
   verwijderVerwerker,
   vernieuwOntvangstAdres,
 } from '../src/index.ts';
-import { rapportControle } from '../src/rapportcontrole-slot.ts';
+// De vergrendeling is in de code bevroren; alleen deze test vervangt de module door een losse kopie.
+const rapportControle = vi.hoisted(() => ({ liveGetest: false }));
+vi.mock('../src/rapportcontrole-slot.ts', () => ({ rapportControle }));
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 
@@ -38,6 +40,7 @@ function rapport(id: string, eindMs: number, aanpassing: (x: string) => string =
 const ondertekend = (domein: string, van = 'noreply-dmarc-support@google.com') =>
   new Map([
     ['authentication-results', [`mx.qbicle.test; dkim=pass header.d=${domein} header.s=20230601; spf=pass smtp.mailfrom=${domein}`]],
+    ['dkim-signature', [`v=1; a=rsa-sha256; d=${domein}; s=20230601; b=Handtekening123`]],
     ['from', [van]],
   ]);
 
