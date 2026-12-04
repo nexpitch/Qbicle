@@ -76,6 +76,12 @@ geen nieuw probleem? Zo nee, dan blijft de check rood ("ja na fix") zonder volle
 ja, dan volgt in dezelfde run de volledige review van de hele PR. Een akkoord komt dus altijd uit
 een volledige review; de lichte ronde kan alleen afkeuren of doorsturen.
 
+**Model (besluit Erik 4-12-2026, kosten).** Standaard Sonnet. Opus alleen als de PR een kritiek
+onderdeel raakt (CI en agentinstructies, database, API, koppelingen, scanner, connector, worker,
+inloggen, rechten, betalen, uploads, scripts, Docker, afhankelijkheden, config). Een PR met alleen
+documentatie krijgt geen agent. Met de repositoryvariabele `QBICLE_REVIEW_ZWAAR=nooit` draait per
+PR alleen Sonnet; de grondige review gebeurt dan vóór de bèta en vóór de freeze.
+
 Kosten: API-gebruik per PR, met Sonnet voor gewone en Opus voor gevoelige PR's (API, cockpit,
 koppelingen, scanner, database, betalen). Reken op enkele tientallen centen tot een paar euro per
 PR; bij 5-10 PR's per dag ruwweg €100-400 per maand. Actuele prijzen: Anthropic-console.

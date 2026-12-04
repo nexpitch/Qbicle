@@ -104,6 +104,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ZWAAR: ${{ vars.QBICLE_REVIEW_ZWAAR }}
         run: |
           basis="origin/${{ github.base_ref }}"
           if git -c core.quotePath=false diff --name-only "$basis...HEAD" | grep -qE '^(review|\.claude-pr)/'; then
@@ -119,15 +120,23 @@ jobs:
           git diff "$basis...HEAD" > review/pr.diff
           git show "$basis:.claude/agents/architect.md" > review/architect.md
           wc -l < review/pr.diff
-          # Faalt veilig: standaard zwaar (Opus, high). Alleen als ELK gewijzigd bestand tekst,
-          # documentatie, een test of een afbeelding is, licht (Sonnet, medium). Nieuwe pakketten
-          # vallen zo vanzelf onder zwaar. Instructiebestanden (.claude/, CLAUDE.md) zijn nooit licht.
-          gevoelig=ja
-          if ! git -c core.quotePath=false diff --name-only "$basis...HEAD" \
-               | grep -qvE '^docs/.*\.(md|png|jpe?g|svg)$|^[^/]+\.md$|^packages/help/artikelen/[a-z0-9-]+\.md$|\.test\.ts$'; then
-            gevoelig=nee
+          git -c core.quotePath=false diff --name-only "$basis...HEAD" > "$RUNNER_TEMP/bestanden.txt"
+          # Besluit Erik 4-12 (kosten): standaard Sonnet (medium). Opus (high) alleen als de PR een
+          # kritiek onderdeel raakt: CI en agentinstructies, database en migraties, de API,
+          # koppelingen, scanner, connector, worker, inloggen/rechten/betalen/uploads, scripts,
+          # Docker, afhankelijkheden en config. Repositoryvariabele QBICLE_REVIEW_ZWAAR=nooit zet
+          # Opus helemaal uit (dan alleen Sonnet per PR, plus de grondige review vóór bèta en freeze).
+          kritiek='^\.github/|^\.claude/|(^|/)CLAUDE(\.local)?\.md$|(^|/)AGENTS\.md$|(^|/)\.mcp\.json$|^db/|\.sql$|^packages/(koppelingen|scanner|poortscan|shodan|pentest|connector|ontvangst|worker)/|^apps/api/|auth|betaal|betal|mollie|sessie|login|token|rechten|toegang|geheim|sleutel|upload|webhook|^scripts/|Dockerfile|docker-compose|package(-lock)?\.json$|^config/'
+          gevoelig=nee
+          if grep -qiE "$kritiek" "$RUNNER_TEMP/bestanden.txt" && [[ "$ZWAAR" != nooit ]]; then gevoelig=ja; fi
+          # Alleen documentatie of afbeeldingen (geen instructiebestanden): geen agent nodig.
+          alleen_tekst=nee
+          if [[ -s "$RUNNER_TEMP/bestanden.txt" ]] && ! grep -qvE '^docs/.*\.(md|png|jpe?g|svg|webp)$|^[^/]+\.md$|^packages/help/artikelen/[a-z0-9-]+\.md$' "$RUNNER_TEMP/bestanden.txt" \
+             && ! grep -qE '(^|/)CLAUDE(\.local)?\.md$|(^|/)AGENTS\.md$' "$RUNNER_TEMP/bestanden.txt"; then
+            alleen_tekst=ja
           fi
-          if git -c core.quotePath=false diff --name-only "$basis...HEAD" | grep -qE '(^|/)CLAUDE(\.local)?\.md$|(^|/)AGENTS\.md$'; then gevoelig=ja; fi
+          echo "alleen_tekst=$alleen_tekst" >> "$GITHUB_OUTPUT"
+          echo "Model: $([[ $gevoelig == ja ]] && echo 'Opus (kritiek onderdeel geraakt)' || echo 'Sonnet')$([[ $alleen_tekst == ja ]] && echo '; alleen documentatie, geen agent')." | tee -a "$GITHUB_STEP_SUMMARY"
           echo "gevoelig=$gevoelig" >> "$GITHUB_OUTPUT"
           # Claude Code laadt projectinstellingen, hooks en instructies uit de werkmap. Zet die
           # terug op de basisbranch, zodat een PR geen eigen hooks of regels laat meedraaien.
@@ -154,6 +163,10 @@ jobs:
               git diff "$vorig" "$HEAD_SHA" -- "${bestanden[@]}" > review/sinds.diff
               echo "Lichte ronde: vorige review op ${vorig:0:7}, $(wc -l < review/sinds.diff) regels gewijzigd sindsdien." | tee -a "$GITHUB_STEP_SUMMARY"
             fi
+          fi
+          if [[ "$alleen_tekst" == ja ]]; then
+            ronde=tekst
+            printf 'Alleen documentatie of afbeeldingen gewijzigd; geen codereview nodig.\n\nMergen: ja\n' > review/uitkomst.md
           fi
           echo "ronde=$ronde" >> "$GITHUB_OUTPUT"
           # Momentopname: na de review mag alleen review/ veranderd zijn.
