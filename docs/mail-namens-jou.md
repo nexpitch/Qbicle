@@ -131,6 +131,11 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    (onleesbare echte regel + nagemaakte regel); (e) een ondertekende mail met een extra `From`
    erboven telt niet (welke vorm geeft Brevo door voor dubbele kopregels?).
    Meldingsmail over nieuwe afzenders gaat alleen uit bij gecontroleerde rapporten.
+   Bekend en aanvaard (alleen minder dekking, nooit onterecht "kan veilig"): wie het openbare adres
+   kent, kan met nagemaakte rapporten "kan veilig" blijven tegenhouden, en een geraden Message-ID kan
+   een echt bericht als "dubbel" laten overslaan. Vervolg na de live-test: laten zien onder
+   "Technisch" en in de cockpit als niet-gecontroleerde rapporten de kaart tegenhouden, en een
+   gecontroleerd bericht laten voorgaan op een eerder ongecontroleerd met dezelfde Message-ID.
    Daarna pas `rapportControle.liveGetest = true` in `packages/platform/src/dmarc.ts` (een PR met
    review, met de echte Brevo-`Headers` als testbestand); tot dan telt niets als gecontroleerd, wat
    de omgevingsvariabelen ook zeggen.

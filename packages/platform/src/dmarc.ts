@@ -137,6 +137,9 @@ export async function slaRapportOp(p: Platform, organisatieId: string, r: DmarcR
     r.rijen.map((x) => x.ip),
   );
   return withTransaction(p.pool, async (q) => {
+    // Eén verwerking tegelijk per rapporteur en rapport-id (anders kan een gelijktijdig nagemaakt
+    // rapport tussen de DELETE en de INSERT hieronder het echte verdringen).
+    await q.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`dmarc:${organisatieId}:${r.rapporteur.toLowerCase()}:${r.rapportId}`]);
     // Een nagemaakt rapport mag een echt (gecontroleerd) rapport met dezelfde rapporteur en hetzelfde
     // id niet blokkeren: het ongecontroleerde maakt dan plaats (de rijen gaan mee via cascade).
     if (gecontroleerdDoor) {
@@ -467,11 +470,13 @@ async function probleemInAlleRapporten(p: Pick<Platform, 'pool'>, domainId: stri
     p.pool,
     `SELECT EXISTS (
         SELECT 1 FROM dmarc_afzender a
-          JOIN dmarc_rij r ON r.domain_id = a.domain_id AND r.afzender = a.sleutel
-                          AND r.eind_at > now() - make_interval(days => $2) AND r.eind_at <= now() + interval '1 day'
+          JOIN dmarc_rij x ON x.domain_id = a.domain_id AND x.afzender = a.sleutel
+                          AND x.eind_at > now() - make_interval(days => $2) AND x.eind_at <= now() + interval '1 day'
+          JOIN dmarc_rapport r ON r.id = x.rapport_id AND ${GELDIG}
+                              AND r.begin_at >= coalesce(${ADRES_SINDS}, '-infinity')
          WHERE a.domain_id = $1 AND a.oordeel IS DISTINCT FROM 'niet_van_ons'
          GROUP BY a.sleutel
-        HAVING sum(r.aantal) > 0 AND (coalesce(sum(r.aantal) FILTER (WHERE r.geslaagd), 0))::float / sum(r.aantal) < $3
+        HAVING sum(x.aantal) > 0 AND (coalesce(sum(x.aantal) FILTER (WHERE x.geslaagd), 0))::float / sum(x.aantal) < $3
       ) AS probleem`,
     [domainId, WACHTDAGEN, DREMPEL_GESLAAGD],
   );
