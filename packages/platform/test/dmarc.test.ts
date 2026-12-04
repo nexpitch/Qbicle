@@ -21,7 +21,9 @@ import {
   verwijderVerwerker,
   vernieuwOntvangstAdres,
 } from '../src/index.ts';
-import { dmarcTestStand } from '../src/dmarc-teststand.ts';
+// De vergrendeling is in de code bevroren; alleen deze test vervangt de module door een losse kopie.
+const rapportControle = vi.hoisted(() => ({ liveGetest: false }));
+vi.mock('../src/rapportcontrole-slot.ts', () => ({ rapportControle }));
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 
@@ -34,8 +36,18 @@ function rapport(id: string, eindMs: number, aanpassing: (x: string) => string =
   return aanpassing(GOOGLE.replace('17733462401234567890', id).replace('<begin>1764460800</begin>', `<begin>${eind - 86_399}</begin>`).replace('<end>1764547199</end>', `<end>${eind}</end>`));
 }
 
+/** Wat onze eigen mailserver (authserv-id mx.qbicle.test) over de handtekening van de rapportmail zei. */
+const ondertekend = (domein: string, van = 'noreply-dmarc-support@google.com') =>
+  new Map([
+    ['authentication-results', [`mx.qbicle.test; dkim=pass header.d=${domein} header.s=20230601; spf=pass smtp.mailfrom=${domein}; dmarc=pass header.from=${domein}`]],
+    ['dkim-signature', [`v=1; a=rsa-sha256; d=${domein}; s=20230601; b=Handtekening123`]],
+    ['from', [van]],
+  ]);
+
 function bericht(aan: string, xml: string, extra: Partial<InkomendBericht> = {}): InkomendBericht {
   return {
+    route: 'brevo',
+    koppen: ondertekend('google.com'),
     berichtId: `id-${Math.random().toString(36).slice(2)}`,
     van: 'noreply-dmarc-support@google.com',
     aan: [aan],
@@ -57,7 +69,8 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
   beforeAll(async () => {
     process.env.QBICLE_ONTVANGST = 'aan';
     process.env.QBICLE_DMARC = 'aan';
-    dmarcTestStand.volgendeStapLos = true;
+    process.env.QBICLE_ONTVANGST_AUTHSERV = 'mx.qbicle.test';
+    rapportControle.liveGetest = true;
     p = await createTestPlatform();
     p.ptr = async (ip) => (ip === '209.85.220.41' ? ['mail-sor-f41.google.com.'] : []);
     registreerDmarc();
@@ -69,7 +82,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
   });
   afterAll(async () => {
     process.env = env;
-    dmarcTestStand.volgendeStapLos = false;
+    rapportControle.liveGetest = false;
     await p?.close();
   });
   beforeEach(() => p.mailer.sent.splice(0));
@@ -197,8 +210,72 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     await beoordeelAfzender(p, u, org, d.domainId, 'mailchimp', 'niet_van_ons');
     expect(await actie()).toMatchObject({ title: 'Wij kijken mee met de mail van bakkerij-jan.nl', level: 'info' });
 
-    // Een tweede partij bevestigt het: de volgende stap kan veilig.
-    await verwerkInkomend(p, bericht(adres, rapport('ms-1', Date.now() - 3 * DAG, (x) => x.replace('<org_name>google.com</org_name>', '<org_name>Outlook.com</org_name>'))));
+    // Nagemaakte rapporten tellen niet als tweede partij: "Yahoo" in de XML zonder handtekening; twee
+    // Authentication-Results met onze id (een meegestuurde erbij: dan vertrouwen we niets); een andere
+    // authserv-id; en een gratis outlook.com-account (geldige DKIM, maar niet het vaste rapportadres).
+    const nep = (x: string) => x.replace('<org_name>google.com</org_name>', '<org_name>Yahoo</org_name>');
+    await verwerkInkomend(p, bericht(adres, rapport('nep-1', Date.now() - 3 * DAG, nep), { koppen: new Map() }));
+    await verwerkInkomend(
+      p,
+      bericht(adres, rapport('nep-2', Date.now() - 3 * DAG, nep), {
+        van: 'noreply-dmarc-support@google.com',
+        koppen: new Map([['authentication-results', ['mx.qbicle.test; dkim=pass header.d=google.com', 'mx.qbicle.test; dkim=fail header.d=aanvaller.nl']]]),
+      }),
+    );
+    await verwerkInkomend(p, bericht(adres, rapport('nep-3', Date.now() - 3 * DAG, nep), { koppen: new Map([['authentication-results', ['mx.aanvaller.nl; dkim=pass header.d=google.com']]]) }));
+    await verwerkInkomend(p, bericht(adres, rapport('nep-4', Date.now() - 3 * DAG, nep), { van: 'iemand@outlook.com', koppen: ondertekend('outlook.com', 'iemand@outlook.com') }));
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
+    // Een echt ondertekende mail met een extra From erboven, of zonder From-kopregel: niet bewezen.
+    const tweeFrom = ondertekend('google.com');
+    tweeFrom.set('from', ['aanvaller@x.nl', 'noreply-dmarc-support@google.com']);
+    await verwerkInkomend(p, bericht(adres, rapport('nep-6', Date.now() - 3 * DAG, nep), { koppen: tweeFrom }));
+    const geenFrom = ondertekend('google.com');
+    geenFrom.delete('from');
+    await verwerkInkomend(p, bericht(adres, rapport('nep-7', Date.now() - 3 * DAG, nep), { koppen: geenFrom }));
+    const andereFrom = ondertekend('google.com', 'iemand@google.com');
+    await verwerkInkomend(p, bericht(adres, rapport('nep-8', Date.now() - 3 * DAG, nep), { koppen: andereFrom }));
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
+    // De pagina Mail namens jou volgt dezelfde regel: met maar één gecontroleerde partij geen
+    // kopieerbaar strenger record, ook al zeggen alle (deels nagemaakte) rapporten dat alles klopt.
+    expect((await getMailNamensJou(p, u.userId, org)).domeinen[0]!.plan.klaar).toBe(false);
+    // Via de MIME-route (eigen mailserver, nog niet live getest): niet bewezen, ook al klopt alles.
+    await verwerkInkomend(p, bericht(adres, rapport('nep-9', Date.now() - 3 * DAG, nep), { route: 'mime' }));
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
+    expect((await p.pool.query("SELECT count(*)::int AS n FROM dmarc_rapport WHERE rapport_id LIKE 'nep-%' AND gecontroleerd_door IS NULL")).rows[0].n).toBe(8);
+
+    // Een tweede partij (aantoonbaar Microsoft) bevestigt het: de volgende stap kan veilig.
+    await verwerkInkomend(
+      p,
+      bericht(adres, rapport('ms-1', Date.now() - 3 * DAG, (x) => x.replace('<org_name>google.com</org_name>', '<org_name>Outlook.com</org_name>')), {
+        van: 'dmarcreport@microsoft.com',
+        koppen: ondertekend('microsoft.com', 'dmarcreport@microsoft.com'),
+      }),
+    );
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Zet nepmail uit naam van bakkerij-jan.nl in de spam');
+    expect((await getMailNamensJou(p, u.userId, org)).domeinen[0]!.plan.klaar).toBe(true);
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = '';
+    expect((await getMailNamensJou(p, u.userId, org)).domeinen[0]!.plan.klaar).toBe(false);
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = 'aan';
+
+    // Een niet-gecontroleerd rapport ziet een server die niet door de controle komt: dat houdt "kan
+    // veilig" tegen (de gewone kaart), maar wordt geen vraag bovenaan Overzicht.
+    await verwerkInkomend(p, bericht(adres, rapport('nep-5', Date.now() - 2 * DAG, (x) => nep(x).replaceAll('45.137.21.9', '203.0.113.7')), { koppen: new Map() }));
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Laat nepmail uit jouw naam tegenhouden');
+    expect((await getMailNamensJou(p, u.userId, org)).domeinen[0]!.afzenders.some((a) => a.sleutel === 'ip:203.0.113.7' && a.status === 'vraag')).toBe(true);
+    // Een nagemaakt rapport mailt de eigenaren niet over een "nieuwe afzender".
+    expect(p.mailer.sent.some((m) => m.text.includes('203.0.113.7'))).toBe(false);
+    await p.pool.query("DELETE FROM dmarc_rapport WHERE rapport_id = 'nep-5'");
+    await p.pool.query("DELETE FROM dmarc_afzender WHERE sleutel = 'ip:203.0.113.7'");
+
+    // Een nagemaakt rapport met dezelfde rapporteur en hetzelfde id blokkeert het echte niet.
+    await verwerkInkomend(p, bericht(adres, rapport('zelfde-id', Date.now() - 2 * DAG), { koppen: new Map() }));
+    await verwerkInkomend(p, bericht(adres, rapport('zelfde-id', Date.now() - 2 * DAG)));
+    expect((await p.pool.query("SELECT gecontroleerd_door FROM dmarc_rapport WHERE rapport_id = 'zelfde-id'")).rows).toEqual([{ gecontroleerd_door: 'google' }]);
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Zet nepmail uit naam van bakkerij-jan.nl in de spam');
     // Zonder optie (API, export, cron): geen live DNS en de gewone kaart.
@@ -235,10 +312,15 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     const zonder = await actie();
     expect(zonder.title).toBe('Laat nepmail uit jouw naam tegenhouden');
     expect(zonder.level).not.toBe('info');
-    // Buiten de tests is "kan veilig" hard uit tot de rapportmail gecontroleerd wordt.
-    dmarcTestStand.volgendeStapLos = false;
-    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', VITEST: 'true' })).toBe(false);
-    dmarcTestStand.volgendeStapLos = true;
+    // Zonder afzendercontrole (QBICLE_ONTVANGST_AUTHSERV) blijft "kan veilig" uit, wat de vlag ook zegt.
+    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan' })).toBe(false);
+    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', QBICLE_ONTVANGST_AUTHSERV: 'mx.qbicle.test' })).toBe(true);
+    // Een authserv-id zonder punt (kort, algemeen woord) telt niet.
+    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', QBICLE_ONTVANGST_AUTHSERV: 'brevo' })).toBe(false);
+    // Zonder de vergrendeling in de code los (na de live-test met Brevo) helpen de variabelen niet.
+    rapportControle.liveGetest = false;
+    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', QBICLE_ONTVANGST_AUTHSERV: 'mx.qbicle.test' })).toBe(false);
+    rapportControle.liveGetest = true;
     // Rapport over een periode in de toekomst (of veel te lang): niet opgeslagen, telt nergens mee.
     const rijenVoor = (await p.pool.query('SELECT count(*)::int AS n FROM dmarc_rij')).rows[0].n as number;
     await verwerkInkomend(p, bericht(adres, rapport('r-2099', Date.UTC(2099, 0, 1))));
@@ -308,6 +390,26 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     expect(p.mailer.sent[0]!.text).toContain('/mail-namens-jou');
     await verwerkInkomend(p, bericht(adres, rapport('r4', Date.now(), nieuw)));
     expect(p.mailer.sent).toHaveLength(1);
+  });
+
+  it('een nagemaakt rapport vooraf onderdrukt de melding bij het echte rapport niet, en hernoemt niets', async () => {
+    const ip = (x: string) =>
+      x.replace('<source_ip>45.137.21.9</source_ip>', '<source_ip>91.200.12.77</source_ip>').replace('<count>3</count>', '<count>9</count>');
+    await p.pool.query(`UPDATE dmarc_rapport SET ontvangen_at = now() - interval '10 days'`);
+    // Eerst nagemaakt (geen controle): de rij bestaat dan al, maar er gaat geen mail uit.
+    await verwerkInkomend(p, bericht(adres, rapport('vooraf-nep', Date.now() - DAG, ip), { koppen: new Map() }));
+    expect(p.mailer.sent).toHaveLength(0);
+    expect((await p.pool.query("SELECT eerst_gecontroleerd_at FROM dmarc_afzender WHERE sleutel = 'ip:91.200.12.77'")).rows).toEqual([{ eerst_gecontroleerd_at: null }]);
+    // Dan het echte, gecontroleerde rapport: toch een melding.
+    await verwerkInkomend(p, bericht(adres, rapport('vooraf-echt', Date.now() - DAG, ip)));
+    expect(p.mailer.sent).toHaveLength(1);
+    expect(p.mailer.sent[0]!.text).toContain('91.200.12.77');
+    // Een later nagemaakt rapport overschrijft de naam uit het gecontroleerde rapport niet.
+    const naam = (await p.pool.query("SELECT naam FROM dmarc_afzender WHERE sleutel = 'ip:91.200.12.77'")).rows[0].naam;
+    await p.pool.query("UPDATE dmarc_afzender SET naam = 'uit gecontroleerd' WHERE sleutel = 'ip:91.200.12.77'");
+    await verwerkInkomend(p, bericht(adres, rapport('later-nep', Date.now(), ip), { koppen: new Map() }));
+    expect((await p.pool.query("SELECT naam FROM dmarc_afzender WHERE sleutel = 'ip:91.200.12.77'")).rows[0].naam).toBe('uit gecontroleerd');
+    expect(naam).toBeTruthy();
   });
 
   it('dienst zonder verwerker of met een crashende verwerker: geen crash van de ontvangst', async () => {

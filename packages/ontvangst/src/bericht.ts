@@ -15,6 +15,9 @@ export interface Bijlage {
   ophalen?: () => Promise<Buffer>;
 }
 
+/** Kopregels, naam in kleine letters, in de volgorde van het bericht (bovenste eerst). */
+export type Koppen = Map<string, string[]>;
+
 export interface InkomendBericht {
   /** Uniek per bericht (Message-ID, anders een hash): voor idempotentie. */
   berichtId: string;
@@ -28,6 +31,10 @@ export interface InkomendBericht {
   /** Date-header, anders het ontvangstmoment. */
   datum: Date;
   bijlagen: Bijlage[];
+  /** Kopregels van het bericht, als de ontvangstroute ze meegeeft (voor de afzendercontrole). */
+  koppen?: Koppen;
+  /** Via welke route het binnenkwam. De afzendercontrole vertrouwt alleen een route die live getest is. */
+  route?: 'brevo' | 'mime';
 }
 
 /** Grenzen, zodat een bericht nooit het geheugen of de schijf kan vullen. */

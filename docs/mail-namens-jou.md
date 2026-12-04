@@ -45,7 +45,7 @@ De klant leest nooit zelf rapporten: "wij regelen de techniek". De actie "DMARC 
 | Eigen dienst niet goed | "Laat Mailchimp goed instellen voor …" | Bekijk en geef antwoord |
 | Het kan veilig | "Zet nepmail uit naam van … in de spam" / "… weigeren", met het hele record | Kopieer de uitleg |
 
-"Het kan veilig" alleen met `QBICLE_DMARC_VOLGENDE_STAP=aan` (standaard uit; aanzetten pas na punt 4
+"Het kan veilig" alleen met `QBICLE_DMARC_VOLGENDE_STAP=aan` (standaard uit; aanzetten pas na punt 4, en alleen samen met `QBICLE_ONTVANGST_AUTHSERV`
 hieronder). Uit: bij "alles klopt" de gewone kaart, waarin de IT-partner zelf meekijkt. De vraag over
 een afzender noemt nooit een merknaam (een naam uit een rapport kan nepmail zelf kiezen); de details
 staan op de pagina.
@@ -107,16 +107,71 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    Microsoft geen rapporten naar ons (RFC 7489 §7.1: een ander domein moet toestemming geven).
 2. Testen met een eigen domein (nexpitch.nl) en één echte Brevo-webhook: veldnamen verifiëren.
 3. Jurist: rua-rapporten in de verwerkersovereenkomst.
-4. Rapportmail controleren: tel een rapporteur pas mee als de mail aantoonbaar van die partij komt
-   (SPF/DKIM van de afzender klopt met het domein uit `org_name`/`email`, via de gegevens van Brevo).
-   Nu kiest de afzender `org_name` zelf, dus nagemaakte rapporten kunnen "minstens twee partijen"
-   halen en "kan veilig" te vroeg tonen. Securityreview PR 205: blokkerend vóór `QBICLE_DMARC=aan`.
-   Alleen een passende DKIM is niet genoeg (twee eigen domeinen met DKIM tellen dan als twee partijen):
-   tel alleen rapporteurs van een **vaste lijst bekende ontvangers** (google.com, outlook.com,
-   yahoo.com …, als bron in `config/bronnen.json`) met DKIM van de rapportmail op dat domein. Gebruik
-   dezelfde controle voor "ander beleid gezien" (een nagemaakt rapport met een ander beleid zet de
-   wachttijd anders steeds op nul). Tot dit gebouwd is, staat "kan veilig" **hard uit in de code**
-   (`RAPPORTEURS_GECONTROLEERD = false` in `dmarc.ts`); de omgevingsvariabele alleen zet het niet aan.
+4. Rapportmail controleren (gebouwd, PR 207): een rapport is "aantoonbaar van een bekende ontvanger"
+   als de mail precies één From heeft met het **vaste rapportadres** (noreply-dmarc-support@google.com,
+   dmarcreport@microsoft.com; lijst `packages/dmarc/src/rapporteurs.ts`, bron `dmarc-rapporteurs`) én
+   onze eigen mailserver een geldige DKIM-handtekening zag van **precies** dat domein. Gratis-maildomeinen
+   (outlook.com, yahoo.com, gmail.com) en subdomeinen tellen niet. `org_name` in de XML telt niet;
+   "minstens twee partijen" = twee verschillende bekende ontvangers.
+   - Gecontroleerde rapporten kunnen een kaart **aanzetten** ("vraag", "instellen", "wij kijken mee",
+     "kan veilig"). Niet-gecontroleerde rapporten (ook van KPN, Proofpoint, Mimecast) kunnen alleen
+     **tegenhouden**: haalt een afzender de drempel niet als we alles meetellen, dan geen "kan veilig" en
+     geen "wij kijken mee" maar de gewone kaart. Een aanvaller kan zo hooguit uitstellen.
+   - De pagina Mail namens jou volgt dezelfde regel: een stap op basis van rapporten (strenger record
+     om te kopiëren) alleen als de gecontroleerde rapporten het ook zeggen (minstens twee partijen,
+     niets tegengehouden) en `QBICLE_DMARC_VOLGENDE_STAP` aan staat.
+   - Een gecontroleerd rapport vervangt een niet-gecontroleerd met dezelfde rapporteur en hetzelfde id.
+   - We lezen alleen `Authentication-Results` met de authserv-id van onze eigen mailserver
+     (`QBICLE_ONTVANGST_AUTHSERV`), en alleen als er **precies één** zo'n regel is, met een tokenizer
+     volgens RFC 8601 (onevenwichtige quotes of haakjes, of een onbegrijpelijk deel: niets vertrouwen).
+   **Blokkerend vóór `QBICLE_ONTVANGST_AUTHSERV` aan gaat**, met echte mail via Brevo:
+   (a) Brevo zet zelf een `Authentication-Results` en geeft die in `Headers` door; welke authserv-id;
+   (b) een echt rapport van Google en van Microsoft telt (adres en DKIM-domein kloppen);
+   (c) **aanvalstest**: een testbericht dat zelf al `Authentication-Results: <onze id>; dkim=pass
+   header.d=google.com` meestuurt, telt niet (Brevo houdt dan twee regels over, of overschrijft er een:
+   controleer welke); (d) een testbericht met een `;`, `(` of `)` in de HELO-naam en in het
+   envelopadres laat geen `dkim=pass` ontstaan, ook niet in combinatie met een meegestuurde regel
+   (onleesbare echte regel + nagemaakte regel); (e) een ondertekende mail met een extra `From`
+   erboven telt niet (welke vorm geeft Brevo door voor dubbele kopregels?); (f) een meegestuurde
+   `Authentication-Results` **zonder** onze id (`x=y; dkim=pass header.d=google.com`) telt niet.
+   DKIM-uitslagen tellen alleen als ze precies passen bij de `DKIM-Signature`-kopregels van het
+   bericht (evenveel uitslagen als handtekeningen, elk bij een eigen handtekening van hetzelfde
+   domein, met `header.b` het begin van die `b=`). Zo telt een via de HELO-naam ingeschoven
+   `dkim=pass` niet. Live-test: geeft Brevo `DKIM-Signature` in `Headers` door? Zo niet, dan telt
+   niets en blijft de controle dicht.
+   De code wijst al af: genest commentaar, een puntkomma zonder spatie erna (`x;dkim=…` uit een HELO-naam), geen `dmarc=pass header.from=<domein>` (een pass telt alleen voor het domein waarvoor DMARC slaagde; live-test: stuurt Brevo altijd `dmarc=` mee?), een DKIM-handtekening met `l=`, een authserv-id zonder punt, een `dkim=` die geen gelezen uitslag wordt (bijv. in
+   commentaar), een From met een adres in de weergavenaam of meer dan één adres, `spf`, `dmarc` of `iprev` twee keer in één regel, een eigenschap twee keer
+   in één resultaat, een `smtp.helo`/`smtp.mailfrom` met tekens die niet in een hostnaam of adres
+   horen, en elke dubbele sleutel in de ruwe webhook-tekst (ook `From`, ook via `\uXXXX`; per bericht, zodat een ander bericht in dezelfde webhook een echt rapport niet laat terugvallen). Na de
+   live-test beslissen of een geldige `dkim=pass` ook `header.s`/`header.b` en een
+   `dmarc=pass header.from=<zelfde domein>` moet hebben (alleen als Brevo die echt meestuurt).
+   Leg vast dat Brevo dubbele kopregels als lijst (`string[]`) doorgeeft; plakt Brevo ze aan elkaar
+   tot één tekst met alleen een spatie ertussen, dan is de controle niet te vertrouwen en blijft hij dicht.
+   Gebouwd: "nieuwe afzender" hangt alleen af van gecontroleerde rapporten
+   (`dmarc_afzender.eerst_gecontroleerd_at`, migratie 0116), zodat een nagemaakt rapport vooraf de
+   melding bij een echt rapport niet onderdrukt, en een nagemaakt rapport overschrijft geen naam uit
+   een gecontroleerd rapport (met test). Nog blokkerend vóór `liveGetest`:
+   een waarschuwing in de cockpit als `QBICLE_ONTVANGST_AUTHSERV` gezet is maar nog nooit een
+   Brevo-bericht met precies één regel met die id binnenkwam. Alleen de Brevo-route telt (`route: 'brevo'`); de MIME-route pas na een eigen aanvalstest.
+   De Brevo-route telt alleen met een eigen geheim (`QBICLE_ONTVANGST_BREVO_GEHEIM`, anders dan het
+   algemene) in de kopregel `x-qbicle-brevo-geheim`, nooit via de URL; de API-test laat zien dat de
+   URL en de MIME-route nooit "gecontroleerd" geven. Blokkerend vóór `liveGetest`: nagaan of Brevo een
+   eigen kopregel kan meesturen (anders een handtekening of IP-beperking van Brevo), en alle
+   ontvangstgeheimen vernieuwen op het moment dat de vergrendeling opengaat.
+   Meldingsmail over nieuwe afzenders gaat alleen uit bij gecontroleerde rapporten. Bewuste keuze:
+   zolang `liveGetest` uit staat, gaat die mail dus helemaal niet uit. Het opstartlog waarschuwt als `QBICLE_DMARC` aan staat terwijl de controle dicht is. `QBICLE_DMARC` staat standaard
+   uit en Qbicle heeft nog geen live klanten; daarom gaat `QBICLE_DMARC` niet aan vóór `liveGetest`
+   (tenzij Erik besluit dat het verlies van die waarschuwing aanvaardbaar is).
+   Bekend en aanvaard (alleen minder dekking, nooit onterecht "kan veilig"): wie het openbare adres
+   kent, kan met nagemaakte rapporten "kan veilig" blijven tegenhouden, en een geraden Message-ID kan
+   een echt bericht als "dubbel" laten overslaan. Vervolg na de live-test: laten zien onder
+   "Technisch" en in de cockpit als niet-gecontroleerde rapporten de kaart tegenhouden, en een
+   gecontroleerd bericht laten voorgaan op een eerder ongecontroleerd met dezelfde Message-ID.
+   Daarna pas `liveGetest: true` in `packages/platform/src/rapportcontrole-slot.ts` (bevroren object; een PR met
+   review, met de echte Brevo-`Headers` als testbestand); tot dan telt niets als gecontroleerd, wat
+   de omgevingsvariabelen ook zeggen.
+   Zonder `QBICLE_ONTVANGST_AUTHSERV` blijft "kan veilig" uit, wat `QBICLE_DMARC_VOLGENDE_STAP` ook zegt,
+   en tellen geen rapporten als gecontroleerd (dan blijft op de kaart alleen "Laat Qbicle meekijken").
    Tegelijk bouwen: de vraag "afzender niet te plaatsen" pas op Overzicht en Acties zetten als die
    afzender in rapporten van een gecontroleerde rapporteur stond (nu kan een nagemaakt rapport die
    vraag bovenaan zetten; laag risico, de tekst wijst zelf op nabootsing).

@@ -174,7 +174,7 @@ import { vraagOfferteAan } from '@qbicle/platform';
 import { accepteerPartnervoorwaarden, bevestigItPartner, getJeItPartners, getPartnerAccount, getTeDoen, slaPartnerProfielOp } from '@qbicle/platform';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien, registreerBackup } from '@qbicle/platform';
 import { voegDkimSelectorToe } from '@qbicle/platform';
-import { beoordeelAfzender, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
+import { beoordeelAfzender, brevoBronKlopt, dmarcAan, geheimKlopt, getMailNamensJou, ontvangstAan, registreerDmarc, verwerkInkomend } from '@qbicle/platform';
 import { GRENZEN as ONTVANGST_GRENZEN, leesBrevoWebhook, leesMime, OntvangstFout, type InkomendBericht } from '@qbicle/ontvangst';
 import { eisDatalekcheck, bevestigDatalekAdres, getLosseAdressen, verwijderDatalekAdres, voegDatalekAdresToe, datalekAankondiging, datalekGratisAan, geldigHashBegin, nepPwnedFetch, pwnedPasswordsBereik, datalekZichtbaar, datalekBronFromEnv, getDatalekInstelling, getDatalekken, handelDatalekAf, setDatalekInstelling, vraagDatalekControleAan, DATALEK_RITMES, setWeekmail, setZelfopgave, weekmailAfmelden } from '@qbicle/platform';
 import { addDomains, addMeldkanaal, removeMeldkanaal, wijzigMeldkanaal, testMeldkanaal, bevestigEmailKanaal, afmeldenEmailKanaal, KwetsbaarhedenTeller, beoordeelNagemaakt, beoordeelSignaal, herzieNagemaakt, wijsSuggestieAf, demoDataAllowed, findDnsHost, getAssetDetail, getDashboard, removeDemoData, seedDemoData, wpKoppeling, maakWpKoppelcode, trekWpKoppelingIn, koppelWpPlugin, ontvangWpOverzicht, zetWpBewaartermijnen } from '@qbicle/platform';
@@ -1489,12 +1489,14 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/ontvangst/brevo', (c) =>
     ontvangst(c, (raw) => {
       let json: unknown;
+      const tekst = raw.toString('utf8');
       try {
-        json = JSON.parse(raw.toString('utf8'));
+        json = JSON.parse(tekst);
       } catch {
         throw new OntvangstFout('Geen geldige JSON.');
       }
-      return leesBrevoWebhook(json, { apiKey: process.env.BREVO_API_KEY });
+      // Alleen met het eigen Brevo-geheim in de kopregel de 'brevo'-route: anders telt niets als gecontroleerd.
+      return leesBrevoWebhook(json, { apiKey: process.env.BREVO_API_KEY, ruw: tekst, bronGecontroleerd: brevoBronKlopt(c.req.header('x-qbicle-brevo-geheim')) });
     }),
   );
   // Ruwe MIME (eigen mailserver of tests): de body is het volledige bericht.

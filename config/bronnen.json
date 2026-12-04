@@ -375,6 +375,23 @@
       "impact": "kosten",
       "automatisch": false,
       "valideerregel": "Prijzen per model (invoer, uitvoer, cache lezen en schrijven) gelijk aan de officiële prijspagina; Haiku 5.5 rekent boven 100.000 tokens het hogere tarief; nieuw of vervallen model ook in config/assistent en docs/modelkeuze.md bijwerken."
+    },
+    {
+      "id": "dmarc-rapporteurs",
+      "naam": "Bekende ontvangers van DMARC-rapporten",
+      "soort": "eigen-lijst",
+      "url": "packages/dmarc/src/rapporteurs.ts",
+      "licentie": "Eigen werk (domeinen uit echte rapportmail en openbare documentatie van de aanbieders zelf)",
+      "waarvoor": "Welke rapporten aantoonbaar van Google of Microsoft komen (vast rapportadres + DKIM-domein exact); alleen die kunnen een DMARC-kaart aanzetten.",
+      "bestanden": [
+        "packages/dmarc/src/rapporteurs.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer controleert per kwartaal met echte rapporten; Erik keurt de PR",
+      "frequentieDagen": 90,
+      "laatsteControle": "2026-12-04",
+      "impact": "klantgedrag",
+      "automatisch": false,
+      "valideerregel": "Alleen het vaste rapportadres en het eigen bedrijfsdomein van de ontvanger, bevestigd met een echt ontvangen rapport; nooit gratis-maildomeinen (outlook.com, yahoo.com, gmail.com) of subdomeinen; liever een partij te weinig (kost dekking) dan te veel (kost veiligheid); tests groen."
     }
   ]
 }

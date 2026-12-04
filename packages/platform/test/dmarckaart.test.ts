@@ -110,14 +110,66 @@ describe('DMARC-kaart in gewone taal', () => {
   });
 });
 
-describe('testschakelaar van "kan veilig"', () => {
-  it('staat alleen in dmarc-teststand.ts, niet in de index, en wordt nergens in de broncode gezet', async () => {
+describe('vergrendeling van de rapportcontrole', () => {
+  it('opengaan kan pas als dmarc_afzender bijhoudt wat uit gecontroleerde rapporten komt', async () => {
     const { readFileSync, readdirSync } = await import('node:fs');
     const { join } = await import('node:path');
+    const slot = readFileSync(join(import.meta.dirname, '../src/rapportcontrole-slot.ts'), 'utf8');
+    const open = !/liveGetest:\s*false/.test(slot);
+    const mig = join(import.meta.dirname, '../../../db/migrations');
+    const herkomst = readdirSync(mig).some((f) => /ALTER TABLE dmarc_afzender[\s\S]*gecontroleerd/i.test(readFileSync(join(mig, f), 'utf8')));
+    // Blokkerend punt in docs/mail-namens-jou.md: naam en "nieuwe afzender" alleen uit gecontroleerde rapporten.
+    if (open) expect(herkomst, 'eerst een herkomstkolom op dmarc_afzender (bijv. gecontroleerd_sinds)').toBe(true);
+  });
+
+  it('staat in de broncode uit, staat niet in de index, en geen code buiten de tests zet hem om', async () => {
+    const { readFileSync, readdirSync, statSync } = await import('node:fs');
+    const { join } = await import('node:path');
     const src = join(import.meta.dirname, '../src');
-    expect(readFileSync(join(src, 'index.ts'), 'utf8')).not.toContain('dmarc-teststand');
-    for (const f of readdirSync(src).filter((x) => x.endsWith('.ts'))) {
-      expect(readFileSync(join(src, f), 'utf8')).not.toMatch(/volgendeStapLos\s*=/);
-    }
+    expect(readFileSync(join(src, 'rapportcontrole-slot.ts'), 'utf8')).toContain('export const rapportControle: { readonly liveGetest: boolean } = Object.freeze({ liveGetest: false });');
+    expect(readFileSync(join(src, 'index.ts'), 'utf8')).not.toContain('rapportcontrole-slot');
+    const { rapportControle } = await import('../src/rapportcontrole-slot.ts');
+    expect(Object.isFrozen(rapportControle)).toBe(true);
+    expect(() => Object.assign(rapportControle, { liveGetest: true })).toThrow();
+    expect(rapportControle.liveGetest).toBe(false);
+    // Hele repo: apps, packages en scripts, behalve tests en node_modules.
+    const wortel = join(import.meta.dirname, '../../..');
+    const overslaan = new Set(['node_modules', 'test', 'tests', '.git', 'dist', 'build', 'coverage']);
+    const fout: string[] = [];
+    const loop = (dir: string) => {
+      for (const naam of readdirSync(dir)) {
+        if (overslaan.has(naam)) continue;
+        const pad = join(dir, naam);
+        if (statSync(pad).isDirectory()) loop(pad);
+        else if (/\.(ts|tsx|js|mjs)$/.test(naam) && !pad.endsWith('rapportcontrole-slot.ts')) {
+          const tekst = readFileSync(pad, 'utf8');
+          // Elk gebruik telt, niet alleen "liveGetest =": ook Object.assign, ['liveGetest'] of een
+          // import van het slot. Alleen dmarc.ts mag het slot lezen, op precies één plek.
+          if (pad.endsWith(join('platform', 'src', 'dmarc.ts'))) {
+            // Alleen de import en lezen in de vorm "!rapportControle.liveGetest)"; niets anders.
+            const rest = tekst.replace("import { rapportControle } from './rapportcontrole-slot.ts';", '').split('!rapportControle.liveGetest)').join('');
+            if (!tekst.includes('if (!rapportControle.liveGetest) return null;') || /liveGetest|\brapportControle\b(?!Id)/.test(rest)) fout.push(pad);
+          } else if (/liveGetest|rapportcontrole-slot|\brapportControle\b(?!Id)/.test(tekst)) fout.push(pad);
+        }
+      }
+    };
+    for (const d of ['apps', 'packages', 'scripts']) loop(join(wortel, d));
+    expect(fout).toEqual([]);
+  });
+});
+
+describe('From-kopregel streng lezen voor de rapportcontrole', () => {
+  it('alleen één echt adres, geen adres in de weergavenaam', async () => {
+    const { strengAdres } = await import('../src/dmarc.ts');
+    expect(strengAdres('noreply-dmarc-support@google.com')).toBe('noreply-dmarc-support@google.com');
+    expect(strengAdres('<noreply-dmarc-support@google.com>')).toBe('noreply-dmarc-support@google.com');
+    expect(strengAdres('Google <Noreply-DMARC-Support@google.com>')).toBe('noreply-dmarc-support@google.com');
+    expect(strengAdres('"DMARC Aggregate Report" <dmarcreport@microsoft.com>')).toBe('dmarcreport@microsoft.com');
+    // Google Drive-variant uit de review: adres in de weergavenaam telt niet.
+    expect(strengAdres('"<noreply-dmarc-support@google.com> (via Google Drive)" <drive-shares-dm-noreply@google.com>')).toBeNull();
+    expect(strengAdres('noreply-dmarc-support@google.com <drive-shares-dm-noreply@google.com>')).toBeNull();
+    expect(strengAdres('a@google.com, noreply-dmarc-support@google.com')).toBeNull();
+    expect(strengAdres('Google (x) <noreply-dmarc-support@google.com>')).toBeNull();
+    expect(strengAdres('<a@b.nl> <noreply-dmarc-support@google.com>')).toBeNull();
   });
 });

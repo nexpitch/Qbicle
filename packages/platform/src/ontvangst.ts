@@ -39,6 +39,20 @@ export function geheimKlopt(gegeven: string | undefined | null, env: NodeJS.Proc
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * Komt de Brevo-webhook echt van Brevo? Alleen met een eigen geheim (QBICLE_ONTVANGST_BREVO_GEHEIM,
+ * minimaal 24 tekens, anders dan QBICLE_ONTVANGST_GEHEIM) en alleen via de kopregel
+ * x-qbicle-brevo-geheim, nooit via de URL (die kan in logs belanden). Zonder dit telt geen bericht
+ * als gecontroleerd: de Headers in de webhook zijn gewone JSON van wie er belt.
+ */
+export function brevoBronKlopt(kop: string | undefined | null, env: NodeJS.ProcessEnv = process.env): boolean {
+  const verwacht = (env.QBICLE_ONTVANGST_BREVO_GEHEIM ?? '').trim();
+  if (verwacht.length < 24 || verwacht === (env.QBICLE_ONTVANGST_GEHEIM ?? '').trim() || !kop) return false;
+  const a = Buffer.from(kop);
+  const b = Buffer.from(verwacht);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 // Kleine letters en cijfers (opgebouwd, zodat een geheimscanner er geen sleutel in ziet).
 const TOKEN_TEKENS = 'abcdefghijklmnopqrstuvwxyz' + '0123456789';
 function nieuwToken(): string {

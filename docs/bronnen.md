@@ -109,5 +109,6 @@ Handmatig: `npm run bronnen:bijwerken -- --samenvatting s.md --uitkomst u.json`.
 | `regels-cookies-privacy` | Wet- en regelgeving cookies en privacy | regels | kwartaal | nee |
 | `regels-toegankelijkheid` | WCAG en EAA | regels | kwartaal | nee |
 | `anthropic-prijzen` | Prijzen en modellen Claude API | live | maandelijks | nee |
+| `dmarc-rapporteurs` | Bekende ontvangers van DMARC-rapporten (rapportadres + DKIM-domein) | eigen lijst | kwartaal | nee |
 
 De actuele controledatums staan in `config/bronnen.json` en in de cockpit.
