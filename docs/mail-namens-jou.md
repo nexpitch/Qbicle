@@ -41,9 +41,14 @@ De klant leest nooit zelf rapporten: "wij regelen de techniek". De actie "DMARC 
 | --- | --- | --- |
 | Rapporten komen niet bij ons | "Laat Qbicle meekijken met de mail van …" (beleid blijft gelijk) | Kopieer de uitleg |
 | Wij kijken mee | "Wij kijken mee met de mail van …", "Over N dagen laten we weten…" (ter info, nooit groen) | geen |
-| Afzender wacht op antwoord | "Gebruiken jullie Mailchimp?" | Bekijk en geef antwoord |
+| Afzender wacht op antwoord | "Er gaat mail namens … via een afzender die we niet kunnen plaatsen" | Bekijk en geef antwoord |
 | Eigen dienst niet goed | "Laat Mailchimp goed instellen voor …" | Bekijk en geef antwoord |
 | Het kan veilig | "Zet nepmail uit naam van … in de spam" / "… weigeren", met het hele record | Kopieer de uitleg |
+
+"Het kan veilig" alleen met `QBICLE_DMARC_VOLGENDE_STAP=aan` (standaard uit; aanzetten pas na punt 4
+hieronder). Uit: bij "alles klopt" de gewone kaart, waarin de IT-partner zelf meekijkt. De vraag over
+een afzender noemt nooit een merknaam (een naam uit een rapport kan nepmail zelf kiezen); de details
+staan op de pagina.
 
 - Dashboard, Acties en partnerportaal krijgen dezelfde titel en zin; bij "wij kijken mee" is de
   actie ter info. Het gewicht in het getal blijft: nog niet beschermd is niet in orde.
@@ -57,7 +62,7 @@ De klant leest nooit zelf rapporten: "wij regelen de techniek". De actie "DMARC 
   Daarom: begindatums vóór het aanmaken van ons adres of in de toekomst tellen niet mee voor de
   wachttijd, "kan veilig" pas met rapporten van minstens twee partijen, en voor de IT-partner staat
   onder Technisch wat we zagen. Een onbekende server noemen we nooit bij zijn (zelfgekozen) naam.
-- De kaart leest de DNS live: hooguit 2 seconden, 1 minuut bewaard, parallel per domein.
+- De kaart leest de DNS live: hooguit 2 seconden, 1 minuut bewaard (ook "niet gecontroleerd"), parallel per domein, en één lopende opvraging per domein.
 
 ## DKIM-namen uit de rapporten
 

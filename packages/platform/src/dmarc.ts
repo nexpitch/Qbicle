@@ -300,6 +300,16 @@ const begrensd = (minimum: string) => `CASE WHEN ${minimum} IS NULL THEN NULL EL
  */
 const kaartCache = new Map<string, { at: number; kaart: DmarcKaart | null }>();
 const KAART_CACHE_MS = 60_000;
+const lopend = new Map<string, Promise<DmarcKaart | null>>();
+
+/**
+ * "Deze stap kan nu veilig" alleen met QBICLE_DMARC_VOLGENDE_STAP=aan (standaard uit). Rapporten
+ * komen van buiten en de afzender ervan controleren we nog niet (securityreview PR 205). Uit: bij
+ * "alles klopt" de gewone kaart, waarin de IT-partner zelf meekijkt.
+ */
+export function dmarcVolgendeStapAan(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.QBICLE_DMARC_VOLGENDE_STAP ?? '').trim().toLowerCase() === 'aan';
+}
 export async function dmarcKaartVanDomein(
   p: Pick<Platform, 'pool' | 'dns'>,
   d: { id: string; name: string; bevestigd: boolean },
@@ -309,17 +319,34 @@ export async function dmarcKaartVanDomein(
   const sleutel = `${d.id}:${onsAdres}`;
   const hit = kaartCache.get(sleutel);
   if (hit && Date.now() - hit.at < KAART_CACHE_MS) return hit.kaart;
+  // Lopende opvraging voor hetzelfde domein: daarop wachten in plaats van een tweede te starten.
+  // Zo hoopt werk bij een trage nameserver zich niet op per paginaweergave.
+  let bezig = lopend.get(sleutel);
+  if (!bezig) {
+    bezig = domeinDmarc(p, d, onsAdres)
+      .then((uit) => {
+        const kaart = dmarcKaart({ ...uit, volgendeStapAan: dmarcVolgendeStapAan() });
+        // Ook "niet gecontroleerd" bewaren we (kort): anders vraagt elke weergave de DNS opnieuw.
+        kaartCache.set(sleutel, { at: Date.now(), kaart });
+        return kaart;
+      })
+      .catch(() => {
+        kaartCache.set(sleutel, { at: Date.now(), kaart: null });
+        return null;
+      })
+      .finally(() => lopend.delete(sleutel));
+    lopend.set(sleutel, bezig);
+  }
   let timer: NodeJS.Timeout | undefined;
-  const opgegeven = new Promise<'timeout'>((klaar) => {
-    timer = setTimeout(() => klaar('timeout'), timeoutMs);
+  const opgegeven = new Promise<null>((klaar) => {
+    timer = setTimeout(() => {
+      // Te traag: tot de opvraging klaar is, en daarna een minuut, de gewone tekst.
+      if (!kaartCache.has(sleutel) || Date.now() - kaartCache.get(sleutel)!.at >= KAART_CACHE_MS) kaartCache.set(sleutel, { at: Date.now(), kaart: null });
+      klaar(null);
+    }, timeoutMs);
   });
   try {
-    const uit = await Promise.race([domeinDmarc(p, d, onsAdres), opgegeven]);
-    if (uit === 'timeout') return null;
-    const kaart = dmarcKaart(uit);
-    // Niet gecontroleerd (DNS gaf geen antwoord) bewaren we niet: volgende keer opnieuw proberen.
-    if (uit.plan.stap !== null) kaartCache.set(sleutel, { at: Date.now(), kaart });
-    return kaart;
+    return await Promise.race([bezig, opgegeven]);
   } finally {
     clearTimeout(timer);
   }

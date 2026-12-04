@@ -177,6 +177,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     // Rapporten met een begindatum van vóór ons adres tellen niet mee (nagemaakt?): het adres bestaat
     // in deze test pas net, dus eerst terugzetten alsof de klant het drie weken geleden instelde.
     await p.pool.query(`UPDATE ontvangst_adres SET aangemaakt_at = now() - interval '21 days' WHERE organization_id = $1`, [org]);
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = 'aan';
     vergeetDmarcKaart();
 
     // Mailchimp is van jullie maar nog niet goed: eerst laten instellen, geen volgende stap.
@@ -193,6 +194,12 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     await verwerkInkomend(p, bericht(adres, rapport('ms-1', Date.now() - 3 * DAG, (x) => x.replace('<org_name>google.com</org_name>', '<org_name>Outlook.com</org_name>'))));
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Zet nepmail uit naam van bakkerij-jan.nl in de spam');
+    // "Kan veilig" uit (standaard): de gewone kaart, waarin de IT-partner zelf meekijkt.
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = '';
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Laat nepmail uit jouw naam tegenhouden');
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = 'aan';
+    vergeetDmarcKaart();
     const g2 = await gids();
     expect(g2.wacht).toBeNull();
     expect(g2.voorwaarde).toBeNull();
@@ -232,6 +239,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     p.dns.set('_dmarc.bakkerij-jan.nl', [`v=DMARC1; p=none; rua=mailto:${adres}`]);
     await beoordeelAfzender(p, u, org, d.domainId, 'mailchimp', 'van_ons');
     await p.pool.query(`DELETE FROM dmarc_rapport WHERE rapporteur = 'outlook.com'`);
+    delete process.env.QBICLE_DMARC_VOLGENDE_STAP;
     vergeetDmarcKaart();
     await p.pool.query('DELETE FROM finding WHERE id = $1', [finding]);
     await p.pool.query('DELETE FROM asset WHERE id = $1', [asset]);

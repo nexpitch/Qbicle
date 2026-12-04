@@ -9,9 +9,9 @@ const afzender = (naam: string, aantal: number, geslaagd: number, oordeel: Afzen
   sleutel: naam.toLowerCase(), naam, soort, bekend: true, aantal, geslaagd, oordeel, eerstGezien: dagen(20), instellen: null,
 });
 
-function kaart(record: string, eerste: Date | null, afz: AfzenderStand[] = [], aantalRapporteurs = 2) {
+function kaart(record: string, eerste: Date | null, afz: AfzenderStand[] = [], aantalRapporteurs = 2, volgendeStapAan = true) {
   const plan = maakPlan({ domein: 'bakkerij.nl', dns: { status: 'ok', records: [record] }, onsAdres: ONS, eersteRapport: eerste, beleidSinds: null, afzenders: afz, nu });
-  return dmarcKaart({ domein: 'bakkerij.nl', plan, aantalRapporteurs, afzenders: afz.map((a) => ({ naam: a.naam, soort: a.soort, status: a.geslaagd / a.aantal >= 0.98 ? 'in_orde' : a.oordeel === 'van_ons' ? 'instellen' : 'vraag' })) });
+  return dmarcKaart({ domein: 'bakkerij.nl', plan, aantalRapporteurs, volgendeStapAan, afzenders: afz.map((a) => ({ naam: a.naam, soort: a.soort, status: a.geslaagd / a.aantal >= 0.98 ? 'in_orde' : a.oordeel === 'van_ons' ? 'instellen' : 'vraag' })) });
 }
 
 /** Wat de klant leest: geen vaktermen (Erik 4-12-2026). */
@@ -38,9 +38,12 @@ describe('DMARC-kaart in gewone taal', () => {
     expect(k.zin).toMatch(/eerste gegevens/);
   });
 
-  it('onbekende afzender: één vraag, met knop naar de pagina', () => {
+  it('afzender die niet goed door de controle komt: één neutrale vraag zonder merknaam, met knop naar de pagina', () => {
+    // De naam kan uit een mislukte handtekening van nepmail komen: nooit "Gebruiken jullie Mailchimp?".
     const k = kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(20), [afzender('Mailchimp', 100, 60)])!;
-    expect(k).toMatchObject({ soort: 'vraag', titel: 'Gebruiken jullie Mailchimp?', naarPagina: true, info: false });
+    expect(k).toMatchObject({ soort: 'vraag', naarPagina: true, info: false });
+    expect(`${k.titel} ${k.zin}`).not.toContain('Mailchimp');
+    expect(k.zin).toMatch(/voordoet als jullie/);
   });
 
   it('eigen dienst nog niet goed: laat instellen, geen volgende stap', () => {
@@ -76,6 +79,10 @@ describe('DMARC-kaart in gewone taal', () => {
     const k = kaart(`v=DMARC1; p=quarantine; rua=mailto:${ONS}`, dagen(30), [afzender('Microsoft 365', 500, 500)])!;
     expect(k).toMatchObject({ soort: 'wacht', record: null });
     expect(k.zin).toBe('Over 14 dagen laten we weten of de volgende stap veilig kan.');
+  });
+
+  it('"kan veilig" staat uit (standaard): bij alles klopt de gewone kaart', () => {
+    expect(kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(20), [afzender('Microsoft 365', 500, 500)], 2, false)).toBeNull();
   });
 
   it('volledig beschermd of niet gecontroleerd: geen kaart', () => {

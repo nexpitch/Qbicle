@@ -246,7 +246,7 @@ function dmarcKaartGids(ctx: OplosContext, k: DmarcKaart, zone: string): OplosGi
         : [
             // Voor de IT-partner (staat onder Technisch en in de doorstuurtekst): rapporten komen van
             // buiten en kunnen nagemaakt zijn, dus zeggen we wat we zagen en laten we een eigen blik toe.
-            'Voor de IT-partner: Qbicle zag minstens twee weken DMARC-rapporten van minstens twee partijen waarin alle eigen mail door SPF of DKIM kwam. Kijk bij twijfel mee op de pagina Mail namens jou in Qbicle.',
+            'Voor de IT-partner: in de DMARC-rapporten die Qbicle de afgelopen twee weken ontving, kwam alle eigen mail door SPF of DKIM. Kijk bij twijfel mee op de pagina Mail namens jou in Qbicle.',
             ...(k.naar === 2 ? ['Gaat dit een paar weken goed, dan laten we weten wanneer de laatste stap (nepmail weigeren) kan.'] : []),
           ],
   });

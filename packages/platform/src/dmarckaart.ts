@@ -52,7 +52,7 @@ export const MIN_RAPPORTEURS = 2;
 
 const opsomming = (namen: string[]) => (namen.length <= 1 ? (namen[0] ?? '') : `${namen.slice(0, -1).join(', ')} en ${namen.at(-1)}`);
 
-export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[]; aantalRapporteurs?: number }): DmarcKaart | null {
+export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[]; aantalRapporteurs?: number; volgendeStapAan?: boolean }): DmarcKaart | null {
   const { domein, plan } = d;
   if (plan.stap === null) return null;
   const record = plan.volgende ? { naam: plan.volgende.naam, waarde: plan.volgende.record } : null;
@@ -89,26 +89,14 @@ export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[
   }
 
   if (vragen.length) {
-    // Een onbekende server noemen we niet bij zijn naam: die kiest de afzender zelf, en een
-    // vertrouwd klinkende naam ("exact-facturen.nl") mag de klant niet tot "ja, van ons" verleiden.
-    if (vragen.some((a) => a.soort === 'onbekend')) {
-      return {
-        ...basis,
-        soort: 'vraag',
-        titel: `Er gaat mail namens ${domein} via een server die we niet kennen`,
-        zin: 'Dat kan een dienst van jullie zijn, of iemand die zich voordoet als jullie. Kijk het na, twijfel je, vraag het dan je IT-partner.',
-        forWho: 'zelf',
-        naarPagina: true,
-      };
-    }
-    const een = vragen.length === 1;
+    // Nooit een merknaam in deze vraag: een naam uit een rapport (servernaam, DKIM-domein van een
+    // mislukte handtekening) kan de afzender van nepmail zelf kiezen. Een vertrouwd klinkende naam
+    // mag de klant niet tot "ja, van ons" verleiden. Op de pagina staan de details met uitleg.
     return {
       ...basis,
       soort: 'vraag',
-      titel: een ? `Gebruiken jullie ${vragen[0]!.naam}?` : `Zijn deze ${vragen.length} afzenders van jullie?`,
-      zin: een
-        ? `Er gaat mail namens ${domein} via ${vragen[0]!.naam}. Laat ons weten of dat klopt, dan kunnen we verder.`
-        : `Er gaat mail namens ${domein} via ${vragen.length} afzenders die we niet kennen. Laat ons weten of ze van jullie zijn, dan kunnen we verder.`,
+      titel: vragen.length === 1 ? `Er gaat mail namens ${domein} via een afzender die we niet kunnen plaatsen` : `Er gaat mail namens ${domein} via ${vragen.length} afzenders die we niet kunnen plaatsen`,
+      zin: 'Dat kan een dienst van jullie zijn die nog niet goed is ingesteld, of iemand die zich voordoet als jullie. Kijk het na; twijfel je, vraag het dan je IT-partner.',
       forWho: 'zelf',
       naarPagina: true,
     };
@@ -126,6 +114,8 @@ export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[
     };
   }
 
+  // Alles klopt, maar "kan veilig" staat uit: de gewone kaart, waarin de IT-partner zelf meekijkt.
+  if (plan.klaar && !d.volgendeStapAan) return null;
   if (plan.klaar && record && plan.volgende && (d.aantalRapporteurs ?? 0) >= MIN_RAPPORTEURS) {
     const naar = plan.volgende.naar;
     const dagen = Math.max(plan.dagenGekeken, WACHTDAGEN);
