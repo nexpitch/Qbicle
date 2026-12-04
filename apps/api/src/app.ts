@@ -217,6 +217,7 @@ import {
   teststandVoor,
   TokenCloudFout,
   vindIntegratie,
+  vindKoppeling,
   verifieerCloudflareToken,
   vindTokenCloud,
   type KoppelingId,
@@ -1833,8 +1834,12 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const org = param(c, 'org');
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
     if (!echteKoppelingAan('google-search-console', org)) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, 'google-search-console', 'gelukt')));
-    const st = koppelingen.get(org, 'google-search-console').status;
+    const stand = koppelingen.get(org, 'google-search-console');
+    const st = stand.status;
     if (st === 'niet_gekoppeld' || st === 'ingetrokken') throw new PlatformError('conflict', 'Start eerst de koppeling.');
+    // Bèta-toestemming voor precies de huidige tekst, ook als de koppeling eerder in testmodus werd gestart.
+    const scBeta = vindKoppeling('google-search-console')?.beta;
+    if (!scBeta || stand.betaToestemming?.versie !== scBeta.versie) throw new PlatformError('conflict', 'Geef eerst toestemming voor de bèta. Klik op Koppeling intrekken en start opnieuw.');
     // Niet vaker dan eens per 20 seconden per organisatie (Google-quota, dubbelklikken).
     const nu = Date.now();
     if (nu - (scLaatste.get(org) ?? 0) < 20_000) throw new PlatformError('conflict', 'We lezen net al. Wacht even en probeer het over een halve minuut opnieuw.');
@@ -1846,7 +1851,9 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     try {
       const r = await controleerSearchConsole(new GoogleClient({ sleutel, scopes: SEARCH_CONSOLE_SCOPES }), { domeinen });
       const n = r.uitkomst.eigendommen.length;
-      return c.json(viaKoppeling(() => koppelingen.searchConsoleGelezen(org, { ...r, notitie: `Search Console gelezen: ${n} ${n === 1 ? 'eigendom' : 'eigendommen'} van jullie bevestigde domeinen.` })));
+      const uit = viaKoppeling(() => koppelingen.searchConsoleGelezen(org, { ...r, notitie: `Search Console gelezen: ${n} ${n === 1 ? 'eigendom' : 'eigendommen'} van jullie bevestigde domeinen.` }));
+      await audit(p.pool, c.get('actor'), { organizationId: org, action: 'koppeling.gelezen', subject: 'google-search-console', detail: { eigendommen: n } });
+      return c.json(uit);
     } catch (e) {
       // Was hij al actief, dan blijft de vorige uitkomst staan en zeggen we alleen dat opnieuw lezen mislukte.
       if (st === 'actief' || st === 'let_op') throw new PlatformError('conflict', searchConsoleFoutMelding(e));

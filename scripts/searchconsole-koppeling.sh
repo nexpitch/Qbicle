@@ -59,7 +59,10 @@ adres() {
 status() {
   echo "QBICLE_ECHTE_KOPPELINGEN      = $(waarde QBICLE_ECHTE_KOPPELINGEN)"
   echo "QBICLE_ECHTE_KOPPELINGEN_ORGS = $(waarde QBICLE_ECHTE_KOPPELINGEN_ORGS)"
-  echo "QBICLE_SEARCH_CONSOLE_SLEUTEL = $(waarde QBICLE_SEARCH_CONSOLE_SLEUTEL)"
+  local pad; pad="$(waarde QBICLE_SEARCH_CONSOLE_SLEUTEL)"
+  # Alleen een pad tonen; een sleutel die als JSON in .env staat nooit in beeld zetten.
+  [[ -z "$pad" || "$pad" == /* ]] || pad="(ingesteld, niet getoond)"
+  echo "QBICLE_SEARCH_CONSOLE_SLEUTEL = $pad"
   echo
   if [[ -f "$SLEUTEL" ]]; then
     local a; a="$(adres)"

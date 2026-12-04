@@ -109,3 +109,22 @@ describe('Search Console: echte koppeling (sleutel en controle)', () => {
     expect(searchConsoleFoutMelding(new Error('x'))).not.toContain('x');
   });
 });
+
+describe('Search Console: redenen per onderdeel', () => {
+  it('een quotafout van Google wordt een vaste zin, zonder projectnummer', async () => {
+    const { leesSearchConsole, beoordeelSearchConsole, searchConsoleTestFetch } = await import('../src/google/searchconsole.ts');
+    const { GoogleClient } = await import('../src/google/client.ts');
+    const { generateKeyPairSync } = await import('node:crypto');
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const basis = searchConsoleTestFetch('normaal');
+    const f = (async (input: any, init?: any) => {
+      if (String(input).endsWith('/sitemaps')) return new Response(JSON.stringify({ error: { message: "Quota exceeded for consumer 'project_number:123456'" } }), { status: 429 });
+      return basis(input, init);
+    }) as typeof fetch;
+    const client = new GoogleClient({ sleutel: { client_email: 'x@y.iam.gserviceaccount.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() }, scopes: ['https://www.googleapis.com/auth/webmasters.readonly'], fetch: f });
+    const u = beoordeelSearchConsole(await leesSearchConsole(client, { domeinen: ['voorbeeld.nl'] }));
+    const sm = u.eigendommen[0]!.punten.find((x) => x.key === 'sitemaps')!;
+    expect(sm.stand).toBe('niet');
+    expect(JSON.stringify(u)).not.toContain('project_number');
+  });
+});

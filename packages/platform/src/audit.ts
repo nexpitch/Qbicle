@@ -106,6 +106,7 @@ export type AuditAction =
   // Qbicle Assistent (packages/assistent): vraag, uitleg, naar support, instellingen.
   | `assistent.${string}`
   | 'koppeling.beta_toestemming'
+  | 'koppeling.gelezen'
   | 'koppeling.beta_ingetrokken'
   | 'koppeling.apps_toegang_toestemming'
   | 'koppeling.apps_toegang_gelezen'

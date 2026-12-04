@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isSameOrSubdomain } from '@qbicle/scanner';
-import { GoogleClient, GoogleFout, leesSleutel, redenVan, type Fetch, type ServiceAccountSleutel } from './client.ts';
+import { GoogleClient, GoogleFout, leesSleutel, redenVan as redenVanGoogle, type Fetch, type ServiceAccountSleutel } from './client.ts';
 
 /**
  * Google Search Console, alleen-lezen (Erik 2-12-2026: in 1.0).
@@ -96,6 +96,12 @@ export function voorpaginaVan(siteUrl: string, websites: string[]): string {
     return h === `www.${d}` || h === d;
   });
   return w ? (w.endsWith('/') ? w : `${w}/`) : `https://www.${d}/`;
+}
+
+/** Reden per onderdeel voor de klant: vaste zinnen, nooit de tekst van Google (kan jargon of ons projectnummer bevatten). */
+function redenVan(e: unknown): string {
+  if (e instanceof GoogleFout && (e.soort === 'geen_recht' || e.soort === 'dienst_uit' || e.soort === 'niet_gevonden')) return redenVanGoogle(e);
+  return 'Google gaf hierover nu geen antwoord. We proberen het bij de volgende ronde opnieuw.';
 }
 
 const isoDag = (d: Date) => d.toISOString().slice(0, 10);

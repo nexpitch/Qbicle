@@ -79,6 +79,16 @@ describe.skipIf(!hasDb)('Google Search Console koppelen (echte route achter de v
     await json(`${base()}/intrekken`, {});
   });
 
+  it('met vlag: gestart in testmodus zonder bèta-toestemming, dan geen echte lezing', async () => {
+    await json(`${base()}/starten`, {});
+    vlagAan();
+    const r = await json(`${base()}/controleren`, {});
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as any).fout ?? '').toBeDefined();
+    vi.unstubAllEnvs();
+    await json(`${base()}/intrekken`, {});
+  });
+
   it('met vlag maar zonder sleutel: eerlijke melding, niet actief', async () => {
     vlagAan();
     vi.stubEnv('QBICLE_SEARCH_CONSOLE_SLEUTEL', '');
