@@ -47,6 +47,10 @@ interface Afzender {
 /**
  * Rapporten komen van buiten en kunnen nagemaakt zijn (het adres staat openbaar in het record).
  * Daarom zeggen we pas "kan veilig" als ze van minstens zoveel verschillende partijen komen.
+ * Let op: de partij is nu nog `org_name` uit het rapport zelf, dus ook na te maken. Dit is pas
+ * echte bescherming als we alleen rapportmail met gecontroleerde afzender (SPF/DKIM van de mail)
+ * meetellen. Dat is een harde voorwaarde vóór QBICLE_DMARC_VOLGENDE_STAP aan mag
+ * (docs/mail-namens-jou.md).
  */
 export const MIN_RAPPORTEURS = 2;
 

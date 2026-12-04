@@ -700,8 +700,8 @@ const ACTIVITY_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
 
 /**
  * `metDmarcKaart`: de DMARC-actie volgt onze eigen controle (live DNS, zie dmarcActieUitControle).
- * Alleen voor de schermen van de klant; partnerportaal, weekmail en stand-pdf laten het uit, zodat
- * een trage nameserver daar niets ophoudt.
+ * Standaard uit: alleen Overzicht en Acties in de webapp zetten het aan. API, partnerportaal,
+ * weekmail, stand-pdf en assistent doen zo geen live DNS en een trage nameserver houdt daar niets op.
  */
 export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, organizationId: string, now = new Date(), opties: { metDmarcKaart?: boolean } = {}): Promise<Dashboard> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
@@ -902,7 +902,7 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
     // bijvoorbeeld een lek dat actief misbruikt wordt maar weinig weegt.
     .sort((x, y) => ACTIE_VOLGORDE[x.level] - ACTIE_VOLGORDE[y.level] || y.weight - x.weight);
 
-  if (opties.metDmarcKaart !== false) await dmarcActieUitControle(p, organizationId, actions, domeinenVanActie.get('dmarc-aanscherpen'));
+  if (opties.metDmarcKaart === true) await dmarcActieUitControle(p, organizationId, actions, domeinenVanActie.get('dmarc-aanscherpen'));
   actions.sort((x, y) => ACTIE_VOLGORDE[x.level] - ACTIE_VOLGORDE[y.level] || y.weight - x.weight);
 
   // Stand per domein: zwaarste actie die over een asset van dat domein gaat.

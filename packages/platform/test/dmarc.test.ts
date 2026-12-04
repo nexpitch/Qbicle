@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { InkomendBericht } from '@qbicle/ontvangst';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   addDomain,
   beoordeelAfzender,
@@ -171,7 +171,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
         [asset],
       )
     ).rows[0].id as string;
-    const actie = async () => (await getDashboard(p, u.userId, org)).actions.find((a) => a.key === 'dmarc-aanscherpen')!;
+    const actie = async () => (await getDashboard(p, u.userId, org, undefined, { metDmarcKaart: true })).actions.find((a) => a.key === 'dmarc-aanscherpen')!;
     const gids = async () => (await getAssetOplossingen(p, u.userId, org, asset)).perBevinding.get(finding)!.gids!;
 
     // Rapporten met een begindatum van vóór ons adres tellen niet mee (nagemaakt?): het adres bestaat
@@ -196,6 +196,13 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     await verwerkInkomend(p, bericht(adres, rapport('ms-1', Date.now() - 3 * DAG, (x) => x.replace('<org_name>google.com</org_name>', '<org_name>Outlook.com</org_name>'))));
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Zet nepmail uit naam van bakkerij-jan.nl in de spam');
+    // Zonder optie (API, export, cron): geen live DNS en de gewone kaart.
+    vergeetDmarcKaart();
+    const dnsSpion = vi.spyOn(p.dns, 'resolveTxt');
+    const zonderOptie = (await getDashboard(p, u.userId, org)).actions.find((a) => a.key === 'dmarc-aanscherpen')!;
+    expect(zonderOptie.title).toBe('Laat nepmail uit jouw naam tegenhouden');
+    expect(dnsSpion).not.toHaveBeenCalled();
+    dnsSpion.mockRestore();
     // "Kan veilig" uit (standaard): de gewone kaart, waarin de IT-partner zelf meekijkt.
     process.env.QBICLE_DMARC_VOLGENDE_STAP = '';
     vergeetDmarcKaart();

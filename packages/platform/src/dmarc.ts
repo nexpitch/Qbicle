@@ -333,7 +333,7 @@ export async function dmarcKaartVanDomein(
   onsAdres: string,
   timeoutMs = 2000,
 ): Promise<DmarcKaart | null> {
-  const sleutel = `${domainId}:${onsAdres}`;
+  const sleutel = `${organizationId}:${domainId}:${onsAdres}`;
   const hit = kaartCache.get(sleutel);
   if (hit && Date.now() - hit.at < KAART_CACHE_MS) return hit.kaart;
   // Lopende opvraging voor hetzelfde domein: daarop wachten in plaats van een tweede te starten.
@@ -382,7 +382,7 @@ export async function dmarcKaartVanDomein(
 /** Voor tests en na een antwoord van de klant. */
 export function vergeetDmarcKaart(domainId?: string): void {
   if (!domainId) return kaartCache.clear();
-  for (const k of kaartCache.keys()) if (k.startsWith(`${domainId}:`)) kaartCache.delete(k);
+  for (const k of kaartCache.keys()) if (k.split(':')[1] === domainId) kaartCache.delete(k);
 }
 
 async function dmarcRecords(p: Pick<Platform, 'dns'>, domein: string): Promise<{ status: 'ok'; records: string[] } | { status: 'mislukt' }> {
