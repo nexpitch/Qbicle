@@ -56,6 +56,16 @@ describe('afzendercontrole: alleen wat onze eigen mailserver vaststelde', () => 
     expect(leesAuthenticatie(k(`mx.ander.nl; spf=pass smtp.helo=${ID}`, `${ID}; dkim=pass header.d=google.com`), ID)).toEqual([]);
   });
 
+  it('aan elkaar geplakte kopregels: een tweede regel zonder onze id telt niet als extra resultaat', () => {
+    const echt = `${ID}; dkim=fail header.d=aanvaller.nl`;
+    const nep = 'x=y; dkim=pass header.d=google.com';
+    for (const lijm of ['\n', '\r\n', ', ']) expect(leesAuthenticatie(k(`${echt}${lijm}${nep}`), ID)).toEqual([]);
+    // Gewoon vouwen (CRLF + spatie) van één regel blijft werken.
+    expect(leesAuthenticatie(k(`${ID};\r\n\tdkim=pass header.d=google.com`), ID)).toEqual([{ resultaat: 'pass', domein: 'google.com' }]);
+    // Onze id twee keer in één regel: niets.
+    expect(leesAuthenticatie(k(`${ID}; dkim=pass header.d=google.com reason=${ID}`), ID)).toEqual([]);
+  });
+
   it('te veel of te lange Brevo-kopregels: afgekapt, en dan niets vertrouwen', () => {
     const echt = `${ID}; dkim=pass header.d=google.com`;
     const veel = brevoKoppen({ 'Authentication-Results': [...Array.from({ length: 60 }, () => 'mx.x.nl; dkim=none'), echt] });

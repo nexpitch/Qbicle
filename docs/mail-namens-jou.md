@@ -129,7 +129,13 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    controleer welke); (d) een testbericht met een `;` of `(` in de HELO-naam en in het
    envelopadres laat geen `dkim=pass` ontstaan, ook niet in combinatie met een meegestuurde regel
    (onleesbare echte regel + nagemaakte regel); (e) een ondertekende mail met een extra `From`
-   erboven telt niet (welke vorm geeft Brevo door voor dubbele kopregels?).
+   erboven telt niet (welke vorm geeft Brevo door voor dubbele kopregels?); (f) een meegestuurde
+   `Authentication-Results` **zonder** onze id (`x=y; dkim=pass header.d=google.com`) telt niet.
+   Leg vast dat Brevo dubbele kopregels als lijst (`string[]`) doorgeeft; plakt Brevo ze aan elkaar
+   tot één tekst met alleen een spatie ertussen, dan is de controle niet te vertrouwen en blijft hij dicht.
+   Ook blokkerend vóór `liveGetest`: "nieuwe afzender" bepalen op gecontroleerde gegevens (nu kan een
+   nagemaakt rapport de afzenderrij vooraf aanmaken, waarna de melding bij een echt rapport uitblijft),
+   met een test. Alleen de Brevo-route telt (`route: 'brevo'`); de MIME-route pas na een eigen aanvalstest.
    Meldingsmail over nieuwe afzenders gaat alleen uit bij gecontroleerde rapporten.
    Bekend en aanvaard (alleen minder dekking, nooit onterecht "kan veilig"): wie het openbare adres
    kent, kan met nagemaakte rapporten "kan veilig" blijven tegenhouden, en een geraden Message-ID kan

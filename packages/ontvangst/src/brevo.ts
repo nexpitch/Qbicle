@@ -105,6 +105,7 @@ export function leesBrevoItem(item: BrevoItem, opts: BrevoOpties = {}, ontvangen
       ...(b.DownloadToken ? { ophalen: () => brevoBijlage(b.DownloadToken!, opts) } : {}),
     })),
     koppen: brevoKoppen(item.Headers),
+    route: 'brevo',
   };
 }
 

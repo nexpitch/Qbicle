@@ -43,6 +43,7 @@ const ondertekend = (domein: string, van = 'noreply-dmarc-support@google.com') =
 
 function bericht(aan: string, xml: string, extra: Partial<InkomendBericht> = {}): InkomendBericht {
   return {
+    route: 'brevo',
     koppen: ondertekend('google.com'),
     berichtId: `id-${Math.random().toString(36).slice(2)}`,
     van: 'noreply-dmarc-support@google.com',
@@ -233,7 +234,11 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     await verwerkInkomend(p, bericht(adres, rapport('nep-8', Date.now() - 3 * DAG, nep), { koppen: andereFrom }));
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
-    expect((await p.pool.query("SELECT count(*)::int AS n FROM dmarc_rapport WHERE rapport_id LIKE 'nep-%' AND gecontroleerd_door IS NULL")).rows[0].n).toBe(7);
+    // Via de MIME-route (eigen mailserver, nog niet live getest): niet bewezen, ook al klopt alles.
+    await verwerkInkomend(p, bericht(adres, rapport('nep-9', Date.now() - 3 * DAG, nep), { route: 'mime' }));
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
+    expect((await p.pool.query("SELECT count(*)::int AS n FROM dmarc_rapport WHERE rapport_id LIKE 'nep-%' AND gecontroleerd_door IS NULL")).rows[0].n).toBe(8);
 
     // Een tweede partij (aantoonbaar Microsoft) bevestigt het: de volgende stap kan veilig.
     await verwerkInkomend(

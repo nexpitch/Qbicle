@@ -382,6 +382,9 @@ export function rapportControleId(env: NodeJS.ProcessEnv = process.env): string 
 export function rapportGecontroleerdDoor(bericht: InkomendBericht, env: NodeJS.ProcessEnv = process.env): string | null {
   const id = rapportControleId(env);
   if (!id) return null;
+  // Alleen de route die live getest is (Brevo). Een eigen mailserver via /ontvangst/mime krijgt pas
+  // vertrouwen na een eigen aanvalstest (die strip of hernoemt meegestuurde Authentication-Results misschien niet).
+  if (bericht.route !== 'brevo') return null;
   // Precies één From-kopregel, en die moet hetzelfde adres hebben als `van`. Zonder kopregels of
   // zonder From weten we niet waar DKIM over ging: niet bewezen.
   const froms = bericht.koppen?.get('from');

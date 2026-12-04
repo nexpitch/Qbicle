@@ -33,6 +33,8 @@ export interface InkomendBericht {
   bijlagen: Bijlage[];
   /** Kopregels van het bericht, als de ontvangstroute ze meegeeft (voor de afzendercontrole). */
   koppen?: Koppen;
+  /** Via welke route het binnenkwam. De afzendercontrole vertrouwt alleen een route die live getest is. */
+  route?: 'brevo' | 'mime';
 }
 
 /** Grenzen, zodat een bericht nooit het geheugen of de schijf kan vullen. */

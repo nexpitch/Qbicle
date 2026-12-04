@@ -32,7 +32,12 @@ export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string
   // Zo kan een aanvaller de echte regel niet onleesbaar maken en de zijne laten overblijven.
   const metId = (koppen.get('authentication-results') ?? []).filter((r) => r.toLowerCase().includes(id));
   if (metId.length !== 1) return [];
-  const delen = tokeniseer(metId[0]!);
+  // Vouwen (CRLF + spatie) mag; elk ander regeleinde wijst op aan elkaar geplakte kopregels.
+  const regel = metId[0]!.replace(/\r?\n[ \t]+/g, ' ');
+  if (/[\r\n]/.test(regel)) return [];
+  // Onze id hoort er precies één keer in te staan.
+  if (regel.toLowerCase().split(id).length !== 2) return [];
+  const delen = tokeniseer(regel);
   if (!delen || delen[0]?.split(/\s+/)[0]?.toLowerCase() !== id) return [];
   const uit: DkimUitslag[] = [];
   for (const deel of delen.slice(1)) {
@@ -78,6 +83,7 @@ function tokeniseer(regel: string): string[] | null {
     if (c === '"') inQuote = true;
     else if (c === '(') diepte = 1;
     else if (c === ')') return null;
+    else if (c === ',') return null; // een komma buiten quotes: aan elkaar geplakte kopregels?
     else if (c === ';') {
       delen.push(huidig.trim());
       huidig = '';

@@ -229,5 +229,6 @@ export function leesMime(raw: Buffer, ontvangen = new Date()): InkomendBericht &
     datum: Number.isFinite(datumKop) ? new Date(datumKop) : ontvangen,
     bijlagen: uit.bijlagen,
     koppen,
+    route: 'mime',
   };
 }
