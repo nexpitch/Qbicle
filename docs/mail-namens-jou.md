@@ -128,5 +128,8 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    header.d=google.com` meestuurt, telt niet (Brevo houdt dan twee regels over, of overschrijft er een:
    controleer welke); (d) een testbericht met een `;` of `(` in de HELO-naam en in het
    envelopadres laat geen `dkim=pass` ontstaan.
+   Daarna pas `rapportControle.liveGetest = true` in `packages/platform/src/dmarc.ts` (een PR met
+   review, met de echte Brevo-`Headers` als testbestand); tot dan telt niets als gecontroleerd, wat
+   de omgevingsvariabelen ook zeggen.
    Zonder `QBICLE_ONTVANGST_AUTHSERV` blijft "kan veilig" uit, wat `QBICLE_DMARC_VOLGENDE_STAP` ook zegt,
    en tellen geen rapporten als gecontroleerd (dan blijft op de kaart alleen "Laat Qbicle meekijken").

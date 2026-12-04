@@ -16,6 +16,7 @@ import {
   registreerVerwerker,
   vergeetDmarcKaart,
   dmarcVolgendeStapAan,
+  rapportControle,
   verwerkInkomend,
   verwijderVerwerker,
   vernieuwOntvangstAdres,
@@ -60,6 +61,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     process.env.QBICLE_ONTVANGST = 'aan';
     process.env.QBICLE_DMARC = 'aan';
     process.env.QBICLE_ONTVANGST_AUTHSERV = 'mx.qbicle.test';
+    rapportControle.liveGetest = true;
     p = await createTestPlatform();
     p.ptr = async (ip) => (ip === '209.85.220.41' ? ['mail-sor-f41.google.com.'] : []);
     registreerDmarc();
@@ -71,6 +73,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
   });
   afterAll(async () => {
     process.env = env;
+    rapportControle.liveGetest = false;
     await p?.close();
   });
   beforeEach(() => p.mailer.sent.splice(0));
@@ -279,6 +282,10 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     // Zonder afzendercontrole (QBICLE_ONTVANGST_AUTHSERV) blijft "kan veilig" uit, wat de vlag ook zegt.
     expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan' })).toBe(false);
     expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', QBICLE_ONTVANGST_AUTHSERV: 'mx.qbicle.test' })).toBe(true);
+    // Zonder de vergrendeling in de code los (na de live-test met Brevo) helpen de variabelen niet.
+    rapportControle.liveGetest = false;
+    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', QBICLE_ONTVANGST_AUTHSERV: 'mx.qbicle.test' })).toBe(false);
+    rapportControle.liveGetest = true;
     // Rapport over een periode in de toekomst (of veel te lang): niet opgeslagen, telt nergens mee.
     const rijenVoor = (await p.pool.query('SELECT count(*)::int AS n FROM dmarc_rij')).rows[0].n as number;
     await verwerkInkomend(p, bericht(adres, rapport('r-2099', Date.UTC(2099, 0, 1))));
