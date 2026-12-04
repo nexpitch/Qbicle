@@ -27,6 +27,7 @@ import { ontvangstAan, ontvangstAdres, registreerVerwerker, type VerwerkerContex
 import { authorize } from './organizations.ts';
 import { bewaarDkimSelectors, dkimNamenVan, type DkimNaam } from './dkimselector.ts';
 import { dmarcKaart, type DmarcKaart } from './dmarckaart.ts';
+import { dmarcTestStand } from './dmarc-teststand.ts';
 
 /**
  * Mail namens jou (DMARC). Zie docs/mail-namens-jou.md.
@@ -313,7 +314,7 @@ const begrensd = (minimum: string) =>
  */
 const kaartCache = new Map<string, { at: number; kaart: DmarcKaart | null }>();
 const KAART_CACHE_MS = 60_000;
-const lopend = new Map<string, Promise<DmarcKaart | null>>();
+const lopend = new Map<string, { gen: string; bezig: Promise<DmarcKaart | null> }>();
 const MAX_LOPEND = 4;
 /** Eén organisatie (met trage nameservers) houdt nooit alle plekken bezet. */
 const MAX_LOPEND_PER_ORG = 2;
@@ -347,8 +348,7 @@ export function dmarcVolgendeStapAan(env: NodeJS.ProcessEnv = process.env): bool
 }
 /** Pas op true als rapporteurs alleen nog tellen met gecontroleerde rapportmail van een bekende ontvanger. */
 const RAPPORTEURS_GECONTROLEERD = false;
-/** Alleen voor tests; productiecode zet dit nooit om. */
-export const dmarcTestStand = { volgendeStapLos: false };
+
 export async function dmarcKaartVanDomein(
   p: Pick<Platform, 'pool' | 'dns'>,
   organizationId: string,
@@ -361,7 +361,11 @@ export async function dmarcKaartVanDomein(
   if (hit && Date.now() - hit.at < KAART_CACHE_MS) return hit.kaart;
   // Lopende opvraging voor hetzelfde domein: daarop wachten in plaats van een tweede te starten.
   // Zo hoopt werk bij een trage nameserver zich niet op per paginaweergave.
-  let bezig = lopend.get(sleutel);
+  const loopt = lopend.get(sleutel);
+  // Een opvraging van vóór een antwoord van de klant loopt nog: niet erop wachten (oud resultaat) en
+  // ook geen tweede starten (anders omzeilt om-en-om antwoorden en verversen de grenzen hieronder).
+  if (loopt && loopt.gen !== generatieVan(domainId)) return null;
+  let bezig = loopt?.bezig;
   // Over alle organisaties heen hooguit zoveel opvragingen tegelijk: daarboven de gewone tekst.
   if (!bezig && (lopend.size >= MAX_LOPEND || [...lopend.keys()].filter((k) => k.startsWith(`${organizationId}:`)).length >= MAX_LOPEND_PER_ORG)) return null;
   if (!bezig) {
@@ -391,9 +395,9 @@ export async function dmarcKaartVanDomein(
         return null;
       })
       .finally(() => {
-        if (lopend.get(sleutel) === bezig) lopend.delete(sleutel);
+        if (lopend.get(sleutel)?.bezig === bezig) lopend.delete(sleutel);
       });
-    lopend.set(sleutel, bezig);
+    lopend.set(sleutel, { gen, bezig });
   }
   let timer: NodeJS.Timeout | undefined;
   const opgegeven = new Promise<null>((klaar) => {
@@ -414,13 +418,11 @@ export async function dmarcKaartVanDomein(
 export function vergeetDmarcKaart(domainId?: string): void {
   if (!domainId) {
     kaartCache.clear();
-    lopend.clear();
     generatieAlles++;
     return;
   }
   generatie.set(domainId, (generatie.get(domainId) ?? 0) + 1);
   for (const k of kaartCache.keys()) if (k.split(':')[1] === domainId) kaartCache.delete(k);
-  for (const k of lopend.keys()) if (k.split(':')[1] === domainId) lopend.delete(k);
 }
 
 async function dmarcRecords(p: Pick<Platform, 'dns'>, domein: string): Promise<{ status: 'ok'; records: string[] } | { status: 'mislukt' }> {

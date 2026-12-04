@@ -104,3 +104,15 @@ describe('DMARC-kaart in gewone taal', () => {
     expect(dmarcKaart({ domein: 'bakkerij.nl', plan, afzenders: [] })).toBeNull();
   });
 });
+
+describe('testschakelaar van "kan veilig"', () => {
+  it('staat alleen in dmarc-teststand.ts, niet in de index, en wordt nergens in de broncode gezet', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const src = join(import.meta.dirname, '../src');
+    expect(readFileSync(join(src, 'index.ts'), 'utf8')).not.toContain('dmarc-teststand');
+    for (const f of readdirSync(src).filter((x) => x.endsWith('.ts'))) {
+      expect(readFileSync(join(src, f), 'utf8')).not.toMatch(/volgendeStapLos\s*=/);
+    }
+  });
+});

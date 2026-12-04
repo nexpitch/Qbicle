@@ -15,12 +15,13 @@ import {
   registreerDmarc,
   registreerVerwerker,
   vergeetDmarcKaart,
+  dmarcKaartVanDomein,
   dmarcVolgendeStapAan,
-  dmarcTestStand,
   verwerkInkomend,
   verwijderVerwerker,
   vernieuwOntvangstAdres,
 } from '../src/index.ts';
+import { dmarcTestStand } from '../src/dmarc-teststand.ts';
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 
@@ -277,6 +278,22 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     vergeetDmarcKaart();
     await p.pool.query('DELETE FROM finding WHERE id = $1', [finding]);
     await p.pool.query('DELETE FROM asset WHERE id = $1', [asset]);
+  });
+
+  it('een antwoord tijdens een trage opvraging start geen tweede opvraging', async () => {
+    const d = (await getMailNamensJou(p, u.userId, org)).domeinen[0]!;
+    vergeetDmarcKaart();
+    let los: () => void = () => {};
+    const traag = vi.spyOn(p.dns, 'resolveTxt').mockImplementation(() => new Promise<string[]>((klaar) => (los = () => klaar([`v=DMARC1; p=none; rua=mailto:${adres}`]))));
+    expect(await dmarcKaartVanDomein(p, org, d.domainId, adres, 20)).toBeNull(); // te traag: gewone tekst
+    vergeetDmarcKaart(d.domainId); // zoals na "is dit van jullie?"
+    expect(await dmarcKaartVanDomein(p, org, d.domainId, adres, 20)).toBeNull();
+    expect(await dmarcKaartVanDomein(p, org, d.domainId, adres, 20)).toBeNull();
+    expect(traag).toHaveBeenCalledTimes(1);
+    los();
+    traag.mockRestore();
+    await new Promise((r) => setTimeout(r, 50));
+    vergeetDmarcKaart();
   });
 
   it('nieuwe onbekende afzender na de inleerperiode: één melding per mail, één keer', async () => {
