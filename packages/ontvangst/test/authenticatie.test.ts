@@ -208,6 +208,10 @@ describe('DKIM-uitslagen horen bij de handtekeningen van het bericht', () => {
     ]);
   });
 
+  it('een handtekening met l= (beperkte body): niets', () => {
+    expect(leesAuthenticatie(met(`${ID}; dkim=pass header.d=google.com`, 'v=1; d=google.com; s=x; l=200; b=Abcdefghij'), ID)).toEqual([]);
+  });
+
   it('een uitslag voor een domein zonder handtekening van dat domein: niets', () => {
     expect(leesAuthenticatie(met(`${ID}; dkim=pass header.d=google.com`, 'v=1; d=ander.nl; b=Abcdefghij'), ID)).toEqual([]);
   });

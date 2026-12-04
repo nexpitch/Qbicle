@@ -36,6 +36,8 @@ export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string
   if (uit.some((u) => u.resultaat === 'none')) return []; // "geen handtekening" naast een uitslag: tegenspraak
   const sigs = (koppen.get('dkim-signature') ?? []).map(leesHandtekening);
   if (uit.length !== sigs.length) return [];
+  // l= (alleen het begin van de body ondertekend): er kan ondertekende inhoud zijn met iets erachter.
+  if (sigs.some((sig) => sig.l)) return [];
   const metB = uit.filter((u) => u.b);
   if (metB.length && metB.length !== uit.length) return [];
   const gebruikt = new Set<number>();
@@ -47,7 +49,7 @@ export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string
   return uit.map(({ resultaat, domein }) => ({ resultaat, domein }));
 }
 
-function leesHandtekening(waarde: string): { d: string; b: string } {
+function leesHandtekening(waarde: string): { d: string; b: string; l: boolean } {
   const tags = new Map<string, string>();
   for (const deel of waarde.split(';')) {
     const i = deel.indexOf('=');
@@ -55,7 +57,7 @@ function leesHandtekening(waarde: string): { d: string; b: string } {
     const naam = deel.slice(0, i).trim().toLowerCase();
     if (!tags.has(naam)) tags.set(naam, deel.slice(i + 1).replace(/\s+/g, ''));
   }
-  return { d: (tags.get('d') ?? '').toLowerCase().replace(/\.$/, ''), b: tags.get('b') ?? '' };
+  return { d: (tags.get('d') ?? '').toLowerCase().replace(/\.$/, ''), b: tags.get('b') ?? '', l: tags.has('l') };
 }
 
 /**

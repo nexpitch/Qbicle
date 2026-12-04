@@ -183,12 +183,17 @@ export async function slaRapportOp(p: Platform, organisatieId: string, r: DmarcR
     for (const [sleutel, a] of perAfzender) {
       const n = await one<{ nieuw: boolean }>(
         q,
-        `INSERT INTO dmarc_afzender (domain_id, organization_id, sleutel, naam, soort, bekend, eerst_gezien, laatst_gezien)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+        // "Nieuw" = voor het eerst in een gecontroleerd rapport (eerst_gecontroleerd_at net gezet). Een
+        // nagemaakt rapport maakt hooguit de rij aan, maar kan de melding bij een echt rapport niet
+        // onderdrukken, en overschrijft geen naam die uit een gecontroleerd rapport kwam.
+        `INSERT INTO dmarc_afzender (domain_id, organization_id, sleutel, naam, soort, bekend, eerst_gezien, laatst_gezien, eerst_gecontroleerd_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7, CASE WHEN $8::boolean THEN now() END)
          ON CONFLICT (domain_id, sleutel) DO UPDATE SET laatst_gezien = GREATEST(dmarc_afzender.laatst_gezien, EXCLUDED.laatst_gezien),
-           eerst_gezien = LEAST(dmarc_afzender.eerst_gezien, EXCLUDED.eerst_gezien), naam = EXCLUDED.naam
-         RETURNING (xmax = 0) AS nieuw`,
-        [d.id, organisatieId, sleutel, a.naam.slice(0, 300), a.soort, a.bekend, r.eind],
+           eerst_gezien = LEAST(dmarc_afzender.eerst_gezien, EXCLUDED.eerst_gezien),
+           naam = CASE WHEN $8::boolean OR dmarc_afzender.eerst_gecontroleerd_at IS NULL THEN EXCLUDED.naam ELSE dmarc_afzender.naam END,
+           eerst_gecontroleerd_at = COALESCE(dmarc_afzender.eerst_gecontroleerd_at, EXCLUDED.eerst_gecontroleerd_at)
+         RETURNING ($8::boolean AND eerst_gecontroleerd_at = now()) AS nieuw`,
+        [d.id, organisatieId, sleutel, a.naam.slice(0, 300), a.soort, a.bekend, r.eind, gecontroleerdDoor !== null],
       );
       if (n?.nieuw && a.mis > 0) nieuweAfzenders.push({ sleutel, naam: a.naam, aantal: a.mis });
     }

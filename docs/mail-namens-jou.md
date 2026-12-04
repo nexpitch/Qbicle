@@ -136,7 +136,7 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    domein, met `header.b` het begin van die `b=`). Zo telt een via de HELO-naam ingeschoven
    `dkim=pass` niet. Live-test: geeft Brevo `DKIM-Signature` in `Headers` door? Zo niet, dan telt
    niets en blijft de controle dicht.
-   De code wijst al af: genest commentaar, een `dkim=` die geen gelezen uitslag wordt (bijv. in
+   De code wijst al af: genest commentaar, een DKIM-handtekening met `l=`, een `dkim=` die geen gelezen uitslag wordt (bijv. in
    commentaar), een From met een adres in de weergavenaam of meer dan één adres, `spf`, `dmarc` of `iprev` twee keer in één regel, een eigenschap twee keer
    in één resultaat, een `smtp.helo`/`smtp.mailfrom` met tekens die niet in een hostnaam of adres
    horen, en elke dubbele sleutel in de ruwe webhook-tekst (ook `From`, ook via `\uXXXX`; per bericht, zodat een ander bericht in dezelfde webhook een echt rapport niet laat terugvallen). Na de
@@ -144,9 +144,10 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    `dmarc=pass header.from=<zelfde domein>` moet hebben (alleen als Brevo die echt meestuurt).
    Leg vast dat Brevo dubbele kopregels als lijst (`string[]`) doorgeeft; plakt Brevo ze aan elkaar
    tot één tekst met alleen een spatie ertussen, dan is de controle niet te vertrouwen en blijft hij dicht.
-   Ook blokkerend vóór `liveGetest`: "nieuwe afzender" bepalen op gecontroleerde gegevens (nu kan een
-   nagemaakt rapport de afzenderrij vooraf aanmaken, waarna de melding bij een echt rapport uitblijft),
-   en de naam van een afzender alleen bijwerken vanuit gecontroleerde rapporten, met een test. Ook
+   Gebouwd: "nieuwe afzender" hangt alleen af van gecontroleerde rapporten
+   (`dmarc_afzender.eerst_gecontroleerd_at`, migratie 0116), zodat een nagemaakt rapport vooraf de
+   melding bij een echt rapport niet onderdrukt, en een nagemaakt rapport overschrijft geen naam uit
+   een gecontroleerd rapport (met test). Nog blokkerend vóór `liveGetest`:
    een waarschuwing in de cockpit als `QBICLE_ONTVANGST_AUTHSERV` gezet is maar nog nooit een
    Brevo-bericht met precies één regel met die id binnenkwam. Alleen de Brevo-route telt (`route: 'brevo'`); de MIME-route pas na een eigen aanvalstest.
    De Brevo-route telt alleen met een eigen geheim (`QBICLE_ONTVANGST_BREVO_GEHEIM`, anders dan het

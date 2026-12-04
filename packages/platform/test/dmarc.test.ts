@@ -383,6 +383,26 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     expect(p.mailer.sent).toHaveLength(1);
   });
 
+  it('een nagemaakt rapport vooraf onderdrukt de melding bij het echte rapport niet, en hernoemt niets', async () => {
+    const ip = (x: string) =>
+      x.replace('<source_ip>45.137.21.9</source_ip>', '<source_ip>91.200.12.77</source_ip>').replace('<count>3</count>', '<count>9</count>');
+    await p.pool.query(`UPDATE dmarc_rapport SET ontvangen_at = now() - interval '10 days'`);
+    // Eerst nagemaakt (geen controle): de rij bestaat dan al, maar er gaat geen mail uit.
+    await verwerkInkomend(p, bericht(adres, rapport('vooraf-nep', Date.now() - DAG, ip), { koppen: new Map() }));
+    expect(p.mailer.sent).toHaveLength(0);
+    expect((await p.pool.query("SELECT eerst_gecontroleerd_at FROM dmarc_afzender WHERE sleutel = 'ip:91.200.12.77'")).rows).toEqual([{ eerst_gecontroleerd_at: null }]);
+    // Dan het echte, gecontroleerde rapport: toch een melding.
+    await verwerkInkomend(p, bericht(adres, rapport('vooraf-echt', Date.now() - DAG, ip)));
+    expect(p.mailer.sent).toHaveLength(1);
+    expect(p.mailer.sent[0]!.text).toContain('91.200.12.77');
+    // Een later nagemaakt rapport overschrijft de naam uit het gecontroleerde rapport niet.
+    const naam = (await p.pool.query("SELECT naam FROM dmarc_afzender WHERE sleutel = 'ip:91.200.12.77'")).rows[0].naam;
+    await p.pool.query("UPDATE dmarc_afzender SET naam = 'uit gecontroleerd' WHERE sleutel = 'ip:91.200.12.77'");
+    await verwerkInkomend(p, bericht(adres, rapport('later-nep', Date.now(), ip), { koppen: new Map() }));
+    expect((await p.pool.query("SELECT naam FROM dmarc_afzender WHERE sleutel = 'ip:91.200.12.77'")).rows[0].naam).toBe('uit gecontroleerd');
+    expect(naam).toBeTruthy();
+  });
+
   it('dienst zonder verwerker of met een crashende verwerker: geen crash van de ontvangst', async () => {
     const backup = (await ontvangstAdres(p.pool, org, 'backup')).adres;
     verwijderVerwerker('backup');
