@@ -1,6 +1,7 @@
 import {
   AdresFout,
   deelIn,
+  gedeeldeDienst,
   isOpenbaar,
   mailOpDomein,
   parseAdressen,
@@ -39,6 +40,7 @@ import {
   type ShodanVerzoekSoort,
   type Verschil,
   type Waarneming,
+  vanBuitenEenvoudigAan,
 } from '@qbicle/shodan';
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
@@ -46,6 +48,9 @@ import { many, one, withTransaction, type Queryable } from './db.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { systeemIpBron, sterkBevestigdeDomeinen, type IpBron } from './poortscan.ts';
+import { herkenVerbinding, kantoorKanNiet, schrijfKantooraansluiting, vereisDirecteBeheerder } from './aansluiting.ts';
+export { kantoorKanNiet } from './aansluiting.ts';
+import { aansluitingAan, BEVESTIGING_GELDIG_DAGEN, normaalIp } from '@qbicle/aansluiting';
 import { newVerificationCode } from './tokens.ts';
 import { poortSignaal } from './bewaking-ritme.ts';
 
@@ -150,8 +155,46 @@ export interface ShodanOverzicht {
   tijdelijkVol: boolean;
 }
 
+/**
+ * Erik 3-12-2026: bij een onbekende partij is "een naam onder je domein wijst hierheen" alleen niet genoeg.
+ * Onze lijst met gedeelde diensten is nooit compleet, dus vragen we dan ook "vast adres, alleen van ons".
+ */
+export function dnsVraagtBevestiging(soort: Soort, methode: ShodanMethode | null | undefined): boolean {
+  return soort === 'onbekend' && methode === 'dns';
+}
+
+/**
+ * Is dit adres (inmiddels) een gedeelde dienst? Vaste bereiken eerst, daarna de bewaarde RDAP/PTR met de huidige
+ * herkenningsregels. Zo vallen ook rijen van vóór een nieuwe regel (bijvoorbeeld Wix) er meteen uit.
+ */
+function gedeeldNu(adres: string, bron: { rdap?: RdapGegevens | null; ptr?: string[] } | null | undefined): string | null {
+  const vast = gedeeldeDienst(adres);
+  if (vast) return vast;
+  const i = deelIn({ rdap: bron?.rdap ?? null, ptr: Array.isArray(bron?.ptr) ? bron.ptr : [], ip: adres });
+  return i.soort === 'cdn' ? (i.partij ?? 'een gedeelde dienst') : null;
+}
+
+/** RDAP-antwoorden voor de voorstellen op de pagina, 24 uur per bron bewaard: sneller, en RIPE niet onnodig belasten. */
+const RDAP_CACHE = new WeakMap<IpBron, Map<string, { tot: number; r: RdapGegevens | null }>>();
+async function rdapGecached(ib: IpBron, ip: string): Promise<RdapGegevens | null> {
+  let m = RDAP_CACHE.get(ib);
+  if (!m) RDAP_CACHE.set(ib, (m = new Map()));
+  const hit = m.get(ip);
+  if (hit && hit.tot > Date.now()) return hit.r;
+  const r = await ib.rdap(ip).catch(() => null);
+  // Een mislukte opzoeking ook kort bewaren (5 minuten), zodat herladen RIPE niet steeds opnieuw bevraagt.
+  if (m.size >= 2000) m.delete(m.keys().next().value as string);
+  m.set(ip, { tot: Date.now() + (r ? 86_400_000 : 300_000), r });
+  return r;
+}
+
+/** Alleen adressen voorstellen die van de klant zelf kunnen zijn; cloud en hosting kunnen gedeeld zijn (zelf invullen kan). */
+function magVoorstellen(soort: Soort): boolean {
+  return soort === 'eigen' || soort === 'provider' || soort === 'onbekend';
+}
+
 function wachtOp(r: AdresRow, heeftSterkDomein: boolean): string | null {
-  if (r.regel === 'uitsluiten') return 'Niet meegenomen: dit adres is van een CDN of beveiligingsdienst.';
+  if (r.regel === 'uitsluiten') return 'Niet meegenomen: dit adres is van een gedeelde dienst, zoals een CDN of websitebouwer.';
   if (!heeftSterkDomein) return 'Bevestig eerst je domein via DNS of een beheermailbox (admin@, postmaster@).';
   if (!r.klant_bevestigd_at) return 'Bevestig dat dit adres van jullie is.';
   if (r.regel === 'bevestiging' && !r.eigen_adres_bevestigd) return 'Bevestig dat dit een vast adres is dat alleen jullie gebruiken.';
@@ -160,7 +203,20 @@ function wachtOp(r: AdresRow, heeftSterkDomein: boolean): string | null {
   return null;
 }
 
+/** Telt bewijs 'aansluiting' (kantoorklik) voor deze organisatie? Alleen als beide vlaggen aan staan. */
+function kantoorklikAan(organizationId: string): boolean {
+  return vanBuitenEenvoudigAan(organizationId) && aansluitingAan();
+}
+
 function isActief(r: AdresRow, heeftSterkDomein: boolean, nu = new Date()): boolean {
+  // Ook vóór de volgende verversing: gedeeld is nooit actief, en onbekend + alleen dns vraagt "vast adres, alleen van ons".
+  if (gedeeldNu(r.adres, r.bron as { rdap?: RdapGegevens | null; ptr?: string[] })) return false;
+  if (dnsVraagtBevestiging(r.soort, r.bewijs_methode) && !r.eigen_adres_bevestigd) return false;
+  // Bewijs 'aansluiting' geldt zo lang als de kantoorbevestiging (7 dagen), niet 30 dagen.
+  if (r.bewijs_methode && !shodanMethodes(r.soort).includes(r.bewijs_methode)) return false;
+  // Noodstop: zet iemand de eenvoudige flow of de aansluiting uit, dan telt bewijs 'aansluiting' meteen niet meer.
+  if (r.bewijs_methode === 'aansluiting' && !kantoorklikAan(r.organization_id)) return false;
+  if (r.bewijs_methode === 'aansluiting' && (!r.bewijs_at || nu.getTime() - r.bewijs_at.getTime() > BEVESTIGING_GELDIG_DAGEN * 86_400_000)) return false;
   return magOphalen(
     {
       regel: r.regel,
@@ -249,7 +305,9 @@ async function automatischBewijs(
     const mail = g.rdap?.contactMails.find((m) => mailOpDomein(m, domeinen));
     if (mail) return { methode: 'ripe-domein', detail: { contact: mail, domein: mailOpDomein(mail, domeinen) } };
   }
-  if (methodes.includes('dns')) {
+  // "Je domein wijst hierheen" bewijst niets als we niet weten van wie het adres is: dat kan een
+  // gedeelde dienst zijn die we niet herkennen omdat RDAP niet antwoordde.
+  if (methodes.includes('dns') && !(soort === 'onbekend' && !g.rdap)) {
     for (const [naam, adressen] of kaart) {
       if (adressen.includes(l)) return { methode: 'dns', detail: { naam, domein: onderDomein(naam, domeinen) } };
     }
@@ -324,10 +382,24 @@ export async function shodanSuggesties(p: Platform, userId: string, organization
   const domeinen = await sterkBevestigdeDomeinen(p.pool, organizationId);
   if (!domeinen.length) return [];
   const al = new Set((await many<{ adres: string }>(p.pool, `SELECT host(adres) AS adres FROM shodan_adres WHERE organization_id = $1`, [organizationId])).map((r) => r.adres));
-  const kaart = await dnsKaart(bron(p), domeinen.flatMap((d) => [d, `www.${d}`]).slice(0, 20));
+  const ib = bron(p);
+  const kaart = await dnsKaart(ib, domeinen.flatMap((d) => [d, `www.${d}`]).slice(0, 20));
   const uit = new Set<string>();
   for (const adressen of kaart.values()) for (const a of adressen) if (isOpenbaar(a) && !al.has(a)) uit.add(a);
-  return [...uit].slice(0, 16);
+  // Alleen adressen voorstellen die echt van de klant kunnen zijn. Een website achter Cloudflare,
+  // Wix e.d. wijst naar een gedeeld adres: dat stellen we nooit voor. Weten we niet van wie
+  // een adres is (RDAP antwoordt niet), dan stellen we het ook niet voor.
+  // Hooguit 6 opzoekingen per paginaweergave (domein + www hebben er meestal 1 tot 4), RDAP en PTR tegelijk,
+  // zodat de pagina snel blijft en we RIPE niet onnodig belasten.
+  const kandidaten = [...uit].filter((ip) => !gedeeldeDienst(ip)).slice(0, 6);
+  const ingedeeld = await Promise.all(
+    kandidaten.map(async (ip) => {
+      const [rdap, ptr] = await Promise.all([rdapGecached(ib, ip), ib.ptr(ip).catch(() => [])]);
+      if (!rdap) return null;
+      return magVoorstellen(deelIn({ rdap, ptr, ip }).soort) ? ip : null;
+    }),
+  );
+  return ingedeeld.filter((ip): ip is string => ip !== null);
 }
 
 // --- Toevoegen, bevestigen, bewijzen, verwijderen ----------------------------------------
@@ -370,11 +442,12 @@ export async function voegShodanAdressenToe(
   const ingedeeld = await Promise.all(
     adressen.map(async (ip) => {
       const [rdap, ptr] = await Promise.all([ib.rdap(ip).catch(() => null), ib.ptr(ip).catch(() => [])]);
-      const g: IpGegevens = { rdap, ptr };
+      const g: IpGegevens = { rdap, ptr, ip };
       const indeling = deelIn(g, [org?.name ?? '', ...domeinen.map((d) => d.split('.')[0] ?? '')]);
       const regel = shodanRegel(indeling.soort);
       const bewijs = regel === 'uitsluiten' ? null : await automatischBewijs(ib, ip, indeling.soort, g, domeinen, kaart);
-      return { ip, g, soort: indeling.soort, partij: indeling.partij, regel, bewijs };
+      const definitief: ShodanRegel = dnsVraagtBevestiging(indeling.soort, bewijs?.methode) ? 'bevestiging' : regel;
+      return { ip, g, soort: indeling.soort, partij: indeling.partij, regel: definitief, bewijs };
     }),
   );
   const nieuwTelt = ingedeeld.filter((d) => d.regel !== 'uitsluiten');
@@ -463,7 +536,23 @@ export async function controleerShodanBewijs(
   if (!shodanMethodes(r.soort).includes(methode)) {
     return { ok: false, melding: r.regel === 'uitsluiten' ? 'Dit adres nemen we niet mee.' : 'Deze manier telt niet voor dit soort adres.' };
   }
+  if (methode === 'aansluiting') {
+    return { ok: false, melding: 'Open Qbicle op kantoor en klik daar op "Kantooradres toevoegen". Daarmee bevestig je dit adres.' };
+  }
   const ib = bron(p);
+  // Voor elke methode: een adres dat (inmiddels) een gedeelde dienst blijkt, nemen we nooit mee. Een adres dat bij het
+  // toevoegen niet herkend werd (RDAP gaf geen antwoord), delen we daarom hier opnieuw in met verse gegevens.
+  const versRdap = methode === 'ptr' ? null : await ib.rdap(r.adres).catch(() => null);
+  const versIndeling = deelIn({ rdap: versRdap, ptr: [], ip: r.adres });
+  if (versIndeling.soort === 'cdn') {
+    // Meteen vastleggen: uitgesloten, bewijs weg, zodat ander bewijs het adres niet actief houdt.
+    await p.pool.query(
+      `UPDATE shodan_adres SET soort = 'cdn', partij = $2, regel = 'uitsluiten', bewijs_methode = NULL, bewijs_at = NULL WHERE id = $1`,
+      [id, versIndeling.partij],
+    );
+    await audit(p.pool, actor, { organizationId, action: 'shodan.gedeeld_uitgesloten', subject: id, detail: { adres: r.adres, partij: versIndeling.partij } });
+    return { ok: false, melding: 'Dit adres is van een gedeelde dienst, zoals een CDN of websitebouwer. Dit adres nemen we niet mee.' };
+  }
   const domeinen = await sterkBevestigdeDomeinen(p.pool, organizationId);
   if (!domeinen.length) return { ok: false, melding: 'Bevestig eerst een domein via DNS of een beheermailbox.' };
   let gevonden: { methode: ShodanMethode; detail: Record<string, unknown> } | null = null;
@@ -473,7 +562,8 @@ export async function controleerShodanBewijs(
     if (!webbestandKlopt(inhoud, r.bewijs_code)) return { ok: false, melding: 'Het bestand staat er, maar de code klopt niet. Kopieer de regel precies.' };
     gevonden = { methode, detail: { url: `http://${r.adres}${WEBBESTAND_PAD}` } };
   } else {
-    const g: IpGegevens = { rdap: methode === 'ripe-domein' ? await ib.rdap(r.adres).catch(() => null) : null, ptr: methode === 'ptr' ? await ib.ptr(r.adres).catch(() => []) : [] };
+    const g: IpGegevens = { rdap: versRdap, ptr: methode === 'ptr' ? await ib.ptr(r.adres).catch(() => []) : [], ip: r.adres };
+    if (deelIn(g).soort === 'cdn') return { ok: false, melding: 'Dit adres is van een gedeelde dienst, zoals een CDN of websitebouwer. Dit adres nemen we niet mee.' };
     const kaart = methode === 'dns' ? await dnsKaart(ib, await bekendeNamen(p.pool, organizationId, domeinen)) : new Map<string, string[]>();
     const b = await automatischBewijs(ib, r.adres, r.soort, g, domeinen, kaart);
     if (b?.methode === methode) gevonden = b;
@@ -484,13 +574,16 @@ export async function controleerShodanBewijs(
       ptr: `De reverse-DNS-naam van ${r.adres} ligt niet onder een bevestigd domein, of wijst niet terug naar dit adres.`,
       'ripe-domein': 'Geen van de RIPE-contacten van dit bereik ligt op een domein dat je hebt bevestigd.',
       webbestand: '',
+      aansluiting: '',
     };
     return { ok: false, melding: melding[methode] };
   }
-  await p.pool.query(`UPDATE shodan_adres SET bewijs_methode = $2, bewijs_at = now(), bewijs_detail = $3, volgende_op = now() WHERE id = $1`, [
+  const nieuweRegel: ShodanRegel = dnsVraagtBevestiging(r.soort, gevonden.methode) ? 'bevestiging' : r.regel;
+  await p.pool.query(`UPDATE shodan_adres SET bewijs_methode = $2, bewijs_at = now(), bewijs_detail = $3, regel = $4, volgende_op = now() WHERE id = $1`, [
     id,
     gevonden.methode,
     JSON.stringify(gevonden.detail),
+    nieuweRegel,
   ]);
   await audit(p.pool, actor, { organizationId, action: 'shodan.bewijs_geldig', subject: id, detail: { adres: r.adres, methode: gevonden.methode, ...gevonden.detail } });
   return { ok: true, methode: gevonden.methode };
@@ -748,6 +841,26 @@ export async function shodanTeVerversen(q: Queryable, nu: Date, max: number): Pr
  * dan vervalt het bewijs en halen we niets op. ripe-domein en webbestand verlopen na 30 dagen.
  */
 export async function herControleerShodanBewijs(q: Queryable, ib: IpBron, a: TeVerversen): Promise<boolean> {
+  // Eerst: is dit (inmiddels) een bekend gedeeld adres? Dan nooit meer opvragen, welk bewijs er ook ligt.
+  // Dit vangt ook adressen die eerder als 'onbekend' zijn bewaard omdat RDAP niet antwoordde.
+  const bewaard = await one<{ bron: { rdap?: RdapGegevens | null; ptr?: string[] } | null }>(q, `SELECT bron FROM shodan_adres WHERE id = $1`, [a.id]);
+  const gedeeld = gedeeldNu(a.adres, bewaard?.bron);
+  if (gedeeld) {
+    await q.query(
+      `UPDATE shodan_adres SET soort = 'cdn', partij = $2, regel = 'uitsluiten', bewijs_methode = NULL, bewijs_at = NULL,
+              laatste_fout = 'Dit adres is van een gedeelde dienst. Dit adres nemen we niet mee.' WHERE id = $1`,
+      [a.id, gedeeld],
+    );
+    await audit(q, { userId: null }, { organizationId: a.organizationId, action: 'shodan.gedeeld_uitgesloten', subject: a.id, detail: { adres: a.adres, partij: gedeeld } });
+    return false;
+  }
+  // Rijen van vóór de regel "onbekend + dns vraagt een extra bevestiging": eenmalig omzetten.
+  if (a.regel === 'bewijs' && dnsVraagtBevestiging(a.soort, a.bewijsMethode)) {
+    const r = await one<{ eigen_adres_bevestigd: boolean }>(q, `UPDATE shodan_adres SET regel = 'bevestiging' WHERE id = $1 RETURNING eigen_adres_bevestigd`, [a.id]);
+    await audit(q, { userId: null }, { organizationId: a.organizationId, action: 'shodan.bevestiging_nodig', subject: a.id, detail: { adres: a.adres, reden: 'onbekend+dns' } });
+    if (!r?.eigen_adres_bevestigd) return false;
+  }
+  if (a.bewijsMethode === 'aansluiting') return kantoorBewijsGeldig(q, a);
   if (a.bewijsMethode !== 'dns' && a.bewijsMethode !== 'ptr') return true;
   const domeinen = await sterkBevestigdeDomeinen(q, a.organizationId);
   const l = a.adres.toLowerCase();
@@ -895,4 +1008,196 @@ export async function porShodanAdres(q: Queryable, alertId: string, ip: string, 
     [alertId, ip, nu],
   );
   return r.rowCount ?? 0;
+}
+
+// --- Eenvoudige flow (QBICLE_VANBUITEN_EENVOUDIG) ------------------------------------------
+
+/** Bewijs 'aansluiting' geldt zolang de kantoorbevestiging (7 dagen, vast adres, alleen van ons) voor dit adres geldt. */
+async function kantoorBewijsGeldig(q: Queryable, a: TeVerversen): Promise<boolean> {
+  const k = !kantoorklikAan(a.organizationId) ? null : await one<{ id: string }>(
+    q,
+    `SELECT id FROM kantooraansluiting
+      WHERE organization_id = $1 AND adres = $2::inet AND vervangen_at IS NULL AND ingetrokken_at IS NULL AND geldig_tot > now() AND vast_alleen_wij`,
+    [a.organizationId, a.adres],
+  );
+  if (k) return true;
+  await q.query(`UPDATE shodan_adres SET bewijs_methode = NULL, bewijs_at = NULL, laatste_fout = $2 WHERE id = $1`, [
+    a.id,
+    'De bevestiging van je kantooradres is verlopen. Open Qbicle een keer op kantoor en klik op "Kantooradres toevoegen".',
+  ]);
+  await audit(q, { userId: null }, { organizationId: a.organizationId, action: 'shodan.bewijs_vervallen', subject: a.id, detail: { adres: a.adres, methode: 'aansluiting' } });
+  return false;
+}
+
+export interface WebsiteUitleg {
+  domein: string;
+  /** De gedeelde dienst waar de website draait (Cloudflare, Wix, ...), of null als het een eigen adres lijkt. */
+  partij: string | null;
+  /** De adressen waar de website naar wijst, voor onder "Technisch". */
+  adressen: string[];
+  /** Konden we van elk adres vaststellen van wie het is? Zo niet, dan zeggen we niets over "eigen adres". */
+  zeker: boolean;
+}
+
+export interface ShodanVoorstel {
+  websites: WebsiteUitleg[];
+  /** Adressen die van de klant kunnen zijn (geen gedeelde dienst, RDAP antwoordde). Niet vooraf ingevuld. */
+  suggesties: string[];
+}
+
+/**
+ * "Je website draait bij Cloudflare": per bevestigd domein waar de website naar wijst, in gewone taal.
+ * Hooguit 3 domeinen en 6 adressen per weergave, zodat de pagina snel blijft.
+ */
+export async function shodanVoorstel(p: Platform, userId: string, organizationId: string): Promise<ShodanVoorstel> {
+  vereisShodan();
+  await authorize(p.pool, userId, organizationId, 'domeinen:lezen');
+  const domeinen = (await sterkBevestigdeDomeinen(p.pool, organizationId)).slice(0, 3);
+  if (!domeinen.length) return { websites: [], suggesties: [] };
+  const ib = bron(p);
+  const al = new Set((await many<{ adres: string }>(p.pool, `SELECT host(adres) AS adres FROM shodan_adres WHERE organization_id = $1`, [organizationId])).map((r) => r.adres));
+  const perDomein = await Promise.all(
+    domeinen.map(async (d) => {
+      const namen = [d, `www.${d}`];
+      const lijsten = await Promise.all(namen.map((n) => ib.adressenVan(n).catch(() => [] as string[])));
+      return { domein: d, adressen: [...new Set(lijsten.flat().map((a) => a.toLowerCase()))].filter(isOpenbaar) };
+    }),
+  );
+  const uniek = [...new Set(perDomein.flatMap((d) => d.adressen))].slice(0, 6);
+  const indeling = new Map<string, { partij: string | null; gedeeld: boolean; bekend: boolean; zeker: boolean }>();
+  await Promise.all(
+    uniek.map(async (ip) => {
+      const vast = gedeeldeDienst(ip);
+      if (vast) return void indeling.set(ip, { partij: vast, gedeeld: true, bekend: true, zeker: true });
+      const [rdap, ptr] = await Promise.all([rdapGecached(ib, ip), ib.ptr(ip).catch(() => [])]);
+      const i = deelIn({ rdap, ptr, ip });
+      indeling.set(ip, { partij: i.partij, gedeeld: i.soort === 'cdn', bekend: Boolean(rdap) && magVoorstellen(i.soort), zeker: Boolean(rdap) });
+    }),
+  );
+  const websites: WebsiteUitleg[] = perDomein
+    .filter((d) => d.adressen.length)
+    .map((d) => {
+      const gedeeld = d.adressen.map((a) => indeling.get(a)).find((x) => x?.gedeeld);
+      const zeker = d.adressen.every((a) => indeling.get(a)?.zeker);
+      return { domein: d.domein, partij: gedeeld?.partij ?? null, adressen: d.adressen, zeker };
+    });
+  const suggesties = uniek.filter((ip) => {
+    const i = indeling.get(ip);
+    return i && !i.gedeeld && i.bekend && !al.has(ip);
+  });
+  return { websites, suggesties };
+}
+
+export type KantoorUitslag = { ok: true; adres: string; actief: boolean } | { ok: false; melding: string };
+
+/** Rem op de kantoorklik: hooguit 10 pogingen per organisatie per uur (per proces), zodat RIPE ons niet afknijpt. */
+const KANTOORKLIK_POGINGEN = new Map<string, number[]>();
+function kantoorklikRem(organizationId: string, nu = Date.now()): boolean {
+  const recent = (KANTOORKLIK_POGINGEN.get(organizationId) ?? []).filter((t) => nu - t < 3_600_000);
+  if (recent.length >= 10) return false;
+  recent.push(nu);
+  if (!KANTOORKLIK_POGINGEN.has(organizationId) && KANTOORKLIK_POGINGEN.size >= 5000) KANTOORKLIK_POGINGEN.delete(KANTOORKLIK_POGINGEN.keys().next().value as string);
+  KANTOORKLIK_POGINGEN.set(organizationId, recent);
+  return true;
+}
+
+const KANTOOR_NIET_AUTOMATISCH = 'We kunnen dit adres niet automatisch als jullie kantooradres vastleggen. Vul het zelf in met een bewijs, of neem contact met ons op.';
+
+/**
+ * "Kantooradres toevoegen" met één klik. Het adres komt van de verbinding zelf (actor.ip), nooit uit de invoer.
+ * Alleen een beheerder van het bedrijf zelf (geen IT-partner, die zit op zijn eigen kantoor), alleen een gewone
+ * internetaansluiting (geen mobiel internet, VPN, cloud of gedeelde dienst), en alleen met "vast adres, alleen van ons".
+ */
+export async function voegKantoorToeAanShodan(p: Platform, actor: UserActor, organizationId: string, invoer: { vastAlleenWij: boolean }): Promise<KantoorUitslag> {
+  vereisShodan();
+  if (!kantoorklikAan(organizationId)) throw new PlatformError('ongeldige_invoer', 'Kantooradres met één klik is nog niet beschikbaar. Vul het adres zelf in.');
+  // Rechten eerst, vóór elke opzoeking: alleen een beheerder van het bedrijf zelf.
+  await vereisDirecteBeheerder(p.pool, actor.userId, organizationId);
+  if (invoer.vastAlleenWij !== true) throw new PlatformError('ongeldige_invoer', 'Bevestig dat dit de internetaansluiting van jullie kantoor is, met een vast adres dat jullie beheren.');
+  if (!kantoorklikRem(organizationId)) throw new PlatformError('conflict', 'Je hebt dit het afgelopen uur al vaak geprobeerd. Probeer het later opnieuw.');
+  const domeinen = await sterkBevestigdeDomeinen(p.pool, organizationId);
+  if (!domeinen.length) {
+    throw new PlatformError('ongeldige_invoer', 'Bevestig eerst een domein via DNS of een beheermailbox (admin@, postmaster@). Dan weten we dat dit adres bij jullie hoort.');
+  }
+  const ip = actor.ip ? normaalIp(actor.ip) : '';
+  if (!isOpenbaar(ip)) return { ok: false, melding: 'We konden het internetadres van je verbinding niet bepalen.' };
+  if (gedeeldeDienst(ip)) return { ok: false, melding: 'Je verbinding loopt via een gedeelde dienst (bijvoorbeeld een VPN of beveiligingsdienst). Dat is niet je kantooradres.' };
+  const herkend = await herkenVerbinding(p, ip);
+  const nietKantoor = kantoorKanNiet(herkend);
+  if (nietKantoor) return { ok: false, melding: nietKantoor };
+  // Indeling en limieten vóór we iets vastleggen, zodat een mislukte klik de bestaande kantoorbevestiging niet vervangt.
+  const ib = bron(p);
+  const org = await one<{ name: string }>(p.pool, `SELECT name FROM organization WHERE id = $1`, [organizationId]);
+  const [rdap, ptr] = await Promise.all([rdapGecached(ib, ip), ib.ptr(ip).catch(() => [])]);
+  const indeling = deelIn({ rdap, ptr, ip }, [org?.name ?? '', ...domeinen.map((d) => d.split('.')[0] ?? '')]);
+  const regel = shodanRegel(indeling.soort);
+  if (regel === 'uitsluiten') return { ok: false, melding: 'Dit adres is van een gedeelde dienst. Dit adres nemen we niet mee.' };
+  // De registers kunnen verschillen (netwerknummer zegt "aansluiting", RIPE zegt "hosting"): dan nooit via de kantoorklik.
+  if (!shodanMethodes(indeling.soort).includes('aansluiting')) {
+    return { ok: false, melding: KANTOOR_NIET_AUTOMATISCH };
+  }
+  const frequentie = await frequentieVoor(p.pool, organizationId);
+  const nu = new Date();
+  // Alles in één transactie met een slot per organisatie: controles, kantoorbevestiging en Shodan-rij. Een mislukte klik
+  // laat dus niets achter, en twee klikken tegelijk kunnen de grens van 30 dagen niet omzeilen.
+  const uitslag = await withTransaction(p.pool, async (q): Promise<KantoorUitslag> => {
+    await q.query(`SELECT pg_advisory_xact_lock(hashtext('qbicle.kantoor.' || $1))`, [organizationId]);
+    // Slot per adres: twee bedrijven kunnen niet tegelijk hetzelfde adres claimen.
+    await q.query(`SELECT pg_advisory_xact_lock(hashtext('qbicle.kantooradres.' || $1))`, [ip]);
+    // Hooguit één ander kantooradres per 30 dagen: zo kan niemand via wisselende verbindingen (gastnetwerk, proxy)
+    // adressen van anderen laten volgen. Een echte verhuizing: zelf invullen met bewijs, of contact met ons.
+    // Deze controle staat vóór "ander bedrijf", zodat de melding niets verraadt over andere klanten.
+    const anderKantoor = await one<{ n: string }>(
+      q,
+      `SELECT count(*)::text AS n FROM kantooraansluiting WHERE organization_id = $1 AND adres <> $2::inet AND bevestigd_at > now() - interval '30 days'`,
+      [organizationId, ip],
+    );
+    if (Number(anderKantoor?.n ?? 0) > 0) {
+      return { ok: false, melding: 'Jullie hebben de afgelopen 30 dagen al een ander kantooradres bevestigd. Is het kantoor verhuisd? Vul het nieuwe adres dan zelf in, of neem contact met ons op.' };
+    }
+    // Staat dit adres al bij een ander bedrijf (kantoor of gevolgd adres)? Dan is het een gedeeld of vreemd netwerk.
+    const elders = await one<{ n: string }>(
+      q,
+      `SELECT (SELECT count(*) FROM kantooraansluiting WHERE adres = $2::inet AND organization_id <> $1 AND vervangen_at IS NULL AND ingetrokken_at IS NULL)
+            + (SELECT count(*) FROM shodan_adres WHERE adres = $2::inet AND organization_id <> $1 AND regel <> 'uitsluiten') AS n`,
+      [organizationId, ip],
+    );
+    if (Number(elders?.n ?? 0) > 0) {
+      // Zelfde melding als bij andere weigeringen, en de reden als interne ops-regel (niet in het klantlogboek):
+      // de klikker mag niet kunnen afleiden dat een ander bedrijf dit adres volgt.
+      await audit(q, actor, { organizationId, action: 'ops.shodan_kantoor_geweigerd', detail: { reden: 'adres_bij_andere_organisatie' } });
+      return { ok: false, melding: KANTOOR_NIET_AUTOMATISCH };
+    }
+    const bestaand = await one<{ id: string; regel: ShodanRegel }>(q, `SELECT id, regel FROM shodan_adres WHERE organization_id = $1 AND adres = $2::inet`, [organizationId, ip]);
+    if (!bestaand || bestaand.regel === 'uitsluiten') {
+      // Het globale limietslot alleen als er echt een adres bij komt.
+      await q.query(`SELECT pg_advisory_xact_lock(hashtext('qbicle.shodan.limiet'))`);
+      const perOrg = await one<{ n: string }>(q, `SELECT count(*)::text AS n FROM shodan_adres WHERE organization_id = $1 AND regel <> 'uitsluiten'`, [organizationId]);
+      const max = maxPerOrganisatie();
+      if (Number(perOrg?.n ?? 0) + 1 > max) throw new PlatformError('conflict', `Je kunt hooguit ${max} adressen laten volgen. Verwijder eerst adressen die je niet meer gebruikt.`);
+      if (!pastErbij(await shodanAdressenInGebruik(q), 1, ipLimiet())) {
+        throw new PlatformError('conflict', 'We kunnen op dit moment geen nieuwe adressen aannemen. We breiden de capaciteit uit; probeer het over een paar dagen opnieuw.');
+      }
+    }
+    const k = await schrijfKantooraansluiting(q, organizationId, ip, herkend, true, actor.userId, nu, true);
+    const detail = { kantooraansluiting: k.id, provider: herkend.provider.naam };
+    if (bestaand) {
+      await q.query(
+        `UPDATE shodan_adres SET soort = $2, partij = $3, regel = $4, klant_bevestigd_door = $5, klant_bevestigd_at = now(), eigen_adres_bevestigd = true,
+                bewijs_methode = 'aansluiting', bewijs_at = now(), bewijs_detail = $6, laatste_fout = NULL, volgende_op = now() WHERE id = $1`,
+        [bestaand.id, indeling.soort, indeling.partij, regel, actor.userId, JSON.stringify(detail)],
+      );
+    } else {
+      await q.query(
+        `INSERT INTO shodan_adres (organization_id, adres, soort, partij, regel, bron, klant_bevestigd_door, klant_bevestigd_at, eigen_adres_bevestigd,
+                                   bewijs_code, bewijs_methode, bewijs_at, bewijs_detail, frequentie, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now(), true, $8, 'aansluiting', now(), $9, $10, $7)`,
+        [organizationId, ip, indeling.soort, indeling.partij, regel, JSON.stringify({ rdap, ptr }), actor.userId, newVerificationCode(), JSON.stringify(detail), frequentie],
+      );
+    }
+    await audit(q, actor, { organizationId, action: 'aansluiting.bevestigd', subject: k.id, detail: { provider: herkend.provider.id, soort: herkend.soortAdres, adres_gewisseld: k.adresGewisseld } });
+    await audit(q, actor, { organizationId, action: 'shodan.kantoor_toegevoegd', detail: { adres: ip, soort: indeling.soort, provider: herkend.provider.id } });
+    return { ok: true, adres: ip, actief: true };
+  });
+  return uitslag;
 }

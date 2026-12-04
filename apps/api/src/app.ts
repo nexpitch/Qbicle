@@ -221,9 +221,9 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { BEWIJS_METHODES, FREQUENTIES } from '@qbicle/poortscan';
-import { SHODAN_METHODES, shodanMonitorAan, shodanWebhookUrl } from '@qbicle/shodan';
+import { SHODAN_METHODES, shodanMonitorAan, shodanWebhookUrl, vanBuitenEenvoudigAan } from '@qbicle/shodan';
 import { timingSafeEqual } from 'node:crypto';
-import { bevestigShodanEigenAdres, controleerShodanBewijs, porShodanAdres, shodanOverzicht, verwijderShodanAdres, voegShodanAdressenToe } from '@qbicle/platform';
+import { bevestigShodanEigenAdres, controleerShodanBewijs, porShodanAdres, shodanOverzicht, verwijderShodanAdres, voegKantoorToeAanShodan, voegShodanAdressenToe } from '@qbicle/platform';
 
 /**
  * Basis-API van Qbicle (JSON, /api/v1). Bewust los van een webframework
@@ -1630,6 +1630,14 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const { bevestigd } = await body(c, schemas.eigenServer);
     await bevestigShodanEigenAdres(p, user(c), param(c, 'org'), param(c, 'id'), bevestigd);
     return c.body(null, 204);
+  });
+  // Eenvoudige flow: kantooradres met één klik. Het adres komt van de verbinding zelf (actor.ip), nooit uit de invoer.
+  v1.post('/organisaties/:org/shodan/kantoor', requireUser, inPakket('servers'), async (c) => {
+    if (!vanBuitenEenvoudigAan(param(c, 'org'))) throw new PlatformError('ongeldige_invoer', 'Deze functie is nog niet beschikbaar.');
+    const input = await body(c, schemas.kantooradres);
+    const r = await voegKantoorToeAanShodan(p, user(c), param(c, 'org'), { vastAlleenWij: Boolean(input.vastAlleenWij) });
+    if (r.ok === false) throw new PlatformError('ongeldige_invoer', r.melding);
+    return c.json(r, 201);
   });
   v1.post('/organisaties/:org/shodan/adressen/:id/verwijderen', requireUser, async (c) => {
     await verwijderShodanAdres(p, user(c), param(c, 'org'), param(c, 'id'));

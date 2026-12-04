@@ -19,7 +19,7 @@ import {
 import type { RdapGegevens } from '@qbicle/poortscan';
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
-import { one, type Queryable } from './db.ts';
+import { one, withTransaction, type Queryable } from './db.ts';
 import { PlatformError } from './errors.ts';
 import { authorize } from './organizations.ts';
 import { systeemIpBron } from './poortscan.ts';
@@ -135,7 +135,7 @@ function vanRij(r: Rij, nu: Date): Kantooraansluiting {
 }
 
 /** Alleen een beheerder die zelf lid is: een IT-partner zou zijn eigen kantooradres vastleggen. */
-async function vereisDirecteBeheerder(q: Queryable, userId: string, organizationId: string): Promise<void> {
+export async function vereisDirecteBeheerder(q: Queryable, userId: string, organizationId: string): Promise<void> {
   const access = await authorize(q, userId, organizationId, 'domeinen:beheren');
   if (access.via !== 'lid') {
     throw new PlatformError('geen_toegang', 'Alleen een beheerder van het bedrijf zelf kan het kantooradres bevestigen, niet een IT-partner vanaf een eigen kantoor.');
@@ -153,6 +153,23 @@ export async function getKantooraansluiting(p: Platform, userId: string, organiz
   return r ? vanRij(r, nu) : null;
 }
 
+/** Herkent een adres (provider, mobiel/VPN/cloud, vast of wisselend) uit openbare registers. Stuurt niets naar het adres. */
+export async function herkenVerbinding(p: Platform, ip: string): Promise<Herkenning> {
+  const b = bron(p);
+  let m = HERKEN_CACHE.get(b);
+  if (!m) HERKEN_CACHE.set(b, (m = new Map()));
+  const hit = m.get(ip);
+  if (hit && hit.tot > Date.now()) return hit.h;
+  const [rdap, ptr, asn] = await Promise.all([b.rdap(ip).catch(() => null), b.ptr(ip).catch(() => []), b.asn(ip).catch(() => null)]);
+  const h = herkenAansluiting({ ip, rdap, ptr, asn });
+  // 1 uur bewaren als RDAP antwoordde, anders 5 minuten: herladen van de pagina bevraagt RIPE dan niet steeds opnieuw,
+  // en een storing bij RIPE herstelt zich snel.
+  if (m.size >= 2000) m.delete(m.keys().next().value as string);
+  m.set(ip, { tot: Date.now() + (rdap ? 3_600_000 : 300_000), h });
+  return h;
+}
+const HERKEN_CACHE = new WeakMap<AansluitingBron, Map<string, { tot: number; h: Herkenning }>>();
+
 /** "Dit is ons kantooradres": adres van de verbinding vastleggen en herkennen. */
 export async function bevestigKantooradres(
   p: Platform,
@@ -165,44 +182,72 @@ export async function bevestigKantooradres(
   await vereisDirecteBeheerder(p.pool, actor.userId, organizationId);
   const ip = actor.ip ? normaalIp(actor.ip) : '';
   if (isIP(ip) === 0) throw new PlatformError('ongeldige_invoer', 'We konden het adres van je verbinding niet bepalen.');
-  const b = bron(p);
-  const [rdap, ptr, asn] = await Promise.all([b.rdap(ip).catch(() => null), b.ptr(ip).catch(() => []), b.asn(ip).catch(() => null)]);
-  const herkenning = herkenAansluiting({ ip, rdap, ptr, asn });
+  const herkenning = await herkenVerbinding(p, ip);
   if (herkenning.soortAdres === 'niet-openbaar') {
     throw new PlatformError('ongeldige_invoer', 'Je verbinding komt niet via internet binnen (intern adres). Open Qbicle via het gewone internetadres.');
   }
-  const vorige = await one<{ modem_keuze: string | null; adres: string }>(
-    p.pool,
-    `SELECT modem_keuze, host(adres) AS adres FROM kantooraansluiting WHERE organization_id = $1 AND vervangen_at IS NULL AND ingetrokken_at IS NULL`,
-    [organizationId],
-  );
-  const geldigTot = new Date(nu.getTime() + BEVESTIGING_GELDIG_DAGEN * 86_400_000);
-  const client = await p.pool.connect();
-  let r: Rij;
-  try {
-    await client.query('BEGIN');
-    await client.query(`UPDATE kantooraansluiting SET vervangen_at = $2 WHERE organization_id = $1 AND vervangen_at IS NULL AND ingetrokken_at IS NULL`, [organizationId, nu]);
-    const res = await client.query<Rij>(
-      `INSERT INTO kantooraansluiting (organization_id, adres, herkenning, vast_alleen_wij, modem_keuze, bevestigd_door, bevestigd_at, geldig_tot)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${KOLOMMEN}`,
-      // Modemkeuze blijft staan als het adres hetzelfde bleef (zelfde kantoor).
-      [organizationId, ip, JSON.stringify(herkenning), invoer.vastAlleenWij, vorige?.adres === ip ? vorige.modem_keuze : null, actor.userId, nu, geldigTot],
-    );
-    r = res.rows[0]!;
-    await client.query('COMMIT');
-  } catch (e) {
-    await client.query('ROLLBACK');
-    throw e;
-  } finally {
-    client.release();
-  }
+  const r = await withTransaction(p.pool, (q) => schrijfKantooraansluiting(q, organizationId, ip, herkenning, invoer.vastAlleenWij, actor.userId, nu));
   await audit(p.pool, actor, {
     organizationId,
     action: 'aansluiting.bevestigd',
     subject: r.id,
-    detail: { provider: herkenning.provider.id, soort: herkenning.soortAdres, adres_gewisseld: Boolean(vorige && vorige.adres !== ip) },
+    detail: { provider: herkenning.provider.id, soort: herkenning.soortAdres, adres_gewisseld: r.adresGewisseld },
   });
-  return vanRij(r, nu);
+  return vanRij(r.rij, nu);
+}
+
+/** Waarom deze verbinding niet als kantooradres voor Van buiten gezien kan, in gewone taal; null als het wel kan. */
+export function kantoorKanNiet(h: Herkenning): string | null {
+  if (h.soortAdres !== 'aansluiting' && h.soortAdres !== 'eigen-bereik') {
+    const waar: Record<string, string> = { mobiel: 'mobiel internet', hosting: 'een hostingpartij of VPN', cloud: 'een clouddienst of VPN', cdn: 'een gedeelde dienst' };
+    return `Je zit nu via ${waar[h.soortAdres] ?? 'een verbinding die we niet herkennen'}. Open deze pagina op kantoor, via het wifi of netwerk van kantoor.`;
+  }
+  // Alleen een adres dat (vermoedelijk) vast is en niet gedeeld: een wisselend adres gaat later naar een andere klant van de provider.
+  if (h.adres.waarde !== 'vast' || h.gedeeld.waarde === 'ja') {
+    return 'We kunnen niet vaststellen dat jullie kantoor een vast internetadres van jezelf heeft (het kan wisselen, of gedeeld worden met andere klanten van de provider). Heb je een vast adres afgesproken met je provider? Vul het dan zelf in. Tot die tijd blijft dit onderdeel "niet gecontroleerd".';
+  }
+  return null;
+}
+
+/**
+ * Legt het kantooradres vast binnen een lopende transactie. Gebruikt door de aansluitingspagina en door
+ * "Kantooradres toevoegen" bij Van buiten gezien (die doet zijn eigen controles en de Shodan-rij in dezelfde transactie).
+ */
+export async function schrijfKantooraansluiting(
+  q: Queryable,
+  organizationId: string,
+  ip: string,
+  herkenning: Herkenning,
+  vastAlleenWij: boolean,
+  userId: string,
+  nu: Date,
+  /** Alleen de kantoorklik bij Van buiten gezien (met al zijn controles) verlengt het Shodan-bewijs. */
+  verlengShodan = false,
+): Promise<{ rij: Rij; id: string; adresGewisseld: boolean }> {
+  const vorige = await one<{ modem_keuze: string | null; adres: string }>(
+    q,
+    `SELECT modem_keuze, host(adres) AS adres FROM kantooraansluiting WHERE organization_id = $1 AND vervangen_at IS NULL AND ingetrokken_at IS NULL`,
+    [organizationId],
+  );
+  const geldigTot = new Date(nu.getTime() + BEVESTIGING_GELDIG_DAGEN * 86_400_000);
+  await q.query(`UPDATE kantooraansluiting SET vervangen_at = $2 WHERE organization_id = $1 AND vervangen_at IS NULL AND ingetrokken_at IS NULL`, [organizationId, nu]);
+  const res = await q.query<Rij>(
+    `INSERT INTO kantooraansluiting (organization_id, adres, herkenning, vast_alleen_wij, modem_keuze, bevestigd_door, bevestigd_at, geldig_tot)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${KOLOMMEN}`,
+    // Modemkeuze blijft staan als het adres hetzelfde bleef (zelfde kantoor).
+    [organizationId, ip, JSON.stringify(herkenning), vastAlleenWij, vorige?.adres === ip ? vorige.modem_keuze : null, userId, nu, geldigTot],
+  );
+  const rij = res.rows[0]!;
+  // Van buiten gezien (bewijs 'aansluiting'): een ander adres verliest zijn bewijs meteen. Hetzelfde adres krijgt alleen
+  // een verse datum via de kantoorklik (die ook indeling, andere organisaties en vlaggen controleert), en alleen als het
+  // nog steeds een vast, eigen adres is. De aansluitingspagina verlengt nooit; is het adres daar niet meer vast, dan vervalt het.
+  await q.query(`UPDATE shodan_adres SET bewijs_methode = NULL, bewijs_at = NULL WHERE organization_id = $1 AND bewijs_methode = 'aansluiting' AND adres <> $2::inet`, [organizationId, ip]);
+  if (!vastAlleenWij || kantoorKanNiet(herkenning) !== null) {
+    await q.query(`UPDATE shodan_adres SET bewijs_methode = NULL, bewijs_at = NULL WHERE organization_id = $1 AND bewijs_methode = 'aansluiting'`, [organizationId]);
+  } else if (verlengShodan) {
+    await q.query(`UPDATE shodan_adres SET bewijs_at = $3 WHERE organization_id = $1 AND bewijs_methode = 'aansluiting' AND adres = $2::inet`, [organizationId, ip, nu]);
+  }
+  return { rij, id: rij.id, adresGewisseld: Boolean(vorige && vorige.adres !== ip) };
 }
 
 export async function kiesModem(p: Platform, actor: UserActor, organizationId: string, keuze: string): Promise<void> {
@@ -221,10 +266,11 @@ export async function kiesModem(p: Platform, actor: UserActor, organizationId: s
 export async function trekKantooradresIn(p: Platform, actor: UserActor, organizationId: string, nu = new Date()): Promise<void> {
   vereisAansluiting();
   await authorize(p.pool, actor.userId, organizationId, 'domeinen:beheren');
-  await p.pool.query(`UPDATE kantooraansluiting SET ingetrokken_at = $2 WHERE organization_id = $1 AND vervangen_at IS NULL AND ingetrokken_at IS NULL`, [
-    organizationId,
-    nu,
-  ]);
+  await withTransaction(p.pool, async (q) => {
+    await q.query(`UPDATE kantooraansluiting SET ingetrokken_at = $2 WHERE organization_id = $1 AND vervangen_at IS NULL AND ingetrokken_at IS NULL`, [organizationId, nu]);
+    // Ingetrokken = ook geen bewijs meer voor Van buiten gezien.
+    await q.query(`UPDATE shodan_adres SET bewijs_methode = NULL, bewijs_at = NULL WHERE organization_id = $1 AND bewijs_methode = 'aansluiting'`, [organizationId]);
+  });
   await audit(p.pool, actor, { organizationId, action: 'aansluiting.ingetrokken' });
 }
 

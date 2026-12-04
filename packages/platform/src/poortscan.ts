@@ -417,7 +417,7 @@ export async function maakScanopdracht(p: Platform, actor: UserActor, organizati
   const ingedeeld = await Promise.all(
     adressen.map(async (ip) => {
       const [rdap, ptr] = await Promise.all([ib.rdap(ip).catch(() => null), ib.ptr(ip).catch(() => [])]);
-      const g: IpGegevens = { rdap, ptr };
+      const g: IpGegevens = { rdap, ptr, ip };
       const indeling = deelIn(g, [org?.name ?? '', ...domeinen.map((d) => d.split('.')[0] ?? '')]);
       const bewijs = indeling.regel === 'uitsluiten' ? null : await automatischBewijs(ib, ip, indeling.soort, g, domeinen);
       return { ip, g, indeling, bewijs };
@@ -590,7 +590,7 @@ export async function controleerBewijs(
   }
 
   if (invoer.methode === 'ptr' || invoer.methode === 'ripe-domein') {
-    const g: IpGegevens = { rdap: d.bron.rdap ?? null, ptr: await ib.ptr(d.adres).catch(() => []) };
+    const g: IpGegevens = { rdap: d.bron.rdap ?? null, ptr: await ib.ptr(d.adres).catch(() => []), ip: d.adres };
     if (invoer.methode === 'ripe-domein') g.rdap = (await ib.rdap(d.adres).catch(() => null)) ?? g.rdap;
     const b = await automatischBewijs(ib, d.adres, d.soort, g, domeinen);
     if (b && b.methode === invoer.methode) {

@@ -12,6 +12,7 @@
  *   QBICLE_SHODAN_CREDITS=10000    querycredits per maand in het abonnement (Freelancer: 10.000)
  *   QBICLE_SHODAN_MONITOR=aan      Shodan Monitor: seintje bij nieuwe open poorten op bevestigde adressen
  *   QBICLE_SHODAN_WEBHOOK_URL=...  openbaar adres van onze webhook, met het geheim erin (zie docs/bewaking.md)
+ *   QBICLE_VANBUITEN_EENVOUDIG=aan eenvoudige flow "adres toevoegen" voor niet-IT'ers (of een lijst organisatie-id's voor bèta)
  *
  * De API-sleutel blijft op de server van Qbicle. Hij gaat nooit mee naar de Connector,
  * de WordPress-plug-in, de browser of een klant (voorwaarde van Shodan, mail 1-12-2026).
@@ -81,3 +82,18 @@ export const DNS_GELDIG_DAGEN = 7;
 
 /** Shodan staat 1 verzoek per seconde toe. Wij houden wat marge aan. */
 export const MIN_MS_TUSSEN_VERZOEKEN = 1100;
+
+/**
+ * Eenvoudige flow op "Wat ziet internet op jouw adressen?" (docs/shodan.md, Erik 3-12-2026): niets vooraf
+ * invullen, website-uitleg, kantooradres met één klik, rustige uitweg bij "weet ik niet".
+ *   QBICLE_VANBUITEN_EENVOUDIG=aan               voor iedereen
+ *   QBICLE_VANBUITEN_EENVOUDIG=<org-id>,...      alleen voor deze organisaties (bèta)
+ * Standaard uit. Het kantooradres met één klik vraagt daarnaast QBICLE_AANSLUITING=aan.
+ */
+export function vanBuitenEenvoudigAan(organizationId?: string | null, env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = (env.QBICLE_VANBUITEN_EENVOUDIG ?? '').trim();
+  if (!v || v === 'uit') return false;
+  if (v.toLowerCase() === 'aan') return true;
+  if (!organizationId) return false;
+  return v.split(',').map((x) => x.trim()).includes(organizationId);
+}

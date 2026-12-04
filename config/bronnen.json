@@ -324,6 +324,24 @@
       "valideerregel": "Partijen bestaan nog; land en koppeling kloppen."
     },
     {
+      "id": "gedeelde-diensten",
+      "naam": "Adresbereiken van gedeelde diensten (Cloudflare) en herkenning van websitebouwers",
+      "soort": "eigen-lijst",
+      "url": "https://www.cloudflare.com/ips/",
+      "licentie": "Eigen werk; bereiken zoals de aanbieder ze zelf publiceert (Cloudflare: openbare lijst, geen aparte voorwaarden op de pagina)",
+      "waarvoor": "Adressen van gedeelde diensten nooit voorstellen, opvragen of scannen bij Van buiten gezien en Poortscan, ook als RDAP niet antwoordt. Websitebouwers (Wix, Squarespace, Shopify, Vercel, Netlify, GitHub Pages, Webflow, Jimdo) herkennen we aan de RDAP-naam.",
+      "bestanden": [
+        "packages/poortscan/src/gedeeld.ts",
+        "packages/poortscan/src/soort.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer (maandelijks); Erik keurt de PR",
+      "frequentieDagen": 30,
+      "laatsteControle": "2026-12-03",
+      "impact": "klantgedrag",
+      "automatisch": false,
+      "valideerregel": "Bereiken alleen van de eigen pagina van de aanbieder (cloudflare.com/ips); vergelijken met de vorige versie; een verdwenen bereik gaat naar een mens; test met bekende adressen (172.66.3.8, 162.159.143.12) blijft groen."
+    },
+    {
       "id": "regels-cookies-privacy",
       "naam": "Wet- en regelgeving cookiecheck en privacy",
       "soort": "regels",

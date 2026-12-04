@@ -22,7 +22,7 @@ describe.skipIf(!hasDb)('Van buiten gezien (Shodan) in de klantomgeving', () => 
     p = await createTestPlatform();
     const namen: Record<string, string[]> = { 'www.bakkerij.nl': ['81.204.1.10'], 'bakkerij.nl': ['81.204.1.10'] };
     p.ipbron = {
-      rdap: async () => null,
+      rdap: async () => ({ netnaam: 'NOORDNET', organisatie: 'Netwerkbedrijf Noord B.V.', bereik: null, contactMails: [] }), // zonder RDAP telt dns niet als bewijs
       ptr: async () => [],
       adressenVan: async (n) => namen[n] ?? [],
       webbestand: async () => null,
@@ -63,6 +63,28 @@ describe.skipIf(!hasDb)('Van buiten gezien (Shodan) in de klantomgeving', () => 
     expect(html).toContain('81.204.1.10');
     expect(html).toContain('Bron:');
     expect(html).toContain('https://www.shodan.io');
+  });
+
+  it('eenvoudige flow (vlag): niets vooraf ingevuld, kantoor, weet-ik-niet en zelf invullen; vlag per organisatie', async () => {
+    process.env.QBICLE_VANBUITEN_EENVOUDIG = org;
+    try {
+      const html = await (await page(`/o/${org}/shodan`)).text();
+      expect(html).toContain('Je kantoor');
+      expect(html).toContain('Weet je het niet?');
+      expect(html).toContain('niet gecontroleerd');
+      expect(html).toContain('Vul het adres zelf in');
+      // Geen vooraf ingevuld tekstvak meer; het adres staat hooguit als hint.
+      expect(html).not.toMatch(/<textarea[^>]*>\s*81\.204\.1\.10/);
+      // Kantoorklik staat uit zonder QBICLE_AANSLUITING: dan alleen zelf invullen.
+      expect(html).not.toContain('Kantooradres toevoegen');
+      // Andere organisatie: oude pagina.
+      process.env.QBICLE_VANBUITEN_EENVOUDIG = 'een-andere-org';
+      expect(await (await page(`/o/${org}/shodan`)).text()).not.toContain('Weet je het niet?');
+      // API voor de kantoorklik weigert zonder vlag.
+      expect((await send('POST', `/api/v1/organisaties/${org}/shodan/kantoor`, { vastAlleenWij: 'aan' })).status).toBe(400);
+    } finally {
+      delete process.env.QBICLE_VANBUITEN_EENVOUDIG;
+    }
   });
 
   it('toevoegen, gegevens tonen met bron onder elk blok, en pdf met bron op elke pagina', async () => {

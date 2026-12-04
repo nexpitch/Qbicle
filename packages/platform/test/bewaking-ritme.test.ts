@@ -13,6 +13,8 @@ import {
   verifyDomainByDns,
   voegShodanAdressenToe,
   type IpBron,
+  bevestigShodanEigenAdres,
+  shodanOverzicht,
 } from '../src/index.ts';
 import { shodanRonde } from '../../worker/src/shodan.ts';
 import { syncShodanMonitor } from '../../worker/src/shodan-monitor.ts';
@@ -54,7 +56,7 @@ describe('ritme van de bewaking', () => {
 });
 
 const ib: IpBron = {
-  rdap: async () => null,
+  rdap: async () => ({ netnaam: 'NOORDNET', organisatie: 'Netwerkbedrijf Noord B.V.', bereik: null, contactMails: [] }), // zonder RDAP telt dns niet als bewijs
   ptr: async () => [],
   adressenVan: async (n) => (n === 'www.bakkerij.nl' || n === 'bakkerij.nl' ? ['81.204.1.10'] : []),
   webbestand: async () => null,
@@ -118,6 +120,8 @@ describe.skipIf(!hasDb)('vaker meekijken: open poorten, Shodan Monitor en bereik
     p.dns.set('_qbicle-verificatie.bakkerij.nl', [d.instructions.dns.value]);
     expect((await verifyDomainByDns(p, anna, org, d.id)).verified).toBe(true);
     await voegShodanAdressenToe(p, anna, org, { adressen: '81.204.1.10', bevestigd: true });
+    // Onbekende partij + dns-bewijs: ook "vast adres, alleen van ons" nodig (Erik 3-12-2026).
+    await bevestigShodanEigenAdres(p, anna, org, (await shodanOverzicht(p, anna.userId, org)).adressen.find((a) => a.adres === '81.204.1.10')!.id, true);
   });
   afterAll(async () => {
     process.env = omgeving;

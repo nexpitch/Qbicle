@@ -7,3 +7,4 @@ export * from './opdracht.ts';
 export * from './impact.ts';
 export * from './scanner.ts';
 export * from './rapport.ts';
+export * from './gedeeld.ts';

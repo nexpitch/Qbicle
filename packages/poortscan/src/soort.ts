@@ -1,3 +1,5 @@
+import { gedeeldeDienst } from './gedeeld.ts';
+
 /**
  * Van wie is een IP-adres? Een klant kan alleen toestemming geven voor adressen
  * die echt van hem zijn of die hij zelf beheert. Achter een CDN, op gedeelde
@@ -24,6 +26,8 @@ export interface RdapGegevens {
 export interface IpGegevens {
   rdap: RdapGegevens | null;
   ptr: string[];
+  /** Het adres zelf. Dan herkennen we gedeelde diensten ook als RDAP niet antwoordt. */
+  ip?: string;
 }
 
 export const SOORTEN = ['eigen', 'cloud', 'hosting', 'cdn', 'provider', 'onbekend'] as const;
@@ -64,6 +68,15 @@ export const BEKEND: Bekend[] = [
   { partij: 'Sucuri', soort: 'cdn', op: /sucuri/i },
   { partij: 'Bunny CDN', soort: 'cdn', op: /bunny|cdn77|datacamp/i },
   { partij: 'Amazon CloudFront', soort: 'cdn', op: /cloudfront/i },
+  // Websitebouwers en platforms: één adres voor heel veel klanten, net als een CDN.
+  { partij: 'Wix', soort: 'cdn', op: /\bwix\b|wix\.com|wixsite/i },
+  { partij: 'Squarespace', soort: 'cdn', op: /squarespace/i },
+  { partij: 'Shopify', soort: 'cdn', op: /shopify|myshopify/i },
+  { partij: 'Webflow', soort: 'cdn', op: /webflow/i },
+  { partij: 'Vercel', soort: 'cdn', op: /vercel/i },
+  { partij: 'Netlify', soort: 'cdn', op: /netlify/i },
+  { partij: 'GitHub Pages', soort: 'cdn', op: /github/i },
+  { partij: 'Jimdo', soort: 'cdn', op: /jimdo/i },
   { partij: 'Amazon Web Services', soort: 'cloud', op: /amazon|\baws\b|amazonaws/i },
   { partij: 'Microsoft Azure', soort: 'cloud', op: /microsoft|azure|cloudapp\.net/i },
   { partij: 'Google Cloud', soort: 'cloud', op: /google|googleusercontent|\bgcp\b/i },
@@ -102,7 +115,7 @@ const UITLEG: Record<Soort, (partij: string | null) => string> = {
     `Dit adres hoort bij hostingpartij ${p ?? 'onbekend'}. Op gewone webhosting delen veel klanten één adres, en dan scan je ook anderen. ` +
     'Alleen bij een eigen server of VPS met een eigen adres, en als de hoster scans toestaat, kunnen we het meenemen.',
   cdn: (p) =>
-    `Dit adres is van ${p ?? 'een CDN of beveiligingsdienst'}. Daar komen duizenden websites binnen, dus dit scannen we nooit. ` +
+    `Dit adres is van ${p ?? 'een gedeelde dienst (CDN of websitebouwer)'}. Daar komen duizenden websites binnen, dus dit scannen we nooit. ` +
     'Scan in plaats daarvan het adres van je eigen server achter de CDN, als je dat hebt.',
   provider: (p) =>
     `Dit lijkt het adres van een internetaansluiting bij ${p ?? 'een provider'}. Het modem is vaak eigendom van de provider. ` +
@@ -125,6 +138,8 @@ const REGEL: Record<Soort, Regel> = {
  * domeinen); valt de RIPE-organisatie daaronder, dan is het een eigen bereik.
  */
 export function deelIn(g: IpGegevens, orgNamen: string[] = []): Indeling {
+  const vast = g.ip ? gedeeldeDienst(g.ip) : null;
+  if (vast) return { soort: 'cdn', partij: vast, regel: REGEL.cdn, uitleg: UITLEG.cdn(vast) };
   const velden = [g.rdap?.netnaam, g.rdap?.organisatie, ...g.ptr].filter((x): x is string => Boolean(x));
   const tekst = velden.join(' ');
   const bekend = BEKEND.find((b) => b.op.test(tekst));

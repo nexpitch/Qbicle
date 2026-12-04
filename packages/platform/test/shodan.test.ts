@@ -8,6 +8,7 @@ import {
   shodanGebruik,
   shodanOverzicht,
   shodanSuggesties,
+  herControleerShodanBewijs,
   telShodanVerzoek,
   verifyDomainByDns,
   verwijderShodanAdres,
@@ -93,6 +94,7 @@ describe.skipIf(!hasDb)('Shodan-koppeling', () => {
     // 37.97.1.1: TransIP; vpn.bakkerij.nl wijst ernaar.
     ib.rdaps.set('37.97.1.1', rdap('TRANSIP-NET', 'TransIP B.V.'));
     ib.namen.set('vpn.bakkerij.nl', ['37.97.1.1']);
+    ib.rdaps.set('81.204.1.10', rdap('NOORDNET', 'Netwerkbedrijf Noord B.V.'));
     // 5.5.5.5: onbekend, geen bewijs.
     ib.rdaps.set('5.5.5.5', rdap('SOMENET', 'Some Network Ltd'));
   });
@@ -122,9 +124,75 @@ describe.skipIf(!hasDb)('Shodan-koppeling', () => {
     expect(await shodanSuggesties(p, anna.userId, org)).toEqual(['81.204.1.10']);
   });
 
+  it('stelt nooit gedeelde adressen voor, en ook geen adres waarvan we niet weten van wie het is', async () => {
+    // Website achter Cloudflare (adres uit Eriks voorbeeld, geen RDAP nodig), op Wix, en een adres zonder RDAP-antwoord.
+    ib.namen.set('bakkerij.nl', ['81.204.1.10', '172.66.3.8', '185.230.63.107', '9.9.9.200']);
+    ib.rdaps.set('185.230.63.107', rdap('WIX-NET', 'Wix.com Ltd.'));
+    try {
+      expect(await shodanSuggesties(p, anna.userId, org)).toEqual(['81.204.1.10']);
+    } finally {
+      ib.namen.set('bakkerij.nl', ['81.204.1.10']);
+    }
+  });
+
+  it('zonder RDAP-antwoord telt "domein wijst hierheen" niet als bewijs, Cloudflare blijft uitgesloten', async () => {
+    const o3 = (await createOrganization(p, anna, { name: 'Bakkerij Twee', kind: 'klant' })).id;
+    const d = await addDomain(p, anna, o3, { name: 'bakkerij2.nl' });
+    p.dns.set(`_qbicle-verificatie.bakkerij2.nl`, [d.instructions.dns.value]);
+    expect((await verifyDomainByDns(p, anna, o3, d.id)).verified).toBe(true);
+    ib.namen.set('bakkerij2.nl', ['172.66.3.8', '9.9.9.201']);
+    const r = await voegShodanAdressenToe(p, anna, o3, { adressen: '172.66.3.8 9.9.9.201', bevestigd: true });
+    expect(r).toEqual({ toegevoegd: 2, actief: 0, uitgesloten: 1 });
+    const per = Object.fromEntries((await shodanOverzicht(p, anna.userId, o3)).adressen.map((a) => [a.adres, a]));
+    expect(per['172.66.3.8']).toMatchObject({ soort: 'cdn', regel: 'uitsluiten', actief: false });
+    expect(per['9.9.9.201']).toMatchObject({ soort: 'onbekend', actief: false, bewijsNodig: true });
+    // Achteraf blijkt het Wix: dns telt dan nooit.
+    ib.rdaps.set('9.9.9.201', rdap('WIX-NET', 'Wix.com Ltd.'));
+    expect(await controleerShodanBewijs(p, anna, o3, per['9.9.9.201']!.id, 'dns')).toMatchObject({ ok: false, melding: expect.stringMatching(/gedeelde dienst/) });
+    // Dat is meteen vastgelegd: uitgesloten.
+    expect((await shodanOverzicht(p, anna.userId, o3)).adressen.find((a) => a.adres === '9.9.9.201')).toMatchObject({ soort: 'cdn', regel: 'uitsluiten' });
+    // Ook het webbestand telt dan niet.
+    ib.bestanden.set('9.9.9.201', 'qbicle');
+    expect(await controleerShodanBewijs(p, anna, o3, per['9.9.9.201']!.id, 'webbestand')).toMatchObject({ ok: false, melding: expect.stringMatching(/niet mee/) });
+    ib.bestanden.delete('9.9.9.201');
+
+    // Een rij van vóór de herkenning: Cloudflare-adres als 'onbekend' met dns-bewijs. De verversing sluit het uit.
+    await p.pool.query(`UPDATE shodan_adres SET soort = 'onbekend', partij = NULL, regel = 'bewijs', bewijs_methode = 'dns', bewijs_at = now() WHERE id = $1`, [per['172.66.3.8']!.id]);
+    const rij = { id: per['172.66.3.8']!.id, organizationId: o3, adres: '172.66.3.8', bewijsMethode: 'dns', bewijsDetail: { naam: 'bakkerij2.nl' } } as unknown as Parameters<typeof herControleerShodanBewijs>[2];
+    expect(await herControleerShodanBewijs(p.pool, ib, rij)).toBe(false);
+    expect((await shodanOverzicht(p, anna.userId, o3)).adressen.find((a) => a.adres === '172.66.3.8')).toMatchObject({ soort: 'cdn', regel: 'uitsluiten', actief: false });
+
+    // Een oude rij 'onbekend' met alleen dns-bewijs: bij de verversing is nu ook "vast adres, alleen van ons" nodig.
+    await p.pool.query(`UPDATE shodan_adres SET soort = 'onbekend', regel = 'bewijs', bewijs_methode = 'dns', bewijs_at = now(), eigen_adres_bevestigd = false WHERE id = $1`, [per['9.9.9.201']!.id]);
+    const oud = { id: per['9.9.9.201']!.id, organizationId: o3, adres: '9.9.9.201', soort: 'onbekend', regel: 'bewijs', bewijsMethode: 'dns', bewijsDetail: { naam: 'bakkerij2.nl' } } as unknown as Parameters<typeof herControleerShodanBewijs>[2];
+    expect(await herControleerShodanBewijs(p.pool, ib, oud)).toBe(false);
+    expect((await shodanOverzicht(p, anna.userId, o3)).adressen.find((a) => a.adres === '9.9.9.201')).toMatchObject({ regel: 'bevestiging', actief: false });
+
+    // Een oude Wix-rij van vóór de nieuwe herkenning (als hosting, met bevestiging en dns-bewijs): meteen niet actief,
+    // en de verversing sluit hem uit op basis van de bewaarde RDAP-gegevens.
+    await p.pool.query(
+      `UPDATE shodan_adres SET soort = 'hosting', partij = NULL, regel = 'bevestiging', eigen_adres_bevestigd = true, bewijs_methode = 'dns', bewijs_at = now(),
+              bron = $2 WHERE id = $1`,
+      [per['9.9.9.201']!.id, JSON.stringify({ rdap: rdap('WIX-NET', 'Wix.com Ltd.'), ptr: [] })],
+    );
+    expect((await shodanOverzicht(p, anna.userId, o3)).adressen.find((a) => a.adres === '9.9.9.201')!.actief).toBe(false);
+    const wix = { id: per['9.9.9.201']!.id, organizationId: o3, adres: '9.9.9.201', soort: 'hosting', regel: 'bevestiging', bewijsMethode: 'dns', bewijsDetail: { naam: 'bakkerij2.nl' } } as unknown as Parameters<typeof herControleerShodanBewijs>[2];
+    expect(await herControleerShodanBewijs(p.pool, ib, wix)).toBe(false);
+    expect((await shodanOverzicht(p, anna.userId, o3)).adressen.find((a) => a.adres === '9.9.9.201')).toMatchObject({ soort: 'cdn', regel: 'uitsluiten' });
+
+    // Opruimen: deze adressen tellen anders mee in de limiettest verderop.
+    for (const a of Object.values(per)) await verwijderShodanAdres(p, anna, o3, a.id);
+    ib.rdaps.delete('9.9.9.201');
+  });
+
   it('deelt in: dns-bewijs automatisch, CDN uitgesloten, hosting wacht op bevestiging, onbekend wacht op bewijs', async () => {
     const r = await voegShodanAdressenToe(p, anna, org, { adressen: '81.204.1.10 104.16.1.1 37.97.1.1 5.5.5.5', bevestigd: true });
-    expect(r).toEqual({ toegevoegd: 4, actief: 1, uitgesloten: 1 });
+    expect(r).toEqual({ toegevoegd: 4, actief: 0, uitgesloten: 1 });
+    const eerst = (await shodanOverzicht(p, anna.userId, org)).adressen.find((a) => a.adres === '81.204.1.10')!;
+    expect(eerst).toMatchObject({ regel: 'bevestiging', bewijsMethode: 'dns', actief: false });
+    expect(eerst.wachtOp).toMatch(/vast adres/);
+    // Onbekende partij + dns-bewijs: ook "vast adres, alleen van ons" nodig (Erik 3-12-2026).
+    await bevestigShodanEigenAdres(p, anna, org, (await shodanOverzicht(p, anna.userId, org)).adressen.find((a) => a.adres === '81.204.1.10')!.id, true);
     const o = await shodanOverzicht(p, anna.userId, org);
     const per = Object.fromEntries(o.adressen.map((a) => [a.adres, a]));
     expect(per['81.204.1.10']).toMatchObject({ soort: 'onbekend', bewijsMethode: 'dns', actief: true });
@@ -160,6 +228,8 @@ describe.skipIf(!hasDb)('Shodan-koppeling', () => {
     // Slagerij heeft hetzelfde adres (gedeeld kantoorpand), via mail.slagerij.nl.
     ib.namen.set('mail.slagerij.nl', ['81.204.1.10']);
     await voegShodanAdressenToe(p, kees, org2, { adressen: '81.204.1.10', bevestigd: true });
+    // Onbekende partij + dns-bewijs: ook "vast adres, alleen van ons" nodig (Erik 3-12-2026).
+    await bevestigShodanEigenAdres(p, kees, org2, (await shodanOverzicht(p, kees.userId, org2)).adressen.find((a) => a.adres === '81.204.1.10')!.id, true);
 
     const shodan = new NepShodan();
     shodan.antwoorden.set('81.204.1.10', RDP);

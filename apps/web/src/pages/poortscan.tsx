@@ -13,7 +13,7 @@ const SOORT: Record<Soort, string> = {
   eigen: 'Eigen bereik',
   cloud: 'Cloud',
   hosting: 'Hosting',
-  cdn: 'CDN of beveiligingsdienst',
+  cdn: 'Gedeelde dienst (CDN of websitebouwer)',
   provider: 'Internetaansluiting (provider)',
   onbekend: 'Onbekend',
 };

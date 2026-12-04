@@ -26,7 +26,12 @@ import type { Soort } from '@qbicle/poortscan';
  * niet. Voor passieve, openbare Shodan-gegevens accepteren we het samen met de expliciete
  * bevestiging van de klant. Zie docs/shodan.md.
  */
-export const SHODAN_METHODES = ['dns', 'ptr', 'ripe-domein', 'webbestand'] as const;
+/**
+ * `aansluiting`: een beheerder van het bedrijf zelf (geen IT-partner) bevestigde op kantoor "dit is onze
+ * internetaansluiting, vast adres, alleen van ons". Het adres komt van de verbinding zelf, nooit uit invoer.
+ * Geldt zolang die bevestiging geldt (7 dagen, docs/aansluiting.md). Alleen via de eenvoudige flow.
+ */
+export const SHODAN_METHODES = ['dns', 'ptr', 'ripe-domein', 'webbestand', 'aansluiting'] as const;
 export type ShodanMethode = (typeof SHODAN_METHODES)[number];
 
 export type ShodanRegel = 'uitsluiten' | 'bevestiging' | 'bewijs';
@@ -51,12 +56,13 @@ export function shodanMethodes(soort: Soort): ShodanMethode[] {
       return [];
     case 'cloud':
     case 'hosting':
-    case 'provider':
       // RIPE-contacten zijn hier van de cloud, hoster of provider, niet van de klant.
       return ['dns', 'ptr', 'webbestand'];
+    case 'provider':
+      return ['dns', 'ptr', 'webbestand', 'aansluiting'];
     case 'eigen':
     case 'onbekend':
-      return ['dns', 'ptr', 'ripe-domein', 'webbestand'];
+      return ['dns', 'ptr', 'ripe-domein', 'webbestand', 'aansluiting'];
   }
 }
 
@@ -66,7 +72,7 @@ export const SHODAN_UITLEG: Record<Soort, (partij: string | null) => string> = {
   hosting: (p) =>
     `Dit adres hoort bij ${p ?? 'een hostingpartij'}. Op gewone webhosting delen veel klanten één adres; dan zie je ook wat van anderen is. Alleen bij een eigen server of VPS nemen we het mee.`,
   provider: (p) => `Dit lijkt een internetaansluiting bij ${p ?? 'een provider'}. Bevestig dat het het vaste adres van jullie eigen aansluiting is.`,
-  cdn: (p) => `Dit adres is van ${p ?? 'een CDN of beveiligingsdienst'}. Wat daar van buiten te zien is, is van hen, niet van jou. Dit adres nemen we niet mee.`,
+  cdn: (p) => `Dit adres is van ${p ?? 'een gedeelde dienst (CDN of websitebouwer)'}. Wat daar van buiten te zien is, is van hen, niet van jou. Dit adres nemen we niet mee.`,
   onbekend: () => 'We konden niet vaststellen van wie dit adres is. Laat met een bewijs zien dat het bij jouw domein hoort.',
 };
 

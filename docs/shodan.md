@@ -43,6 +43,10 @@ Geen zoekfunctie. We vragen alleen adressen op die bij de klant horen. Alle drie
 | `webbestand` | `http://<adres>/.well-known/qbicle-scanopdracht.txt` bevat de code | alle soorten behalve CDN |
 
 - **CDN-adressen** (Cloudflare, Akamai, ...) nemen we nooit mee: wat Shodan daar ziet is van de CDN.
+- **Gedeelde diensten** herkennen we op twee manieren: aan het adres zelf (vaste bereiken van Cloudflare, `packages/poortscan/src/gedeeld.ts`, registerregel `gedeelde-diensten`) en aan de RDAP-naam (ook websitebouwers als Wix, Squarespace, Shopify, Vercel, Netlify, GitHub Pages). Zulke adressen stellen we niet voor in het formulier.
+- **Geen RDAP-antwoord**: dan weten we niet van wie een adres is. We stellen het niet voor, en "een naam onder je domein wijst hierheen" telt dan niet als bewijs (een onbekende gedeelde dienst zou anders als 'van jou' gelden).
+- **Onbekende partij + dns-bewijs** (Erik 3-12-2026): alleen "een naam onder je domein wijst hierheen" is bij een onbekende partij niet genoeg. De klant bevestigt dan ook "vast adres, alleen van ons" (regel `bevestiging`, zoals bij hosting en cloud). Oude rijen zet de verversing eenmalig om (audit `shodan.bevestiging_nodig`).
+- **Bestaande adressen**: bij elke verversing kijken we eerst of het adres in een gedeeld bereik valt. Zo ja, dan zetten we het op uitgesloten en vervalt het bewijs (audit `shodan.gedeeld_uitgesloten`). Bij het controleren van bewijs achteraf delen we het adres opnieuw in, voor elke methode. De poortscan-worker slaat zulke adressen altijd over.
 - `dns` en `ptr` controleert de worker vóór elke verversing opnieuw. Klopt het niet meer: bewijs vervalt, niets ophalen,
   regel in het audit-log. De bewaarde historie blijft voor de klant zichtbaar.
 - Bewijs vervalt na 30 dagen als het niet opnieuw bevestigd is.
@@ -154,3 +158,42 @@ Uitzetten = vlag weghalen: de pagina zegt "binnenkort", de API weigert, de worke
 6. **Doorgeven in rapporten**: mag de klant de pdf met Shodan-gegevens doorgeven aan derden (IT-partner, verzekeraar, koper)?
 7. **Historie voor Qbicle Audit**: mogen we de Shodan-historie van adressen van een overnamekandidaat ophalen als die
    zelf geen eigendom aantoont (de koper vraagt erom)? Nu: nee, alleen met bewijs van de doelonderneming zelf.
+
+## Eenvoudige flow voor niet-IT'ers (vlag `QBICLE_VANBUITEN_EENVOUDIG`, 3-12-2026)
+
+Vraag van Erik: "hoe kom je aan de ingevoerde IP-adressen, en weet de klant dat zelf?" Mock-up en voorbeeld:
+https://claude.ai/artifact/BaMt4hfsXXrEQkHydGoRrC. Standaard uit; `aan` of een lijst organisatie-id's (bèta).
+
+- **Niets meer vooraf ingevuld.** Het oude formulier vulde de adressen in waar het domein naar wijst; bij een website
+  achter Cloudflare of op Wix waren dat gedeelde adressen.
+- **Je website**: per bevestigd domein één zin, bijvoorbeeld "Je website bakkerij.nl draait bij Cloudflare. Dat adres is niet
+  van jou, dus daar kijken we niet." Adressen alleen onder "Technisch" (`shodanVoorstel`).
+- **Je kantoor, met één klik** (vraagt ook `QBICLE_AANSLUITING=aan`): elke website ziet vanaf welk adres je hem bezoekt. Opent
+  een beheerder van het bedrijf zelf Qbicle op kantoor, dan tonen we "je bent verbonden via KPN" en één knop
+  *Kantooradres toevoegen* met het vinkje "dit is de internetaansluiting van ons kantoor, en die beheren wij".
+  `voegKantoorToeAanShodan` neemt het adres van de verbinding (nooit uit invoer), weigert mobiel internet, VPN, cloud en
+  gedeelde diensten, en weigert IT-partners (die zitten op hun eigen kantoor). Bewijs `aansluiting` geldt zolang de
+  kantoorbevestiging geldt (7 dagen, `docs/aansluiting.md`); daarna vervalt het bij de verversing en vragen we het opnieuw.
+  Thuis of onderweg: "je zit nu niet op kantoor" plus een link om naar een collega te sturen.
+- **Weet je het niet?** Drie manieren (provider-app, factuur, IT-partner). Het onderdeel blijft "niet gecontroleerd" en telt
+  nooit als in orde.
+- **Vul het adres zelf in**: het oude formulier, leeg, met het eigendomsvinkje.
+- **Geen ping.** Om te pingen moet je het adres al weten, het antwoord zegt niet van wie het is, en KPN/Ziggo-modems antwoorden
+  meestal niet. We sturen niets naar een adres zolang niet vaststaat dat het van de klant is.
+- Grenzen van de kantoorklik: alleen een adres dat (vermoedelijk) vast is en niet gedeeld; hooguit één ander kantooradres per
+  30 dagen per organisatie; intrekken of vervangen van het kantooradres haalt het bewijs meteen weg; na 7 dagen niet meer actief.
+- Alleen de kantoorklik verlengt het bewijs (met al zijn controles). De aansluitingspagina verlengt nooit; lijkt het adres daar
+  niet meer vast, dan vervalt het bewijs.
+- Noodstop: staat `QBICLE_VANBUITEN_EENVOUDIG` (voor die organisatie) of `QBICLE_AANSLUITING` uit, dan telt bewijs `aansluiting`
+  meteen niet meer en vervalt het bij de volgende verversing.
+- Een adres dat al bij een ander bedrijf staat, krijgt dezelfde algemene weigering als andere gevallen; de reden staat alleen als
+  interne regel `ops.shodan_kantoor_geweigerd` (niet in het klantlogboek). De grens van 30 dagen wordt eerst gecontroleerd.
+- Bij bewijs `aansluiting` halen we geen historie op (`QBICLE_SHODAN_HISTORIE`), alleen de huidige stand.
+- Rem: hooguit 10 kantoorklikken per organisatie per uur; RDAP komt uit de cache.
+- **Voorwaarde:** `QBICLE_VANBUITEN_EENVOUDIG` gaat niet aan (ook niet voor bèta) vóór het besluit van jurist en Erik over
+  het restrisico hieronder (gastnetwerk, gedeeld bedrijfspand).
+- Jurist (vóór de vlag aangaat): het bewijs "klik op kantoor + 7 dagen" staat al op de agenda (docs/aansluiting.md). Restrisico
+  uit de architect-review: een beheerder op een gastnetwerk of via een proxy op een vaste KPN-lijn van een ander kan één keer per
+  30 dagen een vreemd adres bevestigen. Vraag aan jurist en Erik: is één klik plus het vinkje genoeg, of vragen we een tweede
+  bevestiging (andere dag of tweede beheerder) voordat we gegevens tonen?
+- Migratie `0114_shodan_bewijs_aansluiting.sql`: bewijsmethode `aansluiting` toegestaan.
