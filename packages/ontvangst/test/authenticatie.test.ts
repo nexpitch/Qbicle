@@ -144,6 +144,13 @@ describe('afzendercontrole: alleen wat onze eigen mailserver vaststelde', () => 
     expect(b!.koppen?.has('x-qbicle-afgekapt')).toBe(true);
   });
 
+  it('vertrouwen is opt-in: zonder bronGecontroleerd geen brevo-route', () => {
+    const body = { items: [{ MessageId: '<m@g>', Headers: { From: 'a@b.nl' } }] };
+    expect(leesBrevoWebhook(body)[0]!.route).toBeUndefined();
+    expect(leesBrevoWebhook(body, { bronGecontroleerd: false })[0]!.route).toBeUndefined();
+    expect(leesBrevoWebhook(body, { bronGecontroleerd: true })[0]!.route).toBe('brevo');
+  });
+
   it('rare Brevo-kopregels geven geen fout', () => {
     expect(brevoKoppen(null).size).toBe(0);
     expect(brevoKoppen(['a'] as unknown as Record<string, string>).size).toBe(0);

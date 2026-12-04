@@ -49,6 +49,12 @@ export interface BrevoOpties {
    * ruwe tekst zien we dat (en dan vertrouwt de afzendercontrole niets).
    */
   ruw?: string;
+  /**
+   * Alleen true als de aanroeper heeft vastgesteld dat de webhook echt van Brevo komt (eigen geheim
+   * in de kopregel). Dan krijgen de berichten `route: 'brevo'`; anders geen route, en dan telt de
+   * afzendercontrole niets. Vertrouwen is dus opt-in.
+   */
+  bronGecontroleerd?: boolean;
   fetch?: typeof fetch;
 }
 
@@ -112,7 +118,7 @@ export function leesBrevoItem(item: BrevoItem, opts: BrevoOpties = {}, ontvangen
       ...(b.DownloadToken ? { ophalen: () => brevoBijlage(b.DownloadToken!, opts) } : {}),
     })),
     koppen: brevoKoppen(item.Headers),
-    route: 'brevo',
+    ...(opts.bronGecontroleerd === true ? { route: 'brevo' as const } : {}),
   };
 }
 

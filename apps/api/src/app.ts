@@ -1483,10 +1483,8 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       } catch {
         throw new OntvangstFout('Geen geldige JSON.');
       }
-      const berichten = leesBrevoWebhook(json, { apiKey: process.env.BREVO_API_KEY, ruw: tekst });
-      // Zonder het eigen Brevo-geheim in de kopregel geen 'brevo'-route: dan telt niets als gecontroleerd.
-      if (!brevoBronKlopt(c.req.header('x-qbicle-brevo-geheim'))) for (const b of berichten) delete b.route;
-      return berichten;
+      // Alleen met het eigen Brevo-geheim in de kopregel de 'brevo'-route: anders telt niets als gecontroleerd.
+      return leesBrevoWebhook(json, { apiKey: process.env.BREVO_API_KEY, ruw: tekst, bronGecontroleerd: brevoBronKlopt(c.req.header('x-qbicle-brevo-geheim')) });
     }),
   );
   // Ruwe MIME (eigen mailserver of tests): de body is het volledige bericht.

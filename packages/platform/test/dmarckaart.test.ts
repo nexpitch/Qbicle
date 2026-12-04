@@ -111,6 +111,17 @@ describe('DMARC-kaart in gewone taal', () => {
 });
 
 describe('vergrendeling van de rapportcontrole', () => {
+  it('opengaan kan pas als dmarc_afzender bijhoudt wat uit gecontroleerde rapporten komt', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const slot = readFileSync(join(import.meta.dirname, '../src/rapportcontrole-slot.ts'), 'utf8');
+    const open = !/liveGetest:\s*false/.test(slot);
+    const mig = join(import.meta.dirname, '../../../db/migrations');
+    const herkomst = readdirSync(mig).some((f) => /ALTER TABLE dmarc_afzender[\s\S]*gecontroleerd/i.test(readFileSync(join(mig, f), 'utf8')));
+    // Blokkerend punt in docs/mail-namens-jou.md: naam en "nieuwe afzender" alleen uit gecontroleerde rapporten.
+    if (open) expect(herkomst, 'eerst een herkomstkolom op dmarc_afzender (bijv. gecontroleerd_sinds)').toBe(true);
+  });
+
   it('staat in de broncode uit, staat niet in de index, en geen code buiten de tests zet hem om', async () => {
     const { readFileSync, readdirSync, statSync } = await import('node:fs');
     const { join } = await import('node:path');
