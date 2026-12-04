@@ -39,6 +39,8 @@ Aanvulling op CLAUDE.md. Staat los daarvan zodat het niet botst met andere PR's.
 - Nieuwe API-aanroep in code of workflow: inspanning expliciet, caching op vaste prompt, Batch
   API als het niet live hoeft, budgetplafond voor agents in CI. Zet hem in de inventaris van
   `docs/modelkeuze.md`.
+- Elke workflow die de API aanroept, heeft een inline stap `# api-kosten-stap` die een
+  `API-KOSTEN`-regel schrijft, zodat hij in de cockpit bij API-kosten per dag staat (`docs/api-kosten.md`).
 
 ## Plugins en koppelingen
 - Installeer of verwijder nooit zelf een plugin, skill of MCP-server. Advies gaat via de
