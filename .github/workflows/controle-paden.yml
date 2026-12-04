@@ -1,0 +1,147 @@
+name: Controles gewijzigd
+
+# Wijzigt een PR iets wat bepaalt wat de checks controleren (lijst: config/controle-paden.txt),
+# dan faalt deze check tot de eigenaar (Erik) het label 'controles-nagelezen' zet.
+# Zo kan een PR niet ongezien zijn eigen checks groen maken. Agents zetten dat label nooit.
+#
+# Veiligheid:
+# - pull_request_target: deze workflow en de padlijst komen uit de BASISbranch, niet uit de PR.
+#   Er wordt geen PR-code uitgecheckt of uitgevoerd; de gewijzigde bestanden komen uit de API
+#   (ook het oude pad bij hernoemen).
+# - Bij elke nieuwe push en bij een andere basisbranch gaat het label eraf (eigen job, niet
+#   geannuleerd, faalt hard).
+# - Het label telt alleen als de eigenaar het als laatste zette, en pas NA de nieuwste push en
+#   NA de laatste wissel van basisbranch. De pushtijd komt van de pull_request-runs voor deze
+#   commit (aangemaakt door GitHub bij de push, niet door de PR te beïnvloeden).
+# - Ook toegevoegde regels die een check stilzetten (nosemgrep, gitleaks:allow, .skip( ...)
+#   tellen als "controles gewijzigd". Meer dan 3000 bestanden: te groot, check faalt.
+# Kost een paar seconden Linux-tijd. Ook Dependabot-PR's die controles raken, vragen het label.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  label-weg:
+    name: Label weghalen na nieuwe commits
+    # Ook bij heropenen (een gesloten PR krijgt geen synchronize) en bij een andere basisbranch.
+    # Labels uit de API, niet uit de gebeurtenis: een label dat net na de push is gezet, gaat er ook af.
+    if: github.event.action == 'synchronize' || github.event.action == 'reopened' || (github.event.action == 'edited' && github.event.changes.base != null)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    # Eigen groep zonder annuleren: deze stap mag nooit wegvallen door een volgende run.
+    concurrency:
+      group: controle-paden-label-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    permissions:
+      pull-requests: write
+      issues: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels" --jq '.[].name' | grep -qx 'controles-nagelezen'; then
+            gh api -X DELETE "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels/controles-nagelezen" >/dev/null
+            echo "Nieuwe commits of andere basisbranch: label 'controles-nagelezen' weggehaald; opnieuw nalezen." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  controle-paden:
+    name: Controles gewijzigd
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: controle-paden-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      # Login van Erik; repositoryvariabele QBICLE_EIGENAAR, anders de eigenaar van de repository.
+      EIGENAAR: ${{ vars.QBICLE_EIGENAAR || github.repository_owner }}
+    steps:
+      - name: Raakt deze PR de controles?
+        run: |
+          # Geen uitzondering voor Dependabot: ook daar leest Erik controle-wijzigingen na.
+          gh api "repos/$REPO/pulls/$PR" > /tmp/pr.json
+          # Het label moet bij de huidige commit horen: een opnieuw gestarte oude run telt niet.
+          if [[ "$(jq -r .head.sha /tmp/pr.json)" != "$HEAD_SHA" ]]; then
+            echo "::error title=Verouderde run::Deze run hoort bij een oudere commit. De run voor de nieuwste commit telt."
+            exit 1
+          fi
+          aantal="$(jq -r .changed_files /tmp/pr.json)"
+          if (( aantal > 3000 )); then
+            echo "::error title=Te groot::Deze PR wijzigt $aantal bestanden; GitHub geeft er hooguit 3000. Te groot om automatisch te controleren: splits de PR."
+            exit 1
+          fi
+          # Huidige labels uit de API, niet uit de (mogelijk oude) gebeurtenis.
+          if gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name' | grep -qx 'controles-nagelezen'; then heeft_label=ja; else heeft_label=nee; fi
+          # Padlijst uit de basisbranch, via de API (geen checkout).
+          gh api "repos/$REPO/contents/config/controle-paden.txt?ref=$BASE" --jq .content | base64 -d \
+            | grep -vE '^\s*(#|$)' > /tmp/paden.txt
+          [[ -s /tmp/paden.txt ]] || { echo "::error::Padlijst uit de basisbranch is leeg of ontbreekt."; exit 1; }
+          # Gewijzigde bestanden, alle pagina's, één JSON-object per regel.
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | {filename, previous_filename, status, additions, patch} | tojson' > /tmp/files.jsonl
+          gezien="$(jq -s 'length' /tmp/files.jsonl)"
+          if (( gezien < aantal )); then
+            echo "::error title=Lijst onvolledig::GitHub gaf $gezien van de $aantal gewijzigde bestanden. Draai de check opnieuw."
+            exit 1
+          fi
+          jq -r '.filename, (.previous_filename // empty)' /tmp/files.jsonl | sort -u > /tmp/bestanden.txt
+          geraakt="$(grep -Ef /tmp/paden.txt /tmp/bestanden.txt || true)"
+          # Toegevoegde regels die een check stilzetten of tests overslaan.
+          uitzonderingen="$(jq -r 'select(.patch != null) | .filename as $f | .patch | split("\n")[]
+              | select(startswith("+") and (startswith("+++") | not))
+              | select(test("nosemgrep|gitleaks:allow|\\.(skip|only|todo)\\(|\\b[xf](it|describe|test)\\(|@ts-(ignore|nocheck|expect-error)|eslint-disable|(istanbul|c8|v8) ignore"; "i"))
+              | $f' /tmp/files.jsonl | sort -u)"
+          # Toevoegingen zonder leesbare diff (te groot of binair) kunnen we niet nalezen.
+          onleesbaar="$(jq -r 'select(.patch == null and .status != "removed" and (.additions // 0) > 0) | .filename' /tmp/files.jsonl | sort -u)"
+          if [[ -z "$geraakt$uitzonderingen$onleesbaar" ]]; then
+            echo "Deze PR raakt geen controles." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "### Deze PR wijzigt wat de checks controleren"
+            [[ -n "$geraakt" ]] && { echo "Bestanden uit config/controle-paden.txt:"; echo '```'; echo "$geraakt"; echo '```'; }
+            [[ -n "$uitzonderingen" ]] && { echo "Nieuwe uitzondering of overgeslagen test (nosemgrep, gitleaks:allow, .skip( ...) in:"; echo '```'; echo "$uitzonderingen"; echo '```'; }
+            [[ -n "$onleesbaar" ]] && { echo "Toevoegingen zonder leesbare diff (te groot of binair):"; echo '```'; echo "$onleesbaar"; echo '```'; }
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$geraakt" "$uitzonderingen" "$onleesbaar" | sed '/^$/d'
+          if [[ "$heeft_label" == ja ]]; then
+            # Wie zette het label als laatste, en wanneer? Alle pagina's, nieuwste telt.
+            gh api --paginate "repos/$REPO/issues/$PR/events?per_page=100" --jq '.[] | tojson' > /tmp/events.jsonl
+            read -r door labeltijd < <(jq -rs '[.[] | select(.event == "labeled" and .label.name == "controles-nagelezen")] | last
+              | if . == null then "onbekend 0" else "\(.actor.login) \(.created_at)" end' /tmp/events.jsonl)
+            basiswissel="$(jq -rs '[.[] | select(.event == "base_ref_changed") | .created_at] | max // ""' /tmp/events.jsonl)"
+            # Pushtijd van deze commit: de eerste pull_request-run voor deze commit op deze PR.
+            gh api "repos/$REPO/actions/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" > /tmp/runs.json
+            pushtijd="$(jq -r --argjson pr "$PR" --arg repo "$(jq -r .head.repo.full_name /tmp/pr.json)" --arg ref "$(jq -r .head.ref /tmp/pr.json)" \
+              '[.workflow_runs[] | select(((.pull_requests // []) | map(.number) | index($pr)) != null
+                 or (.head_repository.full_name == $repo and .head_branch == $ref)) | .created_at] | min // ""' /tmp/runs.json)"
+            if [[ "$door" != "$EIGENAAR" ]]; then
+              echo "::error title=Label niet door de eigenaar gezet::Het label 'controles-nagelezen' is gezet door '$door', niet door $EIGENAAR. Haal het weg; alleen $EIGENAAR mag het zetten."
+              exit 1
+            fi
+            if [[ -z "$pushtijd" ]]; then
+              echo "::error title=Pushtijd onbekend::Kan niet vaststellen wanneer de nieuwste commit binnenkwam. Draai de check over een minuut opnieuw."
+              exit 1
+            fi
+            # ISO-tijden in UTC (…Z) zijn als tekst te vergelijken.
+            if [[ ! "$labeltijd" > "$pushtijd" ]] || [[ -n "$basiswissel" && ! "$labeltijd" > "$basiswissel" ]]; then
+              echo "::error title=Label hoort bij een eerdere versie::Het label is gezet ($labeltijd) vóór de nieuwste push ($pushtijd) of vóór een wissel van basisbranch. Lees opnieuw na, haal het label weg en zet het opnieuw."
+              exit 1
+            fi
+            echo "Label 'controles-nagelezen' gezet door $door om $labeltijd, na de nieuwste push ($pushtijd): nagelezen." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error title=Controles gewijzigd::Deze PR wijzigt wat de checks controleren. Lees de bestanden hierboven zelf na en zet dan het label 'controles-nagelezen'."
+          exit 1

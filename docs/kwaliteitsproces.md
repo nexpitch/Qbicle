@@ -69,6 +69,21 @@ voordat Erik merget. Nodig:
 
 Stand 3-12-2026: eerst sloeg de review over ("ANTHROPIC_API_KEY ontbreekt"); om 12:40 heeft Erik de sleutel gezet.
 
+**Rondes (besluit Erik 4-12-2026, evaluatie in `/mnt/project-files/architect-review/nut-en-kosten.md`).**
+De eerste review van een PR is volledig. Na een fix is de volgende ronde eerst een lichte
+controle op Sonnet: zijn de vorige bevindingen opgelost, en brengen de wijzigingen sindsdien
+geen nieuw probleem? Zo nee, dan blijft de check rood ("ja na fix") zonder volledige review. Zo
+ja, dan volgt in dezelfde run de volledige review van de hele PR. Een akkoord komt dus altijd uit
+een volledige review; de lichte ronde kan alleen afkeuren of doorsturen.
+
+**Model en strengheid (besluit Erik 4-12-2026: "in deze fase is goed = goed genoeg").** Per PR
+draait altijd Sonnet. Alleen bevindingen met ernst hoog of kritiek houden een merge tegen; middel
+en laag staan onder "Voor de eindreview". Een PR met alleen documentatie krijgt geen agent.
+Grondig gebeurt in de eindreview vóór de freeze (8 januari): de AI-securityreview
+(`ai-securityreview.yml`, Opus, hele codebase) handmatig starten en de verzamelde punten
+"Voor de eindreview" langslopen, vóór de pentest van 12-16 januari. Met de repositoryvariabele
+`QBICLE_REVIEW_ZWAAR=kritiek` krijgt een PR die een kritiek onderdeel raakt weer Opus.
+
 Kosten: API-gebruik per PR, met Sonnet voor gewone en Opus voor gevoelige PR's (API, cockpit,
 koppelingen, scanner, database, betalen). Reken op enkele tientallen centen tot een paar euro per
 PR; bij 5-10 PR's per dag ruwweg €100-400 per maand. Actuele prijzen: Anthropic-console.
@@ -82,7 +97,7 @@ GitHub → Settings → Branches → Add branch ruleset (of "Add rule") voor `ma
 - Require status checks to pass, en "Require branches to be up to date". Verplichte checks:
   `test`, `database`, `docker`, `SAST (Semgrep)`, `Afhankelijkheden (npm audit)`,
   `Geheimen (gitleaks)`, `Container (Trivy)`, `DAST (eigen beveiligingstest + ZAP)`,
-  `Scripts controleren`, `Rooktest op echte Mac`, `PR-kwaliteitscheck`, de migratiecheck uit CI,
+  `Scripts controleren`, `Rooktest op echte Mac`, `PR-kwaliteitscheck`, `Controles gewijzigd`, de migratiecheck uit CI,
   en `Architect-review` (faalt bij "Mergen: nee", "ja na fix", geen oordeel of ontbrekende
   sleutel; PR 183).
 - Block force pushes; restrict deletions.
@@ -96,3 +111,49 @@ De repository is openbaar. Standaard GitHub-runners (Linux én macOS) zijn dan g
 niet mee voor de minutenbundel. Wordt de repository privé, dan telt macOS ongeveer tien keer
 zo zwaar als Linux; de Mac-rooktest draait daarom alleen als een Mac-script verandert
 (~3 minuten per keer).
+
+## Grens: groene checks bewijzen niet alles
+
+Alle checks draaien op `pull_request`, met de workflows, scripts en instellingen uit de PR
+zelf. Een PR die de controles aanpast (bijvoorbeeld een gitleaks-allowlist, een Semgrep-regel,
+het testcommando in `package.json` of een workflow), kan dus zijn eigen checks groen maken.
+
+Daarom faalt de check `Controles gewijzigd` als een PR een pad uit `config/controle-paden.txt` raakt (dat is de enige lijst). Erik leest die bestanden zelf na en
+zet dan het label **controles-nagelezen** op de PR; de check wordt dan groen. Het telt alleen
+als de eigenaar van de repository het zelf zette (niet een bot of een workflow), en alleen als
+het ná de nieuwste push en ná een eventuele wissel van basisbranch is gezet. Het gaat er
+automatisch af bij elke nieuwe push of andere basisbranch: nieuwe commits betekent opnieuw nalezen.
+
+De check slaat ook aan op toegevoegde regels die een controle stilzetten of tests overslaan
+(`nosemgrep`, `gitleaks:allow`, `.skip(`, `.only(`, `@ts-ignore`, `eslint-disable`, ...), op
+toevoegingen zonder leesbare diff, en faalt bij meer dan 3000 gewijzigde bestanden. Wat hij niet
+ziet: een test die inhoudelijk zwakker wordt zonder zo'n patroon (bijvoorbeeld een verwachting
+weghalen). Dat blijft werk voor de architect-review. De check draait
+met de workflow en de lijst uit de basisbranch (`pull_request_target`) en voert geen PR-code
+uit, dus een PR kan hem niet zelf uitzetten. Daardoor draait hij pas na de merge van de PR die
+hem invoert.
+
+## Als een agent niet verder kan (API-tegoed, sleutel, limiet)
+
+Erik waardeert het API-tegoed zelf op (geen automatisch opwaarderen). Daarom zegt elke agent
+die de Claude-API gebruikt duidelijk wanneer hij niet verder kan, en is het niet te verwarren
+met een fout in de code. Logica: `scripts/api-fout.sh`.
+
+- **Herkennen**: alleen gestructureerde API-fouten tellen: bij de agents het eindresultaat met
+  een fout en $0 kosten (de agent deed niets), bij de helpagent een foutregel van de API in vaste
+  vorm. Vrije tekst van de agent telt nooit mee en komt ook niet in het (openbare) log. In de
+  architect-review draait het script uit de basisbranch, niet uit de PR.
+- **In de check**: foutmelding met de titel "Claude-API niet beschikbaar (geen fout in deze
+  PR)" en uitleg in gewone taal, bijvoorbeeld "kijk bij console.anthropic.com → Billing".
+- **Bij de PR**: één opmerking per PR per soort fout.
+- **Eén melding**: de eerste keer per geheim een GitHub-issue met label `api-melding`, aan
+  Erik toegewezen (dus een mail). Volgende keren geen nieuw issue. Werkt het weer, dan sluit
+  het issue vanzelf met "werkt weer".
+
+Ingebouwd in: architect-review per PR (`ANTHROPIC_API_KEY`), wekelijkse AI-securityreview
+(`ANTHROPIC_API_KEY`), helpagent-testset en conceptagent (`ANTHROPIC_API_KEY_HELPAGENT`).
+
+Nog niet ingebouwd, heeft hetzelfde nodig:
+- De assistent in het product (`packages/assistent`, `apps/api`): bij een API-fout een nette
+  tekst voor de klant en een melding in de cockpit (Ops), niet alleen een log.
+- `bash scripts/assistent-test.sh` op de laptop: zelfde uitleg in de terminal.

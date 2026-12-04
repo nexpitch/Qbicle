@@ -22,6 +22,11 @@ jobs:
   review:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      api_fout: ${{ steps.apifout.outputs.soort }}
+      api_ok: ${{ steps.agent.outcome == 'success' && 'ja' || '' }}
     env:
       HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
     steps:
@@ -33,6 +38,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: anthropics/claude-code-action@v1
+        id: agent
         if: env.HAS_KEY == 'true'
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -58,3 +64,41 @@ jobs:
           name: ai-securityreview
           path: ai-securityreview.md
           if-no-files-found: warn
+      - name: API-fout herkennen
+        id: apifout
+        if: failure() && steps.agent.outcome == 'failure'
+        run: |
+          soort="$(bash scripts/api-fout.sh herken "$RUNNER_TEMP/claude-execution-output.json")"
+          echo "soort=$soort" >> "$GITHUB_OUTPUT"
+          if [[ -n "$soort" ]]; then
+            uitleg="$(bash scripts/api-fout.sh tekst "$soort" "Wekelijkse AI-securityreview")"
+            echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Claude-API niet beschikbaar (geen fout in de code)::$uitleg"
+          fi
+
+  melding:
+    # Melden en opruimen in een eigen job: de agent krijgt nooit een token met issues: write.
+    needs: review
+    if: always() && (needs.review.outputs.api_fout != '' || needs.review.outputs.api_ok == 'ja')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/api-fout.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SOORT: ${{ needs.review.outputs.api_fout }}
+          OK: ${{ needs.review.outputs.api_ok }}
+          QBICLE_EIGENAAR: ${{ vars.QBICLE_EIGENAAR }}
+        run: |
+          if [[ -n "$SOORT" ]]; then
+            bash scripts/api-fout.sh meld "$SOORT" "Wekelijkse AI-securityreview" ANTHROPIC_API_KEY
+          elif [[ "$OK" == ja ]]; then
+            bash scripts/api-fout.sh opgelost "Wekelijkse AI-securityreview" ANTHROPIC_API_KEY
+          fi

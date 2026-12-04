@@ -119,14 +119,17 @@ jobs:
           fi
 
       - name: Echte testset (123 vragen)
+        id: testset
         if: env.HEEFT_SLEUTEL == 'true' && steps.nodig.outputs.nodig == 'ja'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_HELPAGENT }}
         run: |
           set +e
-          npm run -s helpagent:eval
-          code=$?
+          npm run -s helpagent:eval 2>&1 | tee "$RUNNER_TEMP/eval.log"
+          code=${PIPESTATUS[0]}
           set -e
+          # Faalt het, dan kijkt de job api-melding (zonder PR-code) of de Claude-API de oorzaak was.
+          cp "$RUNNER_TEMP/eval.log" rapporten/eval.log 2>/dev/null || { mkdir -p rapporten && cp "$RUNNER_TEMP/eval.log" rapporten/eval.log; }
           f=rapporten/assistent-testset-laatste.json
           if [ -f "$f" ]; then
             { echo '### Testset helpagent'; echo; jq -r '.drempels[] | "- \(if .ok then "✔" else "✘" end) \(.naam): \(.tekst)"' "$f"; } >> "$GITHUB_STEP_SUMMARY"
@@ -148,6 +151,52 @@ jobs:
           name: testset-helpagent
           path: rapporten/assistent-testset-*
           retention-days: 14
+
+      - name: Log bewaren voor API-controle
+        if: failure() && steps.testset.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: helpagent-eval-log
+          path: rapporten/eval.log
+          retention-days: 3
+
+  api-melding:
+    # Herkennen en melden zonder PR-code: script uit de basisbranch, log als artefact.
+    # Sluiten van een melding gebeurt alleen vanuit de wekelijkse run op main (job concepten).
+    needs: evaluatie
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: scripts/api-fout.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: helpagent-eval-log
+          path: log
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          QBICLE_EIGENAAR: ${{ vars.QBICLE_EIGENAAR }}
+        run: |
+          [ -f scripts/api-fout.sh ] || { echo "scripts/api-fout.sh staat nog niet op de basisbranch."; exit 0; }
+          [ -f log/eval.log ] || { echo "Geen log van de testset; niets te herkennen."; exit 0; }
+          soort="$(bash scripts/api-fout.sh herken log/eval.log)"
+          [ -n "$soort" ] || { echo "Geen API-fout: de testset faalde om een andere reden."; exit 0; }
+          uitleg="$(bash scripts/api-fout.sh tekst "$soort" "Testset helpagent")"
+          echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
+          # Het log komt van PR-code: "waarschijnlijk", en de testset kan ook om andere redenen falen.
+          echo "::error title=Claude-API waarschijnlijk niet beschikbaar (controleer ook de testset)::$uitleg"
+          bash scripts/api-fout.sh meld "$soort" "Testset helpagent" ANTHROPIC_API_KEY_HELPAGENT "$PR"
 
   label:
     # Zet het risicolabel. Geen checkout en geen PR-code; de uitkomst van 'evaluatie' komt alleen
@@ -183,6 +232,10 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    # Melden en sluiten gebeurt in de job concepten-melding (alleen issues: write).
+    outputs:
+      api_fout: ${{ steps.apifout.outputs.soort }}
+      api_ok: ${{ steps.concept.outcome == 'success' }}
     services:
       postgres:
         image: postgres:16
@@ -229,9 +282,19 @@ jobs:
         id: concept
         if: steps.klaar.outputs.aan == '1'
         run: |
-          npm run -s helpagent:concepten -- --max 5 --samenvatting "$RUNNER_TEMP/concepten.md"
+          set -o pipefail
+          npm run -s helpagent:concepten -- --max 5 --samenvatting "$RUNNER_TEMP/concepten.md" 2>&1 | tee "$RUNNER_TEMP/concepten.log"
           cat "$RUNNER_TEMP/concepten.md" >> "$GITHUB_STEP_SUMMARY"
           if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard packages/help/artikelen)" ]; then echo "gewijzigd=0" >> "$GITHUB_OUTPUT"; else echo "gewijzigd=1" >> "$GITHUB_OUTPUT"; fi
+
+      - name: API-fout herkennen (conceptagent)
+        id: apifout
+        if: failure() && steps.concept.outcome == 'failure'
+        run: |
+          grep -iE '"type": ?"error"|error' "$RUNNER_TEMP/concepten.log" > "$RUNNER_TEMP/concepten-fouten.log" || true
+          soort="$(bash scripts/api-fout.sh herken "$RUNNER_TEMP/concepten-fouten.log")"
+          case "$soort" in tegoed|sleutel|limiet|overbelast|api) ;; *) soort="" ;; esac
+          echo "soort=$soort" >> "$GITHUB_OUTPUT"
 
       - name: Alleen artikelen gewijzigd
         if: steps.concept.outputs.gewijzigd == '1'
@@ -299,3 +362,35 @@ jobs:
       - name: Automatisch samenvoegen (alleen groen, geslaagd en ingesteld)
         if: steps.risico.outputs.risico == 'groen' && steps.eval.outputs.geslaagd == '1' && vars.QBICLE_HELPAGENT_AUTOMERGE == '1'
         run: gh pr merge "${{ steps.pr.outputs.nr }}" --squash --delete-branch
+
+  concepten-melding:
+    name: Melding conceptagent
+    needs: concepten
+    if: always() && needs.concepten.result != 'skipped' && (needs.concepten.outputs.api_fout != '' || needs.concepten.outputs.api_ok == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/api-fout.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Melden of sluiten
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOORT: ${{ needs.concepten.outputs.api_fout }}
+          OK: ${{ needs.concepten.outputs.api_ok }}
+          QBICLE_EIGENAAR: ${{ vars.QBICLE_EIGENAAR }}
+        run: |
+          case "$SOORT" in tegoed|sleutel|limiet|overbelast|api|'') ;; *) SOORT=api ;; esac
+          if [ -n "$SOORT" ]; then
+            uitleg="$(bash scripts/api-fout.sh tekst "$SOORT" "Helpagent-conceptagent")"
+            echo "$uitleg" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Claude-API niet beschikbaar (geen fout in de code)::$uitleg"
+            bash scripts/api-fout.sh meld "$SOORT" "Helpagent-conceptagent" ANTHROPIC_API_KEY_HELPAGENT
+            exit 1
+          fi
+          bash scripts/api-fout.sh opgelost "Helpagent" ANTHROPIC_API_KEY_HELPAGENT
