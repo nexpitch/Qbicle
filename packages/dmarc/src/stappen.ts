@@ -229,8 +229,10 @@ export function maakPlan(i: PlanInput): Plan {
   }
 
   const wachtOp: string[] = [];
-  const sinds = beleid === 'none' ? i.eersteRapport : (i.beleidSinds ?? i.eersteRapport);
-  const gekeken = dagenTussen(sinds, nu);
+  // Strenger dan none maar nog geen rapport onder dit beleid: dan hebben we het nog niet gezien.
+  // Niet terugvallen op het eerste rapport ooit, anders sla je de wachttijd onder quarantine over.
+  const sinds = beleid === 'none' ? i.eersteRapport : i.beleidSinds;
+  const gekeken = sinds ? dagenTussen(sinds, nu) : 0;
   const dagenNog = Math.max(0, WACHTDAGEN - gekeken);
   if (gekeken < WACHTDAGEN) {
     const nog = WACHTDAGEN - gekeken;

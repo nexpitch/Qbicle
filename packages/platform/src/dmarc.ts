@@ -285,6 +285,13 @@ export interface MailNamensJou {
 
 /** Wanneer het ontvangstadres van de organisatie van domein $1 is aangemaakt (SQL-deel). */
 const ADRES_SINDS = `(SELECT oa.aangemaakt_at FROM ontvangst_adres oa JOIN domain dd ON dd.organization_id = oa.organization_id WHERE dd.id = $1 AND oa.dienst = 'dmarc')`;
+/** Rapporten over een periode in de toekomst zijn nagemaakt of kapot: die tellen nergens mee. */
+const GELDIG = `r.begin_at <= now() AND r.eind_at <= now() + interval '1 day'`;
+/**
+ * Een begindatum, maar nooit vóór ons adres bestond. Geen rapporten = NULL (niet de aanmaakdatum:
+ * dan zouden we "al weken meegekeken" zeggen zonder iets gemeten te hebben).
+ */
+const begrensd = (minimum: string) => `CASE WHEN ${minimum} IS NULL THEN NULL ELSE greatest(${minimum}, ${ADRES_SINDS}) END`;
 
 /**
  * De DMARC-kaart van één domein voor dashboard en assetpagina (zie dmarckaart.ts). De DNS wordt
@@ -292,7 +299,7 @@ const ADRES_SINDS = `(SELECT oa.aangemaakt_at FROM ontvangst_adres oa JOIN domai
  * gecontroleerd is nooit "in orde"). Een antwoord op "is dit van jullie?" wist de bewaarde kaart.
  */
 const kaartCache = new Map<string, { at: number; kaart: DmarcKaart | null }>();
-const KAART_CACHE_MS = 5 * 60_000;
+const KAART_CACHE_MS = 60_000;
 export async function dmarcKaartVanDomein(
   p: Pick<Platform, 'pool' | 'dns'>,
   d: { id: string; name: string; bevestigd: boolean },
@@ -359,11 +366,11 @@ export async function domeinDmarc(p: Pick<Platform, 'pool' | 'dns'>, d: { id: st
     // of in de toekomst, telt niet mee voor hoe lang we al meekijken.
     one<{ eerste: Date | null; laatste: Date | null; rapporten: number; rapporteurs: string[] | null; aantal_rapporteurs: number }>(
       p.pool,
-      `SELECT greatest(min(r.begin_at) FILTER (WHERE r.begin_at <= now()), ${ADRES_SINDS}) AS eerste,
+      `SELECT ${begrensd('min(r.begin_at)')} AS eerste,
               max(r.eind_at) AS laatste, count(*)::int AS rapporten,
               (array_agg(DISTINCT r.rapporteur))[1:5] AS rapporteurs,
               count(DISTINCT r.rapporteur)::int AS aantal_rapporteurs
-         FROM dmarc_rapport r WHERE r.domain_id = $1`,
+         FROM dmarc_rapport r WHERE r.domain_id = $1 AND ${GELDIG}`,
       [d.id],
     ),
     many<{ sleutel: string; naam: string; soort: AfzenderSoort; bekend: boolean; oordeel: Oordeel | null; eerst_gezien: Date; aantal: number; geslaagd: number; geweigerd: number; in_spam: number; week_mis: number; ips: string[] }>(
@@ -397,8 +404,8 @@ export async function domeinDmarc(p: Pick<Platform, 'pool' | 'dns'>, d: { id: st
   const sinds = p_nu
     ? await one<{ sinds: Date | null }>(
         p.pool,
-        `SELECT greatest(min(r.begin_at) FILTER (WHERE r.begin_at <= now()), ${ADRES_SINDS}) AS sinds FROM dmarc_rapport r WHERE r.domain_id = $1 AND r.beleid_p = $2
-            AND r.begin_at > coalesce((SELECT max(eind_at) FROM dmarc_rapport WHERE domain_id = $1 AND beleid_p IS DISTINCT FROM $2), '-infinity')`,
+        `SELECT ${begrensd('min(r.begin_at)')} AS sinds FROM dmarc_rapport r WHERE r.domain_id = $1 AND r.beleid_p = $2 AND ${GELDIG}
+            AND r.begin_at > coalesce((SELECT max(x.eind_at) FROM dmarc_rapport x WHERE x.domain_id = $1 AND x.beleid_p IS DISTINCT FROM $2 AND x.eind_at <= now() + interval '1 day'), '-infinity')`,
         [d.id, p_nu],
       )
     : undefined;

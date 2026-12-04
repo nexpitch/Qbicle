@@ -72,6 +72,12 @@ describe('DMARC-kaart in gewone taal', () => {
     expect(i.zin).not.toContain('exact-facturen.nl');
   });
 
+  it('net op quarantine, nog geen rapport onder dat beleid: wachten, niet meteen "weigeren"', () => {
+    const k = kaart(`v=DMARC1; p=quarantine; rua=mailto:${ONS}`, dagen(30), [afzender('Microsoft 365', 500, 500)])!;
+    expect(k).toMatchObject({ soort: 'wacht', record: null });
+    expect(k.zin).toBe('Over 14 dagen laten we weten of de volgende stap veilig kan.');
+  });
+
   it('volledig beschermd of niet gecontroleerd: geen kaart', () => {
     expect(kaart(`v=DMARC1; p=reject; rua=mailto:${ONS}`, dagen(30), [afzender('Microsoft 365', 10, 10)])).toBeNull();
     const plan = maakPlan({ domein: 'bakkerij.nl', dns: { status: 'mislukt' }, onsAdres: ONS, eersteRapport: null, beleidSinds: null, afzenders: [], nu });

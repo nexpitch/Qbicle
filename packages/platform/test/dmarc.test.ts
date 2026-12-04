@@ -222,6 +222,13 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     expect(g4.regels[0]!.waarde).not.toContain('rapport.qbicle.nl');
     expect((await p.pool.query('SELECT count(*)::int AS n FROM ontvangst_adres WHERE organization_id = $1', [org2])).rows[0].n).toBe(0);
 
+    // Adres al weken oud maar nog geen enkel rapport: niet "alle mail komt goed aan" (niets gemeten).
+    const adres2 = (await ontvangstAdres(p.pool, org2, 'dmarc')).adres;
+    await p.pool.query(`UPDATE ontvangst_adres SET aangemaakt_at = now() - interval '30 days' WHERE organization_id = $1`, [org2]);
+    p.dns.set('_dmarc.bakkerij-twee.nl', [`v=DMARC1; p=none; rua=mailto:${adres2}`]);
+    const twee = (await getMailNamensJou(p, u.userId, org2)).domeinen[0]!;
+    expect(twee.plan).toMatchObject({ stap: 1, klaar: false, label: 'Wacht op rapporten' });
+
     p.dns.set('_dmarc.bakkerij-jan.nl', [`v=DMARC1; p=none; rua=mailto:${adres}`]);
     await beoordeelAfzender(p, u, org, d.domainId, 'mailchimp', 'van_ons');
     await p.pool.query(`DELETE FROM dmarc_rapport WHERE rapporteur = 'outlook.com'`);

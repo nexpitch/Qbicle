@@ -57,8 +57,7 @@ De klant leest nooit zelf rapporten: "wij regelen de techniek". De actie "DMARC 
   Daarom: begindatums vóór het aanmaken van ons adres of in de toekomst tellen niet mee voor de
   wachttijd, "kan veilig" pas met rapporten van minstens twee partijen, en voor de IT-partner staat
   onder Technisch wat we zagen. Een onbekende server noemen we nooit bij zijn (zelfgekozen) naam.
-- De kaart leest de DNS live: hooguit 2 seconden, 5 minuten bewaard, parallel per domein.
-- Nog te doen: de afzender van rapportmail controleren (SPF/DKIM van de rapporteur via Brevo).
+- De kaart leest de DNS live: hooguit 2 seconden, 1 minuut bewaard, parallel per domein.
 
 ## DKIM-namen uit de rapporten
 
@@ -100,3 +99,7 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    Microsoft geen rapporten naar ons (RFC 7489 §7.1: een ander domein moet toestemming geven).
 2. Testen met een eigen domein (nexpitch.nl) en één echte Brevo-webhook: veldnamen verifiëren.
 3. Jurist: rua-rapporten in de verwerkersovereenkomst.
+4. Rapportmail controleren: tel een rapporteur pas mee als de mail aantoonbaar van die partij komt
+   (SPF/DKIM van de afzender klopt met het domein uit `org_name`/`email`, via de gegevens van Brevo).
+   Nu kiest de afzender `org_name` zelf, dus nagemaakte rapporten kunnen "minstens twee partijen"
+   halen en "kan veilig" te vroeg tonen. Securityreview PR 205: blokkerend vóór `QBICLE_DMARC=aan`.
