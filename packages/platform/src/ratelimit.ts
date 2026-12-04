@@ -1,3 +1,4 @@
+import type pg from 'pg';
 import type { Queryable } from './db.ts';
 import { PlatformError } from './errors.ts';
 import { hashKey } from './tokens.ts';
@@ -16,6 +17,15 @@ export const LIMITS = {
   aanmeldenViaAccountPerIp: { bucket: 'oidc-ip', max: 30, windowSeconds: 900 },
   uitnodigingPerOrg: { bucket: 'uitnodiging-org', max: 50, windowSeconds: 86400 },
   domeinPerOrg: { bucket: 'domein-org', max: 20, windowSeconds: 86400 },
+  /** Mail bij websitestoring: testmails en bevestigingsmails aan contactpersonen (tegen spam via Qbicle). */
+  websiteTestmailPerOrg: { bucket: 'websitemelding-test-org', max: 5, windowSeconds: 3600 },
+  websiteInstellingPerOrg: { bucket: 'websitemelding-instelling-org', max: 30, windowSeconds: 3600 },
+  websiteUitnodigingPerOrg: { bucket: 'websitemelding-uitnodiging-org', max: 10, windowSeconds: 86400 },
+  /** Organisaties in de proefperiode: minder, zodat een nep-proefaccount weinig kan. */
+  websiteUitnodigingPerProefOrg: { bucket: 'websitemelding-uitnodiging-proef', max: 3, windowSeconds: 86400 },
+  websiteUitnodigingPerGebruiker: { bucket: 'websitemelding-uitnodiging-gebruiker', max: 10, windowSeconds: 86400 },
+  /** Over alle klanten samen: een rem als er toch misbruik ontstaat. */
+  websiteUitnodigingTotaal: { bucket: 'websitemelding-uitnodiging-totaal', max: 300, windowSeconds: 86400 },
   dnsCheckPerDomein: { bucket: 'dnscheck-domein', max: 10, windowSeconds: 3600 },
   verificatiemailPerDomein: { bucket: 'verificatiemail-domein', max: 5, windowSeconds: 86400 },
   scanPerDomein: { bucket: 'scan-domein', max: 6, windowSeconds: 86400 },
@@ -56,6 +66,42 @@ export async function hit(q: Queryable, limit: Limit, key: string): Promise<void
     throw new PlatformError('te_veel_verzoeken', 'Te veel pogingen. Probeer het later opnieuw.');
   }
   await q.query('INSERT INTO rate_limit_hit (bucket, key) VALUES ($1, $2)', [limit.bucket, k]);
+}
+
+/** Welke limiet vol zat (bij hitAlle). */
+export class LimietVol extends PlatformError {
+  constructor(public bucket: string) {
+    super('te_veel_verzoeken', 'Te veel pogingen. Probeer het later opnieuw.');
+  }
+}
+
+/**
+ * Meerdere limieten tegelijk en als harde grens: in één transactie, met een advisory lock per bucket (vaste
+ * volgorde, dus geen deadlock), eerst alles tellen en pas wegschrijven als ze allemaal ruimte hebben. Zo kan
+ * een volle limiet (bijv. per gebruiker) een andere (bijv. totaal) niet opmaken, en gaan gelijktijdige
+ * aanvragen er niet samen overheen.
+ */
+export async function hitAlle(pool: pg.Pool, limieten: [Limit, string][]): Promise<void> {
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    for (const b of [...new Set(limieten.map(([l]) => l.bucket))].sort()) await c.query(`SELECT pg_advisory_xact_lock(hashtext('ratelimit:' || $1))`, [b]);
+    for (const [limit, key] of limieten) {
+      const r = await c.query(`SELECT count(*)::int AS n FROM rate_limit_hit WHERE bucket = $1 AND key = $2 AND at > now() - make_interval(secs => $3)`, [
+        limit.bucket,
+        hashKey(key),
+        limit.windowSeconds,
+      ]);
+      if ((r.rows[0]?.n ?? 0) >= limit.max) throw new LimietVol(limit.bucket);
+    }
+    for (const [limit, key] of limieten) await c.query('INSERT INTO rate_limit_hit (bucket, key) VALUES ($1, $2)', [limit.bucket, hashKey(key)]);
+    await c.query('COMMIT');
+  } catch (err) {
+    await c.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    c.release();
+  }
 }
 
 /** Oude tellingen weggooien (door de worker, bijv. elk uur). */

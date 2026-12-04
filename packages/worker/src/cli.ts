@@ -191,19 +191,23 @@ async function safely(what: string, fn: () => Promise<void>): Promise<void> {
 }
 
 let beat: NodeJS.Timeout | undefined;
+/** Bereikbaarheid in een eigen ritme (elke minuut), los van de wachtrij: een lange scan mag een herhaalmeting niet ophouden. */
+let bereikTimer: NodeJS.Timeout | undefined;
 try {
   ctx.log!(
     `Gestart als ${ctx.workerId}${values.eenmalig ? ' (eenmalig)' : `: plant elke ${pause} seconden, kijkt elke ${queuePoll} seconden in de wachtrij`}.`,
   );
   await safely('Hartslag', () => heartbeat(pool, ctx.workerId));
   if (!values.eenmalig) beat = setInterval(() => void safely('Hartslag', () => heartbeat(pool, ctx.workerId)), HEARTBEAT_MS);
+  // Twee rondes tegelijk kan niet: runBereikbaarheid neemt een advisory lock en slaat anders over.
+  if (!values.eenmalig) bereikTimer = setInterval(() => void safely('Bereikbaarheid', bereikbaarheid), 60_000);
   let lastPlan = 0;
   do {
     if (Date.now() - lastPlan >= pause * 1000) {
       lastPlan = Date.now();
       await safely('Plannen', plan);
       await safely('DNS-controle', checkDomains);
-      await safely('Bereikbaarheid', bereikbaarheid);
+      if (values.eenmalig) await safely('Bereikbaarheid', bereikbaarheid);
       await safely('Zwarte lijsten', reputatie);
       await safely('Tweede meting', tweedeMeting);
       await safely('Dreigingsnieuws', nieuws);
@@ -217,5 +221,6 @@ try {
   } while (!stopping);
 } finally {
   if (beat) clearInterval(beat);
+  if (bereikTimer) clearInterval(bereikTimer);
   await pool.end();
 }

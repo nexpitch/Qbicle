@@ -429,7 +429,7 @@ const AGENT_FEITEN: Record<string, string[]> = {
   certificaat: ['tls.uitgever', 'tls.certificaat'],
   website: ['web.https', 'web.headers', 'web.software', 'web.hosting', 'web.adressen'],
   ontdekking: ['dns.websites', 'ct.namen', 'ct.uitgevers'],
-  bereikbaar: ['web.bereikbaar'],
+  bereikbaar: ['web.bereikbaar', 'web.traag'],
   reputatie: ['mail.zwartelijst', 'domein.zwartelijst', 'web.googlewaarschuwing', 'mail.onvindbaar'],
 };
 

@@ -177,7 +177,7 @@ import { MeldingenPage } from './pages/meldingen.tsx';
 import { DatalekAdresBevestigdPage, DatalekkenPage, DatalekkenUitPage, WeekmailAfmeldPage } from './pages/datalekken.tsx';
 import { MailNamensJouPage, MailNamensJouUitPage } from './pages/mailnamensjou.tsx';
 import { dmarcAan, getMailNamensJou } from '@qbicle/platform';
-import { audit as auditLog, datalekcheckInPakket, getLosseAdressen, datalekGratisAan, recenteLekken, datalekAankondiging, datalekBewijs, getDatalekInstelling, datalekLancering, datalekZichtbaar, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden } from '@qbicle/platform';
+import { audit as auditLog, datalekcheckInPakket, getLosseAdressen, datalekGratisAan, recenteLekken, datalekAankondiging, datalekBewijs, getDatalekInstelling, datalekLancering, datalekZichtbaar, datalekBronFromEnv, getDatalekken, getStand, pakketgrens, weekmailAfmelden, afmeldenWebsiteContact } from '@qbicle/platform';
 import { StandPage } from './pages/stand.tsx';
 import { BackupPage, BackupUitPage } from './pages/backup.tsx';
 import { backupAan, backupAdres, getBackupOverzicht, magBackupAdresZien } from '@qbicle/platform';
@@ -210,6 +210,8 @@ import {
 import { JeItPartnerKaart } from './pages/it-partner.tsx';
 import { CloudAssetsSectie, CloudKiezenPage, type CloudKoppelInfo } from './pages/cloud.tsx';
 import { MeldingenKaart, MeldkanalenPage, OntvangerPage } from './pages/meldkanalen.tsx';
+import { WebsiteOntvangerPage } from './pages/websitemelding.tsx';
+import { getWebsiteMelding, websiteMeldingAan } from '@qbicle/platform';
 
 /**
  * De web-app voor klanten (Licht-stijl). Server-side gerenderde pagina's;
@@ -1251,12 +1253,27 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         info={await listMeldkanalen(p, ctx.s.user.id, ctx.org.id)}
         grens={await pakketgrens(p, ctx.org.id, 'meldkanalen')}
         interesse={interesse.rows.map((r) => r.subject)}
+        website={websiteMeldingAan(ctx.org.id) ? await getWebsiteMelding(p, ctx.s.user.id, ctx.org.id).catch(() => null) : null}
       />,
     );
   });
 
   // Ontvanger van een e-mailkanaal: eerst een pagina met een knop, zodat linkscanners in mailprogramma's
   // niet per ongeluk bevestigen of afmelden.
+  // Contactpersoon voor de mail bij een websitestoring: zelfde opzet, eigen codes.
+  for (const soort of ['bevestigen', 'afmelden'] as const) {
+    app.get(`/meldingen/website/${soort}/:token`, (c) => {
+      c.header('X-Robots-Tag', 'noindex');
+      c.header('Referrer-Policy', 'no-referrer');
+      // Na de klik een vaste tekst: geen naam uit de link tonen (die is te vervalsen).
+      return c.html(<WebsiteOntvangerPage soort={soort} token={c.req.param('token')} klaar={c.req.query('klaar') !== undefined} />);
+    });
+  }
+  // Afmelden met één klik vanuit het mailprogramma (RFC 8058, List-Unsubscribe-Post). De code in de link is de toegang.
+  app.post('/meldingen/website/afmelden/:token', async (c) => {
+    const r = await afmeldenWebsiteContact(p, c.req.param('token'));
+    return c.text(r ? 'Afgemeld.' : 'Link niet (meer) geldig.', r ? 200 : 404);
+  });
   for (const soort of ['bevestigen', 'afmelden'] as const) {
     app.get(`/meldingen/${soort}/:token`, (c) => {
       c.header('X-Robots-Tag', 'noindex');
