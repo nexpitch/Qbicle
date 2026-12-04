@@ -8,6 +8,8 @@ import { describeDnsHost, systemHostLookup, type HostLookup } from './dnshost.ts
 import { instructionsFor } from './domains.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
+import { dmarcAan, dmarcKaartVanDomein, dmarcVolgendeStapAan } from './dmarc.ts';
+import { ontvangstAan, zoekOntvangstAdres } from './ontvangst.ts';
 import { kanHercontroleren, oplosGids, type OplosContext, type RapportAdres, type OplosGids } from './oplossen.ts';
 import { hit, LIMITS } from './ratelimit.ts';
 
@@ -397,11 +399,36 @@ async function mxHostsVanDomein(p: Platform, domainId: string): Promise<string[]
   return [...new Set(hosts.filter((h): h is string => Boolean(h)))].sort();
 }
 
+/**
+ * Mail namens jou aan (QBICLE_DMARC + ontvangstadres): de DMARC-uitleg volgt onze eigen controle
+ * op de rapporten in plaats van de klant die zelf te laten doen. Uit: null, dan de gewone uitleg.
+ */
+async function dmarcContext(
+  p: Platform,
+  organizationId: string,
+  a: { domain_id: string | null; domain_name: string | null; verified: boolean },
+  acties: (string | undefined)[],
+  metKaart: boolean,
+): Promise<OplosContext['dmarc']> {
+  if (!dmarcAan() || !ontvangstAan() || !a.domain_id || !a.domain_name || a.domain_name === DEMO_DOMAIN) return null;
+  if (!acties.some((x) => x === 'dmarc-instellen' || x === 'dmarc-aanscherpen')) return null;
+  // Alleen opzoeken: een pagina bekijken maakt geen adres aan (dat gebeurt bij Mail namens jou).
+  const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
+  if (!adres?.actief) return null;
+  // De kaart vraagt live DNS: alleen op de assetpagina van de klant (niet voor de assistent).
+  const volgendeStapAan = dmarcVolgendeStapAan();
+  if (!acties.includes('dmarc-aanscherpen') || !metKaart) return { onsAdres: adres.adres, kaart: null, volgendeStapAan };
+  const kaart = await dmarcKaartVanDomein(p, organizationId, a.domain_id, adres.adres);
+  return { onsAdres: adres.adres, kaart, volgendeStapAan };
+}
+
 export async function getAssetOplossingen(
   p: Platform & { hostLookup?: HostLookup },
   userId: string,
   organizationId: string,
   assetId: string,
+  /** DMARC-kaart met live DNS: alleen de assetpagina in de webapp zet dit aan. */
+  opties: { metDmarcKaart?: boolean } = {},
 ): Promise<AssetOplossingen> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   if (!isUuid(assetId)) throw notFound('Dit asset');
@@ -427,6 +454,8 @@ export async function getAssetOplossingen(
       ? await mxHostsVanDomein(p, a.domain_id)
       : undefined;
 
+  const dmarc = await dmarcContext(p, organizationId, a, open.map((f) => WEIGHTS[f.finding_key]?.action), opties.metDmarcKaart === true);
+
   const scans = findings.length
     ? await many<ScanRow>(
         p.pool,
@@ -444,7 +473,7 @@ export async function getAssetOplossingen(
   for (const f of open) {
     const actionKey = WEIGHTS[f.finding_key]?.action;
     const def = actionKey ? ACTIONS[actionKey] : undefined;
-    const gids = actionKey && def ? oplosGids(f.finding_key, actionKey, { naam, ...dns, ...adressen, titel: def.title, ...(mxHosts ? { mxHosts } : {}) }) : null;
+    const gids = actionKey && def ? oplosGids(f.finding_key, actionKey, { naam, ...dns, ...adressen, titel: def.title, ...(mxHosts ? { mxHosts } : {}), dmarc }) : null;
     perBevinding.set(f.id, {
       gids,
       kanHercontrole: Boolean(a.domain_name && a.domain_name !== DEMO_DOMAIN && a.verified && kanHercontroleren(f.check_key)),

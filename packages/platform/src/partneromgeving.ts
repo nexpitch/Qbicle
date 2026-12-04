@@ -349,7 +349,8 @@ export async function getTeDoen(p: Platform, session: Sessie, partnerOrgId: stri
   const wachtOpScan: TeDoenActie[] = [];
   let zonderStand = 0;
   for (const l of links) {
-    const c = await getChecklist(p, session.user.id, l.client_org_id).catch(() => null);
+    // Geen live DNS per klant in de lijst van de partner (zie getDashboard).
+    const c = await getChecklist(p, session.user.id, l.client_org_id, undefined, { metDmarcKaart: false }).catch(() => null);
     if (!c) {
       zonderStand++;
       continue;

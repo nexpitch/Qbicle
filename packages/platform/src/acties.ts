@@ -327,9 +327,9 @@ async function loadTasks(q: Queryable, organizationId: string): Promise<{ tasks:
  * De checklist van een organisatie. Geef `actions` mee als je het dashboard al
  * hebt opgehaald (scheelt een tweede berekening).
  */
-export async function getChecklist(p: Platform, userId: string, organizationId: string, actions?: DashboardAction[]): Promise<Checklist> {
+export async function getChecklist(p: Platform, userId: string, organizationId: string, actions?: DashboardAction[], opties: { metDmarcKaart?: boolean } = {}): Promise<Checklist> {
   const access = await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
-  const acts = actions ?? (await getDashboard(p, userId, organizationId)).actions;
+  const acts = actions ?? (await getDashboard(p, userId, organizationId, undefined, opties)).actions;
   const { tasks, logs, accepted } = await loadTasks(p.pool, organizationId);
   return { ...buildChecklist(acts, tasks, logs, new Date(), accepted), magBijwerken: can(access, 'bevindingen:accepteren') };
 }

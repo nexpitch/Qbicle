@@ -27,6 +27,9 @@ import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { notFound } from './errors.ts';
 import { platformKeuzeUit, websitePlatform, type PlatformKeuze, type WebsitePlatform } from './websiteplatform.ts';
 import { authorize, isUuid } from './organizations.ts';
+import { dmarcAan, dmarcKaartVanDomein } from './dmarc.ts';
+import type { DmarcKaart } from './dmarckaart.ts';
+import { ontvangstAan, zoekOntvangstAdres } from './ontvangst.ts';
 import { bepaalKritiek, hostVan, scoreContextAan, systeemAdressen, type KritiekReden } from './bedrijfscontext.ts';
 
 /**
@@ -696,7 +699,12 @@ const ACTIVITY_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   'bevinding.geaccepteerd': () => 'Een bevinding is geaccepteerd',
 };
 
-export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, organizationId: string, now = new Date()): Promise<Dashboard> {
+/**
+ * `metDmarcKaart`: de DMARC-actie volgt onze eigen controle (live DNS, zie dmarcActieUitControle).
+ * Standaard uit: alleen Overzicht en Acties in de webapp zetten het aan. API, partnerportaal,
+ * weekmail, stand-pdf en assistent doen zo geen live DNS en een trage nameserver houdt daar niets op.
+ */
+export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, organizationId: string, now = new Date(), opties: { metDmarcKaart?: boolean } = {}): Promise<Dashboard> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   const base = `/o/${organizationId}`;
   const trendStart = new Date(now.getTime() - TREND_WEEKS * 7 * DAY);
@@ -894,6 +902,9 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
     // (Erik 3-12-2026). Alleen op gewicht kon een "Mag wachten" boven een "Nu doen" staan,
     // bijvoorbeeld een lek dat actief misbruikt wordt maar weinig weegt.
     .sort((x, y) => ACTIE_VOLGORDE[x.level] - ACTIE_VOLGORDE[y.level] || y.weight - x.weight);
+
+  if (opties.metDmarcKaart === true) await dmarcActieUitControle(p, organizationId, actions, domeinenVanActie.get('dmarc-aanscherpen'));
+  actions.sort((x, y) => ACTIE_VOLGORDE[x.level] - ACTIE_VOLGORDE[y.level] || y.weight - x.weight);
 
   // Stand per domein: zwaarste actie die over een asset van dat domein gaat.
   const domeinRijen = await many<{ id: string; name: string; verified_at: Date | null }>(
@@ -1587,4 +1598,48 @@ export async function getBedrijfskern(p: Pick<Platform, 'pool'>, userId: string,
     naarDirect: met.band.key === 'direct' && zonder.band.key !== 'direct',
     gijzelsoftware: met.bandRaisedByRansomware,
   };
+}
+
+/**
+ * Mail namens jou aan: de actie "DMARC strenger zetten" volgt onze eigen controle op de rapporten
+ * (Erik 4-12-2026). Kijken we nog mee en hoeft er niets, dan is het ter info ("Wij kijken mee"),
+ * geen aandachtspunt. Het gewicht in het getal blijft: nog niet beschermd is niet in orde.
+ * Bij meerdere domeinen telt het domein waar nu iets moet gebeuren.
+ */
+/** Meer domeinen met deze actie: de gewone tekst. */
+const DMARC_KAART_MAX_DOMEINEN = 5;
+
+async function dmarcActieUitControle(
+  p: Pick<Platform, 'pool'> & { dns?: Platform['dns'] },
+  organizationId: string,
+  actions: DashboardAction[],
+  domeinIds: Set<string> | undefined,
+): Promise<void> {
+  const actie = actions.find((a) => a.key === 'dmarc-aanscherpen');
+  const dns = p.dns;
+  if (!actie || !domeinIds?.size || !dns || !dmarcAan() || !ontvangstAan()) return;
+  const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
+  if (!adres?.actief) return;
+  const doms = [...domeinIds];
+  // Veel domeinen: de gewone tekst (anders bezet één dashboard de databaseverbindingen).
+  if (doms.length > DMARC_KAART_MAX_DOMEINEN) return;
+  // Eén tegelijk (maximaal één opvraging per organisatie) en samen binnen één tijdgrens: een trage
+  // nameserver mag het dashboard niet ophouden.
+  const tot = Date.now() + 2000;
+  const kaarten: DmarcKaart[] = [];
+  for (const id of doms) {
+    const rest = tot - Date.now();
+    if (rest <= 0) return;
+    const k = await dmarcKaartVanDomein({ pool: p.pool, dns }, organizationId, id, adres.adres, rest);
+    if (!k) return;
+    kaarten.push(k);
+  }
+  // Niet gecontroleerd bij één van de domeinen: dan de gewone tekst (nooit "in orde").
+  if (!kaarten.length || kaarten.length < doms.length) return;
+  const volgorde = ['vraag', 'instellen', 'kan', 'meekijken-aanzetten', 'wacht'] as const;
+  const k = [...kaarten].sort((x, y) => volgorde.indexOf(x.soort) - volgorde.indexOf(y.soort))[0]!;
+  actie.title = k.titel;
+  actie.why = k.zin;
+  actie.forWho = k.forWho;
+  if (k.info) actie.level = 'info';
 }

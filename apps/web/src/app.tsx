@@ -630,7 +630,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     const [d, b, access] = await Promise.all([
-      getDashboard(p, ctx.s.user.id, ctx.org.id),
+      getDashboard(p, ctx.s.user.id, ctx.org.id, undefined, { metDmarcKaart: true }),
       getBilling(p, ctx.s.user.id, ctx.org.id).catch(() => null),
       resolveAccess(p.pool, ctx.s.user.id, ctx.org.id),
     ]);
@@ -712,7 +712,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       <ActiesPage
         user={ctx.user}
         org={ctx.org}
-        c={await getChecklist(p, ctx.s.user.id, ctx.org.id)}
+        c={await getChecklist(p, ctx.s.user.id, ctx.org.id, undefined, { metDmarcKaart: true })}
         indeling={leesIndeling(c.req.query('indeling'))}
         filter={leesActiesFilter({ onderdeel: c.req.query('onderdeel'), urgentie: c.req.query('urgentie'), wie: c.req.query('wie') })}
       />,
@@ -840,7 +840,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const [a, opl] = await Promise.all([
       getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
-      getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
+      getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset'), { metDmarcKaart: true }),
     ]);
     if (!can(ctx.access, 'scans:starten')) for (const o of opl.perBevinding.values()) o.kanHercontrole = false;
     // Nagemaakte domeinen: de keuze "van ons / niet van ons" staat ook bij de bevinding zelf.

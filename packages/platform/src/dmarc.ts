@@ -26,6 +26,8 @@ import { PlatformError } from './errors.ts';
 import { ontvangstAan, ontvangstAdres, registreerVerwerker, type VerwerkerContext, type VerwerkResultaat } from './ontvangst.ts';
 import { authorize } from './organizations.ts';
 import { bewaarDkimSelectors, dkimNamenVan, type DkimNaam } from './dkimselector.ts';
+import { dmarcKaart, type DmarcKaart } from './dmarckaart.ts';
+import { dmarcTestStand } from './dmarc-teststand.ts';
 
 /**
  * Mail namens jou (DMARC). Zie docs/mail-namens-jou.md.
@@ -116,10 +118,19 @@ export interface OpslagUitkomst {
   nieuweAfzenders: { sleutel: string; naam: string; aantal: number }[];
 }
 
+/** Langer dan dit beslaat een echt rapport niet (meestal 1 dag, soms een week). */
+export const MAX_RAPPORTDAGEN = 10;
+
 /** Sla één rapport op (idempotent op rapporteur + rapport-id). */
 export async function slaRapportOp(p: Platform, organisatieId: string, r: DmarcRapport): Promise<OpslagUitkomst | null> {
   const d = await domeinVoor(p, organisatieId, r.domein);
   if (!d) return null;
+  // Periode in de toekomst, omgekeerd of onwaarschijnlijk lang: nagemaakt of kapot, niet opslaan
+  // (zou anders nooit opgeruimd worden en voor altijd meetellen).
+  const DAG_MS = 86_400_000;
+  if (r.eind.getTime() > Date.now() + DAG_MS || r.begin.getTime() > r.eind.getTime() || r.eind.getTime() - r.begin.getTime() > MAX_RAPPORTDAGEN * DAG_MS) {
+    return { nieuw: false, domein: d.name, rijen: 0, nieuweAfzenders: [] };
+  }
   const ptr = await ptrVoor(
     p,
     r.rijen.map((x) => x.ip),
@@ -263,6 +274,10 @@ export interface DomeinDmarc {
   berichten: number;
   rapporten: number;
   rapporteurs: string[];
+  /** Zoveel verschillende partijen stuurden rapporten (voor "kan veilig" minstens twee). */
+  aantalRapporteurs: number;
+  /** Wanneer ons ontvangstadres is aangemaakt (null = er is er geen). */
+  adresSinds: Date | null;
   laatsteRapport: Date | null;
   /**
    * Handtekening (DKIM): uitkomst van de laatste controle en de extra namen die we kennen
@@ -280,7 +295,137 @@ export interface MailNamensJou {
   meetdagen: number;
 }
 
-async function dmarcRecords(p: Platform, domein: string): Promise<{ status: 'ok'; records: string[] } | { status: 'mislukt' }> {
+/** Wanneer het ontvangstadres van de organisatie van domein $1 is aangemaakt (SQL-deel). */
+const ADRES_SINDS = `(SELECT oa.aangemaakt_at FROM ontvangst_adres oa JOIN domain dd ON dd.organization_id = oa.organization_id WHERE dd.id = $1 AND oa.dienst = 'dmarc')`;
+/** Rapporten over een periode in de toekomst zijn nagemaakt of kapot: die tellen nergens mee. */
+const GELDIG = `r.begin_at <= now() AND r.eind_at <= now() + interval '1 day'`;
+/**
+ * Een begindatum, maar nooit vóór ons adres bestond en nooit meer dan 2 dagen vóór we het eerste
+ * rapport echt ontvingen (de begindatum kiest de afzender zelf, het ontvangstmoment niet). Geen rapporten = NULL (niet de aanmaakdatum:
+ * dan zouden we "al weken meegekeken" zeggen zonder iets gemeten te hebben).
+ */
+const begrensd = (minimum: string) =>
+  `CASE WHEN ${minimum} IS NULL THEN NULL ELSE greatest(${minimum}, min(r.ontvangen_at) - interval '2 days', ${ADRES_SINDS}) END`;
+
+/**
+ * De DMARC-kaart van één domein voor dashboard en assetpagina (zie dmarckaart.ts). De DNS wordt
+ * live gelezen, dus: kort bewaard, en na `timeoutMs` geven we op (null = de gewone tekst; niet
+ * gecontroleerd is nooit "in orde"). Een antwoord op "is dit van jullie?" wist de bewaarde kaart.
+ */
+const kaartCache = new Map<string, { at: number; kaart: DmarcKaart | null }>();
+const KAART_CACHE_MS = 60_000;
+const lopend = new Map<string, { gen: string; bezig: Promise<DmarcKaart | null> }>();
+const MAX_LOPEND = 4;
+/** Eén organisatie (met trage nameservers) houdt nooit alle plekken bezet. */
+const MAX_LOPEND_PER_ORG = 1;
+/** Verhoogd bij elk antwoord van de klant: een opvraging die al liep, schrijft dan niets meer terug. */
+const generatie = new Map<string, number>();
+let generatieAlles = 0;
+const generatieVan = (domainId: string) => `${generatieAlles}.${generatie.get(domainId) ?? 0}`;
+/**
+ * Per proces: bij meerdere processen ziet een ander proces een antwoord pas na hooguit een minuut.
+ * Verlopen regels ruimen we op zodra de lijst groot wordt.
+ */
+function bewaar(sleutel: string, kaart: DmarcKaart | null): void {
+  if (kaartCache.size >= 2000) {
+    const grens = Date.now() - KAART_CACHE_MS;
+    for (const [k, v] of kaartCache) if (v.at < grens) kaartCache.delete(k);
+    if (kaartCache.size >= 2000) kaartCache.clear();
+  }
+  kaartCache.set(sleutel, { at: Date.now(), kaart });
+}
+
+/**
+ * "Deze stap kan nu veilig" alleen met QBICLE_DMARC_VOLGENDE_STAP=aan (standaard uit). Rapporten
+ * komen van buiten en de afzender ervan controleren we nog niet (securityreview PR 205). Uit: bij
+ * "alles klopt" de gewone kaart, waarin de IT-partner zelf meekijkt.
+ */
+export function dmarcVolgendeStapAan(env: NodeJS.ProcessEnv = process.env): boolean {
+  // Hard uit in de code tot we alleen gecontroleerde rapporteurs tellen (docs/mail-namens-jou.md,
+  // punt 4). Alleen de tests zetten `dmarcTestStand` om (geen omgevingsvariabele), zodat de kaart al getest is.
+  if (!RAPPORTEURS_GECONTROLEERD && !dmarcTestStand.volgendeStapLos) return false;
+  return (env.QBICLE_DMARC_VOLGENDE_STAP ?? '').trim().toLowerCase() === 'aan';
+}
+/** Pas op true als rapporteurs alleen nog tellen met gecontroleerde rapportmail van een bekende ontvanger. */
+const RAPPORTEURS_GECONTROLEERD = false;
+
+export async function dmarcKaartVanDomein(
+  p: Pick<Platform, 'pool' | 'dns'>,
+  organizationId: string,
+  domainId: string,
+  onsAdres: string,
+  timeoutMs = 2000,
+): Promise<DmarcKaart | null> {
+  const sleutel = `${organizationId}:${domainId}:${onsAdres}`;
+  const hit = kaartCache.get(sleutel);
+  if (hit && Date.now() - hit.at < KAART_CACHE_MS) return hit.kaart;
+  // Lopende opvraging voor hetzelfde domein: daarop wachten in plaats van een tweede te starten.
+  // Zo hoopt werk bij een trage nameserver zich niet op per paginaweergave.
+  const loopt = lopend.get(sleutel);
+  // Een opvraging van vóór een antwoord van de klant loopt nog: niet erop wachten (oud resultaat) en
+  // ook geen tweede starten (anders omzeilt om-en-om antwoorden en verversen de grenzen hieronder).
+  if (loopt && loopt.gen !== generatieVan(domainId)) return null;
+  let bezig = loopt?.bezig;
+  // Over alle organisaties heen hooguit zoveel opvragingen tegelijk: daarboven de gewone tekst.
+  if (!bezig && (lopend.size >= MAX_LOPEND || [...lopend.keys()].filter((k) => k.startsWith(`${organizationId}:`)).length >= MAX_LOPEND_PER_ORG)) return null;
+  if (!bezig) {
+    const gen = generatieVan(domainId);
+    const bewaarAls = (kaart: DmarcKaart | null) => {
+      if (generatieVan(domainId) === gen) bewaar(sleutel, kaart);
+    };
+    // Het domein altijd binnen de eigen organisatie opzoeken: deze functie is exporteerbaar.
+    bezig = one<{ id: string; name: string; bevestigd: boolean }>(
+      p.pool,
+      'SELECT id, name::text AS name, verified_at IS NOT NULL AS bevestigd FROM domain WHERE id = $1 AND organization_id = $2',
+      [domainId, organizationId],
+    )
+      .then((d) => (d ? domeinDmarc(p, d, onsAdres) : null))
+      .then((uit) => {
+        if (!uit) return null;
+        const kaart = dmarcKaart({ ...uit, volgendeStapAan: dmarcVolgendeStapAan() });
+        // "Ter info" (lager in de lijst) pas als we de rapporten vertrouwen: zolang de afzender van
+        // rapportmail niet gecontroleerd wordt, houdt de actie haar niveau (alleen de tekst verandert).
+        if (kaart && !dmarcVolgendeStapAan()) kaart.info = false;
+        // Ook "niet gecontroleerd" bewaren we (kort): anders vraagt elke weergave de DNS opnieuw.
+        bewaarAls(kaart);
+        return kaart;
+      })
+      .catch(() => {
+        bewaarAls(null);
+        return null;
+      })
+      .finally(() => {
+        if (lopend.get(sleutel)?.bezig === bezig) lopend.delete(sleutel);
+      });
+    lopend.set(sleutel, { gen, bezig });
+  }
+  let timer: NodeJS.Timeout | undefined;
+  const opgegeven = new Promise<null>((klaar) => {
+    timer = setTimeout(() => {
+      // Te traag: tot de opvraging klaar is, en daarna een minuut, de gewone tekst.
+      if (!kaartCache.has(sleutel) || Date.now() - kaartCache.get(sleutel)!.at >= KAART_CACHE_MS) bewaar(sleutel, null);
+      klaar(null);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([bezig, opgegeven]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Voor tests en na een antwoord van de klant. */
+export function vergeetDmarcKaart(domainId?: string): void {
+  if (!domainId) {
+    kaartCache.clear();
+    generatieAlles++;
+    return;
+  }
+  generatie.set(domainId, (generatie.get(domainId) ?? 0) + 1);
+  for (const k of kaartCache.keys()) if (k.split(':')[1] === domainId) kaartCache.delete(k);
+}
+
+async function dmarcRecords(p: Pick<Platform, 'dns'>, domein: string): Promise<{ status: 'ok'; records: string[] } | { status: 'mislukt' }> {
   try {
     return { status: 'ok', records: await p.dns.resolveTxt(`_dmarc.${domein}`, domein) };
   } catch {
@@ -293,82 +438,96 @@ export async function getMailNamensJou(p: Platform, userId: string, organisatieI
   const adres = ontvangstAan() ? await ontvangstAdres(p.pool, organisatieId, 'dmarc') : null;
   const domeinen = await many<{ id: string; name: string; bevestigd: boolean }>(p.pool, 'SELECT id, name, verified_at IS NOT NULL AS bevestigd FROM domain WHERE organization_id = $1 ORDER BY verified_at IS NULL, name', [organisatieId]);
   const uit: DomeinDmarc[] = [];
-  for (const d of domeinen) {
-    const [dns, stats, afz, dkimNamen, dkimRun] = await Promise.all([
-      dmarcRecords(p, d.name),
-      one<{ eerste: Date | null; laatste: Date | null; rapporten: number; rapporteurs: string[] | null }>(
-        p.pool,
-        `SELECT min(begin_at) AS eerste, max(eind_at) AS laatste, count(*)::int AS rapporten,
-                (array_agg(DISTINCT rapporteur))[1:5] AS rapporteurs
-           FROM dmarc_rapport WHERE domain_id = $1`,
-        [d.id],
-      ),
-      many<{ sleutel: string; naam: string; soort: AfzenderSoort; bekend: boolean; oordeel: Oordeel | null; eerst_gezien: Date; aantal: number; geslaagd: number; geweigerd: number; in_spam: number; week_mis: number; ips: string[] }>(
-        p.pool,
-        `SELECT a.sleutel, a.naam, a.soort, a.bekend, a.oordeel, a.eerst_gezien,
-                coalesce(sum(r.aantal), 0)::int AS aantal,
-                coalesce(sum(r.aantal) FILTER (WHERE r.geslaagd), 0)::int AS geslaagd,
-                coalesce(sum(r.aantal) FILTER (WHERE NOT r.geslaagd AND r.behandeling = 'reject'), 0)::int AS geweigerd,
-                coalesce(sum(r.aantal) FILTER (WHERE NOT r.geslaagd AND r.behandeling = 'quarantine'), 0)::int AS in_spam,
-                coalesce(sum(r.aantal) FILTER (WHERE NOT r.geslaagd AND r.eind_at > now() - interval '7 days'), 0)::int AS week_mis,
-                coalesce((array_agg(DISTINCT host(r.bron_ip)))[1:5], '{}') AS ips
-           FROM dmarc_afzender a
-           LEFT JOIN dmarc_rij r ON r.domain_id = a.domain_id AND r.afzender = a.sleutel AND r.eind_at > now() - make_interval(days => $2)
-          WHERE a.domain_id = $1
-          GROUP BY a.sleutel, a.naam, a.soort, a.bekend, a.oordeel, a.eerst_gezien
-         HAVING coalesce(sum(r.aantal), 0) > 0 OR a.oordeel IS NOT NULL
-          ORDER BY coalesce(sum(r.aantal), 0) DESC LIMIT 100`,
-        [d.id, WACHTDAGEN],
-      ),
-      dkimNamenVan(p.pool, d.id),
-      one<{ outcome: string }>(
-        p.pool,
-        `SELECT c.outcome FROM check_run c JOIN scan s ON s.id = c.scan_id
-          WHERE s.domain_id = $1 AND c.check_key = 'mail.dkim' AND s.status = 'klaar'
-          ORDER BY s.created_at DESC LIMIT 1`,
-        [d.id],
-      ),
-    ]);
-    // Sinds wanneer zien de rapporten het beleid dat nu in DNS staat? (voor de wachttijd tussen stappen)
-    const p_nu = dns.status === 'ok' ? (dns.records.map((r) => r.match(/(?:^|;)\s*p\s*=\s*(none|quarantine|reject)/i)?.[1]?.toLowerCase()).find(Boolean) ?? null) : null;
-    const sinds = p_nu
-      ? await one<{ sinds: Date | null }>(
-          p.pool,
-          `SELECT min(begin_at) AS sinds FROM dmarc_rapport WHERE domain_id = $1 AND beleid_p = $2
-              AND begin_at > coalesce((SELECT max(eind_at) FROM dmarc_rapport WHERE domain_id = $1 AND beleid_p IS DISTINCT FROM $2), '-infinity')`,
-          [d.id, p_nu],
-        )
-      : undefined;
-    const afzenders: AfzenderRegel[] = afz.map((a) => {
-      const stand: AfzenderStand = { sleutel: a.sleutel, naam: a.naam, soort: a.soort, bekend: a.bekend, aantal: a.aantal, geslaagd: a.geslaagd, oordeel: a.oordeel, eerstGezien: a.eerst_gezien, instellen: null };
-      return { ...stand, instellen: instellenVoor(a.sleutel), status: afzenderStatus(stand), soortLabel: SOORT_LABEL[a.soort] ?? 'onbekend', geweigerd: a.geweigerd, inSpam: a.in_spam, ips: a.ips };
-    });
-    const plan = adres
-      ? maakPlan({ domein: d.name, dns, onsAdres: adres.adres, eersteRapport: stats?.eerste ?? null, beleidSinds: sinds?.sinds ?? null, afzenders })
-      : maakPlan({ domein: d.name, dns, onsAdres: 'rapport-adres-staat-uit@invalid', eersteRapport: null, beleidSinds: null, afzenders: [] });
-    uit.push({
-      domainId: d.id,
-      domein: d.name,
-      bevestigd: d.bevestigd,
-      plan,
-      afzenders,
-      onbekendDezeWeek: afz.filter((a) => a.week_mis > 0 && a.oordeel !== 'van_ons' && a.oordeel !== 'niet_van_ons').length,
-      berichten: afz.reduce((s, a) => s + a.aantal, 0),
-      rapporten: stats?.rapporten ?? 0,
-      rapporteurs: stats?.rapporteurs ?? [],
-      laatsteRapport: stats?.laatste ?? null,
-      dkim: {
-        stand: dkimRun?.outcome === 'ok' || dkimRun?.outcome === 'finding' ? 'gevonden' : dkimRun?.outcome === 'unknown' ? 'onbekend' : 'niet_gecontroleerd',
-        namen: dkimNamen,
-      },
-    });
-  }
+  for (const d of domeinen) uit.push(await domeinDmarc(p, d, adres?.adres ?? null));
   return {
     adres: adres?.adres ?? null,
     laatstOntvangen: adres?.laatstOntvangen ?? null,
     domeinen: uit,
     onbekendDezeWeek: uit.filter((d) => d.bevestigd).reduce((s, d) => s + d.onbekendDezeWeek, 0),
     meetdagen: WACHTDAGEN,
+  };
+}
+
+/**
+ * De stand van één domein: DNS nu, de rapporten van de afgelopen weken en het stappenplan.
+ * Geen autorisatie hier: de aanroeper controleert de rechten. `onsAdres` null = het
+ * ontvangstadres staat uit; dan rekenen we zonder rapporten.
+ */
+async function domeinDmarc(p: Pick<Platform, 'pool' | 'dns'>, d: { id: string; name: string; bevestigd: boolean }, onsAdres: string | null): Promise<DomeinDmarc> {
+  const [dns, stats, afz, dkimNamen, dkimRun] = await Promise.all([
+    dmarcRecords(p, d.name),
+    // Rapporten komen van buiten en kunnen nagemaakt zijn: een begindatum vóór ons adres bestond,
+    // of in de toekomst, telt niet mee voor hoe lang we al meekijken.
+    one<{ eerste: Date | null; laatste: Date | null; rapporten: number; rapporteurs: string[] | null; aantal_rapporteurs: number; adres_sinds: Date | null }>(
+      p.pool,
+      `SELECT ${begrensd('min(r.begin_at)')} AS eerste,
+              max(r.eind_at) AS laatste, count(*)::int AS rapporten,
+              (array_agg(DISTINCT r.rapporteur))[1:5] AS rapporteurs,
+              count(DISTINCT r.rapporteur)::int AS aantal_rapporteurs,
+              ${ADRES_SINDS} AS adres_sinds
+         FROM dmarc_rapport r WHERE r.domain_id = $1 AND ${GELDIG}`,
+      [d.id],
+    ),
+    many<{ sleutel: string; naam: string; soort: AfzenderSoort; bekend: boolean; oordeel: Oordeel | null; eerst_gezien: Date; aantal: number; geslaagd: number; geweigerd: number; in_spam: number; week_mis: number; ips: string[] }>(
+      p.pool,
+      `SELECT a.sleutel, a.naam, a.soort, a.bekend, a.oordeel, a.eerst_gezien,
+              coalesce(sum(r.aantal), 0)::int AS aantal,
+              coalesce(sum(r.aantal) FILTER (WHERE r.geslaagd), 0)::int AS geslaagd,
+              coalesce(sum(r.aantal) FILTER (WHERE NOT r.geslaagd AND r.behandeling = 'reject'), 0)::int AS geweigerd,
+              coalesce(sum(r.aantal) FILTER (WHERE NOT r.geslaagd AND r.behandeling = 'quarantine'), 0)::int AS in_spam,
+              coalesce(sum(r.aantal) FILTER (WHERE NOT r.geslaagd AND r.eind_at > now() - interval '7 days'), 0)::int AS week_mis,
+              coalesce((array_agg(DISTINCT host(r.bron_ip)))[1:5], '{}') AS ips
+         FROM dmarc_afzender a
+         LEFT JOIN dmarc_rij r ON r.domain_id = a.domain_id AND r.afzender = a.sleutel AND r.eind_at > now() - make_interval(days => $2) AND r.eind_at <= now() + interval '1 day'
+        WHERE a.domain_id = $1
+        GROUP BY a.sleutel, a.naam, a.soort, a.bekend, a.oordeel, a.eerst_gezien
+       HAVING coalesce(sum(r.aantal), 0) > 0 OR a.oordeel IS NOT NULL
+        ORDER BY coalesce(sum(r.aantal), 0) DESC LIMIT 100`,
+      [d.id, WACHTDAGEN],
+    ),
+    dkimNamenVan(p.pool, d.id),
+    one<{ outcome: string }>(
+      p.pool,
+      `SELECT c.outcome FROM check_run c JOIN scan s ON s.id = c.scan_id
+        WHERE s.domain_id = $1 AND c.check_key = 'mail.dkim' AND s.status = 'klaar'
+        ORDER BY s.created_at DESC LIMIT 1`,
+      [d.id],
+    ),
+  ]);
+  // Sinds wanneer zien de rapporten het beleid dat nu in DNS staat? (voor de wachttijd tussen stappen)
+  const p_nu = dns.status === 'ok' ? (dns.records.map((r) => r.match(/(?:^|;)\s*p\s*=\s*(none|quarantine|reject)/i)?.[1]?.toLowerCase()).find(Boolean) ?? null) : null;
+  const sinds = p_nu
+    ? await one<{ sinds: Date | null }>(
+        p.pool,
+        `SELECT ${begrensd('min(r.begin_at)')} AS sinds FROM dmarc_rapport r WHERE r.domain_id = $1 AND r.beleid_p = $2 AND ${GELDIG}
+            AND r.begin_at > coalesce((SELECT max(x.eind_at) FROM dmarc_rapport x WHERE x.domain_id = $1 AND x.beleid_p IS DISTINCT FROM $2 AND x.eind_at <= now() + interval '1 day'), '-infinity')`,
+        [d.id, p_nu],
+      )
+    : undefined;
+  const afzenders: AfzenderRegel[] = afz.map((a) => {
+    const stand: AfzenderStand = { sleutel: a.sleutel, naam: a.naam, soort: a.soort, bekend: a.bekend, aantal: a.aantal, geslaagd: a.geslaagd, oordeel: a.oordeel, eerstGezien: a.eerst_gezien, instellen: null };
+    return { ...stand, instellen: instellenVoor(a.sleutel), status: afzenderStatus(stand), soortLabel: SOORT_LABEL[a.soort] ?? 'onbekend', geweigerd: a.geweigerd, inSpam: a.in_spam, ips: a.ips };
+  });
+  const plan = onsAdres
+    ? maakPlan({ domein: d.name, dns, onsAdres, eersteRapport: stats?.eerste ?? null, beleidSinds: sinds?.sinds ?? null, afzenders })
+    : maakPlan({ domein: d.name, dns, onsAdres: 'rapport-adres-staat-uit@invalid', eersteRapport: null, beleidSinds: null, afzenders: [] });
+  return {
+    domainId: d.id,
+    domein: d.name,
+    bevestigd: d.bevestigd,
+    plan,
+    afzenders,
+    onbekendDezeWeek: afz.filter((a) => a.week_mis > 0 && a.oordeel !== 'van_ons' && a.oordeel !== 'niet_van_ons').length,
+    berichten: afz.reduce((s, a) => s + a.aantal, 0),
+    rapporten: stats?.rapporten ?? 0,
+    rapporteurs: stats?.rapporteurs ?? [],
+    aantalRapporteurs: stats?.aantal_rapporteurs ?? 0,
+    adresSinds: stats?.adres_sinds ?? null,
+    laatsteRapport: stats?.laatste ?? null,
+    dkim: {
+      stand: dkimRun?.outcome === 'ok' || dkimRun?.outcome === 'finding' ? 'gevonden' : dkimRun?.outcome === 'unknown' ? 'onbekend' : 'niet_gecontroleerd',
+      namen: dkimNamen,
+    },
   };
 }
 
@@ -385,6 +544,7 @@ export async function beoordeelAfzender(p: Platform, actor: Actor & { userId: st
     [organisatieId, domainId, sleutel, oordeel, actor.userId],
   );
   if (!r.rowCount) throw new PlatformError('niet_gevonden', 'Deze afzender kennen we niet.');
+  vergeetDmarcKaart(domainId);
   await audit(p.pool, actor, { organizationId: organisatieId, action: 'dmarc.afzender_beoordeeld', subject: domainId, detail: { sleutel, oordeel } });
 }
 

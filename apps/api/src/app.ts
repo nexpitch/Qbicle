@@ -2064,6 +2064,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/organisaties/:org/mail-namens-jou/afzender', requireUser, async (c) => {
     if (!dmarcAan()) throw new PlatformError('niet_gevonden', 'Mail namens jou staat nog niet aan.');
     const b = await body(c, schemas.dmarcOordeel);
+    await hit(p.pool, LIMITS.dmarcOordeelPerGebruiker, user(c).userId);
     await beoordeelAfzender(p, user(c), param(c, 'org'), b.domainId, b.sleutel, b.oordeel === 'terug' ? null : b.oordeel);
     return c.json({ ok: true });
   });
