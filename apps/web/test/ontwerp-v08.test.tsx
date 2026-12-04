@@ -44,6 +44,11 @@ describe('Layout laadt de laag alleen met de vlag', () => {
     expect(h).toContain('data-ontwerp="v08"');
     expect(h.indexOf('/static/v08.css')).toBeGreaterThan(h.indexOf('/static/qbicle.css'));
   });
+  it('met vlag ook in het partnerportaal (stap 3)', () => {
+    process.env.QBICLE_ONTWERP_V08 = 'aan';
+    const h = String(<Layout title="Klanten" user={{ email: 'a@b.nl' }} partner={{ id: 'partner-1', name: 'Omgeving IT' }}>x</Layout>);
+    expect(h).toContain('/static/v08.css');
+  });
   it('met vlag maar zonder organisatie (openbare pagina): oude stijl', () => {
     process.env.QBICLE_ONTWERP_V08 = 'aan';
     expect(html()).not.toContain('/static/v08.css');
@@ -62,7 +67,7 @@ describe('v08.css volgt de ontwerpregels', () => {
     for (const lvl of ['crit', 'warn', 'ok', 'info']) expect(css).toContain(`.stand .ring-meter.lvl-${lvl} { stroke: var(--vp-`);
   });
   it('regels voor de plaat gelden alleen binnen .stand (raakt geen andere pagina\'s)', () => {
-    const losse = css.split('\n').filter((r) => /^\s*\.(stand-|kerncijfers|ring)/.test(r));
+    const losse = css.split('\n').filter((r) => /^\s*\.(stand-|kerncijfers|ring|kpi-main|kpis)/.test(r));
     expect(losse).toEqual([]);
   });
 });

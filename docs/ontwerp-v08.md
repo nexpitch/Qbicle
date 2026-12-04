@@ -21,10 +21,16 @@ Lokaal bekijken: zet `QBICLE_ONTWERP_V08=aan` in `.env` en start `bash scripts/k
 1. **Thema en verhaalplaat (gemerged, PR 195).** Extra stijllaag `apps/web/src/static/v08.css`, laadt ná `qbicle.css`
    als de vlag aan staat. Geen andere opbouw of tekst, dus elke pagina, elk filter en elke recente functie krijgt
    vanzelf de nieuwe stijl. Het urgentieblok op Overzicht (`.stand`) wordt de donkere verhaalplaat.
-2. **Overzicht in de indeling van demo v2.** Groet met "Qbicle kijkt mee", band "Vandaag voor je gedaan",
+2. **Overzicht in de indeling van demo v2 (gemerged, PR 197).** Groet met "Qbicle kijkt mee", band "Vandaag voor je gedaan",
    open acties als één verdeelde balk. Onderdelen in `apps/web/src/pages/overzicht-v08.tsx`, zie hieronder.
-3. **Partnerportaal.**
-4. **Openbare pagina's en website** (aanmelden, gratis check, status) in Nachtglas.
+3. **Partnerportaal.** Dezelfde vlag geldt ook voor een IT-partner (`aan`, of het id van de partner in de lijst).
+   Alle partnerpagina's krijgen de v0.8-stijl; de drie kerncijfers op "Je klanten" worden één donkere plaat met
+   glasvakken (zelfde tinten en contrast als de verhaalplaat), en het urgentiegetal per klant wordt groot en dun.
+   Alleen CSS, geen andere opbouw. Lokaal bekijken met voorbeelddata: `scripts/partnerportaal-demo.ts`.
+4. **Website in Nachtglas** (`apps/website/index.html`, het klikbare concept, niet de live Wix-site): de
+   Nachtglas-laag, nieuwe hero met het product in perspectief en de sectie "Elke dag, ook als jij slaapt" uit
+   website v0.8, overgezet op de nieuwste versie (7 dagen proef, wereldbol in het domeinveld, "Voor groepen"
+   blijft in het menu). Openbare platformpagina's (aanmelden, gratis check, status) volgen apart.
 5. **Vlag standaard aan**, oude regels uit `qbicle.css` halen en `docs/designsysteem.md` bijwerken.
 
 ## Wat v0.8 verandert (stap 1)
@@ -67,4 +73,4 @@ Lokaal bekijken: zet `QBICLE_ONTWERP_V08=aan` in `.env` en start `bash scripts/k
   ernaast en opent "Wat is er veranderd".
 - Zonder vlag, of als de bewakingsgegevens ontbreken, blijft het overzicht precies zoals het was.
 
-Voor/na-screenshots: projectmap `ontwerp-v08/stap1/` en `ontwerp-v08/stap2/`.
+Voor/na-screenshots: projectmap `ontwerp-v08/stap1/`, `stap2/`, `stap3/` en `stap4/`.

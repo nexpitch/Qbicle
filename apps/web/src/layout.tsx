@@ -80,8 +80,8 @@ export function Layout(props: {
 }) {
   const { user, org } = props;
   const kq = kopQuery(org, props.partner);
-  // Ontwerp v0.8 stap 1: alleen in de klantomgeving (pagina's van een organisatie), achter de vlag.
-  const v08 = ontwerpV08Aan(org?.id);
+  // Ontwerp v0.8: klantomgeving (stap 1) en partnerportaal (stap 3), achter de vlag. Openbare pagina's nog niet.
+  const v08 = ontwerpV08Aan(org?.id ?? props.partner?.id);
   const link = (href: string, label: string, key: string, cls?: string) => (
     <a href={href} class={cls} aria-current={props.active === key ? 'page' : undefined}>
       {label}

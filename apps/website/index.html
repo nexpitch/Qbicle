@@ -10,7 +10,7 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="description" content="Qbicle laat in één overzicht zien wat er van je bedrijf aan het internet hangt, wat er mis is en wat je eerst doet. Gratis check in een minuut.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@200;300;400;500;600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
 /* Layout v0.4: één scherm = één boodschap. Hero met één zin, één getal (voorbeeldresultaat) en één knop;
    daarna "wat we bewaken" (Nacht-band met isometrische kaart), "zo helpen we", pakketten, partners.
@@ -460,12 +460,184 @@ footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-to
 
 .vpulse .btn-primary{background:var(--salie);border-color:var(--salie);color:var(--nacht)}
 </style>
+<style>
+/* ===== Nachtglas v0.8 (2-12-2026, gekozen door Erik) =====
+   Laag bovenop v0.7: de homepage wordt één doorlopende Nacht-ruimte met licht van rechtsboven,
+   glasvlakken en grote dunne cijfers. Salie alleen voor de hoofdknop. De check-flow blijft licht.
+   Contrast: tekst op glas krijgt altijd een donkere vulling van minstens 60%, zodat 4,5:1 ook op het lichtste punt van het verloop haalt. */
+:root{
+  --ng-glass:rgba(255,255,255,.055); --ng-glass-2:rgba(255,255,255,.08); --ng-line:rgba(255,255,255,.11);
+  --ng-fg:#EAF3F2; --ng-mut:#A9C0C8; --ng-ok:#9FDDB4; --ng-warn:#F4C77F; --ng-crit:#FFA3AC; --ng-unk:#C5D2D8;
+}
+h1{font-weight:600;letter-spacing:-.035em}
+h2{font-weight:600;letter-spacing:-.028em}
+.eyebrow{text-transform:none;letter-spacing:0;font-size:14px;font-weight:600}
+
+/* De kop zweeft nu boven de Nacht-ruimte */
+header.site{background:rgba(10,34,51,.94);backdrop-filter:saturate(1.5) blur(16px);-webkit-backdrop-filter:saturate(1.5) blur(16px)}
+.mainnav button,.mainnav a{font-weight:500}
+
+/* Homepage = één ruimte. Tokens binnen #v-home omgezet naar donker, zodat alle bestaande onderdelen meegaan. */
+#v-home{
+  --paper:var(--ng-glass); --canvas:transparent; --text:var(--ng-fg); --muted:var(--ng-mut); --border:var(--ng-line); --mist:var(--ng-glass);
+  --petrol:#A9D6A0; --ok:var(--ng-ok); --ok-soft:rgba(159,221,180,.13); --warn:var(--ng-warn); --warn-soft:rgba(244,199,127,.13);
+  --crit:var(--ng-crit); --crit-soft:rgba(255,163,172,.13); --unk:var(--ng-unk); --unk-soft:rgba(197,210,216,.11);
+  --info:#9DC4E6; --info-soft:rgba(157,196,230,.13); --beta:#CBC5FA; --beta-soft:rgba(157,149,224,.2);
+  --shadow:0 30px 60px -30px rgba(0,0,0,.6);
+  color:var(--ng-fg); position:relative; isolation:isolate;
+  background:
+    radial-gradient(1100px 700px at 88% -6%,rgba(3,77,108,.95),transparent 70%),
+    radial-gradient(700px 500px at 75% 22%,rgba(72,191,184,.13),transparent 70%),
+    radial-gradient(900px 900px at -10% 60%,rgba(15,53,80,.9),transparent 70%),
+    radial-gradient(900px 700px at 100% 85%,rgba(3,77,108,.45),transparent 70%),
+    var(--nacht);
+}
+#v-home::before{content:"";position:absolute;inset:0 0 auto;height:1100px;z-index:-1;opacity:.07;pointer-events:none;background:
+  repeating-linear-gradient(30deg,#fff 0 1px,transparent 1px 52px),repeating-linear-gradient(150deg,#fff 0 1px,transparent 1px 52px);
+  -webkit-mask:linear-gradient(180deg,#000,transparent);mask:linear-gradient(180deg,#000,transparent)}
+#v-home :focus-visible{outline-color:var(--aqua)}
+#v-home a{color:var(--ng-fg)}
+#v-home .dark,#v-home .bg-canvas,#v-home .vpulse,#v-home .hero{background:transparent}
+#v-home section{border-top:0!important}
+#v-home .lead{color:var(--ng-mut)}
+#v-home .eyebrow{color:var(--salie)}
+#v-home h1,#v-home h2,#v-home h3{color:#fff}
+
+/* Knoppen op donker: salie is de enige gevulde knop */
+#v-home .btn-primary{background:var(--salie);border-color:var(--salie);color:var(--nacht)}
+#v-home .btn-primary:hover{background:var(--salie-hover);border-color:var(--salie-hover)}
+#v-home .btn-ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}
+#v-home .btn-ghost:hover{background:rgba(255,255,255,.07);border-color:#fff}
+#v-home .textlink{color:#fff}
+.btn{font-weight:600;border-radius:11px}
+
+/* Hero */
+.ng-hero .wrap{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);padding-block:84px 150px}
+.ng-hero::after{display:none}
+.ng-hero h1{font-size:clamp(40px,5.6vw,72px);line-height:1.0;max-width:12.5ch}
+.ng-kick{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--salie)}
+.ng-kick i{width:7px;height:7px;border-radius:50%;background:var(--salie);box-shadow:0 0 0 4px rgba(169,214,160,.18)}
+#v-home .addr{background:rgba(255,255,255,.07);border:1px solid var(--ng-line);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:none}
+#v-home .addr:focus-within{border-color:var(--aqua);box-shadow:0 0 0 4px rgba(72,191,184,.25)}
+#v-home .addr .pre{color:var(--ng-mut)}
+#v-home .addr input{color:#fff}
+#v-home .addr input::placeholder{color:#8FA9B2}
+.addr-hint{color:var(--ng-mut)}
+
+.ng-shot{position:relative;perspective:1700px;min-width:0}
+.ng-device{transform:rotateY(-15deg) rotateX(6deg) rotateZ(.8deg);transform-origin:left center;border-radius:18px;
+  background:linear-gradient(160deg,rgba(18,58,82,.96),rgba(10,34,51,.98));border:1px solid rgba(255,255,255,.13);
+  box-shadow:0 60px 100px -40px rgba(0,0,0,.75),inset 0 1px 0 rgba(255,255,255,.08);padding:16px;transition:transform .9s var(--ease,cubic-bezier(.2,.7,.2,1))}
+.ng-shot:hover .ng-device{transform:rotateY(-9deg) rotateX(3deg)}
+.ng-dbar{display:flex;gap:6px;align-items:center;margin-bottom:12px;font-family:var(--f-mono);font-size:12px;color:var(--ng-mut)}
+.ng-dbar i{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.18)}
+.ng-dbar span:first-of-type{margin-left:10px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ng-dbar .tag-demo{color:var(--ng-mut);border-color:rgba(255,255,255,.3);letter-spacing:.02em;text-transform:none}
+.ng-dgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ng-t{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:12px 13px;min-width:0}
+.ng-t small{display:block;font-size:12px;color:var(--ng-mut)}
+.ng-t b{display:block;font:300 44px/1 var(--f-display);letter-spacing:-.04em;margin:8px 0 6px;color:#fff}
+.ng-t b em{font-style:normal;font-size:18px;color:var(--ng-mut);letter-spacing:0}
+.ng-t .dl{font-size:12px;color:var(--ng-ok)}
+.ng-t .dl.m{color:var(--ng-mut)}
+.ng-t.wide{grid-column:1/-1}
+.ng-rows{list-style:none;margin:6px 0 0;padding:0}
+.ng-rows li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid rgba(255,255,255,.07);font-size:13.5px}
+.ng-rows li:first-child{border-top:0}
+.ng-float{position:absolute;background:rgba(14,46,66,.72);border:1px solid rgba(255,255,255,.17);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);border-radius:16px;padding:14px 18px;box-shadow:0 30px 60px -20px rgba(0,0,0,.6);color:#fff}
+.ng-float.f1{left:-44px;bottom:-96px;min-width:230px}
+.ng-float.f1 small{font-size:12.5px;color:var(--ng-mut)}
+.ng-float.f1 b{display:flex;align-items:baseline;gap:12px;font:200 68px/1 var(--f-display);letter-spacing:-.045em;margin-top:6px}
+.ng-float.f1 b span{font:500 15px/1 var(--f-ui);color:var(--ng-ok);letter-spacing:0}
+.ng-float.f2{right:-10px;top:-18px;display:flex;align-items:center;gap:10px;font-size:13.5px}
+.ng-pulse{width:8px;height:8px;border-radius:50%;background:var(--ng-ok);position:relative;flex:none}
+.ng-pulse::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--ng-ok);opacity:0;animation:ngp 2.4s infinite}
+@keyframes ngp{0%{transform:scale(.6);opacity:.8}100%{transform:scale(1.9);opacity:0}}
+@media (max-width:960px){
+  .ng-hero .wrap{grid-template-columns:1fr;padding-block:48px 64px}
+  .ng-device{transform:none!important;padding:12px}
+  .ng-shot{perspective:none}
+  .ng-float.f1{position:relative;left:auto;bottom:auto;margin:-26px 12px 0 auto;width:max-content}
+  .ng-float.f2{right:8px;top:-14px;font-size:12.5px}
+}
+@media (max-width:520px){.ng-dgrid{grid-template-columns:1fr 1fr}.ng-dgrid .ng-t:nth-child(3){display:none}.ng-rows li .pill{font-size:11px}}
+
+/* Elke dag voor je bezig */
+.ng-day{padding-block:40px 96px}
+.ng-clock{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:20px}
+.ng-line{list-style:none;margin:0;padding:24px;border-radius:22px;background:var(--ng-glass);border:1px solid var(--ng-line);display:grid;gap:0}
+.ng-line li{display:grid;grid-template-columns:64px 14px minmax(0,1fr);column-gap:14px;padding:12px 0;position:relative}
+.ng-line li::before{content:"";grid-column:2;grid-row:1/3;width:10px;height:10px;border-radius:50%;margin-top:6px;border:2px solid var(--ng-mut);background:var(--nacht)}
+.ng-line li::after{content:"";position:absolute;left:calc(64px + 14px + 6px);top:30px;bottom:-12px;width:2px;background:var(--ng-line)}
+.ng-line li:last-child::after{display:none}
+.ng-line time{grid-column:1;grid-row:1/3;font:500 14px var(--f-mono);color:var(--ng-mut);padding-top:2px}
+.ng-line b{grid-column:3;font-family:var(--f-display);font-weight:600;color:#fff}
+.ng-line span{grid-column:3;color:var(--ng-mut);font-size:15px}
+.ng-line li.hit::before{border-color:var(--ng-warn);background:var(--ng-warn);box-shadow:0 0 0 5px rgba(244,199,127,.16)}
+.ng-line li:last-child::before{border-color:var(--ng-ok);background:var(--ng-ok)}
+.ng-stats{display:grid;gap:12px;align-content:start}
+.ng-stats div{padding:20px 22px;border-radius:18px;background:linear-gradient(160deg,rgba(3,77,108,.5),rgba(255,255,255,.03));border:1px solid var(--ng-line)}
+.ng-stats b{display:block;font:200 56px/1 var(--f-display);letter-spacing:-.04em;color:#fff}
+.ng-stats span{display:block;color:var(--ng-mut);font-size:15px;margin-top:8px}
+@media (max-width:900px){.ng-clock{grid-template-columns:1fr}.ng-line{padding:16px}.ng-line li{grid-template-columns:52px 14px minmax(0,1fr);column-gap:10px}.ng-line li::after{left:calc(52px + 10px + 6px)}}
+
+/* Drie antwoorden en bewaken */
+#v-home .answer{border-top-color:rgba(255,255,255,.25)}
+#v-home .answer .q{color:var(--salie);font-family:var(--f-ui);font-size:14px}
+#v-home .asset{background:var(--ng-glass);border-color:var(--ng-line);transition:border-color .2s,background .2s}
+#v-home .asset:hover{border-color:rgba(169,214,160,.45);background:var(--ng-glass-2)}
+#v-home .asset .ex{color:#9DBFCD}
+#v-home .w-nu{color:#C8EBC1;background:rgba(169,214,160,.16)}
+#v-home .w-later{color:#C5D2D8;background:transparent;border-color:rgba(255,255,255,.3)}
+#v-home .legend,#v-home .note-dark{color:var(--ng-mut)}
+
+/* Kwetsbaarheden-puls als glasplaat */
+#v-home .vpulse .wrap{background:rgba(0,0,0,.2);border:1px solid var(--ng-line);border-radius:24px;padding:32px;margin-block:8px 0}
+#v-home .pulse-num{font-weight:200;font-size:clamp(52px,6vw,76px);letter-spacing:-.04em}
+@media (max-width:700px){#v-home .vpulse .wrap{padding:22px 18px;border-radius:18px;margin-inline:16px;width:auto}}
+
+/* Hulp, meldingen en assistent */
+#v-home .hl .ic{background:rgba(169,214,160,.12);color:var(--salie)}
+#v-home .feed{background:rgba(0,0,0,.22);border:1px solid var(--ng-line)}
+#v-home .msg{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08)}
+#v-home .msg b,#v-home .msg .dom{color:#fff}
+#v-home .msg .src{background:#12405A}
+
+/* Eerlijk en labels */
+#v-home .never-list svg{color:var(--salie)}
+#v-home .labels,#v-home .plan,#v-home .groups-line,#v-home .trial-box{background:var(--ng-glass);border-color:var(--ng-line);box-shadow:none}
+
+/* Pakketten */
+#v-home .bill{background:rgba(255,255,255,.06);border-color:var(--ng-line)}
+#v-home .bill button[aria-pressed="true"]{background:#fff;color:var(--nacht)}
+#v-home .plan.feat{border:1px solid rgba(169,214,160,.55);background:linear-gradient(170deg,rgba(3,77,108,.55),rgba(255,255,255,.04));box-shadow:0 40px 80px -40px rgba(0,0,0,.6)}
+#v-home .price b{font-weight:300;font-size:48px;letter-spacing:-.04em;color:#fff}
+#v-home .plan li svg{color:var(--salie)}
+#v-home .cmp-scroll{background:rgba(10,34,51,.6);border-color:var(--ng-line)}
+#v-home .cmp thead th{background:#0F2C3F;color:#fff}
+#v-home .cmp th[scope=row]{background:#0C2637;color:var(--ng-fg)}
+#v-home .cmp .hl{background:rgba(169,214,160,.07)}
+#v-home .cmp thead th.hl{background:#1A3D45}
+#v-home .cmp .n{color:#7F98A2}
+
+/* Partners, FAQ, slot */
+#v-home .partner{background:linear-gradient(160deg,rgba(15,53,80,.9),rgba(255,255,255,.03));border:1px solid var(--ng-line)}
+#v-home .partner .lead{color:var(--ng-mut)!important}
+#v-home .partner li svg{color:var(--salie)}
+#v-home .faq summary{color:#fff}
+#v-home .faq summary::after{color:var(--salie)}
+#v-home .final{background:radial-gradient(600px 300px at 90% 0%,rgba(72,191,184,.2),transparent 70%),linear-gradient(160deg,#0F3550,#0A2233);border:1px solid var(--ng-line)}
+footer{margin-top:0;border-top:1px solid rgba(255,255,255,.07)}
+#v-home + #v-check{border-top:0}
+#v-home{padding-bottom:96px}
+
+</style>
 
 <a class="skip" href="#inhoud">Naar de inhoud</a>
 
 <div class="demo-strip">
   <div class="wrap">
-    <span>Websiteconcept v0.4 · klikbaar ontwerp met voorbeelddata, nog niet gepubliceerd</span>
+    <span>Websiteconcept v0.8 Nachtglas · klikbaar ontwerp met voorbeelddata, nog niet gepubliceerd</span>
     <nav aria-label="Ontwerpweergaven">
       <button data-go="home">Website</button>
       <button data-go="check">Gratis check</button>
@@ -481,7 +653,7 @@ footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-to
     <button class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="mainnav">Menu</button>
     <nav class="mainnav" id="mainnav" aria-label="Hoofdmenu">
       <button data-go="home" data-then="bewaken">Wat we bewaken</button>
-      <button data-go="home" data-then="hulp">Zo werkt het</button>
+      <button data-go="home" data-then="elkedag">Zo werkt het</button>
       <button data-go="home" data-then="pakketten">Pakketten</button>
       <button data-go="groepen">Voor groepen</button>
       <button data-go="home" data-then="partners">IT-partners</button>
@@ -496,35 +668,62 @@ footer .bottom{grid-column:1/-1;border-top:1px solid var(--line-dark);padding-to
 <!-- ===================== HOME ===================== -->
 <div class="view" id="v-home" hidden>
 
-<section class="hero">
+<section class="hero ng-hero">
   <div class="wrap">
     <div class="hero-copy">
-      <span class="launch"><b>Januari 2027</b>Qbicle start. Doe nu al de gratis check.</span>
-      <h1>Zie wat er van je bedrijf <em>aan het internet hangt</em>, en wat je eerst moet doen.</h1>
-      <p class="lead">Domeinen, e-mail, websites, servers en clouddiensten. Qbicle zoekt het op, houdt het in de gaten en zegt in gewone taal wat er moet gebeuren.</p>
+      <p class="ng-kick"><i aria-hidden="true"></i>Qbicle start in januari 2027. Doe nu al de gratis check.</p>
+      <h1>Weet wat er van je bedrijf aan internet hangt.</h1>
+      <p class="lead">Domeinen, e-mail, websites, servers en clouddiensten. Qbicle zoekt het op, houdt het elke dag in de gaten en zegt in gewone taal wat je eerst moet doen.</p>
       <form class="addr" data-check-form novalidate>
         <span class="pre" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18"/></svg></span>
         <label class="sr" for="dom-home">Domeinnaam van je bedrijf</label>
         <input id="dom-home" name="domein" type="text" inputmode="url" autocomplete="url" placeholder="jouwbedrijf.nl">
-        <button class="btn btn-salie" type="submit">Doe de gratis check <span class="arrow" aria-hidden="true">→</span></button>
+        <button class="btn btn-salie" type="submit">Doe de gratis check</button>
       </form>
       <p class="addr-err" role="alert" hidden></p>
       <p class="addr-hint">Gratis, binnen een minuut en zonder wachtwoorden. We kijken alleen naar wat openbaar is.</p>
     </div>
-
-    <figure class="result" style="margin:0" aria-label="Voorbeeld van een uitkomst">
-      <div class="beam" aria-hidden="true"></div>
-      <div class="result-head"><span class="dom">vandijk-techniek.example</span><span class="tag-demo">Voorbeeld</span></div>
-      <div class="bignum"><b>14</b><span>onderdelen van dit bedrijf zijn bereikbaar vanaf internet</span></div>
-      <p class="sentence"><strong>3 daarvan</strong> moeten deze week worden opgepakt. Dit zijn ze:</p>
-      <ul class="rlist">
-        <li><div><b>VPN-inlogpagina met een bekend lek</b><small>vpn.vandijk-techniek.example</small></div><span class="pill p-att">Aandacht nodig</span></li>
-        <li><div><b>Iedereen kan mailen uit jullie naam</b><small>vandijk-techniek.example · DMARC ontbreekt</small></div><span class="pill p-att">Aandacht nodig</span></li>
-        <li><div><b>Vergeten testsite op oude WordPress</b><small>test.vandijk-techniek.example</small></div><span class="pill p-risk">Mogelijk risico</span></li>
-        <li><div><b>Microsoft 365-instellingen</b><small>Te zien na koppeling, alleen lezen</small></div><span class="pill p-unk">Niet gecontroleerd</span></li>
-      </ul>
-      <figcaption class="result-foot"><span>Niet gecontroleerd telt nooit als in orde.</span><span>Gecontroleerd 30 nov 2026, 13:20</span></figcaption>
+    <figure class="ng-shot" aria-label="Voorbeeld van het Qbicle-overzicht van een bedrijf" style="margin:0">
+      <div class="ng-device">
+        <div class="ng-dbar"><i></i><i></i><i></i><span>vandijk-techniek.example</span><span class="tag-demo">Voorbeeld</span></div>
+        <div class="ng-dgrid">
+          <div class="ng-t"><small>Urgentie</small><b class="num">64</b><span class="dl">13 lager dan vorige week</span></div>
+          <div class="ng-t"><small>Gevonden</small><b class="num">14</b><span class="dl m">onderdelen online</span></div>
+          <div class="ng-t"><small>In beeld</small><b class="num">5<em> van 7</em></b><span class="dl m">2 nog niet gecontroleerd</span></div>
+          <div class="ng-t wide"><small>Deze week oppakken</small>
+            <ul class="ng-rows">
+              <li><span>VPN-inlogpagina met een bekend lek</span><span class="pill p-att">Aandacht nodig</span></li>
+              <li><span>Iedereen kan mailen uit jullie naam</span><span class="pill p-att">Aandacht nodig</span></li>
+              <li><span>Vergeten testsite op oude WordPress</span><span class="pill p-risk">Mogelijk risico</span></li>
+              <li><span>Microsoft 365-instellingen</span><span class="pill p-unk">Niet gecontroleerd</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="ng-float f2"><span class="ng-pulse" aria-hidden="true"></span>Laatst gecontroleerd 12 minuten geleden</div>
+      <div class="ng-float f1"><small>Urgentie Van Dijk Techniek</small><b><span class="sr">van 77 naar </span>64<span>↓ 13</span></b></div>
+      <figcaption class="sr">Niet gecontroleerd telt nooit als in orde.</figcaption>
     </figure>
+  </div>
+</section>
+
+<section class="ng-day" id="elkedag" aria-labelledby="elkedag-h">
+  <div class="wrap">
+    <div class="sec-head"><span class="eyebrow">Elke dag, ook als jij slaapt</span><h2 id="elkedag-h">Security hoort bij je bedrijf, net als verkopen en maken.</h2><p class="lead">Elke dag lees je over een nieuwe hack. Jij hoeft dat nieuws niet bij te houden. Qbicle kijkt elke dag of het jou raakt, en zegt het alleen als het ertoe doet.</p></div>
+    <div class="ng-clock">
+      <ol class="ng-line" aria-label="Een gewone dag met Qbicle (voorbeeld)">
+        <li><time>02:00</time><b>Nachtcontrole</b><span>Certificaten, domeinen en mailinstellingen nagelopen.</span></li>
+        <li><time>06:30</time><b>Nieuws over lekken</b><span>Nieuwe lekken van vannacht vergeleken met de software die bij jou draait.</span></li>
+        <li class="hit"><time>07:40</time><b>Het raakt je VPN</b><span>Eén melding, met een tekst voor je IT-partner. Verder niets.</span></li>
+        <li><time>11:15</time><b>Nieuw adres gevonden</b><span>shop.vandijk-techniek.example staat sinds vanochtend online. Is het van jullie?</span></li>
+        <li><time>16:00</time><b>Opgelost en bevestigd</b><span>Je IT-partner werkte de VPN bij. Wij controleerden het opnieuw. Je urgentie daalt.</span></li>
+      </ol>
+      <div class="ng-stats">
+        <div><b class="num">7</b><span>dagen per week bewaakt</span></div>
+        <div><b class="num">1</b><span>melding als het jou raakt, in plaats van honderd nieuwsberichten</span></div>
+        <div><b class="num">0</b><span>wachtwoorden nodig om te beginnen</span></div>
+      </div>
+    </div>
   </div>
 </section>
 
