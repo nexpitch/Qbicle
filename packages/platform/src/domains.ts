@@ -644,7 +644,9 @@ export async function confirmEmailVerification(p: Platform, token: string, actor
     const d = await one<{ name: string; organization_id: string; verified_at: Date | null }>(
       q,
       `UPDATE domain SET verified_at = COALESCE(verified_at, now()), verification_method = COALESCE(verification_method, 'email'),
-              verified_by = COALESCE(verified_by, $2), verification_checked_at = now()
+              verified_by = COALESCE(verified_by, $2),
+              -- Een mail ververst nooit DNS-bewijs: bij dns-txt telt alleen de TXT-controle (datalekcheck, Search Console).
+              verification_checked_at = CASE WHEN verification_method = 'dns-txt' THEN verification_checked_at ELSE now() END
         WHERE id = $1 RETURNING name, organization_id, verified_at`,
       [ch.domain_id, ch.created_by],
     );

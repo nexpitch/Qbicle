@@ -197,6 +197,7 @@ import {
   SEARCH_CONSOLE_SCOPES,
   searchConsoleFoutMelding,
   searchConsoleSleutel,
+  searchConsoleZichtbaar,
   GraphFout,
   leesM365VoorOrganisatie,
   appsToegangAan,
@@ -1690,7 +1691,13 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.get('/organisaties/:org/koppelingen', requireUser, async (c) => {
     const org = param(c, 'org');
     await authorize(p.pool, user(c).userId, org, 'org:lezen');
-    return c.json({ testmodus: true, pakket: await huidigPakket(org), koppelingen: koppelingen.lijst(org) });
+    let standen = koppelingen.lijst(org);
+    // Search Console (echte koppeling): alleen eigendommen van domeinen met actueel DNS-bewijs.
+    if (echteKoppelingAan('google-search-console', org) && standen.some((x) => x.searchConsole)) {
+      const domeinen = await actueelDnsBewezenDomeinen(p.pool, org);
+      standen = standen.map((x) => searchConsoleZichtbaar(x, domeinen));
+    }
+    return c.json({ testmodus: true, pakket: await huidigPakket(org), koppelingen: standen });
   });
   v1.post('/organisaties/:org/koppelingen/:koppeling/starten', requireUser, inPakket('koppelingen'), async (c) => {
     const org = param(c, 'org');

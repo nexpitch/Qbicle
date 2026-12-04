@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { beoordeelCloud } from './google/cloud.ts';
 import { testRuwCloud, testRuwWorkspace, TEST_NU } from './google/testmodus.ts';
 import { beoordeelWorkspace } from './google/workspace.ts';
-import { beoordeelSearchConsole, searchConsoleTestBevindingen, searchConsoleTestRuw, type SearchConsoleUitkomst } from './google/searchconsole.ts';
+import { beoordeelSearchConsole, hoortBij, searchConsoleBevindingen, searchConsoleTestBevindingen, searchConsoleTestRuw, type SearchConsoleUitkomst } from './google/searchconsole.ts';
 import type { MailbeschermingRegel } from './google/mailbescherming.ts';
 import { inPakket, vindKoppeling, type Koppeling, type KoppelingId, type VoorbeeldBevinding } from './catalogus.ts';
 import { beoordeelAws, testRuwAws } from './cloud/aws.ts';
@@ -163,6 +163,21 @@ function testBevindingen(k: Koppeling, cloud: CloudUitkomst | null): VoorbeeldBe
   const u = k.id === 'google-workspace' ? beoordeelWorkspace(testRuwWorkspace(), TEST_NU) : cloud;
   if (!u) return structuredClone(k.voorbeeldBevindingen);
   return u.bevindingen.map(({ urgentie, titel, actie }) => ({ urgentie, titel, actie }));
+}
+
+/**
+ * Google Search Console: alleen tonen wat hoort bij domeinen met actueel DNS-bewijs. Vervalt of verhuist een
+ * domein, dan verdwijnt de eerder gelezen uitkomst meteen, overal waar standen getoond of teruggegeven worden
+ * (het serviceaccount is gedeeld door alle klanten). Andere koppelingen blijven ongemoeid.
+ */
+export function searchConsoleZichtbaar(s: KoppelingStand, domeinen: string[]): KoppelingStand {
+  if (s.id !== 'google-search-console' || !s.searchConsole) return s;
+  const eigendommen = s.searchConsole.eigendommen.filter((e) => hoortBij(e.eigendom, domeinen));
+  if (eigendommen.length === s.searchConsole.eigendommen.length) return s;
+  const searchConsole: SearchConsoleUitkomst = { ...s.searchConsole, eigendommen };
+  if (eigendommen.length) return { ...s, searchConsole, bevindingen: searchConsoleBevindingen(searchConsole) };
+  const melding = 'Er is geen domein meer met een actueel DNS-bewijs. Bevestig je domein via DNS en klik op Controleren.';
+  return { ...s, status: 'fout', melding, bevindingen: [], searchConsole: { ...searchConsole, leeg: melding } };
 }
 
 export class KoppelingenTeststand {

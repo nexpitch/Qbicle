@@ -128,3 +128,27 @@ describe('Search Console: redenen per onderdeel', () => {
     expect(JSON.stringify(u)).not.toContain('project_number');
   });
 });
+
+describe('Search Console: zichtbaarheid en gegokte voorpagina', () => {
+  it('eigendom van een domein zonder actueel DNS-bewijs verdwijnt uit de stand', async () => {
+    const { searchConsoleZichtbaar, KoppelingenTeststand } = await import('../src/teststand.ts');
+    const t = new KoppelingenTeststand();
+    t.starten('o1', 'google-search-console', 'mkb', 'a@b.nl');
+    const s = t.testToestemming('o1', 'google-search-console', 'gelukt');
+    expect(searchConsoleZichtbaar(s, ['voorbeeld.nl'])).toBe(s);
+    const weg = searchConsoleZichtbaar(s, []);
+    expect(weg.searchConsole!.eigendommen).toEqual([]);
+    expect(weg.bevindingen).toEqual([]);
+    expect(weg.status).toBe('fout');
+  });
+
+  it('domeineigendom zonder bekende website: niet gecontroleerd als Google beide adressen niet kent', () => {
+    const ruw: ScRuw = {
+      overgeslagen: [],
+      eigendommen: [{ site: { siteUrl: 'sc-domain:voorbeeld.nl', permissionLevel: 'siteRestrictedUser' }, voorpagina: 'https://www.voorbeeld.nl/', voorpaginaGegokt: true, inspectie: { verdict: 'NEUTRAL', coverageState: 'URL is unknown to Google' }, sitemaps: [], zoekresultaten: null, fouten: [] }],
+    };
+    const index = beoordeelSearchConsole(ruw).eigendommen[0]!.punten.find((x) => x.key === 'index')!;
+    expect(index.stand).toBe('niet');
+    expect(index.zin).toMatch(/^Niet gecontroleerd/);
+  });
+});

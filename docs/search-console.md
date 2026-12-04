@@ -82,7 +82,10 @@ Alleen de opdrachtregel, zonder klantomgeving:
   andere eigendommen (`overgeslagen`) gaat nooit naar de klant of in de opslag. Hooguit eens per 20 seconden per organisatie.
 - Alleen domeinen met actueel DNS-bewijs tellen (securityreview PR 206, zelfde regel als de datalekcheck: TXT-record
   de afgelopen 3 dagen nog gezien, `actueelDnsBewezenDomeinen`). Een mailbox op het domein bewijst niet dat iemand
-  namens het bedrijf mag lezen. Ook bij het tonen filteren we op die domeinen, dus een vervallen domein verdwijnt meteen. Daarnaast max. 30 controles per organisatie per dag (`LIMITS.searchConsolePerOrg`).
+  namens het bedrijf mag lezen, en een bevestigingsmail ververst het DNS-bewijs nooit (`confirmEmailVerification`). Ook bij
+  het tonen (detailpagina, overzicht, API-lijst) filteren we op die domeinen (`searchConsoleZichtbaar`), dus een vervallen domein verdwijnt meteen.
+- Domeineigendom zonder bekende website: we inspecteren www en daarna het kale domein. Kent Google geen van beide, dan
+  staat de voorpagina op "niet gecontroleerd", nooit op "niet in de index". Daarnaast max. 30 controles per organisatie per dag (`LIMITS.searchConsolePerOrg`).
 - Fouten van Google worden één zin in gewone taal; de tekst van Google zelf tonen we niet. In het log staat alleen de
   soort fout (`[searchconsole] … geen_recht (403)`), nooit de tekst of iets van de sleutel.
 - Sleutel: altijd als pad naar een bestand in `./geheim`, nooit de JSON zelf in `.env` (komt dan in `docker inspect`).

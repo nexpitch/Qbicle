@@ -104,8 +104,10 @@ describe.skipIf(!hasDb)('Google Search Console koppelen (echte route achter de v
     expect(((await (await json(`${base()}/controleren`, {})).json()) as any).status).toBe('actief');
     await p.pool.query(`UPDATE domain SET verification_checked_at = now() - interval '10 days' WHERE organization_id = $1`, [org]);
     try {
-      // De eerder gelezen uitkomst is niet meer zichtbaar zodra het bewijs verlopen is.
+      // De eerder gelezen uitkomst is nergens meer zichtbaar zodra het bewijs verlopen is: pagina, overzicht en API.
       expect(await (await page(`/o/${org}/koppelingen/google-search-console`)).text()).not.toContain('Volgens Google staat de voorpagina');
+      const lijst = (await (await web.request(`/api/v1/organisaties/${org}/koppelingen`, { headers: { cookie } })).json()) as any;
+      expect(JSON.stringify(lijst)).not.toContain('sc-domain:voorbeeld.nl');
       klok.mockReturnValue(t0 + 90_000);
       const r = await json(`${base()}/controleren`, {});
       expect(r.status).toBe(409); // al actief: opnieuw lezen mislukt met een melding, oude uitkomst niet bijgewerkt

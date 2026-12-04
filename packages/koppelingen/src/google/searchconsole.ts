@@ -59,6 +59,8 @@ export interface ScInspectie {
 export interface ScEigendomRuw {
   site: ScSite;
   voorpagina: string;
+  /** Domeineigendom zonder bekende website: we probeerden www en zonder www. */
+  voorpaginaGegokt?: boolean;
   inspectie: ScInspectie | null;
   sitemaps: ScSitemap[] | null;
   /** Totalen van de afgelopen 28 dagen (Googles meting), of null als niet te lezen. */
@@ -116,12 +118,27 @@ export async function leesSearchConsole(client: GoogleClient, opts: { domeinen: 
   const eigendommen: ScEigendomRuw[] = [];
   for (const site of eigen.slice(0, 10)) {
     const enc = encodeURIComponent(site.siteUrl);
-    const voorpagina = voorpaginaVan(site.siteUrl, opts.websites ?? []);
+    let voorpagina = voorpaginaVan(site.siteUrl, opts.websites ?? []);
+    const gegokt = site.siteUrl.startsWith('sc-domain:') && !(opts.websites ?? []).some((w) => {
+      const h = eigendomHost(w);
+      const d = eigendomHost(site.siteUrl);
+      return h === d || h === `www.${d}`;
+    });
     const fouten: ScEigendomRuw['fouten'] = [];
     let inspectie: ScInspectie | null = null;
+    const inspecteer = async (url: string) =>
+      (await client.post<{ inspectionResult?: { indexStatusResult?: ScInspectie } }>(INSPECT, { inspectionUrl: url, siteUrl: site.siteUrl, languageCode: 'nl' })).inspectionResult?.indexStatusResult ?? null;
     try {
-      const r = await client.post<{ inspectionResult?: { indexStatusResult?: ScInspectie } }>(INSPECT, { inspectionUrl: voorpagina, siteUrl: site.siteUrl, languageCode: 'nl' });
-      inspectie = r.inspectionResult?.indexStatusResult ?? null;
+      inspectie = await inspecteer(voorpagina);
+      // Gegokt en Google kent www niet: probeer het adres zonder www (één extra inspectie).
+      if (gegokt && inspectie && inspectie.verdict !== 'PASS' && !inspectie.lastCrawlTime) {
+        const kaal = `https://${eigendomHost(site.siteUrl)}/`;
+        const tweede = await inspecteer(kaal);
+        if (tweede && (tweede.verdict === 'PASS' || tweede.lastCrawlTime)) {
+          inspectie = tweede;
+          voorpagina = kaal;
+        }
+      }
       if (!inspectie) fouten.push({ onderdeel: 'Voorpagina in Google', reden: 'Google gaf geen uitkomst terug.' });
     } catch (e) {
       fouten.push({ onderdeel: 'Voorpagina in Google', reden: redenVan(e) });
@@ -143,7 +160,7 @@ export async function leesSearchConsole(client: GoogleClient, opts: { domeinen: 
     } catch (e) {
       fouten.push({ onderdeel: 'Zoekresultaten', reden: redenVan(e) });
     }
-    eigendommen.push({ site, voorpagina, inspectie, sitemaps, zoekresultaten, fouten });
+    eigendommen.push({ site, voorpagina, ...(gegokt ? { voorpaginaGegokt: true } : {}), inspectie, sitemaps, zoekresultaten, fouten });
   }
   return { eigendommen, overgeslagen };
 }
@@ -198,6 +215,8 @@ export function beoordeelSearchConsole(ruw: ScRuw): SearchConsoleUitkomst {
     const i = e.inspectie;
     if (!i) {
       punten.push({ key: 'index', titel: 'Voorpagina in Google', stand: 'niet', zin: 'Niet gecontroleerd: Google gaf over de voorpagina geen antwoord.', uitleg: fout('Voorpagina in Google') ?? 'Niet gecontroleerd betekent niet dat het in orde is.' });
+    } else if (e.voorpaginaGegokt && i.verdict !== 'PASS' && !i.lastCrawlTime) {
+      punten.push({ key: 'index', titel: 'Voorpagina in Google', stand: 'niet', zin: `Niet gecontroleerd: we weten niet zeker op welk adres de voorpagina van ${host(e.site.siteUrl)} staat, en Google kent het adres dat we probeerden niet.`, uitleg: 'Niet gecontroleerd betekent niet dat het in orde is. Staat de website op een ander adres, voeg die dan toe als asset in Qbicle.' });
     } else if (i.verdict === 'PASS') {
       const gelezen = datum(i.lastCrawlTime);
       punten.push({ key: 'index', titel: 'Voorpagina in Google', stand: 'ok', zin: `Volgens Google staat de voorpagina van ${site} in de index${gelezen ? ` (laatst gelezen op ${gelezen})` : ''}.`, uitleg: 'De voorpagina kan in zoekresultaten van Google verschijnen. Waar hij komt te staan, zegt dit niet.', bewijs: i.coverageState ? [`Google: "${i.coverageState}"`] : undefined });
@@ -414,10 +433,14 @@ export async function controleerSearchConsole(client: GoogleClient, opts: { dome
   const u = beoordeelSearchConsole(await leesSearchConsole(client, opts));
   const uitkomst: SearchConsoleUitkomst = { ...u, overgeslagen: [] };
   const teVeel = u.eigendommen.some((e) => e.punten.some((p) => p.key === 'rechten')) ? ['Meer dan "Beperkt" in Search Console'] : [];
-  const bevindingen = u.eigendommen.flatMap((e) =>
+  return { uitkomst, teVeel, bevindingen: searchConsoleBevindingen(uitkomst) };
+}
+
+/** Wat nagekeken moet worden, als bevinding (zonder het rechtenpunt: dat staat bij de rechten). */
+export function searchConsoleBevindingen(u: SearchConsoleUitkomst): { urgentie: 'warn'; titel: string; actie: string }[] {
+  return u.eigendommen.flatMap((e) =>
     e.punten
       .filter((p) => p.stand === 'aandacht' && p.key !== 'rechten')
       .map((p) => ({ urgentie: 'warn' as const, titel: p.zin, actie: 'Vraag je webbouwer of marketingpartij om dit na te kijken.' })),
   );
-  return { uitkomst, teVeel, bevindingen };
 }

@@ -7,7 +7,8 @@ import {
   azureToestemmingsLink,
   echteKoppelingAan,
   searchConsoleServiceAccount,
-  hoortBij,
+  searchConsoleZichtbaar,
+  type KoppelingStand,
   externeIdVoor,
   koppelGeheim,
   KoppelingFout,
@@ -619,7 +620,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       resolveAccess(p.pool, ctx.s.user.id, ctx.org.id),
     ]);
     const demo = demoDataAllowed() && Boolean(access && can(access, 'org:wijzigen'));
-    const standen = koppelingen.lijst(ctx.org.id);
+    const standen = await zichtbareStanden(ctx.org.id, koppelingen.lijst(ctx.org.id));
     const gekoppeld = standen.filter((k) => k.status === 'actief' || k.status === 'let_op').map((k) => k.id);
     const extra = [
       koppelingenSectie(standen, await huidigPakket(ctx.org.id), `/o/${ctx.org.id}`, await pakketgrens(p, ctx.org.id, 'koppelingen')),
@@ -1205,6 +1206,12 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
 
   // Koppelingen (testmodus) ------------------------------------------------------------
   const koppelingen = teststandVoor(p);
+  /** Search Console (echte koppeling): alleen eigendommen van domeinen met actueel DNS-bewijs tonen. */
+  async function zichtbareStanden(org: string, standen: KoppelingStand[]): Promise<KoppelingStand[]> {
+    if (!echteKoppelingAan('google-search-console', org) || !standen.some((x) => x.searchConsole)) return standen;
+    const domeinen = await actueelDnsBewezenDomeinen(p.pool, org);
+    return standen.map((x) => searchConsoleZichtbaar(x, domeinen));
+  }
   const huidigPakket = async (org: string) =>
     (await one<{ plan: string }>(
       p.pool,
@@ -1215,7 +1222,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/koppelingen', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    const standen = koppelingen.lijst(ctx.org.id);
+    const standen = await zichtbareStanden(ctx.org.id, koppelingen.lijst(ctx.org.id));
     const actief = new Set<string>(standen.filter((s) => s.status === 'actief' || s.status === 'let_op').map((s) => s.id));
     const partijen = await listCloudPartijen(p, ctx.s.user.id, ctx.org.id, actief);
     const info = await listMeldkanalen(p, ctx.s.user.id, ctx.org.id);
@@ -1272,7 +1279,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/koppelingen/cloud', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    const standen = koppelingen.lijst(ctx.org.id);
+    const standen = await zichtbareStanden(ctx.org.id, koppelingen.lijst(ctx.org.id));
     const actief = new Set(standen.filter((x) => x.status === 'actief' || x.status === 'let_op').map((x) => x.id));
     const o = await listCloudPartijen(p, ctx.user.id, ctx.org.id, actief).catch(() => null);
     const anders = o ? { herkend: o.suggesties.length, nietGecontroleerd: o.geregistreerd.filter((g) => g.controle !== 'via_koppeling').length } : undefined;
@@ -1423,20 +1430,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         user={ctx.user}
         org={ctx.org}
         k={k}
-        s={await (async () => {
-          const s = koppelingen.get(ctx.org.id, k.id);
-          // Search Console: alleen tonen wat hoort bij domeinen met actueel DNS-bewijs. Vervalt of verhuist een
-          // domein, dan verdwijnt de eerder gelezen uitkomst meteen (het serviceaccount is gedeeld door alle klanten).
-          if (s.searchConsole) {
-            const nu = await actueelDnsBewezenDomeinen(p.pool, ctx.org.id);
-            s.searchConsole = { ...s.searchConsole, eigendommen: s.searchConsole.eigendommen.filter((e) => hoortBij(e.eigendom, nu)) };
-            if (!s.searchConsole.eigendommen.length) s.searchConsole.leeg ??= 'Er is geen domein meer met een actueel DNS-bewijs. Bevestig je domein opnieuw via DNS en klik op Opnieuw lezen.';
-            const zichtbaar = new Set(s.searchConsole.eigendommen.map((e) => e.voorpagina));
-            if (!zichtbaar.size) s.bevindingen = [];
-            else s.bevindingen = s.bevindingen.filter((b) => [...zichtbaar].some((v) => b.titel.includes(new URL(v).hostname)));
-          }
-          return s;
-        })()}
+        s={(await zichtbareStanden(ctx.org.id, [koppelingen.get(ctx.org.id, k.id)]))[0]!}
         plan={await huidigPakket(ctx.org.id)}
         grens={k.beschikbaarheid === 'binnenkort' ? null : await pakketgrens(p, ctx.org.id, 'koppelingen')}
         magWijzigen={magWijzigen}
