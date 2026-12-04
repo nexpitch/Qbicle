@@ -15,6 +15,7 @@ import {
   registreerDmarc,
   registreerVerwerker,
   vergeetDmarcKaart,
+  dmarcVolgendeStapAan,
   verwerkInkomend,
   verwijderVerwerker,
   vernieuwOntvangstAdres,
@@ -220,12 +221,20 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     vergeetDmarcKaart();
     expect(await actie()).toMatchObject({ title: 'Wij kijken mee met de mail van bakkerij-jan.nl', level: 'info' });
     expect((await gids()).wacht).toMatchObject({ naarPagina: null });
-    // Zolang we rapporten niet vertrouwen (vlag uit) houdt de actie haar niveau; alleen de tekst verandert.
+    // Zolang we rapporten niet vertrouwen (vlag uit): geen "wij kijken mee" (we beloven geen bericht
+    // dat nooit komt) maar de gewone kaart met stappen voor de IT-partner, op het eigen niveau.
     process.env.QBICLE_DMARC_VOLGENDE_STAP = '';
     vergeetDmarcKaart();
     const zonder = await actie();
-    expect(zonder.title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
+    expect(zonder.title).toBe('Laat nepmail uit jouw naam tegenhouden');
     expect(zonder.level).not.toBe('info');
+    // Buiten de tests is "kan veilig" hard uit tot de rapportmail gecontroleerd wordt.
+    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan' })).toBe(false);
+    // Rapport over een periode in de toekomst (of veel te lang): niet opgeslagen, telt nergens mee.
+    const rijenVoor = (await p.pool.query('SELECT count(*)::int AS n FROM dmarc_rij')).rows[0].n as number;
+    await verwerkInkomend(p, bericht(adres, rapport('r-2099', Date.UTC(2099, 0, 1))));
+    expect((await p.pool.query("SELECT count(*)::int AS n FROM dmarc_rapport WHERE rapport_id = 'r-2099'")).rows[0].n).toBe(0);
+    expect((await p.pool.query('SELECT count(*)::int AS n FROM dmarc_rij')).rows[0].n).toBe(rijenVoor);
     process.env.QBICLE_DMARC_VOLGENDE_STAP = 'aan';
     vergeetDmarcKaart();
 

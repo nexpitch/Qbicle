@@ -160,7 +160,9 @@ export function dmarcKaart(d: {
   const nu = (d.nu ?? new Date()).getTime();
   const dagGeleden = (x: Date | null | undefined) => (x ? (nu - x.getTime()) / 86_400_000 : Infinity);
   const stil = dagGeleden(d.laatsteRapport) > STILTE_DAGEN && dagGeleden(d.adresSinds) > STILTE_DAGEN;
-  if (stil || plan.dagenGekeken > MAX_WACHTDAGEN) return null;
+  // Zonder "kan veilig" komt er geen bericht dat de stap kan: dan ook niet beloven dat het komt.
+  // De gewone kaart geeft de IT-partner de stappen (securityreview PR 205).
+  if (!d.volgendeStapAan || stil || plan.dagenGekeken > MAX_WACHTDAGEN) return null;
   return {
     ...basis,
     soort: 'wacht',

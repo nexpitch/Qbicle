@@ -117,10 +117,19 @@ export interface OpslagUitkomst {
   nieuweAfzenders: { sleutel: string; naam: string; aantal: number }[];
 }
 
+/** Langer dan dit beslaat een echt rapport niet (meestal 1 dag, soms een week). */
+export const MAX_RAPPORTDAGEN = 10;
+
 /** Sla één rapport op (idempotent op rapporteur + rapport-id). */
 export async function slaRapportOp(p: Platform, organisatieId: string, r: DmarcRapport): Promise<OpslagUitkomst | null> {
   const d = await domeinVoor(p, organisatieId, r.domein);
   if (!d) return null;
+  // Periode in de toekomst, omgekeerd of onwaarschijnlijk lang: nagemaakt of kapot, niet opslaan
+  // (zou anders nooit opgeruimd worden en voor altijd meetellen).
+  const DAG_MS = 86_400_000;
+  if (r.eind.getTime() > Date.now() + DAG_MS || r.begin.getTime() > r.eind.getTime() || r.eind.getTime() - r.begin.getTime() > MAX_RAPPORTDAGEN * DAG_MS) {
+    return { nieuw: false, domein: d.name, rijen: 0, nieuweAfzenders: [] };
+  }
   const ptr = await ptrVoor(
     p,
     r.rijen.map((x) => x.ip),
@@ -305,6 +314,10 @@ const begrensd = (minimum: string) =>
 const kaartCache = new Map<string, { at: number; kaart: DmarcKaart | null }>();
 const KAART_CACHE_MS = 60_000;
 const lopend = new Map<string, Promise<DmarcKaart | null>>();
+/** Verhoogd bij elk antwoord van de klant: een opvraging die al liep, schrijft dan niets meer terug. */
+const generatie = new Map<string, number>();
+let generatieAlles = 0;
+const generatieVan = (domainId: string) => `${generatieAlles}.${generatie.get(domainId) ?? 0}`;
 /**
  * Per proces: bij meerdere processen ziet een ander proces een antwoord pas na hooguit een minuut.
  * Verlopen regels ruimen we op zodra de lijst groot wordt.
@@ -324,8 +337,13 @@ function bewaar(sleutel: string, kaart: DmarcKaart | null): void {
  * "alles klopt" de gewone kaart, waarin de IT-partner zelf meekijkt.
  */
 export function dmarcVolgendeStapAan(env: NodeJS.ProcessEnv = process.env): boolean {
+  // Hard uit in de code tot we alleen gecontroleerde rapporteurs tellen (docs/mail-namens-jou.md,
+  // punt 4). Alleen de tests (VITEST) kunnen het nu aanzetten, zodat de kaart al getest is.
+  if (!RAPPORTEURS_GECONTROLEERD && !env.VITEST) return false;
   return (env.QBICLE_DMARC_VOLGENDE_STAP ?? '').trim().toLowerCase() === 'aan';
 }
+/** Pas op true als rapporteurs alleen nog tellen met gecontroleerde rapportmail van een bekende ontvanger. */
+const RAPPORTEURS_GECONTROLEERD = false;
 export async function dmarcKaartVanDomein(
   p: Pick<Platform, 'pool' | 'dns'>,
   organizationId: string,
@@ -340,6 +358,10 @@ export async function dmarcKaartVanDomein(
   // Zo hoopt werk bij een trage nameserver zich niet op per paginaweergave.
   let bezig = lopend.get(sleutel);
   if (!bezig) {
+    const gen = generatieVan(domainId);
+    const bewaarAls = (kaart: DmarcKaart | null) => {
+      if (generatieVan(domainId) === gen) bewaar(sleutel, kaart);
+    };
     // Het domein altijd binnen de eigen organisatie opzoeken: deze functie is exporteerbaar.
     bezig = one<{ id: string; name: string; bevestigd: boolean }>(
       p.pool,
@@ -354,14 +376,16 @@ export async function dmarcKaartVanDomein(
         // rapportmail niet gecontroleerd wordt, houdt de actie haar niveau (alleen de tekst verandert).
         if (kaart && !dmarcVolgendeStapAan()) kaart.info = false;
         // Ook "niet gecontroleerd" bewaren we (kort): anders vraagt elke weergave de DNS opnieuw.
-        bewaar(sleutel, kaart);
+        bewaarAls(kaart);
         return kaart;
       })
       .catch(() => {
-        bewaar(sleutel, null);
+        bewaarAls(null);
         return null;
       })
-      .finally(() => lopend.delete(sleutel));
+      .finally(() => {
+        if (lopend.get(sleutel) === bezig) lopend.delete(sleutel);
+      });
     lopend.set(sleutel, bezig);
   }
   let timer: NodeJS.Timeout | undefined;
@@ -381,8 +405,15 @@ export async function dmarcKaartVanDomein(
 
 /** Voor tests en na een antwoord van de klant. */
 export function vergeetDmarcKaart(domainId?: string): void {
-  if (!domainId) return kaartCache.clear();
+  if (!domainId) {
+    kaartCache.clear();
+    lopend.clear();
+    generatieAlles++;
+    return;
+  }
+  generatie.set(domainId, (generatie.get(domainId) ?? 0) + 1);
   for (const k of kaartCache.keys()) if (k.split(':')[1] === domainId) kaartCache.delete(k);
+  for (const k of lopend.keys()) if (k.split(':')[1] === domainId) lopend.delete(k);
 }
 
 async function dmarcRecords(p: Pick<Platform, 'dns'>, domein: string): Promise<{ status: 'ok'; records: string[] } | { status: 'mislukt' }> {
@@ -438,7 +469,7 @@ async function domeinDmarc(p: Pick<Platform, 'pool' | 'dns'>, d: { id: string; n
               coalesce(sum(r.aantal) FILTER (WHERE NOT r.geslaagd AND r.eind_at > now() - interval '7 days'), 0)::int AS week_mis,
               coalesce((array_agg(DISTINCT host(r.bron_ip)))[1:5], '{}') AS ips
          FROM dmarc_afzender a
-         LEFT JOIN dmarc_rij r ON r.domain_id = a.domain_id AND r.afzender = a.sleutel AND r.eind_at > now() - make_interval(days => $2)
+         LEFT JOIN dmarc_rij r ON r.domain_id = a.domain_id AND r.afzender = a.sleutel AND r.eind_at > now() - make_interval(days => $2) AND r.eind_at <= now() + interval '1 day'
         WHERE a.domain_id = $1
         GROUP BY a.sleutel, a.naam, a.soort, a.bekend, a.oordeel, a.eerst_gezien
        HAVING coalesce(sum(r.aantal), 0) > 0 OR a.oordeel IS NOT NULL

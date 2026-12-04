@@ -32,6 +32,10 @@ describe('DMARC-kaart in gewone taal', () => {
     expect(`${k.titel} ${k.zin}`).not.toMatch(JARGON);
   });
 
+  it('zonder "kan veilig" geen "wij kijken mee": geen belofte van een bericht dat nooit komt', () => {
+    expect(kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(5), [afzender('Mailchimp', 100, 100)], 2, false)).toBeNull();
+  });
+
   it('nog geen gegevens binnen: wachten, nooit "in orde"', () => {
     const k = kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, null)!;
     expect(k.soort).toBe('wacht');
