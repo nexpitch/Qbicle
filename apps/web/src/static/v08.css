@@ -62,7 +62,7 @@ h3 { font-weight: 650; }
 .groot-getal b { font-weight: 300; }
 
 /* ── Verhaalplaat: het urgentieblok bovenaan Overzicht ──────────── */
-.stand {
+.stand, .gc-uitkomst, .status-held {
   position: relative; isolation: isolate; overflow: hidden;
   border-radius: 24px; color: var(--vp-fg);
   background:
@@ -72,7 +72,7 @@ h3 { font-weight: 650; }
   box-shadow: 0 30px 60px -36px rgba(10, 34, 51, .55);
 }
 /* Isometrisch raster heel zacht op de achtergrond: de beeldtaal van het merk, geen logo. */
-.stand::before {
+.stand::before, .gc-uitkomst::before, .status-held::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: .06;
   background:
     repeating-linear-gradient(30deg, #fff 0 1px, transparent 1px 40px),
@@ -235,3 +235,31 @@ h3 { font-weight: 650; }
 
 /* Urgentie per klant: groot en dun, zoals de meter. */
 .pp-getal { font-weight: 300; font-size: 2.3rem; letter-spacing: -.035em; }
+
+/* ── Openbare pagina's (stap 4b): één donkere plaat per pagina ──────
+   Alleen met de vlag op 'aan' (openbare pagina's hebben geen organisatie). Zelfde plaat, tinten en contrast
+   als de verhaalplaat; de rest van de pagina blijft licht. */
+
+/* Gratis check: het ene getal op de plaat, één hoofdknop in salie. */
+.gc-uitkomst { border: 0; padding: clamp(30px, 5vw, 46px) clamp(20px, 4vw, 40px); }
+.gc-uitkomst :focus-visible { outline-color: var(--q-salie); }
+.gc-uitkomst .eyebrow, .gc-uitkomst .small, .gc-uitkomst .muted { color: var(--vp-gedempt); }
+.gc-uitkomst .gc-getal b { color: var(--vp-sterk); font-weight: 200; font-size: clamp(4rem, 12vw, 5.6rem); letter-spacing: -.05em; }
+.gc-uitkomst .gc-getal span { color: var(--vp-gedempt); }
+.gc-uitkomst .gc-band { color: var(--vp-sterk); font-weight: 600; }
+.gc-uitkomst .lead { color: var(--vp-zacht); }
+.gc-uitkomst a:not(.btn), .gc-uitkomst a:not(.btn):visited { color: var(--vp-fg); }
+.gc-uitkomst .btn, .gc-uitkomst a.btn, .gc-uitkomst a.btn:visited { background: var(--vp-knop); color: var(--q-nacht); padding: 14px 22px; font-weight: 700; }
+.gc-uitkomst a.btn:hover, .gc-uitkomst a.btn:active, .gc-uitkomst a.btn:focus-visible { background: var(--vp-knop-hover); color: var(--q-nacht); }
+
+/* Systeemstatus: het oordeel op de plaat. De ruit houdt zijn vorm (gestippeld = niet gemeten), dus kleur draagt nooit alleen. */
+.status-held { box-shadow: 0 30px 60px -36px rgba(10, 34, 51, .55); }
+.status-held :focus-visible { outline-color: var(--q-salie); }
+.status-held h1 { color: var(--vp-sterk); font-weight: 600; }
+.status-held p, .status-held .muted { color: var(--vp-zacht); }
+.status-held a, .status-held a:visited, .status-held .waarom { color: var(--vp-fg); }
+.status-held a:hover { color: var(--vp-sterk); }
+.status-held .status-held-teken { background: var(--vp-ok); }
+.status-held.sh-warn .status-held-teken { background: var(--vp-warn); }
+.status-held.sh-crit .status-held-teken { background: var(--vp-crit); }
+.status-held.sh-unk .status-held-teken { background: transparent; border-color: var(--vp-unk); }
