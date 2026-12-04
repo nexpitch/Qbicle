@@ -1,0 +1,97 @@
+import { generateKeyPairSync } from 'node:crypto';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { searchConsoleTestFetch } from '@qbicle/koppelingen';
+import { extractToken } from '@qbicle/platform';
+import { createTestPlatform, hasDb, type TestPlatform } from '../../../packages/platform/test/support/db.ts';
+import { createWeb } from '../src/app.tsx';
+
+const ORIGIN = 'https://app.qbicle.test';
+const ADRES = 'qbicle-sc@qbicle-test.iam.gserviceaccount.com';
+
+describe.skipIf(!hasDb)('Google Search Console koppelen (echte route achter de vlag)', () => {
+  let p: TestPlatform;
+  let web: ReturnType<typeof createWeb>;
+  let cookie: string;
+  let org: string;
+  let sleutel: string;
+  const base = () => `/api/v1/organisaties/${org}/koppelingen/google-search-console`;
+  const json = (path: string, body: unknown, c = cookie) =>
+    web.request(path, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', ...(c ? { cookie: c } : {}) }, body: JSON.stringify(body) });
+  const page = (path: string) => web.request(path, { headers: { cookie } });
+  const vlagAan = () => {
+    vi.stubEnv('QBICLE_ECHTE_KOPPELINGEN', 'google-search-console');
+    vi.stubEnv('QBICLE_ECHTE_KOPPELINGEN_ORGS', org);
+    vi.stubEnv('QBICLE_SEARCH_CONSOLE_SLEUTEL', sleutel);
+  };
+
+  beforeAll(async () => {
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    sleutel = JSON.stringify({ type: 'service_account', client_email: ADRES, private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() });
+    p = await createTestPlatform();
+    web = createWeb(p, { secureCookies: true, trustProxy: false });
+    await json('/api/v1/registratie', { email: 'sc@voorbeeld.nl', organisatie: 'Voorbeeld BV', pakket: 'mkb', interval: 'maand', akkoord: 'aan' }, '');
+    const login = await json('/api/v1/auth/inloggen', { token: extractToken(p.mailer.last('sc@voorbeeld.nl')!.text, 'qbl_')! }, '');
+    org = ((await login.json()) as any).registratie.organizationId;
+    cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    await p.pool.query(`INSERT INTO domain (organization_id, name, verification_token, verified_at, verification_method) VALUES ($1, 'voorbeeld.nl', 't', now(), 'dns-txt')`, [org]);
+  });
+  afterAll(async () => p?.close());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('zonder vlag: testmodus, met voorbeelden en de testknoppen', async () => {
+    await json(`${base()}/starten`, {});
+    const html = await (await page(`/o/${org}/koppelingen/google-search-console`)).text();
+    expect(html).toContain('Testmodus');
+    expect(html).not.toContain(ADRES);
+    const s = (await (await json(`${base()}/controleren`, {})).json()) as any;
+    expect(['actief', 'let_op']).toContain(s.status);
+    expect(s.searchConsole.eigendommen).toHaveLength(1);
+    await json(`${base()}/intrekken`, {});
+  });
+
+  it('met vlag: bèta-toestemming, adres om te kopiëren, echte lezing, geen eigendommen van anderen', async () => {
+    vlagAan();
+    expect((await json(`${base()}/starten`, {})).status).toBe(409); // eerst bèta-toestemming
+    expect((await json(`${base()}/beta-toestemming`, { versie: 'google-search-console-beta-2026-12-04', akkoord: 'ja' })).status).toBe(200);
+    expect((await json(`${base()}/starten`, {})).status).toBe(200);
+    const html = await (await page(`/o/${org}/koppelingen/google-search-console`)).text();
+    expect(html).toContain(ADRES);
+    expect(html).toContain('Controleren');
+    expect(html).not.toContain('doe alsof IT');
+    // Testknoppen werken niet met de vlag aan.
+    expect((await json(`${base()}/test-toestemming`, { uitkomst: 'gelukt' })).status).toBe(409);
+    vi.stubGlobal('fetch', searchConsoleTestFetch('problemen'));
+    const r = await json(`${base()}/controleren`, {});
+    expect(r.status).toBe(200);
+    const s = (await r.json()) as any;
+    expect(s.status).toBe('let_op'); // "Volledig" in plaats van "Beperkt"
+    expect(s.searchConsole.eigendommen.map((e: any) => e.eigendom)).toEqual(['sc-domain:voorbeeld.nl']);
+    expect(JSON.stringify(s)).not.toContain('andermans-site');
+    const na = await (await page(`/o/${org}/koppelingen/google-search-console`)).text();
+    expect(na).toContain('Wat Google zegt');
+    expect(na).toContain('Volgens Google staat de voorpagina van www.voorbeeld.nl niet in de index');
+    expect(na).not.toContain('andermans-site');
+    // Meteen nog eens: even wachten (quota, dubbelklik).
+    expect((await json(`${base()}/controleren`, {})).status).toBe(409);
+    await json(`${base()}/intrekken`, {});
+  });
+
+  it('met vlag maar zonder sleutel: eerlijke melding, niet actief', async () => {
+    vlagAan();
+    vi.stubEnv('QBICLE_SEARCH_CONSOLE_SLEUTEL', '');
+    await json(`${base()}/beta-toestemming`, { versie: 'google-search-console-beta-2026-12-04', akkoord: 'ja' });
+    await json(`${base()}/starten`, {});
+    const echt = Date.now();
+    const klok = vi.spyOn(Date, 'now').mockReturnValue(echt + 60_000); // voorbij de wachttijd van de vorige test
+    const r = await json(`${base()}/controleren`, {});
+    klok.mockRestore();
+    const s = (await r.json()) as any;
+    expect(r.status).toBe(200);
+    expect(s.status).toBe('fout');
+    expect(s.melding).toMatch(/nog niet ingesteld/);
+    await json(`${base()}/intrekken`, {});
+  });
+});

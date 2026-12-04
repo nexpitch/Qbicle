@@ -189,7 +189,12 @@ import {
   CloudflareFout,
   controleerAwsRol,
   controleerAzure,
+  controleerSearchConsole,
+  GoogleClient,
   GraphClient,
+  SEARCH_CONSOLE_SCOPES,
+  searchConsoleFoutMelding,
+  searchConsoleSleutel,
   GraphFout,
   leesM365VoorOrganisatie,
   appsToegangAan,
@@ -1818,6 +1823,34 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     } catch (e) {
       if (!(e instanceof AzureFout)) throw e;
       return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'azure', e.message)));
+    }
+  });
+  // Google Search Console: de klant voegt het Qbicle-serviceaccount toe als gebruiker "Beperkt"; wij lezen
+  // met webmasters.readonly. Eigendomscontrole: alleen eigendommen van de bevestigde domeinen van déze
+  // organisatie. Eigendommen van anderen (het serviceaccount is gedeeld) gaan nooit naar de klant.
+  const scLaatste = new Map<string, number>();
+  v1.post('/organisaties/:org/koppelingen/google-search-console/controleren', requireUser, inPakket('koppelingen'), async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    if (!echteKoppelingAan('google-search-console', org)) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, 'google-search-console', 'gelukt')));
+    const st = koppelingen.get(org, 'google-search-console').status;
+    if (st === 'niet_gekoppeld' || st === 'ingetrokken') throw new PlatformError('conflict', 'Start eerst de koppeling.');
+    // Niet vaker dan eens per 20 seconden per organisatie (Google-quota, dubbelklikken).
+    const nu = Date.now();
+    if (nu - (scLaatste.get(org) ?? 0) < 20_000) throw new PlatformError('conflict', 'We lezen net al. Wacht even en probeer het over een halve minuut opnieuw.');
+    scLaatste.set(org, nu);
+    if (scLaatste.size > 5_000) scLaatste.delete(scLaatste.keys().next().value!);
+    const sleutel = searchConsoleSleutel();
+    if (!sleutel) return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'google-search-console', 'Qbicle heeft het Google-account voor Search Console nog niet ingesteld. Dit ligt aan ons, niet aan jullie.')));
+    const domeinen = (await listDomains(p, user(c).userId, org)).filter((d) => d.verified).map((d) => d.name);
+    try {
+      const r = await controleerSearchConsole(new GoogleClient({ sleutel, scopes: SEARCH_CONSOLE_SCOPES }), { domeinen });
+      const n = r.uitkomst.eigendommen.length;
+      return c.json(viaKoppeling(() => koppelingen.searchConsoleGelezen(org, { ...r, notitie: `Search Console gelezen: ${n} ${n === 1 ? 'eigendom' : 'eigendommen'} van jullie bevestigde domeinen.` })));
+    } catch (e) {
+      // Was hij al actief, dan blijft de vorige uitkomst staan en zeggen we alleen dat opnieuw lezen mislukte.
+      if (st === 'actief' || st === 'let_op') throw new PlatformError('conflict', searchConsoleFoutMelding(e));
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'google-search-console', searchConsoleFoutMelding(e))));
     }
   });
   // Apps met toegang (Microsoft 365): een aparte Entra-app met alleen Directory.Read.All

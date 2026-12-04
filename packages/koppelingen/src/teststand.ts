@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { beoordeelCloud } from './google/cloud.ts';
 import { testRuwCloud, testRuwWorkspace, TEST_NU } from './google/testmodus.ts';
 import { beoordeelWorkspace } from './google/workspace.ts';
-import { searchConsoleTestBevindingen } from './google/searchconsole.ts';
+import { beoordeelSearchConsole, searchConsoleTestBevindingen, searchConsoleTestRuw, type SearchConsoleUitkomst } from './google/searchconsole.ts';
 import type { MailbeschermingRegel } from './google/mailbescherming.ts';
 import { inPakket, vindKoppeling, type Koppeling, type KoppelingId, type VoorbeeldBevinding } from './catalogus.ts';
 import { beoordeelAws, testRuwAws } from './cloud/aws.ts';
@@ -71,6 +71,8 @@ export interface KoppelingStand {
    * Los van de koppeling zelf, zodat de klant dit recht apart geeft en apart kan stoppen.
    */
   appsToestemming?: { tenant: string; door: string; op: Date } | null;
+  /** Google Search Console: Googles eigen antwoord per eigendom (ook "niet gecontroleerd"). Nooit eigendommen van anderen. */
+  searchConsole?: SearchConsoleUitkomst;
 }
 
 export interface CloudGegevens {
@@ -224,6 +226,7 @@ export class KoppelingenTeststand {
     delete s.secureScore;
     delete s.appsToegang;
     delete s.appsToestemming;
+    delete s.searchConsole;
     s.status = 'wacht_op_it';
     s.gestartOp = this.now();
     this.log(s, `Koppeling gestart door ${door}. Wacht op toestemming van IT.`);
@@ -286,6 +289,7 @@ export class KoppelingenTeststand {
       s.secureScore = m.secureScore;
       delete s.assets;
     }
+    if (k.id === 'google-search-console') s.searchConsole = { ...beoordeelSearchConsole(searchConsoleTestRuw('problemen')), overgeslagen: [] };
     if (k.id === 'google-workspace') s.mailbescherming = beoordeelWorkspace(testRuwWorkspace(), TEST_NU).mailbescherming;
     // Google: geen extra recht nodig. Microsoft: pas na een eigen toestemming (appsToestemming).
     if (k.id === 'google-workspace' && appsToegangAan(org)) s.appsToegang = testAppsToegang(k.id);
@@ -311,6 +315,7 @@ export class KoppelingenTeststand {
     delete s.assets;
     delete s.dekking;
     delete s.cloud;
+    delete s.searchConsole;
     s.melding = null;
     for (const [h, g] of this.links) if (g.organizationId === org && g.koppeling === k.id) this.links.delete(h);
     this.log(s, `Ingetrokken door ${door}. Sleutels en tokens gewist; opgehaalde instellingen worden binnen 30 dagen verwijderd.`);
@@ -355,6 +360,34 @@ export class KoppelingenTeststand {
     }
     if (r.appsToegang) s.appsToegang = r.appsToegang;
     else if (!s.appsToestemming) delete s.appsToegang;
+    this.log(s, r.notitie);
+    return structuredClone(s);
+  }
+
+  /**
+   * Google Search Console, echte controle (vlag aan): Googles antwoord vastleggen. `uitkomst.overgeslagen`
+   * wordt hier altijd leeggemaakt: het serviceaccount is gedeeld, dus dat zijn eigendommen van anderen.
+   */
+  searchConsoleGelezen(org: string, r: { uitkomst: SearchConsoleUitkomst; teVeel: string[]; bevindingen: VoorbeeldBevinding[]; notitie: string }): KoppelingStand {
+    const k = this.koppeling('google-search-console');
+    const s = this.stand(org, k.id);
+    if (s.status !== 'wacht_op_it' && s.status !== 'fout' && s.status !== 'actief' && s.status !== 'let_op') throw new KoppelingFout('verkeerde_stap', 'Start eerst de koppeling.');
+    if (!r.uitkomst.eigendommen.length) {
+      // Nog niets te lezen: niet "actief" noemen. Eerlijk zeggen wat er mist.
+      s.status = 'fout';
+      s.melding = r.uitkomst.leeg ?? 'We zien nog geen Search Console-eigendom van je bevestigde domeinen.';
+      delete s.searchConsole;
+      this.log(s, 'Controle: nog geen eigendom van jullie bevestigde domeinen gevonden.');
+      return structuredClone(s);
+    }
+    const nu = this.now();
+    s.status = r.teVeel.length ? 'let_op' : 'actief';
+    s.melding = r.teVeel.length ? 'Er zijn meer rechten gegeven dan Qbicle nodig heeft. We gebruiken ze niet, maar haal ze voor de zekerheid weg.' : null;
+    s.verleendeRechten = [...k.rechten.map((x) => x.naam), ...r.teVeel];
+    s.gekoppeldOp ??= nu;
+    s.laatsteRonde = nu;
+    s.bevindingen = r.bevindingen;
+    s.searchConsole = { ...r.uitkomst, overgeslagen: [] };
     this.log(s, r.notitie);
     return structuredClone(s);
   }

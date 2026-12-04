@@ -77,3 +77,35 @@ describe('Search Console beoordelen', () => {
     expect(k.rechten.every((r) => r.naam.includes('readonly'))).toBe(true);
   });
 });
+
+describe('Search Console: echte koppeling (sleutel en controle)', () => {
+  it('sleutel uit pad of JSON; onleesbaar of leeg = null; adres alleen als serviceaccount', async () => {
+    const { searchConsoleSleutel, searchConsoleServiceAccount } = await import('../src/google/searchconsole.ts');
+    const json = JSON.stringify({ type: 'service_account', client_email: 'qbicle-sc@nexpitch-qbicle.iam.gserviceaccount.com', private_key: '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n' });
+    expect(searchConsoleSleutel({})).toBeNull();
+    expect(searchConsoleServiceAccount({ QBICLE_SEARCH_CONSOLE_SLEUTEL: json })).toBe('qbicle-sc@nexpitch-qbicle.iam.gserviceaccount.com');
+    expect(searchConsoleServiceAccount({ QBICLE_SEARCH_CONSOLE_SLEUTEL: '/geheim/x.json' }, () => json)).toBe('qbicle-sc@nexpitch-qbicle.iam.gserviceaccount.com');
+    expect(searchConsoleSleutel({ QBICLE_SEARCH_CONSOLE_SLEUTEL: '/bestaat/niet.json' })).toBeNull();
+    expect(searchConsoleSleutel({ QBICLE_SEARCH_CONSOLE_SLEUTEL: '{kapot' })).toBeNull();
+  });
+
+  it('controle: alleen eigen domeinen, eigendommen van anderen nooit in de uitkomst', async () => {
+    const { controleerSearchConsole, searchConsoleTestClient } = await import('../src/google/searchconsole.ts');
+    const r = await controleerSearchConsole(searchConsoleTestClient('problemen'), { domeinen: ['voorbeeld.nl'] });
+    expect(r.uitkomst.eigendommen.map((e) => e.eigendom)).toEqual(['sc-domain:voorbeeld.nl']);
+    expect(r.uitkomst.overgeslagen).toEqual([]);
+    expect(JSON.stringify(r)).not.toContain('andermans-site');
+    expect(r.teVeel).toHaveLength(1);
+    expect(r.bevindingen.length).toBeGreaterThan(0);
+    const leeg = await controleerSearchConsole(searchConsoleTestClient('normaal'), { domeinen: [] });
+    expect(leeg.uitkomst.leeg).toMatch(/bevestigd domein/);
+  });
+
+  it('foutmeldingen in gewone taal, zonder tekst van Google', async () => {
+    const { searchConsoleFoutMelding } = await import('../src/google/searchconsole.ts');
+    const { GoogleFout } = await import('../src/google/client.ts');
+    expect(searchConsoleFoutMelding(new GoogleFout('geen_recht', 'User does not have sufficient permission'))).toMatch(/toegevoegd als gebruiker/);
+    expect(searchConsoleFoutMelding(new GoogleFout('dienst_uit', 'API has not been used'))).toMatch(/ligt aan ons/);
+    expect(searchConsoleFoutMelding(new Error('x'))).not.toContain('x');
+  });
+});

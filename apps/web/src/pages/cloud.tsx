@@ -150,6 +150,8 @@ export interface CloudKoppelInfo {
   appsMislukt?: boolean;
   /** Azure/Microsoft 365: Microsoft stuurde terug zonder toestemming. */
   toestemmingMislukt?: boolean;
+  /** Google Search Console: e-mailadres van het Qbicle-serviceaccount (niet geheim), of null als nog niet ingesteld. */
+  serviceAccount?: string | null;
 }
 
 export function AwsKoppelen(props: { orgId: string; info: CloudKoppelInfo; s: KoppelingStand }) {

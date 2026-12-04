@@ -6,6 +6,7 @@ import {
   appsToegangAan,
   azureToestemmingsLink,
   echteKoppelingAan,
+  searchConsoleServiceAccount,
   externeIdVoor,
   koppelGeheim,
   KoppelingFout,
@@ -1400,6 +1401,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         ...(appsToegangAan(org) ? { appsToestemmingsLink: appsLink(org, echt) } : {}),
       };
     }
+    if (k === 'google-search-console' && echteKoppelingAan(k, org)) return { serviceAccount: searchConsoleServiceAccount() };
     return undefined;
   };
 

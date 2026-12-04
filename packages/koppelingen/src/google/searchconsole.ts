@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { isSameOrSubdomain } from '@qbicle/scanner';
-import { GoogleClient, redenVan, type Fetch, type ServiceAccountSleutel } from './client.ts';
+import { GoogleClient, GoogleFout, leesSleutel, redenVan, type Fetch, type ServiceAccountSleutel } from './client.ts';
 
 /**
  * Google Search Console, alleen-lezen (Erik 2-12-2026: in 1.0).
@@ -352,4 +353,63 @@ export function searchConsoleTestBevindingen(): { urgentie: 'crit' | 'warn' | 'o
   return u.eigendommen.flatMap((e) =>
     e.punten.filter((p) => p.stand === 'aandacht').map((p) => ({ urgentie: 'warn' as const, titel: p.zin, actie: p.key === 'rechten' ? 'Zet het Qbicle-account in Search Console op "Beperkt".' : 'Vraag je webbouwer of marketingpartij om dit na te kijken.' })),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Echte koppeling in de klantomgeving (vlag QBICLE_ECHTE_KOPPELINGEN=google-search-console)
+// ---------------------------------------------------------------------------
+
+/**
+ * Sleutel van het Qbicle-serviceaccount voor Search Console: QBICLE_SEARCH_CONSOLE_SLEUTEL is een pad
+ * in de container (bijv. /geheim/searchconsole-sleutel.json) of de JSON zelf. Null als niet ingesteld
+ * of onleesbaar; de reden geven we nooit door (er kan een deel van de sleutel in staan).
+ */
+export function searchConsoleSleutel(env: Record<string, string | undefined> = process.env, lees: (pad: string) => string = (pad) => readFileSync(pad, 'utf8')): ServiceAccountSleutel | null {
+  const raw = (env.QBICLE_SEARCH_CONSOLE_SLEUTEL ?? '').trim();
+  if (!raw) return null;
+  try {
+    return leesSleutel(raw.startsWith('{') ? raw : lees(raw));
+  } catch {
+    return null;
+  }
+}
+
+/** Het e-mailadres dat de klant in Search Console toevoegt (niet geheim). */
+export function searchConsoleServiceAccount(env: Record<string, string | undefined> = process.env, lees?: (pad: string) => string): string | null {
+  const e = searchConsoleSleutel(env, lees)?.client_email ?? null;
+  return e && /^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/i.test(e) ? e : null;
+}
+
+export interface SearchConsoleControle {
+  /** Zonder `overgeslagen`: dat zijn eigendommen van anderen die het gedeelde serviceaccount ziet. Nooit tonen. */
+  uitkomst: SearchConsoleUitkomst;
+  teVeel: string[];
+  bevindingen: { urgentie: 'warn'; titel: string; actie: string }[];
+}
+
+/** Melding in gewone taal bij een fout van Google. Geen technische details van Google naar de klant. */
+export function searchConsoleFoutMelding(e: unknown): string {
+  if (!(e instanceof GoogleFout)) return 'Google gaf een onverwacht antwoord. Probeer het over een paar minuten opnieuw.';
+  if (e.soort === 'dienst_uit' || e.soort === 'token') return 'Qbicle kon niet inloggen bij Google Search Console. Dit ligt aan ons, niet aan jullie. Probeer het later opnieuw.';
+  if (e.soort === 'geen_recht') return 'Google gaf Qbicle geen toegang. Controleer of het Qbicle-account is toegevoegd als gebruiker in Search Console.';
+  return 'Google Search Console gaf geen antwoord. Probeer het over een paar minuten opnieuw.';
+}
+
+/**
+ * Eén keer echt lezen voor een organisatie. Alleen eigendommen van de bevestigde domeinen van díe
+ * organisatie (eigendomscontrole: het serviceaccount is gedeeld door alle klanten). Gooit GoogleFout.
+ */
+export async function controleerSearchConsole(client: GoogleClient, opts: { domeinen: string[]; websites?: string[]; nu?: Date }): Promise<SearchConsoleControle> {
+  if (!opts.domeinen.length) {
+    return { uitkomst: { versie: 1, eigendommen: [], overgeslagen: [], leeg: 'Je hebt in Qbicle nog geen bevestigd domein. Bevestig eerst je domein; daarna lezen we Search Console van dat domein.' }, teVeel: [], bevindingen: [] };
+  }
+  const u = beoordeelSearchConsole(await leesSearchConsole(client, opts));
+  const uitkomst: SearchConsoleUitkomst = { ...u, overgeslagen: [] };
+  const teVeel = u.eigendommen.some((e) => e.punten.some((p) => p.key === 'rechten')) ? ['Meer dan "Beperkt" in Search Console'] : [];
+  const bevindingen = u.eigendommen.flatMap((e) =>
+    e.punten
+      .filter((p) => p.stand === 'aandacht' && p.key !== 'rechten')
+      .map((p) => ({ urgentie: 'warn' as const, titel: p.zin, actie: 'Vraag je webbouwer of marketingpartij om dit na te kijken.' })),
+  );
+  return { uitkomst, teVeel, bevindingen };
 }

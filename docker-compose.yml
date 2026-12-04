@@ -338,6 +338,8 @@ services:
       # Koppelingen: leeg = testmodus (docs/cloudkoppelingen.md). Echte koppelingen alleen voor je eigen organisatie.
       QBICLE_ECHTE_KOPPELINGEN: ${QBICLE_ECHTE_KOPPELINGEN:-}
       QBICLE_ECHTE_KOPPELINGEN_ORGS: ${QBICLE_ECHTE_KOPPELINGEN_ORGS:-}
+      # Google Search Console (docs/search-console.md): sleutelbestand van het Qbicle-serviceaccount in ./geheim.
+      QBICLE_SEARCH_CONSOLE_SLEUTEL: ${QBICLE_SEARCH_CONSOLE_SLEUTEL:-}
       # Qbicle Audit: vragenlijst voor de verkoper en tabblad Bewijs. Leeg = uit; aan of lijst organisatie-id's.
       QBICLE_AUDIT_KLUIS: ${QBICLE_AUDIT_KLUIS:-}
       # Qbicle Audit (tabblad Bewijs): echte koppelingen alleen met deze aparte vlag. Aanzetten: bash scripts/audit-koppelingen.sh aan

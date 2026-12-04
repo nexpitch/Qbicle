@@ -597,6 +597,8 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
         <M365Koppelen orgId={orgId} info={props.cloud} mislukt={props.cloud.toestemmingMislukt} />
       ) : k.id === 'hetzner' || k.id === 'digitalocean' ? (
         <TokenKoppelen orgId={orgId} id={k.id} s={s} />
+      ) : k.id === 'google-search-console' && props.beta ? (
+        <SearchConsoleKoppelen orgId={orgId} serviceAccount={props.cloud?.serviceAccount ?? null} />
       ) : null;
     return (
       <div class="stack">
@@ -634,11 +636,100 @@ function Acties(props: { orgId: string; k: Koppeling; s: KoppelingStand; plan: s
       </div>
     );
   }
+  if (k.id === 'google-search-console' && props.beta) {
+    return (
+      <div class="stack">
+        <form data-api={`${base}/controleren`}>
+          <FormError />
+          <button class="btn secondary" type="submit" data-bezig="Bezig met lezen…">
+            Opnieuw lezen
+          </button>
+        </form>
+        {intrekken}
+      </div>
+    );
+  }
   return intrekken;
+}
+
+/** Google Search Console (bèta): het adres van het Qbicle-account kopiëren en daarna Controleren. */
+function SearchConsoleKoppelen(props: { orgId: string; serviceAccount: string | null }) {
+  const api = `/api/v1/organisaties/${props.orgId}/koppelingen/google-search-console`;
+  return (
+    <div class="stack koppel-blok">
+      {props.serviceAccount ? (
+        <div class="kopieer-regel">
+          <div class="row">
+            <b>Voeg dit adres toe in Search Console, recht “Beperkt”</b>
+            <button type="button" class="btn secondary klein" data-kopieer={props.serviceAccount}>
+              Kopieer
+            </button>
+          </div>
+          <code class="kopieer-waarde">{props.serviceAccount}</code>
+        </div>
+      ) : (
+        <p class="melding warn">Qbicle heeft het Google-account voor Search Console nog niet ingesteld. Dit ligt aan ons, niet aan jullie.</p>
+      )}
+      <div class="row">
+        <a class="btn secondary" href="https://search.google.com/search-console/users" target="_blank" rel="noopener noreferrer">
+          Search Console openen
+        </a>
+      </div>
+      <form class="stack" data-api={`${api}/controleren`}>
+        <FormError />
+        <div class="row">
+          <button class="btn" type="submit" data-bezig="Bezig met lezen bij Google…">
+            Controleren
+          </button>
+        </div>
+        <p class="small">We lezen alleen websites van domeinen die je in Qbicle bevestigd hebt.</p>
+      </form>
+    </div>
+  );
+}
+
+const SC_STAND: Record<'ok' | 'aandacht' | 'info' | 'niet', { kind: 'ok' | 'warn' | 'info' | 'unk'; label: string }> = {
+  ok: { kind: 'ok', label: 'In orde' },
+  aandacht: { kind: 'warn', label: 'Nakijken' },
+  info: { kind: 'info', label: 'Ter info' },
+  niet: { kind: 'unk', label: 'Niet gecontroleerd' },
+};
+
+/** Googles eigen antwoord per website, ook wat niet te lezen was. */
+function SearchConsoleKaart(props: { s: KoppelingStand }) {
+  const u = props.s.searchConsole;
+  if (!u) return null;
+  return (
+    <section class="card">
+      <h2>Wat Google zegt</h2>
+      {u.leeg ? <p class="melding warn">{u.leeg}</p> : null}
+      {u.eigendommen.map((e) => (
+        <div class="stack">
+          <h3>{e.voorpagina}</h3>
+          <ul class="bevindingen">
+            {e.punten.map((pt) => (
+              <li>
+                <Status kind={SC_STAND[pt.stand].kind}>{SC_STAND[pt.stand].label}</Status>
+                <span>
+                  <b>{pt.zin}</b>
+                  {pt.uitleg}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <p class="small">Bron: Google Search Console. We tonen wat Google zelf meldt en geven geen advies over je plek in Google.</p>
+    </section>
+  );
 }
 
 /** AWS bij "hele organisatie": dezelfde koppeling, andere stappen. */
 function weergave(k: Koppeling, cloud: CloudKoppelInfo | undefined): Koppeling {
+  if (k.id === 'google-search-console' && cloud?.serviceAccount && k.verdieping) {
+    const adres = cloud.serviceAccount;
+    return { ...k, verdieping: { ...k.verdieping, kopieer: k.verdieping.kopieer.map((x) => ({ ...x, waarde: adres, uitleg: 'Dit adres is van Qbicle, niet van jullie. Voeg het toe met het recht "Beperkt".' })) } };
+  }
   if (k.id !== 'aws' || cloud?.awsSoort !== 'organisatie' || !k.verdieping) return k;
   return {
     ...k,
@@ -753,10 +844,11 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
                   </li>
                 ))}
               </ul>
-              <p class="small">Voorbeelden in testmodus. Straks staan deze bevindingen ook in je overzicht en actielijst.</p>
+              <p class="small">{beta ? 'Straks staan deze bevindingen ook in je overzicht en actielijst.' : 'Voorbeelden in testmodus. Straks staan deze bevindingen ook in je overzicht en actielijst.'}</p>
             </section>
           ) : null}
 
+          {actief && s.searchConsole ? <SearchConsoleKaart s={s} /> : null}
           {actief && s.assets ? <CloudAssetsKaart k={k} s={s} /> : null}
 
           <section class="card">
