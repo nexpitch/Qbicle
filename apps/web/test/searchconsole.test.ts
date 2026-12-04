@@ -1,4 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { searchConsoleTestFetch } from '@qbicle/koppelingen';
 import { extractToken } from '@qbicle/platform';
@@ -26,7 +29,8 @@ describe.skipIf(!hasDb)('Google Search Console koppelen (echte route achter de v
 
   beforeAll(async () => {
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    sleutel = JSON.stringify({ type: 'service_account', client_email: ADRES, private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() });
+    sleutel = join(mkdtempSync(join(tmpdir(), 'qbicle-sc-')), 'sleutel.json');
+    writeFileSync(sleutel, JSON.stringify({ type: 'service_account', client_email: ADRES, private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() }), { mode: 0o600 });
     p = await createTestPlatform();
     web = createWeb(p, { secureCookies: true, trustProxy: false });
     await json('/api/v1/registratie', { email: 'sc@voorbeeld.nl', organisatie: 'Voorbeeld BV', pakket: 'mkb', interval: 'maand', akkoord: 'aan' }, '');
@@ -34,6 +38,7 @@ describe.skipIf(!hasDb)('Google Search Console koppelen (echte route achter de v
     org = ((await login.json()) as any).registratie.organizationId;
     cookie = login.headers.get('set-cookie')!.split(';')[0]!;
     await p.pool.query(`INSERT INTO domain (organization_id, name, verification_token, verified_at, verification_method) VALUES ($1, 'voorbeeld.nl', 't', now(), 'dns-txt')`, [org]);
+    await p.pool.query(`UPDATE domain SET verification_checked_at = now() WHERE organization_id = $1`, [org]);
   });
   afterAll(async () => p?.close());
   afterEach(() => {
@@ -89,6 +94,35 @@ describe.skipIf(!hasDb)('Google Search Console koppelen (echte route achter de v
     await json(`${base()}/intrekken`, {});
   });
 
+  it('met vlag: DNS-bewijs ouder dan 3 dagen telt niet, en een oude uitkomst wordt niet meer getoond', async () => {
+    vlagAan();
+    await json(`${base()}/beta-toestemming`, { versie: 'google-search-console-beta-2026-12-04', akkoord: 'ja' });
+    await json(`${base()}/starten`, {});
+    vi.stubGlobal('fetch', searchConsoleTestFetch('normaal'));
+    const t0 = Date.now();
+    const klok = vi.spyOn(Date, 'now').mockReturnValue(t0 + 60_000);
+    expect(((await (await json(`${base()}/controleren`, {})).json()) as any).status).toBe('actief');
+    await p.pool.query(`UPDATE domain SET verification_checked_at = now() - interval '10 days' WHERE organization_id = $1`, [org]);
+    try {
+      // De eerder gelezen uitkomst is niet meer zichtbaar zodra het bewijs verlopen is.
+      expect(await (await page(`/o/${org}/koppelingen/google-search-console`)).text()).not.toContain('Volgens Google staat de voorpagina');
+      klok.mockReturnValue(t0 + 90_000);
+      const r = await json(`${base()}/controleren`, {});
+      expect(r.status).toBe(409); // al actief: opnieuw lezen mislukt met een melding, oude uitkomst niet bijgewerkt
+      await json(`${base()}/intrekken`, {});
+      await json(`${base()}/beta-toestemming`, { versie: 'google-search-console-beta-2026-12-04', akkoord: 'ja' });
+      await json(`${base()}/starten`, {});
+      klok.mockReturnValue(t0 + 120_000);
+      const s = (await (await json(`${base()}/controleren`, {})).json()) as any;
+      expect(s.status).toBe('fout');
+      expect(s.melding).toMatch(/via DNS/);
+    } finally {
+      klok.mockRestore();
+      await p.pool.query(`UPDATE domain SET verification_checked_at = now() WHERE organization_id = $1`, [org]);
+      await json(`${base()}/intrekken`, {});
+    }
+  });
+
   it('met vlag: domein alleen per e-mail bevestigd telt niet', async () => {
     await p.pool.query(`UPDATE domain SET verification_method = 'email' WHERE organization_id = $1`, [org]);
     try {
@@ -97,7 +131,7 @@ describe.skipIf(!hasDb)('Google Search Console koppelen (echte route achter de v
       await json(`${base()}/starten`, {});
       vi.stubGlobal('fetch', searchConsoleTestFetch('normaal'));
       const echt = Date.now();
-      const klok = vi.spyOn(Date, 'now').mockReturnValue(echt + 120_000);
+      const klok = vi.spyOn(Date, 'now').mockReturnValue(echt + 300_000);
       const s = (await (await json(`${base()}/controleren`, {})).json()) as any;
       klok.mockRestore();
       expect(s.status).toBe('fout');
@@ -117,7 +151,7 @@ describe.skipIf(!hasDb)('Google Search Console koppelen (echte route achter de v
     await json(`${base()}/beta-toestemming`, { versie: 'google-search-console-beta-2026-12-04', akkoord: 'ja' });
     await json(`${base()}/starten`, {});
     const echt = Date.now();
-    const klok = vi.spyOn(Date, 'now').mockReturnValue(echt + 240_000); // voorbij de wachttijd van de vorige test
+    const klok = vi.spyOn(Date, 'now').mockReturnValue(echt + 400_000); // voorbij de wachttijd van de vorige test
     const r = await json(`${base()}/controleren`, {});
     klok.mockRestore();
     const s = (await r.json()) as any;

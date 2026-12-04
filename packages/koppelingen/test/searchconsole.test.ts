@@ -79,11 +79,11 @@ describe('Search Console beoordelen', () => {
 });
 
 describe('Search Console: echte koppeling (sleutel en controle)', () => {
-  it('sleutel uit pad of JSON; onleesbaar of leeg = null; adres alleen als serviceaccount', async () => {
+  it('sleutel alleen uit een pad; JSON in de omgeving, onleesbaar of leeg = null; adres alleen als serviceaccount', async () => {
     const { searchConsoleSleutel, searchConsoleServiceAccount } = await import('../src/google/searchconsole.ts');
     const json = JSON.stringify({ type: 'service_account', client_email: 'qbicle-sc@nexpitch-qbicle.iam.gserviceaccount.com', private_key: '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n' });
     expect(searchConsoleSleutel({})).toBeNull();
-    expect(searchConsoleServiceAccount({ QBICLE_SEARCH_CONSOLE_SLEUTEL: json })).toBe('qbicle-sc@nexpitch-qbicle.iam.gserviceaccount.com');
+    expect(searchConsoleServiceAccount({ QBICLE_SEARCH_CONSOLE_SLEUTEL: json })).toBeNull(); // JSON in de omgeving: geweigerd
     expect(searchConsoleServiceAccount({ QBICLE_SEARCH_CONSOLE_SLEUTEL: '/geheim/x.json' }, () => json)).toBe('qbicle-sc@nexpitch-qbicle.iam.gserviceaccount.com');
     expect(searchConsoleSleutel({ QBICLE_SEARCH_CONSOLE_SLEUTEL: '/bestaat/niet.json' })).toBeNull();
     expect(searchConsoleSleutel({ QBICLE_SEARCH_CONSOLE_SLEUTEL: '{kapot' })).toBeNull();

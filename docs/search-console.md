@@ -54,8 +54,8 @@ serviceaccount toe in Search Console, en wij loggen in met de sleutel van dat se
 
 **C. Qbicle (lokaal)**
 
-7. Het domein moet in je eigen Qbicle-organisatie **via DNS (TXT-record) bevestigd** zijn (Domeinen). Bevestigen
-   per e-mail is voor Search Console niet genoeg. Andere eigendommen lezen we niet.
+7. Het domein moet in je eigen Qbicle-organisatie **via DNS (TXT-record) bevestigd** zijn (Domeinen), en het record
+   moet blijven staan. Bevestigen per e-mail is voor Search Console niet genoeg. Andere eigendommen lezen we niet.
 8. Organisatie-id uit de adresbalk (`http://localhost:3300/o/<organisatie-id>/overzicht`), dan in Terminal in
    `~/Claude/qbicle`: `bash scripts/searchconsole-koppeling.sh aan <organisatie-id>` en
    `bash scripts/klantomgeving.sh`. Het script zet de vlag alleen voor jouw organisatie en toont het adres uit stap 6.
@@ -75,21 +75,22 @@ Alleen de opdrachtregel, zonder klantomgeving:
 ## Hoe de echte route werkt (code)
 
 - Vlag `QBICLE_ECHTE_KOPPELINGEN=google-search-console` plus `QBICLE_ECHTE_KOPPELINGEN_ORGS` (zie `vlag.ts`),
-  sleutel in `QBICLE_SEARCH_CONSOLE_SLEUTEL` (pad in de container of de JSON zelf). Zonder vlag: testmodus.
+  sleutel in `QBICLE_SEARCH_CONSOLE_SLEUTEL`, altijd een pad in de container (de JSON zelf weigert de app). Zonder vlag: testmodus.
 - Bèta-toestemming (versie `google-search-console-beta-2026-12-04`) in het audit-log, zoals bij de andere koppelingen.
 - `POST /api/v1/organisaties/:org/koppelingen/google-search-console/controleren`: alleen eigendommen van de
   bevestigde domeinen van die organisatie. Het serviceaccount is gedeeld door alle klanten, dus de lijst met
   andere eigendommen (`overgeslagen`) gaat nooit naar de klant of in de opslag. Hooguit eens per 20 seconden per organisatie.
-- Alleen domeinen die via DNS bevestigd zijn tellen (securityreview PR 206): een mailbox op het domein bewijst niet
-  dat iemand namens het bedrijf mag lezen. Daarnaast max. 30 controles per organisatie per dag (`LIMITS.searchConsolePerOrg`).
+- Alleen domeinen met actueel DNS-bewijs tellen (securityreview PR 206, zelfde regel als de datalekcheck: TXT-record
+  de afgelopen 3 dagen nog gezien, `actueelDnsBewezenDomeinen`). Een mailbox op het domein bewijst niet dat iemand
+  namens het bedrijf mag lezen. Ook bij het tonen filteren we op die domeinen, dus een vervallen domein verdwijnt meteen. Daarnaast max. 30 controles per organisatie per dag (`LIMITS.searchConsolePerOrg`).
 - Fouten van Google worden één zin in gewone taal; de tekst van Google zelf tonen we niet. In het log staat alleen de
   soort fout (`[searchconsole] … geen_recht (403)`), nooit de tekst of iets van de sleutel.
 - Sleutel: altijd als pad naar een bestand in `./geheim`, nooit de JSON zelf in `.env` (komt dan in `docker inspect`).
   Vóór livegang: apart productieproject en -serviceaccount op de BV, sleutel in de kluis of Workload Identity, en
   een rotatieafspraak (`docs/google-live.md`). Intrekken in Qbicle stopt het lezen; pas als de klant het account ook
   in Search Console weghaalt, is de toegang helemaal weg (staat in de bèta-tekst en na intrekken op de pagina).
-- Nog open vóór de pentest: per eigendom vastleggen welke organisatie het als eerste koppelde, en een opgeslagen
-  uitkomst wissen als een domein vervalt.
+- Nog open vóór de pentest: per eigendom vastleggen welke organisatie het als eerste koppelde, opslag in de database
+  (bouwplan stap 2), en een lijst organisaties per koppeling in plaats van één `QBICLE_ECHTE_KOPPELINGEN_ORGS`.
 - Nog in het geheugen (teststand), zoals de andere koppelingen tot bouwplan stap 2; na een herstart opnieuw Controleren.
 
 ## Grenzen en quota

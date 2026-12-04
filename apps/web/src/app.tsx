@@ -7,6 +7,7 @@ import {
   azureToestemmingsLink,
   echteKoppelingAan,
   searchConsoleServiceAccount,
+  hoortBij,
   externeIdVoor,
   koppelGeheim,
   KoppelingFout,
@@ -19,6 +20,7 @@ import {
   aanmeldStand,
   isOidcProvider,
   authenticate,
+  actueelDnsBewezenDomeinen,
   getBewaking,
   listMeldkanalen,
   authorize,
@@ -1421,7 +1423,20 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         user={ctx.user}
         org={ctx.org}
         k={k}
-        s={koppelingen.get(ctx.org.id, k.id)}
+        s={await (async () => {
+          const s = koppelingen.get(ctx.org.id, k.id);
+          // Search Console: alleen tonen wat hoort bij domeinen met actueel DNS-bewijs. Vervalt of verhuist een
+          // domein, dan verdwijnt de eerder gelezen uitkomst meteen (het serviceaccount is gedeeld door alle klanten).
+          if (s.searchConsole) {
+            const nu = await actueelDnsBewezenDomeinen(p.pool, ctx.org.id);
+            s.searchConsole = { ...s.searchConsole, eigendommen: s.searchConsole.eigendommen.filter((e) => hoortBij(e.eigendom, nu)) };
+            if (!s.searchConsole.eigendommen.length) s.searchConsole.leeg ??= 'Er is geen domein meer met een actueel DNS-bewijs. Bevestig je domein opnieuw via DNS en klik op Opnieuw lezen.';
+            const zichtbaar = new Set(s.searchConsole.eigendommen.map((e) => e.voorpagina));
+            if (!zichtbaar.size) s.bevindingen = [];
+            else s.bevindingen = s.bevindingen.filter((b) => [...zichtbaar].some((v) => b.titel.includes(new URL(v).hostname)));
+          }
+          return s;
+        })()}
         plan={await huidigPakket(ctx.org.id)}
         grens={k.beschikbaarheid === 'binnenkort' ? null : await pakketgrens(p, ctx.org.id, 'koppelingen')}
         magWijzigen={magWijzigen}

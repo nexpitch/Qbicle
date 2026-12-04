@@ -366,15 +366,17 @@ export function searchConsoleTestBevindingen(): { urgentie: 'crit' | 'warn' | 'o
 // ---------------------------------------------------------------------------
 
 /**
- * Sleutel van het Qbicle-serviceaccount voor Search Console: QBICLE_SEARCH_CONSOLE_SLEUTEL is een pad
- * in de container (bijv. /geheim/searchconsole-sleutel.json) of de JSON zelf. Null als niet ingesteld
- * of onleesbaar; de reden geven we nooit door (er kan een deel van de sleutel in staan).
+ * Sleutel van het Qbicle-serviceaccount voor Search Console: QBICLE_SEARCH_CONSOLE_SLEUTEL is altijd een pad
+ * in de container (bijv. /geheim/searchconsole-sleutel.json). De JSON zelf in de omgeving weigeren we: die komt
+ * dan in `docker inspect`, procesoverzichten en crashdumps. Null als niet ingesteld, geen pad of onleesbaar;
+ * de reden geven we nooit door (er kan een deel van de sleutel in staan).
  */
 export function searchConsoleSleutel(env: Record<string, string | undefined> = process.env, lees: (pad: string) => string = (pad) => readFileSync(pad, 'utf8')): ServiceAccountSleutel | null {
   const raw = (env.QBICLE_SEARCH_CONSOLE_SLEUTEL ?? '').trim();
   if (!raw) return null;
   try {
-    return leesSleutel(raw.startsWith('{') ? raw : lees(raw));
+    if (!raw.startsWith('/')) return null;
+    return leesSleutel(lees(raw));
   } catch {
     return null;
   }

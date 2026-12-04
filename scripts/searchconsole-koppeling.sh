@@ -60,9 +60,15 @@ status() {
   echo "QBICLE_ECHTE_KOPPELINGEN      = $(waarde QBICLE_ECHTE_KOPPELINGEN)"
   echo "QBICLE_ECHTE_KOPPELINGEN_ORGS = $(waarde QBICLE_ECHTE_KOPPELINGEN_ORGS)"
   local pad; pad="$(waarde QBICLE_SEARCH_CONSOLE_SLEUTEL)"
-  # Alleen een pad tonen; een sleutel die als JSON in .env staat nooit in beeld zetten.
+  # Alleen een pad tonen; een sleutel die als JSON in .env staat nooit in beeld zetten (de app weigert die ook).
   [[ -z "$pad" || "$pad" == /* ]] || pad="(ingesteld, niet getoond)"
   echo "QBICLE_SEARCH_CONSOLE_SLEUTEL = $pad"
+  local andere
+  andere="$(waarde QBICLE_ECHTE_KOPPELINGEN | tr ',' '\n' | grep -vxF "$KOPPELING" | grep -v '^$' | paste -sd, - || true)"
+  if [[ -n "$andere" ]]; then
+    echo
+    echo "Let op: de organisaties hierboven hebben ook deze koppelingen echt aan: $andere"
+  fi
   echo
   if [[ -f "$SLEUTEL" ]]; then
     local a; a="$(adres)"

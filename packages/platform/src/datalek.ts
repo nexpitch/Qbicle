@@ -58,6 +58,16 @@ export const DATALEK_TXT_DAGEN = 3;
 export const DATALEK_BEWIJS_SQL = `(d.verified_at IS NOT NULL AND d.verification_method = 'dns-txt' AND d.verification_checked_at >= now() - interval '${DATALEK_TXT_DAGEN} days')`;
 
 /**
+ * Domeinen van een organisatie met actueel DNS-bewijs (zelfde regel als de datalekcheck: TXT-record de
+ * afgelopen 3 dagen nog gezien). Voor alles waar een gedeeld Qbicle-account de enige grens tussen klanten
+ * is, zoals Google Search Console. Een bevestiging per e-mail of oud DNS-bewijs telt niet.
+ */
+export async function actueelDnsBewezenDomeinen(q: Queryable, organizationId: string): Promise<string[]> {
+  const rows = await many<{ name: string }>(q, `SELECT d.name FROM domain d WHERE d.organization_id = $1 AND ${DATALEK_BEWIJS_SQL} ORDER BY d.name`, [organizationId]);
+  return rows.map((r) => r.name);
+}
+
+/**
  * Per domein: is het klaar voor de datalekcheck, en zo niet, wat moet de klant doen?
  * - klaar: TXT-record staat en is onlangs gezien.
  * - txt_nodig: wel bevestigd (via mail), maar voor de datalekcheck is het TXT-record nodig.

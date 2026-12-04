@@ -59,6 +59,7 @@ import {
   setMeldingenMail,
   type KoppelingMeldingInput,
   hit,
+  actueelDnsBewezenDomeinen,
   LIMITS,
   BILLING_INTERVALS,
   acceptInvitation,
@@ -1851,10 +1852,13 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     if (!sleutel) return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'google-search-console', 'Qbicle heeft het Google-account voor Search Console nog niet ingesteld. Dit ligt aan ons, niet aan jullie.')));
     // Alleen via DNS bevestigde domeinen: een mailbox op het domein bewijst niet dat iemand namens het bedrijf
     // mag lezen, en het gedeelde serviceaccount is hier de enige grens tussen klanten.
+    // Ook oud DNS-bewijs telt niet: het TXT-record moet de afgelopen 3 dagen nog gezien zijn (zoals bij de datalekcheck).
     const alle = (await listDomains(p, user(c).userId, org)).filter((d) => d.verified);
-    const domeinen = alle.filter((d) => d.verificationMethod === 'dns-txt').map((d) => d.name);
+    const domeinen = await actueelDnsBewezenDomeinen(p.pool, org);
     if (!domeinen.length && alle.length) {
-      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'google-search-console', 'Bevestig je domein via DNS (een TXT-record) om Search Console te koppelen. Bevestigen per e-mail is hiervoor niet genoeg.')));
+      const melding = 'Bevestig je domein via DNS (een TXT-record) om Search Console te koppelen, en laat het record staan. Bevestigen per e-mail is hiervoor niet genoeg.';
+      if (st === 'actief' || st === 'let_op') throw new PlatformError('conflict', melding);
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'google-search-console', melding)));
     }
     try {
       const r = await controleerSearchConsole(new GoogleClient({ sleutel, scopes: SEARCH_CONSOLE_SCOPES }), { domeinen });
