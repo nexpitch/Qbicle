@@ -111,8 +111,10 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    mee" alleen als onze eigen mailserver een geldige DKIM-handtekening zag van een **bekende
    ontvanger** (Google, Microsoft, Yahoo; vaste lijst `packages/dmarc/src/rapporteurs.ts`, bron
    `dmarc-rapporteurs`). `org_name` in de XML telt daarvoor niet; "minstens twee partijen" = twee
-   verschillende bekende ontvangers. Ook de wachttijd, de afzendertelling en "ander beleid gezien"
-   gebruiken voor de kaart dan alleen gecontroleerde rapporten (de pagina toont alles).
+   verschillende bekende ontvangers. Alle kaarten die op rapporten leunen ("vraag", "instellen",
+   "wij kijken mee", "kan veilig"), plus de wachttijd en "ander beleid gezien", gebruiken alleen
+   gecontroleerde rapporten; zonder controle blijft alleen "Laat Qbicle meekijken" over (uit onze
+   eigen DNS-meting). De pagina Mail namens jou toont alles.
    We vertrouwen alleen de **bovenste** `Authentication-Results` met de authserv-id van onze eigen
    mailserver (`QBICLE_ONTVANGST_AUTHSERV`). Nog te doen vóór die aan gaat: met één echt rapport via
    Brevo nagaan (a) dat Brevo zelf een `Authentication-Results` bovenaan zet en in `Headers` meestuurt,

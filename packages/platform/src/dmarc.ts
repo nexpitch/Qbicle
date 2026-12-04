@@ -389,7 +389,10 @@ export async function dmarcKaartVanDomein(
       'SELECT id, name::text AS name, verified_at IS NOT NULL AS bevestigd FROM domain WHERE id = $1 AND organization_id = $2',
       [domainId, organizationId],
     )
-      .then((d) => (d ? domeinDmarc(p, d, onsAdres, dmarcVolgendeStapAan()) : null))
+      // De kaart (ook "vraag" en "instellen", die bovenaan Overzicht kunnen staan) leunt alleen op
+      // rapporten die aantoonbaar van een bekende ontvanger komen. Zonder afzendercontrole zijn dat er
+      // nul, en blijft alleen "Laat Qbicle meekijken" over (die komt uit onze eigen DNS-meting).
+      .then((d) => (d ? domeinDmarc(p, d, onsAdres, true) : null))
       .then((uit) => {
         if (!uit) return null;
         const kaart = dmarcKaart({ ...uit, volgendeStapAan: dmarcVolgendeStapAan() });
@@ -503,7 +506,7 @@ async function domeinDmarc(
          }
         WHERE a.domain_id = $1
         GROUP BY a.sleutel, a.naam, a.soort, a.bekend, a.oordeel, a.eerst_gezien
-       HAVING coalesce(sum(r.aantal), 0) > 0 OR a.oordeel IS NOT NULL
+       HAVING coalesce(sum(r.aantal), 0) > 0${alleenGecontroleerd ? '' : ' OR a.oordeel IS NOT NULL'}
         ORDER BY coalesce(sum(r.aantal), 0) DESC LIMIT 100`,
       [d.id, WACHTDAGEN],
     ),

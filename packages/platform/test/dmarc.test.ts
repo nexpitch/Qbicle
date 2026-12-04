@@ -201,7 +201,9 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     // Een nagemaakt rapport ("Yahoo" in de XML, maar zonder geldige handtekening van Yahoo) telt niet
     // als tweede partij. Ook niet met een eigen Authentication-Results eronder (die staat lager dan de
     // onze) of met een andere authserv-id.
-    const nep = (x: string) => x.replace('<org_name>google.com</org_name>', '<org_name>Yahoo</org_name>');
+    // Er zit ook een nieuwe, onbekende server in die niet door de controle komt: zonder bewijs geen
+    // vraag "is dit van jullie?" bovenaan Overzicht (die staat alleen op de pagina Mail namens jou).
+    const nep = (x: string) => x.replace('<org_name>google.com</org_name>', '<org_name>Yahoo</org_name>').replaceAll('45.137.21.9', '203.0.113.7');
     await verwerkInkomend(p, bericht(adres, rapport('nep-1', Date.now() - 3 * DAG, nep), { koppen: new Map() }));
     await verwerkInkomend(
       p,
@@ -213,6 +215,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
     expect((await p.pool.query("SELECT count(*)::int AS n FROM dmarc_rapport WHERE rapport_id LIKE 'nep-%' AND gecontroleerd_door IS NULL")).rows[0].n).toBe(3);
+    expect((await getMailNamensJou(p, u.userId, org)).domeinen[0]!.afzenders.some((a) => a.sleutel === 'ip:203.0.113.7' && a.status === 'vraag')).toBe(true);
 
     // Een tweede partij (aantoonbaar Microsoft) bevestigt het: de volgende stap kan veilig.
     await verwerkInkomend(
