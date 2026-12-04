@@ -19,7 +19,8 @@ name: AI-securityreview per PR
 #   extra drempel naast menselijke review, geen vervanging.
 #
 # Wachten: de agent start pas 10 minuten na de laatste push (nieuwere push = deze run afgebroken).
-# Een afgebroken run zet geen oordeel; de nieuwste push krijgt zijn eigen review.
+# Een afgebroken run (nieuwere push of handmatig) maakt de check "Architect-review" rood, nooit
+# groen: oordeel draait met always(). De nieuwste push krijgt een eigen check op zijn eigen commit.
 #
 # Kosten (docs/modelkeuze.md): Opus met inspanning high alleen bij gevoelige onderdelen,
 # anders Sonnet met medium, en een budgetplafond per review. Een eerder oordeel hergebruiken
@@ -75,7 +76,8 @@ jobs:
       - name: Wachten tot er even niet gepusht wordt (10 minuten)
         # Besluit Erik 4-12: agents pushen vaak meerdere keren kort na elkaar. Komt er binnen
         # 10 minuten een nieuwe push, dan breekt de concurrency-regel deze run af voordat er
-        # tokens gebruikt zijn; alleen de laatste versie wordt beoordeeld. Wachten kost niets.
+        # tokens gebruikt zijn; alleen de laatste versie wordt beoordeeld. Wachten kost geen
+        # API-tokens, wel 10 runnerminuten per run.
         run: sleep 600
       - uses: actions/checkout@v7
         with:
@@ -161,16 +163,23 @@ jobs:
     # De required check. Draait los van de agentjob, zonder checkout.
     name: Architect-review
     needs: review
+    # always(), niet !cancelled(): een overgeslagen job telt als geslaagd, dus een afgebroken
+    # run moet hier rood worden (securityreview PR 203).
     if: >-
+      always() &&
       vars.QBICLE_PR_REVIEW == 'aan' &&
       github.event.pull_request.draft == false &&
-      github.event.pull_request.user.login != 'dependabot[bot]' &&
-      !cancelled()
+      github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: write
     steps:
+      - name: Agentjob afgebroken
+        if: needs.review.result == 'cancelled'
+        run: |
+          echo "De review is afgebroken (nieuwere push of handmatig): geen oordeel. De nieuwste push krijgt een eigen review." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Agentjob geslaagd
         if: needs.review.result != 'success'
         run: |
