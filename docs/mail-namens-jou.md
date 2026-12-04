@@ -126,7 +126,7 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    (b) een echt rapport van Google en van Microsoft telt (adres en DKIM-domein kloppen);
    (c) **aanvalstest**: een testbericht dat zelf al `Authentication-Results: <onze id>; dkim=pass
    header.d=google.com` meestuurt, telt niet (Brevo houdt dan twee regels over, of overschrijft er een:
-   controleer welke); (d) een testbericht met een `;` of `(` in de HELO-naam en in het
+   controleer welke); (d) een testbericht met een `;`, `(` of `)` in de HELO-naam en in het
    envelopadres laat geen `dkim=pass` ontstaan, ook niet in combinatie met een meegestuurde regel
    (onleesbare echte regel + nagemaakte regel); (e) een ondertekende mail met een extra `From`
    erboven telt niet (welke vorm geeft Brevo door voor dubbele kopregels?); (f) een meegestuurde
@@ -136,7 +136,8 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    domein, met `header.b` het begin van die `b=`). Zo telt een via de HELO-naam ingeschoven
    `dkim=pass` niet. Live-test: geeft Brevo `DKIM-Signature` in `Headers` door? Zo niet, dan telt
    niets en blijft de controle dicht.
-   De code wijst al af: `spf`, `dmarc` of `iprev` twee keer in één regel, een eigenschap twee keer
+   De code wijst al af: genest commentaar, een `dkim=` die geen gelezen uitslag wordt (bijv. in
+   commentaar), een From met een adres in de weergavenaam of meer dan één adres, `spf`, `dmarc` of `iprev` twee keer in één regel, een eigenschap twee keer
    in één resultaat, een `smtp.helo`/`smtp.mailfrom` met tekens die niet in een hostnaam of adres
    horen, en elke dubbele sleutel in de ruwe webhook-tekst (ook `From`, ook via `\uXXXX`; per bericht, zodat een ander bericht in dezelfde webhook een echt rapport niet laat terugvallen). Na de
    live-test beslissen of een geldige `dkim=pass` ook `header.s`/`header.b` en een
@@ -154,7 +155,7 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    eigen kopregel kan meesturen (anders een handtekening of IP-beperking van Brevo), en alle
    ontvangstgeheimen vernieuwen op het moment dat de vergrendeling opengaat.
    Meldingsmail over nieuwe afzenders gaat alleen uit bij gecontroleerde rapporten. Bewuste keuze:
-   zolang `liveGetest` uit staat, gaat die mail dus helemaal niet uit. `QBICLE_DMARC` staat standaard
+   zolang `liveGetest` uit staat, gaat die mail dus helemaal niet uit. Het opstartlog waarschuwt als `QBICLE_DMARC` aan staat terwijl de controle dicht is. `QBICLE_DMARC` staat standaard
    uit en Qbicle heeft nog geen live klanten; wie de vlag vóór `liveGetest` aanzet, beslist met Erik
    of het verlies van die waarschuwing aanvaardbaar is.
    Bekend en aanvaard (alleen minder dekking, nooit onterecht "kan veilig"): wie het openbare adres

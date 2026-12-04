@@ -33,7 +33,9 @@ describe('afzendercontrole: alleen wat onze eigen mailserver vaststelde', () => 
 
   it('commentaar kan de authserv-id of het resultaat niet vervalsen', () => {
     expect(lees(k(`(${ID}) mx.aanvaller.nl; dkim=pass header.d=google.com`), ID)).toEqual([]);
-    expect(lees(k(`${ID}; dkim=fail (dkim=pass header.d=google.com) header.d=x.nl`), ID)).toEqual([{ resultaat: 'fail', domein: 'x.nl' }]);
+    // Een "dkim=" in commentaar telt als extra (niet gelezen) uitslag: niets vertrouwen.
+    expect(lees(k(`${ID}; dkim=fail (dkim=pass header.d=google.com) header.d=x.nl`), ID)).toEqual([]);
+    expect(lees(k(`${ID}; dkim=fail (2048-bit key) header.d=x.nl`), ID)).toEqual([{ resultaat: 'fail', domein: 'x.nl' }]);
   });
 
   it('puntkomma, haakje of aanhalingsteken in een waarde van de afzender splitst niets', () => {
@@ -184,6 +186,15 @@ describe('DKIM-uitslagen horen bij de handtekeningen van het bericht', () => {
     expect(leesAuthenticatie(met(`${ID}; spf=none smtp.helo=x;dkim=pass(c)header.d=google.com; dkim=none`), ID)).toEqual([]);
     // Ingeschoven pass met een b die bij de nep-handtekening past: twee uitslagen op één handtekening.
     expect(leesAuthenticatie(met(`${ID}; smtp.helo=x;dkim=pass header.d=google.com header.b=NepNepNe; dkim=fail header.d=google.com header.b=NepNepNe`, nep), ID)).toEqual([]);
+  });
+
+  it('commentaar-injectie: echte fail in commentaar verstopt, ingevoegde pass blijft over: niets', () => {
+    // Uit de review: HELO "x); dkim=pass header.d=google.com; y=z ((" en envelop "a))(".
+    const nep = 'v=1; d=google.com; s=x; b=NepNepNep123';
+    const ar = `${ID}; spf=pass (helo=x); dkim=pass header.d=google.com; y=z ((); dkim=fail header.d=google.com (envelope a))(`;
+    expect(leesAuthenticatie(met(ar, nep), ID)).toEqual([]);
+    // Genest commentaar wijst de hele regel af.
+    expect(leesAuthenticatie(met(`${ID}; dkim=pass (a (b) c) header.d=google.com`, SIG), ID)).toEqual([]);
   });
 
   it('header.b moet bij de handtekening passen, en bij alle uitslagen staan of bij geen', () => {

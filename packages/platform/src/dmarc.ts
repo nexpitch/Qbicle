@@ -20,7 +20,7 @@ import {
   type Plan,
 } from '@qbicle/dmarc';
 import { normaliseerSelector } from '@qbicle/scanner';
-import { kaalAdres, leesAuthenticatie, OntvangstFout, pakUit, type InkomendBericht } from '@qbicle/ontvangst';
+import { leesAuthenticatie, OntvangstFout, pakUit, type InkomendBericht } from '@qbicle/ontvangst';
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { many, one, withTransaction } from './db.ts';
@@ -263,8 +263,13 @@ export async function verwerkDmarcBericht(bericht: InkomendBericht, ctx: Verwerk
 }
 
 /** Registreer de verwerker; aanroepen bij het opstarten van de api. */
-export function registreerDmarc(): void {
+export function registreerDmarc(env: NodeJS.ProcessEnv = process.env): void {
   registreerVerwerker('dmarc', verwerkDmarcBericht);
+  // Zolang de rapportcontrole dicht is, gaat er geen mail over nieuwe afzenders uit (alleen bij
+  // gecontroleerde rapporten). Wie QBICLE_DMARC aanzet, ziet dat in het opstartlog.
+  if (dmarcAan(env) && !rapportControle.liveGetest) {
+    console.warn('QBICLE_DMARC staat aan, maar de rapportcontrole is nog dicht: er gaat geen mail over nieuwe afzenders uit (docs/mail-namens-jou.md, punt 4).');
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -382,9 +387,25 @@ export function rapportGecontroleerdDoor(bericht: InkomendBericht, env: NodeJS.P
   // Precies één From-kopregel, en die moet hetzelfde adres hebben als `van`. Zonder kopregels of
   // zonder From weten we niet waar DKIM over ging: niet bewezen.
   const froms = bericht.koppen?.get('from');
-  if (!froms || froms.length !== 1 || kaalAdres(froms[0]!) !== bericht.van) return null;
+  if (!froms || froms.length !== 1 || strengAdres(froms[0]!) !== bericht.van) return null;
   const van = bericht.van || null;
   return bekendeRapporteur(leesAuthenticatie(bericht.koppen, id), van);
+}
+
+/**
+ * Het adres uit een From-kopregel, streng: alleen `adres`, `<adres>`, `Naam <adres>` of
+ * `"Naam" <adres>`, zonder een tweede `<`, `@`, komma of commentaar in de naam. Zo telt een adres
+ * in een weergavenaam die de gebruiker zelf kiest (bijv. een melding van Google Drive) niet.
+ * Anders null.
+ */
+export function strengAdres(kop: string): string | null {
+  const v = kop.replace(/\r?\n[ \t]+/g, ' ').trim();
+  if (/[\r\n]/.test(v) || v.length > 400) return null;
+  const adres = '([a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,253})';
+  const m =
+    new RegExp(`^${adres}$`, 'i').exec(v) ??
+    new RegExp(`^(?:[^<>"@,;()\\\\]*|"[^"<>@\\\\]*")\\s*<${adres}>$`, 'i').exec(v);
+  return m ? m[m.length - 1]!.toLowerCase() : null;
 }
 
 /**

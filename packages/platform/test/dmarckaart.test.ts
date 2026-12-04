@@ -146,13 +146,30 @@ describe('vergrendeling van de rapportcontrole', () => {
           // Elk gebruik telt, niet alleen "liveGetest =": ook Object.assign, ['liveGetest'] of een
           // import van het slot. Alleen dmarc.ts mag het slot lezen, op precies één plek.
           if (pad.endsWith(join('platform', 'src', 'dmarc.ts'))) {
-            const gebruik = tekst.match(/\brapportControle\b(?!Id)/g) ?? [];
-            if (gebruik.length !== 2 || !tekst.includes('if (!rapportControle.liveGetest) return null;') || /liveGetest/.test(tekst.replace('if (!rapportControle.liveGetest) return null;', ''))) fout.push(pad);
+            // Alleen de import en lezen in de vorm "!rapportControle.liveGetest)"; niets anders.
+            const rest = tekst.replace("import { rapportControle } from './rapportcontrole-slot.ts';", '').split('!rapportControle.liveGetest)').join('');
+            if (!tekst.includes('if (!rapportControle.liveGetest) return null;') || /liveGetest|\brapportControle\b(?!Id)/.test(rest)) fout.push(pad);
           } else if (/liveGetest|rapportcontrole-slot|\brapportControle\b(?!Id)/.test(tekst)) fout.push(pad);
         }
       }
     };
     for (const d of ['apps', 'packages', 'scripts']) loop(join(wortel, d));
     expect(fout).toEqual([]);
+  });
+});
+
+describe('From-kopregel streng lezen voor de rapportcontrole', () => {
+  it('alleen één echt adres, geen adres in de weergavenaam', async () => {
+    const { strengAdres } = await import('../src/dmarc.ts');
+    expect(strengAdres('noreply-dmarc-support@google.com')).toBe('noreply-dmarc-support@google.com');
+    expect(strengAdres('<noreply-dmarc-support@google.com>')).toBe('noreply-dmarc-support@google.com');
+    expect(strengAdres('Google <Noreply-DMARC-Support@google.com>')).toBe('noreply-dmarc-support@google.com');
+    expect(strengAdres('"DMARC Aggregate Report" <dmarcreport@microsoft.com>')).toBe('dmarcreport@microsoft.com');
+    // Google Drive-variant uit de review: adres in de weergavenaam telt niet.
+    expect(strengAdres('"<noreply-dmarc-support@google.com> (via Google Drive)" <drive-shares-dm-noreply@google.com>')).toBeNull();
+    expect(strengAdres('noreply-dmarc-support@google.com <drive-shares-dm-noreply@google.com>')).toBeNull();
+    expect(strengAdres('a@google.com, noreply-dmarc-support@google.com')).toBeNull();
+    expect(strengAdres('Google (x) <noreply-dmarc-support@google.com>')).toBeNull();
+    expect(strengAdres('<a@b.nl> <noreply-dmarc-support@google.com>')).toBeNull();
   });
 });

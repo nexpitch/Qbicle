@@ -76,6 +76,9 @@ export function leesAuthenticatieRegel(koppen: Koppen | undefined, authservId: s
   if (/[\r\n]/.test(regel)) return [];
   // Onze id hoort er precies één keer in te staan.
   if (regel.toLowerCase().split(id).length !== 2) return [];
+  // Elke "dkim=" in de ruwe regel moet een gelezen uitslag worden. Staat er een in commentaar of in
+  // een waarde (bijv. via een HELO-naam), dan klopt het aantal niet en vertrouwen we niets.
+  const dkimInRuw = regel.match(/dkim\s*=/gi)?.length ?? 0;
   const delen = tokeniseer(regel);
   if (!delen || delen[0]?.split(/\s+/)[0]?.toLowerCase() !== id) return [];
   const uit: (DkimUitslag & { b?: string })[] = [];
@@ -101,6 +104,7 @@ export function leesAuthenticatieRegel(koppen: Koppen | undefined, authservId: s
     const b = res.props.get('header.b');
     uit.push({ resultaat: res.resultaat, domein: d.toLowerCase().replace(/\.$/, ''), ...(b ? { b } : {}) });
   }
+  if (uit.length !== dkimInRuw) return [];
   return uit;
 }
 
@@ -125,7 +129,7 @@ function tokeniseer(regel: string): string[] | null {
     if (diepte > 0) {
       if (c === '(') diepte++;
       else if (c === ')') diepte--;
-      if (diepte > 10) return null;
+      if (diepte > 1) return null; // genest commentaar: een echte mailserver doet dat niet
       if (diepte === 0) huidig += ' ';
       continue;
     }
