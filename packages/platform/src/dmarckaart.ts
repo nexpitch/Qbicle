@@ -52,7 +52,22 @@ export const MIN_RAPPORTEURS = 2;
 
 const opsomming = (namen: string[]) => (namen.length <= 1 ? (namen[0] ?? '') : `${namen.slice(0, -1).join(', ')} en ${namen.at(-1)}`);
 
-export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[]; aantalRapporteurs?: number; volgendeStapAan?: boolean }): DmarcKaart | null {
+/** Twee stappen van 14 dagen plus ruim marge: kijken we langer en hoeft er nog steeds niets, dan klopt er iets niet. */
+export const MAX_WACHTDAGEN = 56;
+/** Zolang na het aanmaken van ons adres mogen er nog geen rapporten zijn. Daarna: niet "wij kijken mee". */
+export const STILTE_DAGEN = 7;
+
+export function dmarcKaart(d: {
+  domein: string;
+  plan: Plan;
+  afzenders: Afzender[];
+  aantalRapporteurs?: number;
+  volgendeStapAan?: boolean;
+  /** Laatste rapport en aanmaakdatum van ons adres: komt er niets binnen, dan zeggen we niet "wij kijken mee". */
+  laatsteRapport?: Date | null;
+  adresSinds?: Date | null;
+  nu?: Date;
+}): DmarcKaart | null {
   const { domein, plan } = d;
   if (plan.stap === null) return null;
   const record = plan.volgende ? { naam: plan.volgende.naam, waarde: plan.volgende.record } : null;
@@ -135,7 +150,13 @@ export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[
     };
   }
 
-  // Wij kijken mee en er hoeft nu niets.
+  // Wij kijken mee en er hoeft nu niets. Maar alleen als er echt iets binnenkomt: zonder recente
+  // rapporten (adres ouder dan een week) of na weken zonder voortgang de gewone uitleg, waarin de
+  // IT-partner zelf kijkt. Niet gecontroleerd is nooit "in orde", en ook nooit "ter info".
+  const nu = (d.nu ?? new Date()).getTime();
+  const dagGeleden = (x: Date | null | undefined) => (x ? (nu - x.getTime()) / 86_400_000 : Infinity);
+  const stil = dagGeleden(d.laatsteRapport) > STILTE_DAGEN && dagGeleden(d.adresSinds) > STILTE_DAGEN;
+  if (stil || plan.dagenGekeken > MAX_WACHTDAGEN) return null;
   return {
     ...basis,
     soort: 'wacht',

@@ -318,7 +318,7 @@ export async function getPartnerPortaal(p: Platform, session: Pick<Session, 'id'
 
   const klanten = await inPartijen(links.slice(0, MAX_KLANTEN_OP_SCHERM), 4, async (l): Promise<PortaalKlant> => {
     const [d, b] = await Promise.all([
-      getDashboard(p, userId, l.client_org_id, now).catch(() => null),
+      getDashboard(p, userId, l.client_org_id, now, { metDmarcKaart: false }).catch(() => null),
       getBilling(p, userId, l.client_org_id).catch(() => null),
     ]);
     const sub = b?.abonnement ?? null;

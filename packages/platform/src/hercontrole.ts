@@ -413,7 +413,7 @@ async function dmarcContext(
   if (!acties.some((x) => x === 'dmarc-instellen' || x === 'dmarc-aanscherpen')) return null;
   // Alleen opzoeken: een pagina bekijken maakt geen adres aan (dat gebeurt bij Mail namens jou).
   const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
-  if (!adres) return null;
+  if (!adres?.actief) return null;
   if (!acties.includes('dmarc-aanscherpen')) return { onsAdres: adres.adres, kaart: null };
   const kaart = await dmarcKaartVanDomein(p, { id: a.domain_id, name: a.domain_name, bevestigd: a.verified }, adres.adres);
   return { onsAdres: adres.adres, kaart };

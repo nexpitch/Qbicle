@@ -50,8 +50,10 @@ hieronder). Uit: bij "alles klopt" de gewone kaart, waarin de IT-partner zelf me
 een afzender noemt nooit een merknaam (een naam uit een rapport kan nepmail zelf kiezen); de details
 staan op de pagina.
 
-- Dashboard, Acties en partnerportaal krijgen dezelfde titel en zin; bij "wij kijken mee" is de
-  actie ter info. Het gewicht in het getal blijft: nog niet beschermd is niet in orde.
+- Dashboard, Acties en de assetpagina van de klant krijgen dezelfde titel en zin; bij "wij kijken mee"
+  is de actie ter info. Partnerportaal, weekmail en stand-pdf houden de gewone tekst (geen live DNS).
+- "Wij kijken mee" alleen als er echt iets binnenkomt: adres actief, en een rapport in de laatste
+  7 dagen of het adres is jonger dan 7 dagen. Na 56 dagen zonder volledige bescherming: de gewone uitleg. Het gewicht in het getal blijft: nog niet beschermd is niet in orde.
 - Nieuwe DMARC-regels (`dmarc-instellen`) sturen de rapporten naar ons ontvangstadres in plaats
   van naar de klant.
 - DNS niet te lezen of vlag uit: de gewone tekst. Ook die heeft geen vaktermen en geen

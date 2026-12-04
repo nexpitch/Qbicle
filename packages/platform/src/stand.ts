@@ -81,7 +81,7 @@ export interface Stand {
 export async function getStand(p: Pick<Platform, 'pool'>, userId: string, organizationId: string, now = new Date()): Promise<Stand> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   const org = (await one<{ name: string }>(p.pool, 'SELECT name FROM organization WHERE id = $1', [organizationId]))!;
-  const d = await getDashboard(p, userId, organizationId, now);
+  const d = await getDashboard(p, userId, organizationId, now, { metDmarcKaart: false });
   const rijen = await many<{ finding_key: string; title: string; type: string; value: string; first_seen: Date; resolved_at: Date | null }>(
     p.pool,
     `SELECT f.finding_key, f.title, a.type, a.value, f.first_seen, f.resolved_at

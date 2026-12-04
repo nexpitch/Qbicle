@@ -698,7 +698,12 @@ const ACTIVITY_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   'bevinding.geaccepteerd': () => 'Een bevinding is geaccepteerd',
 };
 
-export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, organizationId: string, now = new Date()): Promise<Dashboard> {
+/**
+ * `metDmarcKaart`: de DMARC-actie volgt onze eigen controle (live DNS, zie dmarcActieUitControle).
+ * Alleen voor de schermen van de klant; partnerportaal, weekmail en stand-pdf laten het uit, zodat
+ * een trage nameserver daar niets ophoudt.
+ */
+export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, organizationId: string, now = new Date(), opties: { metDmarcKaart?: boolean } = {}): Promise<Dashboard> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   const base = `/o/${organizationId}`;
   const trendStart = new Date(now.getTime() - TREND_WEEKS * 7 * DAY);
@@ -897,7 +902,7 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
     // bijvoorbeeld een lek dat actief misbruikt wordt maar weinig weegt.
     .sort((x, y) => ACTIE_VOLGORDE[x.level] - ACTIE_VOLGORDE[y.level] || y.weight - x.weight);
 
-  await dmarcActieUitControle(p, organizationId, actions, domeinenVanActie.get('dmarc-aanscherpen'));
+  if (opties.metDmarcKaart !== false) await dmarcActieUitControle(p, organizationId, actions, domeinenVanActie.get('dmarc-aanscherpen'));
   actions.sort((x, y) => ACTIE_VOLGORDE[x.level] - ACTIE_VOLGORDE[y.level] || y.weight - x.weight);
 
   // Stand per domein: zwaarste actie die over een asset van dat domein gaat.
@@ -1610,7 +1615,7 @@ async function dmarcActieUitControle(
   const dns = p.dns;
   if (!actie || !domeinIds?.size || !dns || !dmarcAan() || !ontvangstAan()) return;
   const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
-  if (!adres) return;
+  if (!adres?.actief) return;
   const doms = await many<{ id: string; name: string; bevestigd: boolean }>(
     p.pool,
     'SELECT id, name::text AS name, verified_at IS NOT NULL AS bevestigd FROM domain WHERE organization_id = $1 AND id = ANY($2::uuid[]) ORDER BY name',

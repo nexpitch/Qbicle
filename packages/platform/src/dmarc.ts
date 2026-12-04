@@ -266,6 +266,8 @@ export interface DomeinDmarc {
   rapporteurs: string[];
   /** Zoveel verschillende partijen stuurden rapporten (voor "kan veilig" minstens twee). */
   aantalRapporteurs: number;
+  /** Wanneer ons ontvangstadres is aangemaakt (null = er is er geen). */
+  adresSinds: Date | null;
   laatsteRapport: Date | null;
   /**
    * Handtekening (DKIM): uitkomst van de laatste controle en de extra namen die we kennen
@@ -301,6 +303,18 @@ const begrensd = (minimum: string) => `CASE WHEN ${minimum} IS NULL THEN NULL EL
 const kaartCache = new Map<string, { at: number; kaart: DmarcKaart | null }>();
 const KAART_CACHE_MS = 60_000;
 const lopend = new Map<string, Promise<DmarcKaart | null>>();
+/**
+ * Per proces: bij meerdere processen ziet een ander proces een antwoord pas na hooguit een minuut.
+ * Verlopen regels ruimen we op zodra de lijst groot wordt.
+ */
+function bewaar(sleutel: string, kaart: DmarcKaart | null): void {
+  if (kaartCache.size >= 2000) {
+    const grens = Date.now() - KAART_CACHE_MS;
+    for (const [k, v] of kaartCache) if (v.at < grens) kaartCache.delete(k);
+    if (kaartCache.size >= 2000) kaartCache.clear();
+  }
+  kaartCache.set(sleutel, { at: Date.now(), kaart });
+}
 
 /**
  * "Deze stap kan nu veilig" alleen met QBICLE_DMARC_VOLGENDE_STAP=aan (standaard uit). Rapporten
@@ -327,11 +341,11 @@ export async function dmarcKaartVanDomein(
       .then((uit) => {
         const kaart = dmarcKaart({ ...uit, volgendeStapAan: dmarcVolgendeStapAan() });
         // Ook "niet gecontroleerd" bewaren we (kort): anders vraagt elke weergave de DNS opnieuw.
-        kaartCache.set(sleutel, { at: Date.now(), kaart });
+        bewaar(sleutel, kaart);
         return kaart;
       })
       .catch(() => {
-        kaartCache.set(sleutel, { at: Date.now(), kaart: null });
+        bewaar(sleutel, null);
         return null;
       })
       .finally(() => lopend.delete(sleutel));
@@ -341,7 +355,7 @@ export async function dmarcKaartVanDomein(
   const opgegeven = new Promise<null>((klaar) => {
     timer = setTimeout(() => {
       // Te traag: tot de opvraging klaar is, en daarna een minuut, de gewone tekst.
-      if (!kaartCache.has(sleutel) || Date.now() - kaartCache.get(sleutel)!.at >= KAART_CACHE_MS) kaartCache.set(sleutel, { at: Date.now(), kaart: null });
+      if (!kaartCache.has(sleutel) || Date.now() - kaartCache.get(sleutel)!.at >= KAART_CACHE_MS) bewaar(sleutel, null);
       klaar(null);
     }, timeoutMs);
   });
@@ -391,12 +405,13 @@ export async function domeinDmarc(p: Pick<Platform, 'pool' | 'dns'>, d: { id: st
     dmarcRecords(p, d.name),
     // Rapporten komen van buiten en kunnen nagemaakt zijn: een begindatum vóór ons adres bestond,
     // of in de toekomst, telt niet mee voor hoe lang we al meekijken.
-    one<{ eerste: Date | null; laatste: Date | null; rapporten: number; rapporteurs: string[] | null; aantal_rapporteurs: number }>(
+    one<{ eerste: Date | null; laatste: Date | null; rapporten: number; rapporteurs: string[] | null; aantal_rapporteurs: number; adres_sinds: Date | null }>(
       p.pool,
       `SELECT ${begrensd('min(r.begin_at)')} AS eerste,
               max(r.eind_at) AS laatste, count(*)::int AS rapporten,
               (array_agg(DISTINCT r.rapporteur))[1:5] AS rapporteurs,
-              count(DISTINCT r.rapporteur)::int AS aantal_rapporteurs
+              count(DISTINCT r.rapporteur)::int AS aantal_rapporteurs,
+              ${ADRES_SINDS} AS adres_sinds
          FROM dmarc_rapport r WHERE r.domain_id = $1 AND ${GELDIG}`,
       [d.id],
     ),
@@ -454,6 +469,7 @@ export async function domeinDmarc(p: Pick<Platform, 'pool' | 'dns'>, d: { id: st
     rapporten: stats?.rapporten ?? 0,
     rapporteurs: stats?.rapporteurs ?? [],
     aantalRapporteurs: stats?.aantal_rapporteurs ?? 0,
+    adresSinds: stats?.adres_sinds ?? null,
     laatsteRapport: stats?.laatste ?? null,
     dkim: {
       stand: dkimRun?.outcome === 'ok' || dkimRun?.outcome === 'finding' ? 'gevonden' : dkimRun?.outcome === 'unknown' ? 'onbekend' : 'niet_gecontroleerd',

@@ -9,9 +9,9 @@ const afzender = (naam: string, aantal: number, geslaagd: number, oordeel: Afzen
   sleutel: naam.toLowerCase(), naam, soort, bekend: true, aantal, geslaagd, oordeel, eerstGezien: dagen(20), instellen: null,
 });
 
-function kaart(record: string, eerste: Date | null, afz: AfzenderStand[] = [], aantalRapporteurs = 2, volgendeStapAan = true) {
+function kaart(record: string, eerste: Date | null, afz: AfzenderStand[] = [], aantalRapporteurs = 2, volgendeStapAan = true, laatsteRapport: Date | null = eerste ? dagen(1) : null, adresSinds: Date | null = dagen(2)) {
   const plan = maakPlan({ domein: 'bakkerij.nl', dns: { status: 'ok', records: [record] }, onsAdres: ONS, eersteRapport: eerste, beleidSinds: null, afzenders: afz, nu });
-  return dmarcKaart({ domein: 'bakkerij.nl', plan, aantalRapporteurs, volgendeStapAan, afzenders: afz.map((a) => ({ naam: a.naam, soort: a.soort, status: a.geslaagd / a.aantal >= 0.98 ? 'in_orde' : a.oordeel === 'van_ons' ? 'instellen' : 'vraag' })) });
+  return dmarcKaart({ domein: 'bakkerij.nl', plan, aantalRapporteurs, volgendeStapAan, laatsteRapport, adresSinds, nu, afzenders: afz.map((a) => ({ naam: a.naam, soort: a.soort, status: a.geslaagd / a.aantal >= 0.98 ? 'in_orde' : a.oordeel === 'van_ons' ? 'instellen' : 'vraag' })) });
 }
 
 /** Wat de klant leest: geen vaktermen (Erik 4-12-2026). */
@@ -83,6 +83,15 @@ describe('DMARC-kaart in gewone taal', () => {
 
   it('"kan veilig" staat uit (standaard): bij alles klopt de gewone kaart', () => {
     expect(kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(20), [afzender('Microsoft 365', 500, 500)], 2, false)).toBeNull();
+  });
+
+  it('er komt niets binnen (adres ouder dan een week, geen recente rapporten): niet "wij kijken mee"', () => {
+    expect(kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, null, [], 0, true, null, dagen(14))).toBeNull();
+    expect(kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(20), [afzender('Microsoft 365', 500, 500)], 1, true, dagen(10), dagen(30))).toBeNull();
+  });
+
+  it('weken wachten zonder voortgang: terug naar de gewone uitleg', () => {
+    expect(kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(60), [afzender('Microsoft 365', 500, 500)], 1)).toBeNull();
   });
 
   it('volledig beschermd of niet gecontroleerd: geen kaart', () => {

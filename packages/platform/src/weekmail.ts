@@ -341,7 +341,7 @@ async function weekmailVoor(
 }
 
 async function dingVoorOrganisatie(p: WeekmailPlatform, userId: string, org: { id: string; name: string }, c: { now: Date; sinds: Date; env: NodeJS.ProcessEnv }): Promise<EenDing> {
-  const dashboard = await getDashboard(p, userId, org.id, c.now);
+  const dashboard = await getDashboard(p, userId, org.id, c.now, { metDmarcKaart: false });
   const opgepakt = await many<{ action_key: string }>(
     p.pool,
     `SELECT action_key FROM action_task WHERE organization_id = $1 AND status IN ('gedaan', 'bevestigd', 'genegeerd')`,
