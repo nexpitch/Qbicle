@@ -69,6 +69,13 @@ voordat Erik merget. Nodig:
 
 Stand 3-12-2026: eerst sloeg de review over ("ANTHROPIC_API_KEY ontbreekt"); om 12:40 heeft Erik de sleutel gezet.
 
+**Rondes (besluit Erik 4-12-2026, evaluatie in `/mnt/project-files/architect-review/nut-en-kosten.md`).**
+De eerste review van een PR is volledig. Na een fix is de volgende ronde eerst een lichte
+controle op Sonnet: zijn de vorige bevindingen opgelost, en brengen de wijzigingen sindsdien
+geen nieuw probleem? Zo nee, dan blijft de check rood ("ja na fix") zonder volledige review. Zo
+ja, dan volgt in dezelfde run de volledige review van de hele PR. Een akkoord komt dus altijd uit
+een volledige review; de lichte ronde kan alleen afkeuren of doorsturen.
+
 Kosten: API-gebruik per PR, met Sonnet voor gewone en Opus voor gevoelige PR's (API, cockpit,
 koppelingen, scanner, database, betalen). Reken op enkele tientallen centen tot een paar euro per
 PR; bij 5-10 PR's per dag ruwweg €100-400 per maand. Actuele prijzen: Anthropic-console.
