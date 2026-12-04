@@ -18,6 +18,9 @@ name: AI-securityreview per PR
 #   Wijzigingen in .github/ en .claude/ blijven daarom altijd mensenwerk. De poort is een
 #   extra drempel naast menselijke review, geen vervanging.
 #
+# Wachten: de agent start pas 10 minuten na de laatste push (nieuwere push = deze run afgebroken).
+# Een afgebroken run zet geen oordeel; de nieuwste push krijgt zijn eigen review.
+#
 # Kosten (docs/modelkeuze.md): Opus met inspanning high alleen bij gevoelige onderdelen,
 # anders Sonnet met medium, en een budgetplafond per review. Een eerder oordeel hergebruiken
 # doen we bewust niet: elke workflow schrijft als github-actions[bot], dus een opmerking is geen
@@ -52,7 +55,7 @@ jobs:
       github.event.pull_request.draft == false &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     env:
@@ -69,6 +72,11 @@ jobs:
         run: |
           echo "QBICLE_PR_REVIEW staat aan, maar het secret ANTHROPIC_API_KEY ontbreekt. Zet de sleutel of zet de variabele uit." | tee -a "$GITHUB_STEP_SUMMARY"
           exit 1
+      - name: Wachten tot er even niet gepusht wordt (10 minuten)
+        # Besluit Erik 4-12: agents pushen vaak meerdere keren kort na elkaar. Komt er binnen
+        # 10 minuten een nieuwe push, dan breekt de concurrency-regel deze run af voordat er
+        # tokens gebruikt zijn; alleen de laatste versie wordt beoordeeld. Wachten kost niets.
+        run: sleep 600
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -154,10 +162,10 @@ jobs:
     name: Architect-review
     needs: review
     if: >-
-      always() &&
       vars.QBICLE_PR_REVIEW == 'aan' &&
       github.event.pull_request.draft == false &&
-      github.event.pull_request.user.login != 'dependabot[bot]'
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
