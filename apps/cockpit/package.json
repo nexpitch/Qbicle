@@ -18,7 +18,7 @@
     "@qbicle/pentest": "*",
     "@qbicle/platform": "*",
     "@qbicle/shodan": "*",
-    "hono": "^4.13.22",
+    "hono": "^4.13.23",
     "qrcode": "^1.5.4",
     "zod": "^4.6.7"
   },
