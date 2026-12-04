@@ -7,6 +7,8 @@ import {
   addDomain,
   beoordeelAfzender,
   createOrganization,
+  getAssetOplossingen,
+  getDashboard,
   getMailNamensJou,
   leesAdres,
   ontvangstAdres,
@@ -151,6 +153,57 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     const log = await p.pool.query(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'dmarc.afzender_beoordeeld'`);
     expect(log.rows[0].n).toBe(2);
     await expect(beoordeelAfzender(p, u, org, d.domainId, 'bestaat-niet', 'van_ons')).rejects.toThrow();
+  });
+
+  it('de DMARC-actie volgt onze eigen controle: de klant leest nooit zelf rapporten', async () => {
+    const d = (await getMailNamensJou(p, u.userId, org)).domeinen[0]!;
+    const asset = (
+      await p.pool.query(
+        `INSERT INTO asset (organization_id, domain_id, type, value, source, visibility) VALUES ($1, $2, 'domein', 'bakkerij-jan.nl', 'dns', 'primair') RETURNING id`,
+        [org, d.domainId],
+      )
+    ).rows[0].id as string;
+    const finding = (
+      await p.pool.query(
+        `INSERT INTO finding (asset_id, check_key, finding_key, fingerprint, certainty, title, detail, first_seen, last_seen)
+         VALUES ($1, 'mail.dmarc', 'dmarc.p_none', 'fp-dmarc-p-none', 'vastgesteld', 'DMARC staat alleen op meekijken', '', now(), now()) RETURNING id`,
+        [asset],
+      )
+    ).rows[0].id as string;
+    const actie = async () => (await getDashboard(p, u.userId, org)).actions.find((a) => a.key === 'dmarc-aanscherpen')!;
+    const gids = async () => (await getAssetOplossingen(p, u.userId, org, asset)).perBevinding.get(finding)!.gids!;
+
+    // Mailchimp is van jullie maar nog niet goed: eerst laten instellen, geen volgende stap.
+    expect(await actie()).toMatchObject({ title: 'Laat Mailchimp goed instellen voor bakkerij-jan.nl', forWho: 'it-partner' });
+    const g1 = await gids();
+    expect(g1.wacht).toMatchObject({ naarPagina: 'mail-namens-jou' });
+    expect(g1.stappen).toEqual([]);
+
+    // Mailchimp blijkt niet van jullie: alles klopt, al bijna drie weken gekeken. De volgende stap kan veilig.
+    await beoordeelAfzender(p, u, org, d.domainId, 'mailchimp', 'niet_van_ons');
+    expect((await actie()).title).toBe('Zet nepmail uit naam van bakkerij-jan.nl in de spam');
+    const g2 = await gids();
+    expect(g2.wacht).toBeNull();
+    expect(g2.voorwaarde).toBeNull();
+    expect(g2.regels[0]).toMatchObject({ naam: '_dmarc.bakkerij-jan.nl', waarde: `v=DMARC1; p=quarantine; rua=mailto:${adres}` });
+
+    // Net op quarantine gezet: wij kijken mee, ter info, zonder knop.
+    p.dns.set('_dmarc.bakkerij-jan.nl', [`v=DMARC1; p=quarantine; rua=mailto:${adres}`]);
+    await verwerkInkomend(p, bericht(adres, rapport('r-q', Date.now(), (x) => x.replace(/<p>none<\/p>/, '<p>quarantine</p>'))));
+    expect(await actie()).toMatchObject({ title: 'Wij kijken mee met de mail van bakkerij-jan.nl', level: 'info' });
+    expect((await gids()).wacht).toMatchObject({ naarPagina: null });
+
+    // Vlag uit: de gewone tekst, zonder vaktermen en zonder controle-opdracht voor de klant.
+    process.env.QBICLE_DMARC = '';
+    expect((await actie()).title).toBe('Laat nepmail uit jouw naam tegenhouden');
+    const g3 = await gids();
+    expect(g3).toMatchObject({ technisch: true, voorwaarde: null, wacht: null });
+    process.env.QBICLE_DMARC = 'aan';
+
+    p.dns.set('_dmarc.bakkerij-jan.nl', [`v=DMARC1; p=none; rua=mailto:${adres}`]);
+    await beoordeelAfzender(p, u, org, d.domainId, 'mailchimp', 'van_ons');
+    await p.pool.query('DELETE FROM finding WHERE id = $1', [finding]);
+    await p.pool.query('DELETE FROM asset WHERE id = $1', [asset]);
   });
 
   it('nieuwe onbekende afzender na de inleerperiode: één melding per mail, één keer', async () => {

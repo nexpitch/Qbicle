@@ -27,6 +27,9 @@ import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { notFound } from './errors.ts';
 import { platformKeuzeUit, websitePlatform, type PlatformKeuze, type WebsitePlatform } from './websiteplatform.ts';
 import { authorize, isUuid } from './organizations.ts';
+import { dmarcAan, domeinDmarc } from './dmarc.ts';
+import { dmarcKaart } from './dmarckaart.ts';
+import { ontvangstAan, zoekOntvangstAdres } from './ontvangst.ts';
 import { bepaalKritiek, hostVan, scoreContextAan, systeemAdressen, type KritiekReden } from './bedrijfscontext.ts';
 
 /**
@@ -895,6 +898,9 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
     // bijvoorbeeld een lek dat actief misbruikt wordt maar weinig weegt.
     .sort((x, y) => ACTIE_VOLGORDE[x.level] - ACTIE_VOLGORDE[y.level] || y.weight - x.weight);
 
+  await dmarcActieUitControle(p, organizationId, actions, domeinenVanActie.get('dmarc-aanscherpen'));
+  actions.sort((x, y) => ACTIE_VOLGORDE[x.level] - ACTIE_VOLGORDE[y.level] || y.weight - x.weight);
+
   // Stand per domein: zwaarste actie die over een asset van dat domein gaat.
   const domeinRijen = await many<{ id: string; name: string; verified_at: Date | null }>(
     p.pool,
@@ -1587,4 +1593,41 @@ export async function getBedrijfskern(p: Pick<Platform, 'pool'>, userId: string,
     naarDirect: met.band.key === 'direct' && zonder.band.key !== 'direct',
     gijzelsoftware: met.bandRaisedByRansomware,
   };
+}
+
+/**
+ * Mail namens jou aan: de actie "DMARC strenger zetten" volgt onze eigen controle op de rapporten
+ * (Erik 4-12-2026). Kijken we nog mee en hoeft er niets, dan is het ter info ("Wij kijken mee"),
+ * geen aandachtspunt. Het gewicht in het getal blijft: nog niet beschermd is niet in orde.
+ * Bij meerdere domeinen telt het domein waar nu iets moet gebeuren.
+ */
+async function dmarcActieUitControle(
+  p: Pick<Platform, 'pool'> & { dns?: Platform['dns'] },
+  organizationId: string,
+  actions: DashboardAction[],
+  domeinIds: Set<string> | undefined,
+): Promise<void> {
+  const actie = actions.find((a) => a.key === 'dmarc-aanscherpen');
+  const dns = p.dns;
+  if (!actie || !domeinIds?.size || !dns || !dmarcAan() || !ontvangstAan()) return;
+  const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
+  if (!adres) return;
+  const doms = await many<{ id: string; name: string; bevestigd: boolean }>(
+    p.pool,
+    'SELECT id, name::text AS name, verified_at IS NOT NULL AS bevestigd FROM domain WHERE organization_id = $1 AND id = ANY($2::uuid[]) ORDER BY name',
+    [organizationId, [...domeinIds]],
+  );
+  const kaarten = [];
+  for (const d of doms) {
+    const k = dmarcKaart(await domeinDmarc({ pool: p.pool, dns }, d, adres.adres));
+    if (k) kaarten.push(k);
+  }
+  // Niet gecontroleerd bij één van de domeinen: dan de gewone tekst (nooit "in orde").
+  if (!kaarten.length || kaarten.length < doms.length) return;
+  const volgorde = ['vraag', 'instellen', 'kan', 'meekijken-aanzetten', 'wacht'] as const;
+  const k = [...kaarten].sort((x, y) => volgorde.indexOf(x.soort) - volgorde.indexOf(y.soort))[0]!;
+  actie.title = k.titel;
+  actie.why = k.zin;
+  actie.forWho = k.forWho;
+  if (k.info) actie.level = 'info';
 }

@@ -32,6 +32,28 @@ Een "niet van ons"-afzender houdt niets tegen: die mail moet juist geweigerd wor
 DNS gaf geen antwoord: **niet gecontroleerd**, nooit "in orde". Stap 1 en 2 zijn nooit groen.
 `pct<100` of `sp=none` bij reject telt nog niet als volledig.
 
+## De actiekaart volgt onze controle (Erik 4-12-2026)
+
+De klant leest nooit zelf rapporten: "wij regelen de techniek". De actie "DMARC strenger zetten"
+(`dmarc-aanscherpen`) volgt het stappenplan hierboven via `packages/platform/src/dmarckaart.ts`:
+
+| Stand | Wat de klant ziet | Knop |
+| --- | --- | --- |
+| Rapporten komen niet bij ons | "Laat Qbicle meekijken met de mail van …" (beleid blijft gelijk) | Kopieer de uitleg |
+| Wij kijken mee | "Wij kijken mee met de mail van …", "Over N dagen laten we weten…" (ter info, nooit groen) | geen |
+| Afzender wacht op antwoord | "Gebruiken jullie Mailchimp?" | Bekijk en geef antwoord |
+| Eigen dienst niet goed | "Laat Mailchimp goed instellen voor …" | Bekijk en geef antwoord |
+| Het kan veilig | "Zet nepmail uit naam van … in de spam" / "… weigeren", met het hele record | Kopieer de uitleg |
+
+- Dashboard, Acties en partnerportaal krijgen dezelfde titel en zin; bij "wij kijken mee" is de
+  actie ter info. Het gewicht in het getal blijft: nog niet beschermd is niet in orde.
+- Nieuwe DMARC-regels (`dmarc-instellen`) sturen de rapporten naar ons ontvangstadres in plaats
+  van naar de klant.
+- DNS niet te lezen of vlag uit: de gewone tekst. Ook die heeft geen vaktermen en geen
+  controle-opdracht voor de klant; de voorwaarde voor de IT-partner staat onder "Technisch" en in
+  de doorstuurtekst.
+- Vakterm in klanttekst alleen onder "Technisch" (`OplosGids.technisch`).
+
 ## DKIM-namen uit de rapporten
 
 Een rapport noemt bij elke handtekening de naam (selector). Geslaagde handtekeningen op

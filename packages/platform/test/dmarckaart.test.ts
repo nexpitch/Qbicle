@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { maakPlan, type AfzenderStand } from '@qbicle/dmarc';
+import { dmarcKaart } from '../src/dmarckaart.ts';
+
+const ONS = 'dmarc-abc@rapport.qbicle.nl';
+const nu = new Date('2026-12-20T12:00:00Z');
+const dagen = (n: number) => new Date(nu.getTime() - n * 86_400_000);
+const afzender = (naam: string, aantal: number, geslaagd: number, oordeel: AfzenderStand['oordeel'] = null): AfzenderStand => ({
+  sleutel: naam.toLowerCase(), naam, soort: 'nieuwsbrief', bekend: true, aantal, geslaagd, oordeel, eerstGezien: dagen(20), instellen: null,
+});
+
+function kaart(record: string, eerste: Date | null, afz: AfzenderStand[] = []) {
+  const plan = maakPlan({ domein: 'bakkerij.nl', dns: { status: 'ok', records: [record] }, onsAdres: ONS, eersteRapport: eerste, beleidSinds: null, afzenders: afz, nu });
+  return dmarcKaart({ domein: 'bakkerij.nl', plan, afzenders: afz.map((a) => ({ naam: a.naam, status: a.geslaagd / a.aantal >= 0.98 ? 'in_orde' : a.oordeel === 'van_ons' ? 'instellen' : 'vraag' })) });
+}
+
+/** Wat de klant leest: geen vaktermen (Erik 4-12-2026). */
+const JARGON = /DMARC|SPF|DKIM|rapport|TXT|quarantine|reject|p=/i;
+
+describe('DMARC-kaart in gewone taal', () => {
+  it('rapporten komen nog niet bij ons: laat Qbicle meekijken, beleid blijft gelijk', () => {
+    const k = kaart('v=DMARC1; p=none; rua=mailto:jan@bakkerij.nl', null)!;
+    expect(k.soort).toBe('meekijken-aanzetten');
+    expect(k.record!.waarde).toBe(`v=DMARC1; p=none; rua=mailto:jan@bakkerij.nl,mailto:${ONS}`);
+    expect(`${k.titel} ${k.zin}`).not.toMatch(JARGON);
+  });
+
+  it('net begonnen: wij kijken mee, ter info, zonder knop of record', () => {
+    const k = kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(5), [afzender('Mailchimp', 100, 100)])!;
+    expect(k).toMatchObject({ soort: 'wacht', info: true, record: null, naarPagina: false });
+    expect(k.zin).toBe('Over 9 dagen laten we weten of de volgende stap veilig kan.');
+    expect(`${k.titel} ${k.zin}`).not.toMatch(JARGON);
+  });
+
+  it('nog geen gegevens binnen: wachten, nooit "in orde"', () => {
+    const k = kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, null)!;
+    expect(k.soort).toBe('wacht');
+    expect(k.zin).toMatch(/eerste gegevens/);
+  });
+
+  it('onbekende afzender: één vraag, met knop naar de pagina', () => {
+    const k = kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(20), [afzender('Mailchimp', 100, 60)])!;
+    expect(k).toMatchObject({ soort: 'vraag', titel: 'Gebruiken jullie Mailchimp?', naarPagina: true, info: false });
+  });
+
+  it('eigen dienst nog niet goed: laat instellen, geen volgende stap', () => {
+    const k = kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(20), [afzender('Mailchimp', 100, 60, 'van_ons')])!;
+    expect(k).toMatchObject({ soort: 'instellen', record: null, forWho: 'it-partner' });
+  });
+
+  it('14 dagen alles goed: de volgende stap kan veilig, met het hele record', () => {
+    const k = kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(20), [afzender('Microsoft 365', 500, 500), afzender('Exact', 40, 40)])!;
+    expect(k).toMatchObject({ soort: 'kan', naar: 2, titel: 'Zet nepmail uit naam van bakkerij.nl in de spam' });
+    expect(k.record!.waarde).toBe(`v=DMARC1; p=quarantine; rua=mailto:${ONS}`);
+    expect(k.zin).toMatch(/20 dagen meegekeken/);
+    expect(`${k.titel} ${k.zin}`).not.toMatch(JARGON);
+  });
+
+  it('volledig beschermd of niet gecontroleerd: geen kaart', () => {
+    expect(kaart(`v=DMARC1; p=reject; rua=mailto:${ONS}`, dagen(30), [afzender('Microsoft 365', 10, 10)])).toBeNull();
+    const plan = maakPlan({ domein: 'bakkerij.nl', dns: { status: 'mislukt' }, onsAdres: ONS, eersteRapport: null, beleidSinds: null, afzenders: [], nu });
+    expect(dmarcKaart({ domein: 'bakkerij.nl', plan, afzenders: [] })).toBeNull();
+  });
+});

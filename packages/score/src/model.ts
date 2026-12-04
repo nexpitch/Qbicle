@@ -180,7 +180,7 @@ export const ACTIONS: Record<string, ActionDef> = {
   },
   'dmarc-instellen': {
     title: 'Zet DMARC aan, zodat anderen niet uit jouw naam kunnen mailen',
-    why: 'DMARC vertelt ontvangers wat ze moeten doen met nepmail uit jouw naam. Nu staat het niet aan. Begin met meekijken (p=none) en zet het stap voor stap strenger, dan loopt je eigen mail geen risico.',
+    why: 'Nu kan iedereen mail sturen die van jullie lijkt te komen. De eerste stap verandert niets aan jullie eigen mail; daarna gaat het stap voor stap strenger.',
     forWho: 'it-partner',
   },
   'subdomein-overname': {
@@ -224,8 +224,8 @@ export const ACTIONS: Record<string, ActionDef> = {
     forWho: 'it-partner',
   },
   'dmarc-aanscherpen': {
-    title: 'Laat DMARC stap voor stap strenger zetten',
-    why: 'DMARC staat aan, maar nepmail uit jouw naam wordt nog gewoon afgeleverd.',
+    title: 'Laat nepmail uit jouw naam tegenhouden',
+    why: 'Je mail is al deels beschermd, maar nepmail uit jouw naam komt nog gewoon aan. Je IT-partner kan dit veilig strenger zetten.',
     forWho: 'it-partner',
   },
   'https-afdwingen': {

@@ -123,7 +123,7 @@ describe.skipIf(!hasDb)('hercontrole van één bevinding', () => {
     expect(opl.netOpgelost[0]).toMatchObject({
       title: 'DMARC staat niet aan',
       klaar: 'DMARC staat aan',
-      volgendeStap: expect.stringMatching(/strenger/),
+      volgendeStap: expect.stringMatching(/tegenhouden/),
       gemeten: [`v=DMARC1; p=none; rua=mailto:dmarc@${D}`],
     });
     // Opgelost: niets automatisch gepland.

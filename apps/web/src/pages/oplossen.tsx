@@ -183,6 +183,33 @@ export function OplosBlok(props: {
   const h = o.hercontrole;
   const loopt = h && (h.status === 'wachtrij' || h.status === 'bezig');
   const dns = isDnsIngreep(g.ingreep);
+  const titel = g.kop?.titel ?? f.action.title;
+  const waarom = g.kop?.waarom ?? f.action.why;
+  // Qbicle kijkt mee en er hoeft nu niets (of alleen een antwoord op de pagina Mail namens jou):
+  // één zin, hooguit één knop, geen stappen (Erik 4-12-2026).
+  if (g.wacht) {
+    return (
+      <div class="todo oplos oplos-wacht" id={`f-${f.id}`}>
+        <div class="oplos-kop">
+          <IngreepIcoon soort={g.ingreep} />
+          <div class="stack-xs">
+            <p class="kpi-label">{g.wacht.naarPagina ? 'Mail · Jullie antwoord nodig' : 'Mail · Qbicle kijkt mee'}</p>
+            <p>
+              <b>{titel}</b>
+            </p>
+            <p class="small">{waarom}</p>
+          </div>
+        </div>
+        {g.wacht.naarPagina ? (
+          <div class="oplos-acties">
+            <a class="btn klein" href={`/o/${props.orgId}/mail-namens-jou`}>
+              Bekijk en geef antwoord
+            </a>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div class="todo oplos" id={`f-${f.id}`}>
       <div class="oplos-kop">
@@ -192,14 +219,21 @@ export function OplosBlok(props: {
             {INGREPEN[g.ingreep].label} · {g.duur}
           </p>
           <p>
-            <b>{f.action.title}</b>
+            <b>{titel}</b>
           </p>
-          <p class="small">{f.action.why}</p>
+          <p class="small">{waarom}</p>
         </div>
       </div>
       <p class="small wie">{g.wieTekst}</p>
+      {g.technisch ? (
+        <div class="oplos-acties">
+          <button type="button" class="btn klein" data-kopieer={g.doorsturen}>
+            Kopieer de uitleg voor wie je domein beheert
+          </button>
+        </div>
+      ) : null}
       <details class="oplos-stappen" open={props.open}>
-        <summary class="oplos-knop">Zo los je het op, stap voor stap</summary>
+        <summary class="oplos-knop">{g.technisch ? 'Technisch (voor je IT-partner)' : 'Zo los je het op, stap voor stap'}</summary>
         <div class="stack-sm">
           <p class="small">{INGREPEN[g.ingreep].uitleg}</p>
           {g.inlog ? (
@@ -274,13 +308,13 @@ export function OplosBlok(props: {
             data-api={`/api/v1/organisaties/${props.orgId}/bevindingen/${f.id}/hercontrole`}
             data-next={`/o/${props.orgId}/assets/${props.assetId}?controle={scanId}#f-${f.id}`}
           >
-            <button class="btn klein" type="submit" disabled={Boolean(loopt)} data-bezig="Controle wordt gestart…">
+            <button class={`btn ${g.technisch ? 'secondary ' : ''}klein`} type="submit" disabled={Boolean(loopt)} data-bezig="Controle wordt gestart…">
               ✓ Ik heb het gedaan, controleer nu
             </button>
           </form>
         ) : null}
         <details class="doorsturen">
-          <summary>Uitleg doorsturen</summary>
+          <summary>{g.technisch ? 'Bekijk de uitleg' : 'Uitleg doorsturen'}</summary>
           <div class="stack-xs">
             <pre class="bestand">{g.doorsturen}</pre>
             <button type="button" class="btn secondary klein" data-kopieer={g.doorsturen}>
