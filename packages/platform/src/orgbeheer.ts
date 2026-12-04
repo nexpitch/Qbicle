@@ -454,7 +454,8 @@ async function samenvoegBlokkades(q: Queryable, userId: string, vanId: string, n
        (SELECT count(*)::int FROM membership WHERE organization_id = $1 AND user_id <> $2) AS leden,
        (SELECT count(*)::int FROM partner_access WHERE (client_org_id = $1 OR partner_org_id = $1) AND revoked_at IS NULL) AS partners,
        ((SELECT count(*) FROM payment WHERE organization_id = $1) + (SELECT count(*) FROM invoice WHERE organization_id = $1)
-        + (SELECT count(*) FROM payment_mandate WHERE organization_id = $1))::int AS geld,
+        + (SELECT count(*) FROM payment_mandate WHERE organization_id = $1)
+        + (SELECT count(*) FROM partner_commissie WHERE client_org_id = $1 OR partner_org_id = $1))::int AS geld,
        (SELECT count(*)::int FROM subscription WHERE organization_id = $1 AND status IN ('actief', 'achterstallig', 'opgezegd')) AS betaald,
        (SELECT count(*)::int FROM audit_order WHERE organization_id = $1) AS audits,
        (SELECT count(*)::int FROM agent_proposal WHERE organization_id = $1) AS voorstellen,
@@ -666,7 +667,7 @@ export async function mergeOrganizations(
         // dezelfde naam in allebei), of een tabel die niet gewijzigd mag worden: dan liever
         // niets doen dan een hele tabel kwijtraken. De transactie draait alles terug.
         const code = (err as { code?: string }).code;
-        if (code === '23505' || code === 'P0001') {
+        if (code === '23505' || code === '23503' || code === 'P0001') {
           throw new PlatformError(
             'conflict',
             'Een deel van de gegevens staat in allebei en kan niet vanzelf samen. Er is niets veranderd. Neem contact op met support, dan doen wij het.',
@@ -707,7 +708,8 @@ export async function mergeOrganizations(
         );
       }
     } catch (err) {
-      if ((err as { code?: string }).code === '23505') {
+      const code = (err as { code?: string }).code;
+      if (code === '23505' || code === '23503') {
         throw new PlatformError('conflict', 'Een deel van de gegevens staat in allebei en kan niet vanzelf samen. Er is niets veranderd. Neem contact op met support, dan doen wij het.');
       }
       throw err;
@@ -744,26 +746,34 @@ export async function mergeOrganizations(
     // 5. Logboek en de lege kopie weg. Wat nog in de kopie staat, was dubbel.
     const detail = {
       van: vanId,
-      van_naam: info.van.name,
-      van_aangemaakt: info.van.createdAt.toISOString(),
+      van_naam: opnieuw.van.name,
+      van_aangemaakt: opnieuw.van.createdAt.toISOString(),
       naar: naarId,
-      domeinen: info.van.domeinen,
+      domeinen: opnieuw.van.domeinen,
       assets,
       verplaatst,
       // Ingetrokken partnertoegang van de kopie (verdwijnt met de kopie).
       partnertoegang_uit_kopie: oudePartners.map((r) => r.id),
       // Wat in de kopie bleef omdat de organisatie die blijft het al had; verdwijnt met de kopie.
       achtergebleven,
-      proef_gestopt: info.proefStopt,
+      proef_gestopt: opnieuw.proefStopt,
     };
     await audit(q, actor, { organizationId: vanId, action: 'org.samengevoegd', subject: naarId, detail });
     await audit(q, actor, { organizationId: naarId, action: 'org.samengevoegd', subject: vanId, detail });
-    await q.query('DELETE FROM organization WHERE id = $1', [vanId]);
+    try {
+      await q.query('DELETE FROM organization WHERE id = $1', [vanId]);
+    } catch (err) {
+      // Iets dat bewaard moet blijven (RESTRICT) hangt nog aan de kopie: alles terug.
+      if ((err as { code?: string }).code === '23503') {
+        throw new PlatformError('conflict', 'Een deel van de gegevens moet bewaard blijven en kan niet mee. Er is niets veranderd. Neem contact op met support, dan doen wij het.');
+      }
+      throw err;
+    }
     await q.query(
       `INSERT INTO org_laatst_gebruikt (user_id, organization_id) VALUES ($1, $2)
        ON CONFLICT (user_id, organization_id) DO UPDATE SET at = now()`,
       [actor.userId, naarId],
     );
-    return { naar: naarId, naam: info.naar.name, domeinen: domeinen.length, assets, verplaatst };
+    return { naar: naarId, naam: opnieuw.naar.name, domeinen: domeinen.length, assets, verplaatst };
   });
 }

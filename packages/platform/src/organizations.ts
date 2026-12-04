@@ -29,7 +29,8 @@ export function isUuid(x: unknown): x is string {
 }
 
 export function cleanName(input: string): string {
-  const name = input.replace(/\s+/g, ' ').trim();
+  // NFKC: een vaste spatie of 'breed' teken telt als het gewone, zodat "Nexpitch" niet twee keer kan.
+  const name = input.normalize('NFKC').replace(/\s+/g, ' ').trim();
   if (name.length < 1 || name.length > 120) {
     throw new PlatformError('ongeldige_invoer', 'Geef een naam van 1 tot 120 tekens.');
   }

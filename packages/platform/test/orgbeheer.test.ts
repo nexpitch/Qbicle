@@ -15,6 +15,7 @@ import {
   organizationDeleteInfo,
   registerSignup,
 } from '../src/index.ts';
+import { cleanName } from '../src/organizations.ts';
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 
@@ -23,6 +24,14 @@ describe('naamSleutel', () => {
     expect(naamSleutel('  Nexpitch ')).toBe(naamSleutel('nexpitch'));
     expect(naamSleutel('Bakker  Bouw')).toBe(naamSleutel('bakker bouw'));
     expect(naamSleutel('Nexpitch BV')).not.toBe(naamSleutel('Nexpitch'));
+  });
+});
+
+describe('cleanName', () => {
+  it('een vaste spatie of breed teken telt als het gewone', () => {
+    expect(cleanName('Nexpitch\u00a0BV')).toBe('Nexpitch BV');
+    expect(cleanName('\uff2eexpitch')).toBe('Nexpitch');
+    expect(naamSleutel(cleanName('nexpitch\u2003 bv'))).toBe(naamSleutel('Nexpitch BV'));
   });
 });
 
