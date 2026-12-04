@@ -191,6 +191,7 @@ import {
   controleerAzure,
   controleerSearchConsole,
   GoogleClient,
+  GoogleFout,
   GraphClient,
   SEARCH_CONSOLE_SCOPES,
   searchConsoleFoutMelding,
@@ -1845,9 +1846,16 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     if (nu - (scLaatste.get(org) ?? 0) < 20_000) throw new PlatformError('conflict', 'We lezen net al. Wacht even en probeer het over een halve minuut opnieuw.');
     scLaatste.set(org, nu);
     if (scLaatste.size > 5_000) scLaatste.delete(scLaatste.keys().next().value!);
+    await hit(p.pool, LIMITS.searchConsolePerOrg, org); // ook over processen heen: max 30 per dag
     const sleutel = searchConsoleSleutel();
     if (!sleutel) return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'google-search-console', 'Qbicle heeft het Google-account voor Search Console nog niet ingesteld. Dit ligt aan ons, niet aan jullie.')));
-    const domeinen = (await listDomains(p, user(c).userId, org)).filter((d) => d.verified).map((d) => d.name);
+    // Alleen via DNS bevestigde domeinen: een mailbox op het domein bewijst niet dat iemand namens het bedrijf
+    // mag lezen, en het gedeelde serviceaccount is hier de enige grens tussen klanten.
+    const alle = (await listDomains(p, user(c).userId, org)).filter((d) => d.verified);
+    const domeinen = alle.filter((d) => d.verificationMethod === 'dns-txt').map((d) => d.name);
+    if (!domeinen.length && alle.length) {
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'google-search-console', 'Bevestig je domein via DNS (een TXT-record) om Search Console te koppelen. Bevestigen per e-mail is hiervoor niet genoeg.')));
+    }
     try {
       const r = await controleerSearchConsole(new GoogleClient({ sleutel, scopes: SEARCH_CONSOLE_SCOPES }), { domeinen });
       const n = r.uitkomst.eigendommen.length;
@@ -1855,6 +1863,9 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       await audit(p.pool, c.get('actor'), { organizationId: org, action: 'koppeling.gelezen', subject: 'google-search-console', detail: { eigendommen: n } });
       return c.json(uit);
     } catch (e) {
+      if (!(e instanceof GoogleFout)) throw e;
+      // Alleen de soort loggen, nooit de tekst van Google (kan ons projectnummer bevatten) of iets van de sleutel.
+      console.warn(`[searchconsole] lezen mislukt voor organisatie ${org}: ${e.soort}${e.status ? ` (${e.status})` : ''}`);
       // Was hij al actief, dan blijft de vorige uitkomst staan en zeggen we alleen dat opnieuw lezen mislukte.
       if (st === 'actief' || st === 'let_op') throw new PlatformError('conflict', searchConsoleFoutMelding(e));
       return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'google-search-console', searchConsoleFoutMelding(e))));

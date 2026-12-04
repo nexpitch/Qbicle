@@ -477,7 +477,7 @@ export const KOPPELINGEN: Koppeling[] = [
       punten: [
         'Qbicle leest uit Google Search Console alleen: staat de voorpagina in Google, welk adres kiest Google, fouten in sitemaps en hoe vaak je website de afgelopen 28 dagen werd getoond en aangeklikt.',
         'Qbicle leest geen zoekwoorden en geen gegevens van bezoekers, en alleen websites van domeinen die jullie in Qbicle bevestigd hebben. Wijzigen kan niet: we vragen alleen leesrechten.',
-        'Jullie kunnen de toegang altijd intrekken, in Qbicle en in Search Console. Opgehaalde gegevens wissen we binnen 30 dagen.',
+        'Intrekken in Qbicle stopt het lezen. Haal ook het Qbicle-account weg in Search Console (Instellingen → Gebruikers en rechten): pas dan heeft Qbicle helemaal geen toegang meer. Opgehaalde gegevens wissen we binnen 30 dagen.',
         'Dit is een bèta, vóór de externe beveiligingstest van januari. Uitkomsten kunnen nog onvolledig zijn. Afspraken over de verwerking staan in de bèta-afspraak met Qbicle (Nexpitch BV).',
       ],
     },

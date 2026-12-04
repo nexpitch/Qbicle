@@ -89,13 +89,35 @@ describe.skipIf(!hasDb)('Google Search Console koppelen (echte route achter de v
     await json(`${base()}/intrekken`, {});
   });
 
+  it('met vlag: domein alleen per e-mail bevestigd telt niet', async () => {
+    await p.pool.query(`UPDATE domain SET verification_method = 'email' WHERE organization_id = $1`, [org]);
+    try {
+      vlagAan();
+      await json(`${base()}/beta-toestemming`, { versie: 'google-search-console-beta-2026-12-04', akkoord: 'ja' });
+      await json(`${base()}/starten`, {});
+      vi.stubGlobal('fetch', searchConsoleTestFetch('normaal'));
+      const echt = Date.now();
+      const klok = vi.spyOn(Date, 'now').mockReturnValue(echt + 120_000);
+      const s = (await (await json(`${base()}/controleren`, {})).json()) as any;
+      klok.mockRestore();
+      expect(s.status).toBe('fout');
+      expect(s.melding).toMatch(/via DNS/);
+      expect(s.searchConsole).toBeUndefined();
+      await json(`${base()}/intrekken`, {});
+      const html = await (await page(`/o/${org}/koppelingen/google-search-console`)).text();
+      expect(html).toContain('Haal ook het Qbicle-account weg in Search Console');
+    } finally {
+      await p.pool.query(`UPDATE domain SET verification_method = 'dns-txt' WHERE organization_id = $1`, [org]);
+    }
+  });
+
   it('met vlag maar zonder sleutel: eerlijke melding, niet actief', async () => {
     vlagAan();
     vi.stubEnv('QBICLE_SEARCH_CONSOLE_SLEUTEL', '');
     await json(`${base()}/beta-toestemming`, { versie: 'google-search-console-beta-2026-12-04', akkoord: 'ja' });
     await json(`${base()}/starten`, {});
     const echt = Date.now();
-    const klok = vi.spyOn(Date, 'now').mockReturnValue(echt + 60_000); // voorbij de wachttijd van de vorige test
+    const klok = vi.spyOn(Date, 'now').mockReturnValue(echt + 240_000); // voorbij de wachttijd van de vorige test
     const r = await json(`${base()}/controleren`, {});
     klok.mockRestore();
     const s = (await r.json()) as any;

@@ -21,6 +21,7 @@ export const LIMITS = {
   scanPerDomein: { bucket: 'scan-domein', max: 6, windowSeconds: 86400 },
   hercontrolePerDomein: { bucket: 'hercontrole-domein', max: 30, windowSeconds: 86400 },
   wpKoppelenPerIp: { bucket: 'wp-koppelen-ip', max: 20, windowSeconds: 3600 },
+  searchConsolePerOrg: { bucket: 'searchconsole-org', max: 30, windowSeconds: 86400 },
   wpKoppelcodePerOrg: { bucket: 'wp-koppelcode-org', max: 30, windowSeconds: 86400 },
   // Gratis check zonder account (openbaar): per bezoeker, per domein en in totaal.
   gratisCheckPerIp: { bucket: 'gratischeck-ip', max: 5, windowSeconds: 3600 },

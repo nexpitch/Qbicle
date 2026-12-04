@@ -773,6 +773,9 @@ export function KoppelingDetailPage(props: Ctx & { k: Koppeling; s: KoppelingSta
           <section class="card">
             <h2>Status</h2>
             {s.melding ? <p class={`melding ${s.status === 'fout' ? 'crit' : 'warn'}`}>{s.melding}</p> : null}
+            {s.status === 'ingetrokken' && k.id === 'google-search-console' ? (
+              <p class="melding warn">Qbicle leest niet meer. Haal ook het Qbicle-account weg in Search Console, dan heeft Qbicle helemaal geen toegang meer: {k.intrekkenBijDienst}</p>
+            ) : null}
             {s.status === 'wacht_op_it' ? (
               <Controle stand="niet" titel="Nog niets uitgelezen: we wachten op toestemming." tekst="Zodra je IT-beheerder de stappen heeft doorlopen, lezen we direct uit en zie je hier de uitkomst." />
             ) : null}

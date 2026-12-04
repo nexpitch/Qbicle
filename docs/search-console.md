@@ -31,8 +31,9 @@ serviceaccount toe in Search Console, en wij loggen in met de sleutel van dat se
 
 **A. Google Cloud (eenmalig)**
 
-1. Ga naar console.cloud.google.com, ingelogd met je Nexpitch-account. Kies bovenaan een project
-   (bijvoorbeeld dat van de Google-test) of maak er een: "qbicle-test".
+1. Ga naar console.cloud.google.com, ingelogd met je Nexpitch-account. Maak een apart project "qbicle-test"
+   (nooit hetzelfde project of serviceaccount als straks voor klanten: dan ziet de testsleutel op je laptop nooit
+   klantgegevens).
 2. APIs en services → Bibliotheek → zoek **Google Search Console API** → **Inschakelen**.
 3. IAM en beheer → Serviceaccounts → **Serviceaccount maken**. Naam: `qbicle-searchconsole`. Geen rollen
    geven (niet nodig) → Klaar.
@@ -53,7 +54,8 @@ serviceaccount toe in Search Console, en wij loggen in met de sleutel van dat se
 
 **C. Qbicle (lokaal)**
 
-7. Het domein moet in je eigen Qbicle-organisatie **bevestigd** zijn (Domeinen). Andere eigendommen lezen we niet.
+7. Het domein moet in je eigen Qbicle-organisatie **via DNS (TXT-record) bevestigd** zijn (Domeinen). Bevestigen
+   per e-mail is voor Search Console niet genoeg. Andere eigendommen lezen we niet.
 8. Organisatie-id uit de adresbalk (`http://localhost:3300/o/<organisatie-id>/overzicht`), dan in Terminal in
    `~/Claude/qbicle`: `bash scripts/searchconsole-koppeling.sh aan <organisatie-id>` en
    `bash scripts/klantomgeving.sh`. Het script zet de vlag alleen voor jouw organisatie en toont het adres uit stap 6.
@@ -78,7 +80,16 @@ Alleen de opdrachtregel, zonder klantomgeving:
 - `POST /api/v1/organisaties/:org/koppelingen/google-search-console/controleren`: alleen eigendommen van de
   bevestigde domeinen van die organisatie. Het serviceaccount is gedeeld door alle klanten, dus de lijst met
   andere eigendommen (`overgeslagen`) gaat nooit naar de klant of in de opslag. Hooguit eens per 20 seconden per organisatie.
-- Fouten van Google worden één zin in gewone taal; de tekst van Google zelf tonen we niet.
+- Alleen domeinen die via DNS bevestigd zijn tellen (securityreview PR 206): een mailbox op het domein bewijst niet
+  dat iemand namens het bedrijf mag lezen. Daarnaast max. 30 controles per organisatie per dag (`LIMITS.searchConsolePerOrg`).
+- Fouten van Google worden één zin in gewone taal; de tekst van Google zelf tonen we niet. In het log staat alleen de
+  soort fout (`[searchconsole] … geen_recht (403)`), nooit de tekst of iets van de sleutel.
+- Sleutel: altijd als pad naar een bestand in `./geheim`, nooit de JSON zelf in `.env` (komt dan in `docker inspect`).
+  Vóór livegang: apart productieproject en -serviceaccount op de BV, sleutel in de kluis of Workload Identity, en
+  een rotatieafspraak (`docs/google-live.md`). Intrekken in Qbicle stopt het lezen; pas als de klant het account ook
+  in Search Console weghaalt, is de toegang helemaal weg (staat in de bèta-tekst en na intrekken op de pagina).
+- Nog open vóór de pentest: per eigendom vastleggen welke organisatie het als eerste koppelde, en een opgeslagen
+  uitkomst wissen als een domein vervalt.
 - Nog in het geheugen (teststand), zoals de andere koppelingen tot bouwplan stap 2; na een herstart opnieuw Controleren.
 
 ## Grenzen en quota
