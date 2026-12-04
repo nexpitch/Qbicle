@@ -81,6 +81,10 @@ describe('zo los je het op', () => {
     expect(g.regels[0]!.waarde).toBe(`v=DMARC1; p=none; rua=mailto:${ons}`);
     expect(g.adres).toBeNull();
     expect(g.waarschuwingen.join(' ')).toMatch(/verandert niets/);
+    // Volgende stap uit (standaard): geen belofte van een seintje over twee weken.
+    expect(g.waarschuwingen.join(' ')).not.toMatch(/twee weken/);
+    const aan = oplosGids('dmarc.missing', 'dmarc-instellen', { ...base, dmarc: { onsAdres: ons, kaart: null, volgendeStapAan: true } })!;
+    expect(aan.waarschuwingen.join(' ')).toMatch(/twee weken/);
   });
 
   it('DMARC strenger met Mail namens jou: wachten is één zin zonder stappen, "kan" geeft het hele record', () => {

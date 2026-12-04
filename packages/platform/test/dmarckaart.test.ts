@@ -23,6 +23,11 @@ describe('DMARC-kaart in gewone taal', () => {
     expect(k.soort).toBe('meekijken-aanzetten');
     expect(k.record!.waarde).toBe(`v=DMARC1; p=none; rua=mailto:jan@bakkerij.nl,mailto:${ONS}`);
     expect(`${k.titel} ${k.zin}`).not.toMatch(JARGON);
+    // Zonder de volgende stap: geen belofte die nooit komt.
+    const uit = kaart('v=DMARC1; p=none; rua=mailto:jan@bakkerij.nl', null, [], 2, false)!;
+    expect(uit.soort).toBe('meekijken-aanzetten');
+    expect(uit.zin).not.toMatch(/strenger/);
+    expect(`${uit.titel} ${uit.zin}`).not.toMatch(JARGON);
   });
 
   it('net begonnen: wij kijken mee, ter info, zonder knop of record', () => {

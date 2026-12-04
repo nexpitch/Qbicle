@@ -117,3 +117,11 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    dezelfde controle voor "ander beleid gezien" (een nagemaakt rapport met een ander beleid zet de
    wachttijd anders steeds op nul). Tot dit gebouwd is, staat "kan veilig" **hard uit in de code**
    (`RAPPORTEURS_GECONTROLEERD = false` in `dmarc.ts`); de omgevingsvariabele alleen zet het niet aan.
+   Tegelijk bouwen: de vraag "afzender niet te plaatsen" pas op Overzicht en Acties zetten als die
+   afzender in rapporten van een gecontroleerde rapporteur stond (nu kan een nagemaakt rapport die
+   vraag bovenaan zetten; laag risico, de tekst wijst zelf op nabootsing).
+5. Snelheid van de kaart (securityreview PR 205, laag): maximaal één opvraging per organisatie en
+   vier in totaal. Vervolg: een eigen resolver voor het kaartpad met korte tijdgrenzen (±1,5 s, één
+   poging, ook voor de nameservers), en een plek vrijgeven na ±5 s ook als de opvraging nog loopt.
+   Tot dan kan wie veel trage domeinen toevoegt de kaart voor anderen even op de gewone tekst
+   laten vallen; er lekt niets en "in orde" verschijnt nooit.

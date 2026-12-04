@@ -317,7 +317,7 @@ const KAART_CACHE_MS = 60_000;
 const lopend = new Map<string, { gen: string; bezig: Promise<DmarcKaart | null> }>();
 const MAX_LOPEND = 4;
 /** Eén organisatie (met trage nameservers) houdt nooit alle plekken bezet. */
-const MAX_LOPEND_PER_ORG = 2;
+const MAX_LOPEND_PER_ORG = 1;
 /** Verhoogd bij elk antwoord van de klant: een opvraging die al liep, schrijft dan niets meer terug. */
 const generatie = new Map<string, number>();
 let generatieAlles = 0;

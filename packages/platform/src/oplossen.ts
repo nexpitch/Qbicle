@@ -138,7 +138,8 @@ export interface OplosContext {
    * Mail namens jou staat aan (QBICLE_DMARC + ontvangstadres): de rapporten gaan naar Qbicle en
    * `kaart` is wat onze eigen controle zegt (null = niet gecontroleerd of geen DMARC-actie).
    */
-  dmarc?: { onsAdres: string; kaart: DmarcKaart | null } | null;
+  /** volgendeStapAan: alleen dan beloven we een seintje als de volgende stap veilig kan. */
+  dmarc?: { onsAdres: string; kaart: DmarcKaart | null; volgendeStapAan?: boolean } | null;
   now?: Date;
 }
 
@@ -408,7 +409,9 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
         waarschuwingen: ons
           ? [
               'Er verandert niets aan jullie eigen mail. Wie er namens jullie mailt, komt bij Qbicle binnen; wij lezen het voor je.',
-              'Over ongeveer twee weken laten we weten of je de volgende stap veilig kunt zetten.',
+              ctx.dmarc?.volgendeStapAan === true
+                ? 'Over ongeveer twee weken laten we weten of je de volgende stap veilig kunt zetten.'
+                : 'Op de pagina Mail namens jou zie je wie er namens jullie mailt. Je IT-partner bepaalt wanneer de volgende stap kan.',
               ...subdomeinNotitie(ctx, 'DMARC'),
             ]
           : [
