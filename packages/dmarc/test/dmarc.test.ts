@@ -177,3 +177,21 @@ describe('stappenplan naar weigeren', () => {
     expect(parseTags('v=DMARC1;p=none;p=reject').get('p')).toBe('none');
   });
 });
+
+describe('bekende rapporteurs: alleen een geldige handtekening van hun eigen domein telt', () => {
+  it('herkent Google, Microsoft en Yahoo, ook op een subdomein', async () => {
+    const { bekendeRapporteur } = await import('../src/index.ts');
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'google.com' }])).toBe('google');
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'mail.microsoft.com' }])).toBe('microsoft');
+    expect(bekendeRapporteur([{ resultaat: 'fail', domein: 'yahoo.com' }, { resultaat: 'pass', domein: 'yahooinc.com' }])).toBe('yahoo');
+  });
+
+  it('geen pass, een lijkend domein of een onbekende partij: niet bewezen', async () => {
+    const { bekendeRapporteur } = await import('../src/index.ts');
+    expect(bekendeRapporteur([{ resultaat: 'fail', domein: 'google.com' }])).toBeNull();
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'notgoogle.com' }])).toBeNull();
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'google.com.aanvaller.nl' }])).toBeNull();
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'aanvaller.nl' }])).toBeNull();
+    expect(bekendeRapporteur([])).toBeNull();
+  });
+});

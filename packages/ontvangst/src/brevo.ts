@@ -1,4 +1,4 @@
-import { GRENZEN, htmlNaarTekst, kaalAdres, OntvangstFout, type InkomendBericht } from './bericht.ts';
+import { GRENZEN, htmlNaarTekst, kaalAdres, OntvangstFout, type InkomendBericht, type Koppen } from './bericht.ts';
 
 /**
  * Brevo Inbound Parsing: Brevo ontvangt de mail op rapport.qbicle.nl (MX naar Brevo) en
@@ -35,6 +35,8 @@ export interface BrevoItem {
   RawHtmlBody?: string;
   ExtractedMarkdownMessage?: string;
   Attachments?: BrevoBijlage[];
+  /** Alle kopregels: een object naam → tekst, of tekst[] als de kopregel vaker voorkomt (volgorde van het bericht). */
+  Headers?: Record<string, string | string[]> | null;
 }
 
 export const BREVO_BIJLAGE_URL = 'https://api.brevo.com/v3/inbound/attachments/';
@@ -60,6 +62,17 @@ export async function brevoBijlage(token: string, opts: BrevoOpties): Promise<Bu
   return buf;
 }
 
+/** Kopregels uit de webhook naar dezelfde vorm als bij ruwe MIME. Begrensd tegen grote invoer. */
+export function brevoKoppen(h: BrevoItem['Headers']): Koppen {
+  const koppen: Koppen = new Map();
+  if (!h || typeof h !== 'object' || Array.isArray(h)) return koppen;
+  for (const [naam, waarde] of Object.entries(h).slice(0, 200)) {
+    const lijst = (Array.isArray(waarde) ? waarde : [waarde]).filter((x): x is string => typeof x === 'string').slice(0, 50).map((x) => x.slice(0, 8000));
+    if (lijst.length) koppen.set(naam.toLowerCase().slice(0, 100), [...(koppen.get(naam.toLowerCase()) ?? []), ...lijst]);
+  }
+  return koppen;
+}
+
 export function leesBrevoItem(item: BrevoItem, opts: BrevoOpties = {}, ontvangen = new Date()): InkomendBericht {
   const adressen = [...(item.Recipients ?? []), ...(item.To ?? []).map((a) => a.Address ?? ''), ...(item.Cc ?? []).map((a) => a.Address ?? '')]
     .map(kaalAdres)
@@ -81,6 +94,7 @@ export function leesBrevoItem(item: BrevoItem, opts: BrevoOpties = {}, ontvangen
       grootte: Number(b.ContentLength ?? 0),
       ...(b.DownloadToken ? { ophalen: () => brevoBijlage(b.DownloadToken!, opts) } : {}),
     })),
+    koppen: brevoKoppen(item.Headers),
   };
 }
 

@@ -32,8 +32,12 @@ function rapport(id: string, eindMs: number, aanpassing: (x: string) => string =
   return aanpassing(GOOGLE.replace('17733462401234567890', id).replace('<begin>1764460800</begin>', `<begin>${eind - 86_399}</begin>`).replace('<end>1764547199</end>', `<end>${eind}</end>`));
 }
 
+/** Wat onze eigen mailserver (authserv-id mx.qbicle.test) over de handtekening van de rapportmail zei. */
+const ondertekend = (domein: string) => new Map([['authentication-results', [`mx.qbicle.test; dkim=pass header.d=${domein} header.s=20230601; spf=pass smtp.mailfrom=${domein}`]]]);
+
 function bericht(aan: string, xml: string, extra: Partial<InkomendBericht> = {}): InkomendBericht {
   return {
+    koppen: ondertekend('google.com'),
     berichtId: `id-${Math.random().toString(36).slice(2)}`,
     van: 'noreply-dmarc-support@google.com',
     aan: [aan],
@@ -55,6 +59,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
   beforeAll(async () => {
     process.env.QBICLE_ONTVANGST = 'aan';
     process.env.QBICLE_DMARC = 'aan';
+    process.env.QBICLE_ONTVANGST_AUTHSERV = 'mx.qbicle.test';
     p = await createTestPlatform();
     p.ptr = async (ip) => (ip === '209.85.220.41' ? ['mail-sor-f41.google.com.'] : []);
     registreerDmarc();
@@ -193,8 +198,27 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     await beoordeelAfzender(p, u, org, d.domainId, 'mailchimp', 'niet_van_ons');
     expect(await actie()).toMatchObject({ title: 'Wij kijken mee met de mail van bakkerij-jan.nl', level: 'info' });
 
-    // Een tweede partij bevestigt het: de volgende stap kan veilig.
-    await verwerkInkomend(p, bericht(adres, rapport('ms-1', Date.now() - 3 * DAG, (x) => x.replace('<org_name>google.com</org_name>', '<org_name>Outlook.com</org_name>'))));
+    // Een nagemaakt rapport ("Yahoo" in de XML, maar zonder geldige handtekening van Yahoo) telt niet
+    // als tweede partij. Ook niet met een eigen Authentication-Results eronder (die staat lager dan de
+    // onze) of met een andere authserv-id.
+    const nep = (x: string) => x.replace('<org_name>google.com</org_name>', '<org_name>Yahoo</org_name>');
+    await verwerkInkomend(p, bericht(adres, rapport('nep-1', Date.now() - 3 * DAG, nep), { koppen: new Map() }));
+    await verwerkInkomend(
+      p,
+      bericht(adres, rapport('nep-2', Date.now() - 3 * DAG, nep), {
+        koppen: new Map([['authentication-results', ['mx.qbicle.test; dkim=fail header.d=aanvaller.nl', 'mx.qbicle.test; dkim=pass header.d=yahoo.com']]]),
+      }),
+    );
+    await verwerkInkomend(p, bericht(adres, rapport('nep-3', Date.now() - 3 * DAG, nep), { koppen: new Map([['authentication-results', ['mx.aanvaller.nl; dkim=pass header.d=yahoo.com']]]) }));
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
+    expect((await p.pool.query("SELECT count(*)::int AS n FROM dmarc_rapport WHERE rapport_id LIKE 'nep-%' AND gecontroleerd_door IS NULL")).rows[0].n).toBe(3);
+
+    // Een tweede partij (aantoonbaar Microsoft) bevestigt het: de volgende stap kan veilig.
+    await verwerkInkomend(
+      p,
+      bericht(adres, rapport('ms-1', Date.now() - 3 * DAG, (x) => x.replace('<org_name>google.com</org_name>', '<org_name>Outlook.com</org_name>')), { koppen: ondertekend('microsoft.com') }),
+    );
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Zet nepmail uit naam van bakkerij-jan.nl in de spam');
     // Zonder optie (API, export, cron): geen live DNS en de gewone kaart.
@@ -228,8 +252,9 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     const zonder = await actie();
     expect(zonder.title).toBe('Laat nepmail uit jouw naam tegenhouden');
     expect(zonder.level).not.toBe('info');
-    // Buiten de tests is "kan veilig" hard uit tot de rapportmail gecontroleerd wordt.
+    // Zonder afzendercontrole (QBICLE_ONTVANGST_AUTHSERV) blijft "kan veilig" uit, wat de vlag ook zegt.
     expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan' })).toBe(false);
+    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', QBICLE_ONTVANGST_AUTHSERV: 'mx.qbicle.test' })).toBe(true);
     // Rapport over een periode in de toekomst (of veel te lang): niet opgeslagen, telt nergens mee.
     const rijenVoor = (await p.pool.query('SELECT count(*)::int AS n FROM dmarc_rij')).rows[0].n as number;
     await verwerkInkomend(p, bericht(adres, rapport('r-2099', Date.UTC(2099, 0, 1))));

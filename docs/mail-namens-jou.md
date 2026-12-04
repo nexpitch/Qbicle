@@ -45,7 +45,7 @@ De klant leest nooit zelf rapporten: "wij regelen de techniek". De actie "DMARC 
 | Eigen dienst niet goed | "Laat Mailchimp goed instellen voor …" | Bekijk en geef antwoord |
 | Het kan veilig | "Zet nepmail uit naam van … in de spam" / "… weigeren", met het hele record | Kopieer de uitleg |
 
-"Het kan veilig" alleen met `QBICLE_DMARC_VOLGENDE_STAP=aan` (standaard uit; aanzetten pas na punt 4
+"Het kan veilig" alleen met `QBICLE_DMARC_VOLGENDE_STAP=aan` (standaard uit; aanzetten pas na punt 4, en alleen samen met `QBICLE_ONTVANGST_AUTHSERV`
 hieronder). Uit: bij "alles klopt" de gewone kaart, waarin de IT-partner zelf meekijkt. De vraag over
 een afzender noemt nooit een merknaam (een naam uit een rapport kan nepmail zelf kiezen); de details
 staan op de pagina.
@@ -107,13 +107,15 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    Microsoft geen rapporten naar ons (RFC 7489 §7.1: een ander domein moet toestemming geven).
 2. Testen met een eigen domein (nexpitch.nl) en één echte Brevo-webhook: veldnamen verifiëren.
 3. Jurist: rua-rapporten in de verwerkersovereenkomst.
-4. Rapportmail controleren: tel een rapporteur pas mee als de mail aantoonbaar van die partij komt
-   (SPF/DKIM van de afzender klopt met het domein uit `org_name`/`email`, via de gegevens van Brevo).
-   Nu kiest de afzender `org_name` zelf, dus nagemaakte rapporten kunnen "minstens twee partijen"
-   halen en "kan veilig" te vroeg tonen. Securityreview PR 205: blokkerend vóór `QBICLE_DMARC=aan`.
-   Alleen een passende DKIM is niet genoeg (twee eigen domeinen met DKIM tellen dan als twee partijen):
-   tel alleen rapporteurs van een **vaste lijst bekende ontvangers** (google.com, outlook.com,
-   yahoo.com …, als bron in `config/bronnen.json`) met DKIM van de rapportmail op dat domein. Gebruik
-   dezelfde controle voor "ander beleid gezien" (een nagemaakt rapport met een ander beleid zet de
-   wachttijd anders steeds op nul). Tot dit gebouwd is, staat "kan veilig" **hard uit in de code**
-   (`RAPPORTEURS_GECONTROLEERD = false` in `dmarc.ts`); de omgevingsvariabele alleen zet het niet aan.
+4. Rapportmail controleren (gebouwd, PR na 205): een rapport telt voor "kan veilig" en "wij kijken
+   mee" alleen als onze eigen mailserver een geldige DKIM-handtekening zag van een **bekende
+   ontvanger** (Google, Microsoft, Yahoo; vaste lijst `packages/dmarc/src/rapporteurs.ts`, bron
+   `dmarc-rapporteurs`). `org_name` in de XML telt daarvoor niet; "minstens twee partijen" = twee
+   verschillende bekende ontvangers. Ook de wachttijd, de afzendertelling en "ander beleid gezien"
+   gebruiken voor de kaart dan alleen gecontroleerde rapporten (de pagina toont alles).
+   We vertrouwen alleen de **bovenste** `Authentication-Results` met de authserv-id van onze eigen
+   mailserver (`QBICLE_ONTVANGST_AUTHSERV`). Nog te doen vóór die aan gaat: met één echt rapport via
+   Brevo nagaan (a) dat Brevo zelf een `Authentication-Results` bovenaan zet en in `Headers` meestuurt,
+   (b) welke authserv-id dat is, en (c) met welk DKIM-domein Google en Microsoft hun rapportmail
+   ondertekenen. Zonder `QBICLE_ONTVANGST_AUTHSERV` blijft "kan veilig" uit, wat
+   `QBICLE_DMARC_VOLGENDE_STAP` ook zegt.

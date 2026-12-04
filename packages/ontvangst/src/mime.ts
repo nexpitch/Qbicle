@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { GRENZEN, htmlNaarTekst, kaalAdres, OntvangstFout, type Bijlage, type InkomendBericht } from './bericht.ts';
+import { GRENZEN, htmlNaarTekst, kaalAdres, OntvangstFout, type Bijlage, type InkomendBericht, type Koppen } from './bericht.ts';
 
 /**
  * Kleine MIME-parser (RFC 5322/2045/2047) voor wat op het ontvangstadres binnenkomt:
@@ -7,7 +7,7 @@ import { GRENZEN, htmlNaarTekst, kaalAdres, OntvangstFout, type Bijlage, type In
  * genoeg voor DMARC-rapporten (gzip/zip-bijlage) en back-upmeldingen (tekst).
  */
 
-export type Koppen = Map<string, string[]>;
+export type { Koppen };
 
 interface Deel {
   koppen: Koppen;

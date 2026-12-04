@@ -34,6 +34,14 @@ const { adres } = await ontvangstAdres(pool, organisatieId, 'backup');
 `bericht`: `{ berichtId, van, aan, onderwerp, tekst, datum, bijlagen }` (`packages/ontvangst`).
 Registreren gebeurt in `createApi` (apps/api).
 
+## Afzendercontrole
+
+Elk bericht krijgt zijn kopregels mee (`koppen`; uit ruwe MIME of uit `Headers` van Brevo).
+`leesAuthenticatie` leest alleen de bovenste `Authentication-Results` met de authserv-id van onze
+eigen mailserver (`QBICLE_ONTVANGST_AUTHSERV`); een kopregel die de afzender zelf meestuurde, staat
+lager of heeft een andere id. Mail namens jou gebruikt dit om rapporten van bekende ontvangers te
+herkennen (docs/mail-namens-jou.md).
+
 ## Nog te verifiëren
 
 De veldnamen van Brevo Inbound Parsing (`Recipients`, `Attachments[].DownloadToken`, ...) komen uit
