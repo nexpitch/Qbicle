@@ -39,7 +39,7 @@ function rapport(id: string, eindMs: number, aanpassing: (x: string) => string =
 /** Wat onze eigen mailserver (authserv-id mx.qbicle.test) over de handtekening van de rapportmail zei. */
 const ondertekend = (domein: string, van = 'noreply-dmarc-support@google.com') =>
   new Map([
-    ['authentication-results', [`mx.qbicle.test; dkim=pass header.d=${domein} header.s=20230601; spf=pass smtp.mailfrom=${domein}`]],
+    ['authentication-results', [`mx.qbicle.test; dkim=pass header.d=${domein} header.s=20230601; spf=pass smtp.mailfrom=${domein}; dmarc=pass header.from=${domein}`]],
     ['dkim-signature', [`v=1; a=rsa-sha256; d=${domein}; s=20230601; b=Handtekening123`]],
     ['from', [van]],
   ]);
@@ -308,6 +308,8 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     // Zonder afzendercontrole (QBICLE_ONTVANGST_AUTHSERV) blijft "kan veilig" uit, wat de vlag ook zegt.
     expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan' })).toBe(false);
     expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', QBICLE_ONTVANGST_AUTHSERV: 'mx.qbicle.test' })).toBe(true);
+    // Een authserv-id zonder punt (kort, algemeen woord) telt niet.
+    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', QBICLE_ONTVANGST_AUTHSERV: 'brevo' })).toBe(false);
     // Zonder de vergrendeling in de code los (na de live-test met Brevo) helpen de variabelen niet.
     rapportControle.liveGetest = false;
     expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', QBICLE_ONTVANGST_AUTHSERV: 'mx.qbicle.test' })).toBe(false);

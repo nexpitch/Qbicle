@@ -31,8 +31,13 @@ export interface DkimUitslag {
  * een uitslag meer dan er handtekeningen zijn, of twee uitslagen bij één handtekening.
  */
 export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string | undefined): DkimUitslag[] {
-  const uit = leesAuthenticatieRegel(koppen, authservId);
+  const dmarc: DmarcUitslag[] = [];
+  const uit = leesAuthenticatieRegel(koppen, authservId, dmarc);
   if (!koppen || !uit.length) return [];
+  // Onze mailserver moet ook DMARC voor het From-domein hebben laten slagen. Een ingeschoven
+  // dkim=pass maakt een echte dmarc=fail niet ongedaan (een tweede dmarc-uitslag wijzen we af).
+  if (dmarc.length !== 1 || dmarc[0]!.resultaat !== 'pass' || !dmarc[0]!.from) return [];
+  const vanDomein = dmarc[0]!.from;
   if (uit.some((u) => u.resultaat === 'none')) return []; // "geen handtekening" naast een uitslag: tegenspraak
   const sigs = (koppen.get('dkim-signature') ?? []).map(leesHandtekening);
   if (uit.length !== sigs.length) return [];
@@ -46,7 +51,14 @@ export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string
     if (i < 0) return [];
     gebruikt.add(i);
   }
-  return uit.map(({ resultaat, domein }) => ({ resultaat, domein }));
+  // Alleen een pass van het domein waarvoor DMARC slaagde, telt als pass.
+  return uit.filter((u) => u.resultaat !== 'pass' || u.domein === vanDomein).map(({ resultaat, domein }) => ({ resultaat, domein }));
+}
+
+interface DmarcUitslag {
+  resultaat: string;
+  /** header.from, kleine letters. */
+  from: string;
 }
 
 function leesHandtekening(waarde: string): { d: string; b: string; l: boolean } {
@@ -64,7 +76,7 @@ function leesHandtekening(waarde: string): { d: string; b: string; l: boolean } 
  * Alleen de regel zelf lezen, zonder koppeling aan de handtekeningen. Voor tests van de tokenizer;
  * productiecode gebruikt `leesAuthenticatie`.
  */
-export function leesAuthenticatieRegel(koppen: Koppen | undefined, authservId: string | undefined): (DkimUitslag & { b?: string })[] {
+export function leesAuthenticatieRegel(koppen: Koppen | undefined, authservId: string | undefined, dmarcUit?: DmarcUitslag[]): (DkimUitslag & { b?: string })[] {
   const id = (authservId ?? '').trim().toLowerCase();
   if (!koppen || !id) return [];
   // Kopregels afgekapt bij het inlezen: dan kan de echte regel ontbreken. Niets vertrouwen.
@@ -95,6 +107,10 @@ export function leesAuthenticatieRegel(koppen: Koppen | undefined, authservId: s
     }
     // Een HELO-naam of envelopadres hoort alleen tekens van een hostnaam of adres te bevatten.
     for (const [naam, waarde] of res.props) if (naam.startsWith('smtp.') && !/^[a-z0-9._@+=-]{1,320}$/i.test(waarde)) return [];
+    if (res.methode === 'dmarc') {
+      const from = (res.props.get('header.from') ?? '').toLowerCase().replace(/\.$/, '');
+      dmarcUit?.push({ resultaat: res.resultaat, from: /^[a-z0-9.-]{1,253}$/.test(from) ? from : '' });
+    }
     if (res.methode !== 'dkim') continue;
     if (res.resultaat === 'none') {
       uit.push({ resultaat: 'none', domein: '' });
@@ -145,6 +161,9 @@ function tokeniseer(regel: string): string[] | null {
     else if (c === ')') return null;
     else if (c === ',') return null; // een komma buiten quotes: aan elkaar geplakte kopregels?
     else if (c === ';') {
+      // Een echte mailserver zet na de puntkomma een spatie (of vouwt de regel). "x;dkim=..." wijst
+      // op een waarde van de afzender (HELO-naam, envelopadres) die de regel opsplitst.
+      if (i + 1 < regel.length && !/\s/.test(regel[i + 1]!)) return null;
       delen.push(huidig.trim());
       huidig = '';
     } else huidig += c;

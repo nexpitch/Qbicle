@@ -163,7 +163,7 @@ describe('afzendercontrole: alleen wat onze eigen mailserver vaststelde', () => 
 describe('DKIM-uitslagen horen bij de handtekeningen van het bericht', () => {
   const met = (ar: string, ...sigs: string[]): Koppen =>
     new Map([
-      ['authentication-results', [ar]],
+      ['authentication-results', [/dmarc=/.test(ar) ? ar : `${ar}; dmarc=pass header.from=google.com`]],
       ['dkim-signature', sigs],
     ]);
   const SIG = 'v=1; a=rsa-sha256; d=google.com; s=20230601; h=from:to; bh=abc; b=AbCdEfGh12 34 56==';
@@ -206,6 +206,17 @@ describe('DKIM-uitslagen horen bij de handtekeningen van het bericht', () => {
       { resultaat: 'pass', domein: 'google.com' },
       { resultaat: 'fail', domein: 'a.nl' },
     ]);
+  });
+
+  it('DMARC moet slagen voor het domein van de pass; een puntkomma zonder spatie erna splitst niets', () => {
+    // Echte dmarc=fail van onze server: een (ingeschoven) dkim=pass helpt niet.
+    expect(leesAuthenticatie(met(`${ID}; dkim=pass header.d=google.com; dmarc=fail header.from=google.com`, SIG), ID)).toEqual([]);
+    // Geen dmarc-uitslag: niets.
+    expect(leesAuthenticatie(new Map([['authentication-results', [`${ID}; dkim=pass header.d=google.com`]], ['dkim-signature', [SIG]]]), ID)).toEqual([]);
+    // DMARC slaagde voor een ander domein: de pass van google.com telt niet als pass.
+    expect(leesAuthenticatie(met(`${ID}; dkim=pass header.d=google.com; dmarc=pass header.from=ander.nl`, SIG), ID)).toEqual([]);
+    // "x;dkim=..." (geen spatie na de puntkomma): de hele regel telt niet.
+    expect(lees(k(`${ID}; spf=none smtp.helo=x;dkim=pass header.d=google.com`), ID)).toEqual([]);
   });
 
   it('een handtekening met l= (beperkte body): niets', () => {

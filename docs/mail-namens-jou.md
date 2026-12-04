@@ -136,7 +136,7 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    domein, met `header.b` het begin van die `b=`). Zo telt een via de HELO-naam ingeschoven
    `dkim=pass` niet. Live-test: geeft Brevo `DKIM-Signature` in `Headers` door? Zo niet, dan telt
    niets en blijft de controle dicht.
-   De code wijst al af: genest commentaar, een DKIM-handtekening met `l=`, een `dkim=` die geen gelezen uitslag wordt (bijv. in
+   De code wijst al af: genest commentaar, een puntkomma zonder spatie erna (`x;dkim=…` uit een HELO-naam), geen `dmarc=pass header.from=<domein>` (een pass telt alleen voor het domein waarvoor DMARC slaagde; live-test: stuurt Brevo altijd `dmarc=` mee?), een DKIM-handtekening met `l=`, een authserv-id zonder punt, een `dkim=` die geen gelezen uitslag wordt (bijv. in
    commentaar), een From met een adres in de weergavenaam of meer dan één adres, `spf`, `dmarc` of `iprev` twee keer in één regel, een eigenschap twee keer
    in één resultaat, een `smtp.helo`/`smtp.mailfrom` met tekens die niet in een hostnaam of adres
    horen, en elke dubbele sleutel in de ruwe webhook-tekst (ook `From`, ook via `\uXXXX`; per bericht, zodat een ander bericht in dezelfde webhook een echt rapport niet laat terugvallen). Na de
@@ -157,8 +157,8 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    ontvangstgeheimen vernieuwen op het moment dat de vergrendeling opengaat.
    Meldingsmail over nieuwe afzenders gaat alleen uit bij gecontroleerde rapporten. Bewuste keuze:
    zolang `liveGetest` uit staat, gaat die mail dus helemaal niet uit. Het opstartlog waarschuwt als `QBICLE_DMARC` aan staat terwijl de controle dicht is. `QBICLE_DMARC` staat standaard
-   uit en Qbicle heeft nog geen live klanten; wie de vlag vóór `liveGetest` aanzet, beslist met Erik
-   of het verlies van die waarschuwing aanvaardbaar is.
+   uit en Qbicle heeft nog geen live klanten; daarom gaat `QBICLE_DMARC` niet aan vóór `liveGetest`
+   (tenzij Erik besluit dat het verlies van die waarschuwing aanvaardbaar is).
    Bekend en aanvaard (alleen minder dekking, nooit onterecht "kan veilig"): wie het openbare adres
    kent, kan met nagemaakte rapporten "kan veilig" blijven tegenhouden, en een geraden Message-ID kan
    een echt bericht als "dubbel" laten overslaan. Vervolg na de live-test: laten zien onder

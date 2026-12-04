@@ -375,7 +375,8 @@ function bewaar(sleutel: string, kaart: DmarcKaart | null): void {
 export function rapportControleId(env: NodeJS.ProcessEnv = process.env): string | null {
   if (!rapportControle.liveGetest) return null;
   const id = (env.QBICLE_ONTVANGST_AUTHSERV ?? '').trim().toLowerCase();
-  return /^[a-z0-9.-]{3,253}$/.test(id) ? id : null;
+  // Met een punt (een hostnaam): een kort, algemeen woord kan ook in kopregels van aanvallers staan.
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(id) && id.length <= 253 ? id : null;
 }
 
 /**

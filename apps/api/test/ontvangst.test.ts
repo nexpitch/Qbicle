@@ -80,7 +80,7 @@ describe.skipIf(!hasDb)('POST /api/v1/ontvangst/*', () => {
     vi.stubGlobal('fetch', async () => new Response(gzipSync(Buffer.from(XML)), { status: 200 }));
     const koppen = {
       From: 'noreply-dmarc-support@google.com',
-      'Authentication-Results': 'mx.qbicle.test; dkim=pass header.d=google.com header.s=20230601; spf=pass smtp.mailfrom=google.com',
+      'Authentication-Results': 'mx.qbicle.test; dkim=pass header.d=google.com header.s=20230601; spf=pass smtp.mailfrom=google.com; dmarc=pass header.from=google.com',
       'DKIM-Signature': 'v=1; a=rsa-sha256; d=google.com; s=20230601; b=Handtekening123',
     };
     const item = (id: string) => ({
