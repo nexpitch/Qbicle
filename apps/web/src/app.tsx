@@ -689,6 +689,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         gekoppeld={gekoppeld}
         checklist={checklist}
         bewaking={<BewakingKaart b={bewaking} base={`/o/${ctx.org.id}`} />}
+        bewakingData={bewaking}
         itPartner={itPartner}
         alBekend={c.req.query('al-bekend') !== undefined}
       />,

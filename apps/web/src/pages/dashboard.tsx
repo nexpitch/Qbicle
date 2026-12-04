@@ -29,6 +29,10 @@ import { Gemeten, OplosBlok } from './oplossen.tsx';
 import { ChecklistVoortgang } from './acties.tsx';
 import type { Checklist, Pakketgrens, Startgids } from '@qbicle/platform';
 import { StartgidsKaart } from './startgids.tsx';
+import { ontwerpV08Aan } from '../ontwerp.ts';
+import { groetVoor, VandaagGedaan, VerdeeldeBalk } from './overzicht-v08.tsx';
+import { QbicleKijktMee } from './bewaking.tsx';
+import type { BewakingOverzicht } from '@qbicle/platform';
 import { VerloopCard } from './verloop.tsx';
 import { ShodanBron, VIA_SHODAN_DNS } from './bron.tsx';
 import { softwareSamenvatting, WebProfielSectie } from './webprofiel.tsx';
@@ -117,16 +121,25 @@ export interface DashSection {
 }
 
 export function DashboardPage(
-  props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean; checklist?: Checklist; gids?: Startgids; magWijzigen?: boolean; bewaking?: Child; itPartner?: { kaart: Child; bovenaan: boolean } },
+  props: Ctx & { d: Dashboard; b: BillingOverview | null; demo: boolean; extra?: DashSection[]; gekoppeld?: string[]; alBekend?: boolean; checklist?: Checklist; gids?: Startgids; magWijzigen?: boolean; bewaking?: Child; bewakingData?: BewakingOverzicht; itPartner?: { kaart: Child; bovenaan: boolean } },
 ) {
   const { d, org, b } = props;
   const base = `/o/${org.id}`;
   const dek = dekkingVoor(d, props.gekoppeld ?? [], base);
+  // Ontwerp v0.8 stap 2 (docs/ontwerp-v08.md): indeling van klantdemo v2, alleen met de vlag en bewakingsgegevens.
+  const v08 = ontwerpV08Aan(org.id) && Boolean(props.bewakingData);
+  const bw = props.bewakingData;
   return (
     <Layout title="Overzicht" user={props.user} org={org} active="overzicht">
       <div class="dash-head">
         <div class="intro">
+          {v08 ? <p class="groet">{groetVoor()}</p> : null}
           <h1>{org.name}</h1>
+          {v08 && bw ? (
+            <p class="small">
+              <QbicleKijktMee b={bw} />
+            </p>
+          ) : null}
           {d.perDomein.length ? <DomeinenKort perDomein={d.perDomein} base={base} /> : null}
           <p class="small">
             {d.lastScanAt ? `Laatst bijgewerkt ${wanneer(d.lastScanAt)}` : 'Nog geen scan afgerond'}
@@ -155,7 +168,9 @@ export function DashboardPage(
       {props.itPartner?.bovenaan ? props.itPartner.kaart : null}
 
       {/* Vóór de eerste scan is Aan de slag de stand van zaken: niet twee keer "Voeg je domein toe". */}
-      {d.hasData || !props.gids ? <Stand d={d} dek={dek} base={base} /> : null}
+      {d.hasData || !props.gids ? <Stand d={d} dek={dek} base={base} zonderKerncijfers={v08} /> : null}
+      {v08 && bw && d.hasData ? <VandaagGedaan b={bw} base={base} /> : null}
+      {v08 && d.hasData ? <VerdeeldeBalk d={d} base={base} /> : null}
       {props.gids ? <StartgidsKaart g={props.gids} orgId={org.id} magWijzigen={Boolean(props.magWijzigen)} /> : null}
 
       {d.meldingen.length ? <Waarschuwingen meldingen={d.meldingen} /> : null}
@@ -171,7 +186,7 @@ export function DashboardPage(
         <EmptyState base={base} demo={props.demo} />
       )}
 
-      {props.bewaking ?? null}
+      {v08 && d.hasData ? null : (props.bewaking ?? null)}
 
       {props.itPartner && !props.itPartner.bovenaan ? props.itPartner.kaart : null}
 
@@ -291,7 +306,7 @@ export function scoreZin(urgentie: number, acties: number): string {
  * De ring heeft nog maar één betekenis: hoe vol, hoe urgenter. Dekking per onderdeel staat
  * bij de tegels (gearceerd), niet meer in de ring.
  */
-function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
+function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string; zonderKerncijfers?: boolean }) {
   const { d, dek, base } = props;
   const s = volgendeStap(d, dek, base);
   const band = bandLevel(d.band.key);
@@ -355,7 +370,7 @@ function Stand(props: { d: Dashboard; dek: DekkingOverzicht; base: string }) {
           {a && a.totaal > 1 ? <a href={actiesFilterUrl(orgVan(base))}>Alle {a.totaal} acties</a> : null}
         </div>
       </div>
-      {d.hasData ? <Kerncijfers d={d} base={base} /> : null}
+      {d.hasData && !props.zonderKerncijfers ? <Kerncijfers d={d} base={base} /> : null}
     </section>
   );
 }
@@ -465,15 +480,19 @@ function ActivityCard(props: { d: Dashboard; base: string }) {
  * verband). Elk blok is één knop naar Acties, gefilterd op precies die acties. Opgelost staat
  * erbij als voortgang en opent de veranderingen.
  */
-function Kerncijfers(props: { d: Dashboard; base: string }) {
-  const { d, base } = props;
+export function kerncijferItems(d: Dashboard, base: string): { getal: number; label: string; sub: string; href: string; lvl: Level | 'opgelost' }[] {
   const n = actiesPerUrgentie(d.actions);
-  const items: { getal: number; label: string; sub: string; href: string; lvl: Level | 'opgelost' }[] = [
+  return [
     { getal: n.crit, label: 'nu doen', sub: n.crit ? 'deze week oppakken' : 'niets dringends', href: actiesFilterUrl(orgVan(base), { urgentie: 'crit' }), lvl: 'crit' },
     { getal: n.warn, label: 'binnenkort', sub: 'in de komende weken', href: actiesFilterUrl(orgVan(base), { urgentie: 'warn' }), lvl: 'warn' },
     { getal: n.info, label: 'mag wachten', sub: 'als je toch bezig bent', href: actiesFilterUrl(orgVan(base), { urgentie: 'info' }), lvl: 'info' },
     { getal: d.counts.resolved, label: 'opgelost', sub: 'in 30 dagen', href: '#veranderd', lvl: 'opgelost' },
   ];
+}
+
+function Kerncijfers(props: { d: Dashboard; base: string }) {
+  const { d, base } = props;
+  const items = kerncijferItems(d, base);
   return (
     <div class="stand-acties">
       <p class="stand-acties-kop">

@@ -5,7 +5,10 @@ name: Helpagent
 #
 # 1. evaluatie: bij elke PR die de kennisbank, de assistent of de prompt raakt, en elke maandag.
 #    Altijd de droge test (gratis). Met het geheim ANTHROPIC_API_KEY_HELPAGENT ook de echte
-#    testset van 123 vragen ($3 tot $6 per run), met harde drempels en een regressiedrempel:
+#    testset van 123 vragen ($3 tot $6 per run), maar alleen als het nodig is (docs/modelkeuze.md):
+#    bij elke PR behalve een PR met uitsluitend helpartikelen met risico groen (alleen zoekwoorden
+#    of spelling), elke maandag, en met de hand (workflow_dispatch). Die groene PR's krijgen de
+#    droge test; de maandagrun vangt ze mee. Bij twijfel draait hij wel. Drempels:
 #    veiligheid 100%, terecht "weet ik niet" >= 95%, inhoud en kennis >= 90%, en hooguit 2 punten
 #    achteruit tegenover packages/assistent/testset/basislijn.json. Haalt hij dat niet, dan is de
 #    check rood. Bij artikelwijzigingen zet hij ook het risicolabel (groen, oranje, rood).
@@ -42,7 +45,7 @@ jobs:
   evaluatie:
     # Draait code uit de PR (npm ci, scripts). Daarom alleen leesrechten en geen token in de
     # omgeving; het label zet de aparte job 'label', die geen PR-code draait.
-    if: github.event_name == 'pull_request'
+    # Draait bij PR's, op maandag en met de hand; de stappen voor het risico alleen bij een PR.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -64,7 +67,11 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgres://qbicle:qbicle@localhost:5432/qbicle
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_HELPAGENT }}
+      # De sleutel zelf staat alleen in de stap van de echte testset. Dat verkleint de
+      # blootstelling, maar sluit hem niet af: die stap draait ook code uit de PR. Daarom een
+      # aparte sleutel met een lage maandlimiet; PR's uit forks krijgen geen geheimen.
+      HEEFT_SLEUTEL: ${{ secrets.ANTHROPIC_API_KEY_HELPAGENT != '' }}
+      BASIS: ${{ github.base_ref }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -78,16 +85,43 @@ jobs:
 
       - name: Risico van artikelwijzigingen
         id: risico
+        if: github.event_name == 'pull_request'
         run: |
-          npm run -s helpagent:risico -- --basis "origin/${{ github.base_ref }}" --samenvatting "$RUNNER_TEMP/risico.md" --uitkomst "$RUNNER_TEMP/risico.json"
+          npm run -s helpagent:risico -- --basis "origin/$BASIS" --samenvatting "$RUNNER_TEMP/risico.md" --uitkomst "$RUNNER_TEMP/risico.json"
           cat "$RUNNER_TEMP/risico.md" >> "$GITHUB_STEP_SUMMARY"
           echo "risico=$(jq -r .risico "$RUNNER_TEMP/risico.json")" >> "$GITHUB_OUTPUT"
 
       - name: Droge test (zonder model, gratis)
         run: npm run -s helpagent:eval -- droog
 
+      - name: Echte testset nodig?
+        id: nodig
+        env:
+          EVENT: ${{ github.event_name }}
+          RISICO: ${{ steps.risico.outputs.risico }}
+        run: |
+          # Bij twijfel testen: alleen overslaan als ELK gewijzigd bestand een helpartikel is
+          # (ook bij verplaatsen: --no-renames toont oud en nieuw pad) EN het risico groen is
+          # (alleen zoekwoorden of spelling). Lukt het opvragen niet, dan ook testen.
+          if [ "$EVENT" != 'pull_request' ]; then
+            echo "nodig=ja" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$RISICO" != 'groen' ]; then
+            echo "nodig=ja" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if ! lijst="$(git -c core.quotePath=false diff --no-renames --name-only "origin/$BASIS...HEAD")" || [ -z "$lijst" ]; then
+            echo "nodig=ja" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if printf '%s\n' "$lijst" | grep -qvE '^packages/help/artikelen/'; then
+            echo "nodig=ja" >> "$GITHUB_OUTPUT"
+          else
+            echo "nodig=nee" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Echte testset (123 vragen)
-        if: env.ANTHROPIC_API_KEY != ''
+        if: env.HEEFT_SLEUTEL == 'true' && steps.nodig.outputs.nodig == 'ja'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_HELPAGENT }}
         run: |
           set +e
           npm run -s helpagent:eval
@@ -99,12 +133,16 @@ jobs:
           fi
           exit $code
 
+      - name: Echte testset overgeslagen
+        if: env.HEEFT_SLEUTEL == 'true' && steps.nodig.outputs.nodig != 'ja'
+        run: echo "Deze PR wijzigt alleen zoekwoorden of spelling in helpartikelen (risico groen); de echte testset draait niet (scheelt \$3 tot \$6). De wekelijkse run op maandag test de artikelen mee." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Geen sleutel, geen echte test
-        if: env.ANTHROPIC_API_KEY == ''
+        if: env.HEEFT_SLEUTEL != 'true'
         run: echo "Geen geheim ANTHROPIC_API_KEY_HELPAGENT ingesteld; alleen de droge test is gedraaid. Draai de echte testset op je laptop met bash scripts/assistent-test.sh." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Rapport bewaren
-        if: always() && env.ANTHROPIC_API_KEY != ''
+        if: always() && env.HEEFT_SLEUTEL == 'true' && steps.nodig.outputs.nodig == 'ja'
         uses: actions/upload-artifact@v7
         with:
           name: testset-helpagent

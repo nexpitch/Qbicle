@@ -80,8 +80,8 @@ export function Layout(props: {
 }) {
   const { user, org } = props;
   const kq = kopQuery(org, props.partner);
-  // Ontwerp v0.8 stap 1: alleen in de klantomgeving (pagina's van een organisatie), achter de vlag.
-  const v08 = ontwerpV08Aan(org?.id);
+  // Ontwerp v0.8: klantomgeving (stap 1) en partnerportaal (stap 3), achter de vlag. Openbare pagina's nog niet.
+  const v08 = ontwerpV08Aan(org?.id ?? props.partner?.id);
   const link = (href: string, label: string, key: string, cls?: string) => (
     <a href={href} class={cls} aria-current={props.active === key ? 'page' : undefined}>
       {label}
@@ -108,7 +108,9 @@ export function Layout(props: {
         <KopContext.Provider value={kq}>
         <header class="top">
           <div class="top-in">
-            <a class="logo" href={user ? '/overzicht' : '/aanmelden'} aria-label="Qbicle, naar de start">
+            {/* In een organisatie blijft het logo in die organisatie: met twee of meer organisaties gaf
+                /overzicht anders het keuzescherm zonder menu (Erik 3-12: "het menu is weg"). */}
+            <a class="logo" href={user ? (org ? `/o/${org.id}/overzicht` : '/overzicht') : '/aanmelden'} aria-label="Qbicle, naar de start">
               <img src="/static/woordmerk.png" alt="Qbicle" width="104" height="44" />
             </a>
             {props.minimal ? null : user ? (
@@ -205,7 +207,7 @@ function TopHulp(props: { user?: PageUser | undefined; org?: NavOrg | undefined;
           </summary>
           <div class="profiel-menu">
             <p class="profiel-mail">{user.email}</p>
-            {org ? <a href={`/o/${org.id}/account`} aria-current={props.active === 'account' ? 'page' : undefined}>Account</a> : null}
+            {org ? <a href={`/o/${org.id}/account`} aria-current={props.active === 'account' ? 'page' : undefined}>Account, abonnement en facturen</a> : null}
             {org ? <a href={`/o/${org.id}/stand`} aria-current={props.active === 'stand' ? 'page' : undefined}>Mijn stand (pdf)</a> : null}
             {org ? <a href={`/o/${org.id}/meldingen#mail`}>Mail bij meldingen</a> : null}
             <a href="/overzicht">Andere organisatie</a>
