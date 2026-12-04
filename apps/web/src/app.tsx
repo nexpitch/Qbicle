@@ -821,7 +821,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const [a, opl] = await Promise.all([
       getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
-      getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
+      getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset'), { metDmarcKaart: true }),
     ]);
     if (!can(ctx.access, 'scans:starten')) for (const o of opl.perBevinding.values()) o.kanHercontrole = false;
     // Nagemaakte domeinen: de keuze "van ons / niet van ons" staat ook bij de bevinding zelf.

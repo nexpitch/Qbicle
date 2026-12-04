@@ -408,13 +408,15 @@ async function dmarcContext(
   organizationId: string,
   a: { domain_id: string | null; domain_name: string | null; verified: boolean },
   acties: (string | undefined)[],
+  metKaart: boolean,
 ): Promise<OplosContext['dmarc']> {
   if (!dmarcAan() || !ontvangstAan() || !a.domain_id || !a.domain_name || a.domain_name === DEMO_DOMAIN) return null;
   if (!acties.some((x) => x === 'dmarc-instellen' || x === 'dmarc-aanscherpen')) return null;
   // Alleen opzoeken: een pagina bekijken maakt geen adres aan (dat gebeurt bij Mail namens jou).
   const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
   if (!adres?.actief) return null;
-  if (!acties.includes('dmarc-aanscherpen')) return { onsAdres: adres.adres, kaart: null };
+  // De kaart vraagt live DNS: alleen op de assetpagina van de klant (niet voor de assistent).
+  if (!acties.includes('dmarc-aanscherpen') || !metKaart) return { onsAdres: adres.adres, kaart: null };
   const kaart = await dmarcKaartVanDomein(p, organizationId, a.domain_id, adres.adres);
   return { onsAdres: adres.adres, kaart };
 }
@@ -424,6 +426,8 @@ export async function getAssetOplossingen(
   userId: string,
   organizationId: string,
   assetId: string,
+  /** DMARC-kaart met live DNS: alleen de assetpagina in de webapp zet dit aan. */
+  opties: { metDmarcKaart?: boolean } = {},
 ): Promise<AssetOplossingen> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   if (!isUuid(assetId)) throw notFound('Dit asset');
@@ -449,7 +453,7 @@ export async function getAssetOplossingen(
       ? await mxHostsVanDomein(p, a.domain_id)
       : undefined;
 
-  const dmarc = await dmarcContext(p, organizationId, a, open.map((f) => WEIGHTS[f.finding_key]?.action));
+  const dmarc = await dmarcContext(p, organizationId, a, open.map((f) => WEIGHTS[f.finding_key]?.action), opties.metDmarcKaart === true);
 
   const scans = findings.length
     ? await many<ScanRow>(

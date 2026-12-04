@@ -314,6 +314,7 @@ const begrensd = (minimum: string) =>
 const kaartCache = new Map<string, { at: number; kaart: DmarcKaart | null }>();
 const KAART_CACHE_MS = 60_000;
 const lopend = new Map<string, Promise<DmarcKaart | null>>();
+const MAX_LOPEND = 4;
 /** Verhoogd bij elk antwoord van de klant: een opvraging die al liep, schrijft dan niets meer terug. */
 const generatie = new Map<string, number>();
 let generatieAlles = 0;
@@ -357,6 +358,8 @@ export async function dmarcKaartVanDomein(
   // Lopende opvraging voor hetzelfde domein: daarop wachten in plaats van een tweede te starten.
   // Zo hoopt werk bij een trage nameserver zich niet op per paginaweergave.
   let bezig = lopend.get(sleutel);
+  // Over alle organisaties heen hooguit zoveel opvragingen tegelijk: daarboven de gewone tekst.
+  if (!bezig && lopend.size >= MAX_LOPEND) return null;
   if (!bezig) {
     const gen = generatieVan(domainId);
     const bewaarAls = (kaart: DmarcKaart | null) => {
