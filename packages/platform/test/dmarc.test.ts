@@ -178,7 +178,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
       )
     ).rows[0].id as string;
     const actie = async () => (await getDashboard(p, u.userId, org, undefined, { metDmarcKaart: true })).actions.find((a) => a.key === 'dmarc-aanscherpen')!;
-    const gids = async () => (await getAssetOplossingen(p, u.userId, org, asset)).perBevinding.get(finding)!.gids!;
+    const gids = async () => (await getAssetOplossingen(p, u.userId, org, asset, { metDmarcKaart: true })).perBevinding.get(finding)!.gids!;
 
     // Rapporten met een begindatum van vóór ons adres tellen niet mee (nagemaakt?): het adres bestaat
     // in deze test pas net, dus eerst terugzetten alsof de klant het drie weken geleden instelde.
@@ -226,6 +226,9 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     const dnsSpion = vi.spyOn(p.dns, 'resolveTxt');
     const zonderOptie = (await getDashboard(p, u.userId, org)).actions.find((a) => a.key === 'dmarc-aanscherpen')!;
     expect(zonderOptie.title).toBe('Laat nepmail uit jouw naam tegenhouden');
+    // Idem een asset zonder optie (de assistent): geen live DNS, geen kaart.
+    const assetZonder = (await getAssetOplossingen(p, u.userId, org, asset)).perBevinding.get(finding)!.gids!;
+    expect(assetZonder.regels.some((r) => r.naam === '_dmarc.bakkerij-jan.nl' && /p=quarantine/.test(r.waarde))).toBe(false);
     expect(dnsSpion).not.toHaveBeenCalled();
     dnsSpion.mockRestore();
     // "Kan veilig" uit (standaard): de gewone kaart, waarin de IT-partner zelf meekijkt.
@@ -276,7 +279,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     await p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'dns-txt' WHERE id = $1", [d2.id]);
     const a2 = (await p.pool.query(`INSERT INTO asset (organization_id, domain_id, type, value, source, visibility) VALUES ($1, $2, 'domein', 'bakkerij-twee.nl', 'dns', 'primair') RETURNING id`, [org2, d2.id])).rows[0].id as string;
     const f2 = (await p.pool.query(`INSERT INTO finding (asset_id, check_key, finding_key, fingerprint, certainty, title, detail, first_seen, last_seen) VALUES ($1, 'mail.dmarc', 'dmarc.missing', 'fp-dmarc-2', 'vastgesteld', 'DMARC staat niet aan', '', now(), now()) RETURNING id`, [a2])).rows[0].id as string;
-    const g4 = (await getAssetOplossingen(p, u.userId, org2, a2)).perBevinding.get(f2)!.gids!;
+    const g4 = (await getAssetOplossingen(p, u.userId, org2, a2, { metDmarcKaart: true })).perBevinding.get(f2)!.gids!;
     expect(g4.regels[0]!.waarde).not.toContain('rapport.qbicle.nl');
     expect((await p.pool.query('SELECT count(*)::int AS n FROM ontvangst_adres WHERE organization_id = $1', [org2])).rows[0].n).toBe(0);
 

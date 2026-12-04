@@ -28,6 +28,7 @@ import { notFound } from './errors.ts';
 import { platformKeuzeUit, websitePlatform, type PlatformKeuze, type WebsitePlatform } from './websiteplatform.ts';
 import { authorize, isUuid } from './organizations.ts';
 import { dmarcAan, dmarcKaartVanDomein } from './dmarc.ts';
+import type { DmarcKaart } from './dmarckaart.ts';
 import { ontvangstAan, zoekOntvangstAdres } from './ontvangst.ts';
 import { bepaalKritiek, hostVan, scoreContextAan, systeemAdressen, type KritiekReden } from './bedrijfscontext.ts';
 
@@ -1605,6 +1606,9 @@ export async function getBedrijfskern(p: Pick<Platform, 'pool'>, userId: string,
  * geen aandachtspunt. Het gewicht in het getal blijft: nog niet beschermd is niet in orde.
  * Bij meerdere domeinen telt het domein waar nu iets moet gebeuren.
  */
+/** Meer domeinen met deze actie: de gewone tekst. */
+const DMARC_KAART_MAX_DOMEINEN = 5;
+
 async function dmarcActieUitControle(
   p: Pick<Platform, 'pool'> & { dns?: Platform['dns'] },
   organizationId: string,
@@ -1617,8 +1621,17 @@ async function dmarcActieUitControle(
   const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
   if (!adres?.actief) return;
   const doms = [...domeinIds];
-  // Parallel en met een harde tijdgrens: een trage nameserver mag het dashboard niet ophouden.
-  const kaarten = (await Promise.all(doms.map((id) => dmarcKaartVanDomein({ pool: p.pool, dns }, organizationId, id, adres.adres)))).filter((k) => k !== null);
+  // Veel domeinen: de gewone tekst (anders bezet één dashboard de databaseverbindingen).
+  if (doms.length > DMARC_KAART_MAX_DOMEINEN) return;
+  // Twee tegelijk en samen binnen één tijdgrens: een trage nameserver mag het dashboard niet ophouden.
+  const tot = Date.now() + 2000;
+  const kaarten: DmarcKaart[] = [];
+  for (let i = 0; i < doms.length; i += 2) {
+    const rest = tot - Date.now();
+    if (rest <= 0) return;
+    const deel = await Promise.all(doms.slice(i, i + 2).map((id) => dmarcKaartVanDomein({ pool: p.pool, dns }, organizationId, id, adres.adres, rest)));
+    for (const k of deel) if (k) kaarten.push(k);
+  }
   // Niet gecontroleerd bij één van de domeinen: dan de gewone tekst (nooit "in orde").
   if (!kaarten.length || kaarten.length < doms.length) return;
   const volgorde = ['vraag', 'instellen', 'kan', 'meekijken-aanzetten', 'wacht'] as const;

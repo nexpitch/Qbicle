@@ -52,7 +52,7 @@ staan op de pagina.
 
 - Dashboard, Acties en de assetpagina van de klant krijgen dezelfde titel en zin; bij "wij kijken mee"
   is de actie ter info. "Wij kijken mee" verschijnt alleen samen met "kan veilig": zonder die stap
-  komt er geen bericht dat het kan, dus beloven we dat ook niet en toont de gewone kaart de stappen. De API, het partnerportaal, de partneromgeving, de weekmail, de stand-pdf en de assistent houden de gewone tekst (geen live DNS; `metDmarcKaart` staat standaard uit).
+  komt er geen bericht dat het kan, dus beloven we dat ook niet en toont de gewone kaart de stappen. De API, het partnerportaal, de partneromgeving, de weekmail, de stand-pdf en de assistent (ook bij een asset) houden de gewone tekst (geen live DNS; `metDmarcKaart` staat standaard uit, alleen Overzicht, Acties en de assetpagina zetten het aan). Meer dan 5 domeinen met deze actie, of meer dan 4 opvragingen tegelijk over alle klanten: de gewone tekst.
 - "Wij kijken mee" alleen als er echt iets binnenkomt: adres actief, en een rapport in de laatste
   7 dagen of het adres is jonger dan 7 dagen. Na 56 dagen zonder volledige bescherming: de gewone uitleg. Het gewicht in het getal blijft: nog niet beschermd is niet in orde.
 - Nieuwe DMARC-regels (`dmarc-instellen`) sturen de rapporten naar ons ontvangstadres in plaats
