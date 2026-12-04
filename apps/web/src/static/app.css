@@ -675,6 +675,7 @@ pre.bestand { margin: 0; padding: 10px 12px; background: var(--surface); border:
 .orgkaart-feiten .status { width: auto; white-space: normal; line-height: 1.3; }
 .orgkaart-domeinen .geen { font-family: var(--f-ui); }
 .orgkeuze-melding { max-width: 780px; }
+.orgkeuze-dubbel { max-width: 780px; }
 .orgkaart-voet { border-top: 1px solid var(--line); padding-top: 10px; }
 
 /* Assets: per regel wat het is, zodat een domein en de website erop niet dubbel ogen. */

@@ -50,6 +50,8 @@ import {
   markOrganizationUsed,
   vindDomeinBijGebruiker,
   organizationDeleteInfo,
+  organizationMergeInfo,
+  samenvoegenAan,
   PlatformError,
   syncPayment,
   type Platform,
@@ -156,7 +158,7 @@ import {
 import { ScanPage } from './pages/scan.tsx';
 import { ActiesPage } from './pages/acties.tsx';
 import { LogboekPage } from './pages/logboek.tsx';
-import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
+import { KiesOrganisatiePage, OrganisatiesSamenvoegenPage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { BedrijfskernPage } from './pages/bedrijfskern.tsx';
 import { NieuweScanopdrachtPage, PoortscanPage, PoortscanUitPage, ScanadresBevestigdPage, ScanopdrachtPage } from './pages/poortscan.tsx';
@@ -448,7 +450,24 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const verwijderd = c.req.query('verwijderd')?.slice(0, 120);
     const portalen = orgs.filter((o) => o.via === 'lid' && (o.kind === 'it-partner' || o.kind === 'adviseur') && partnerportaalAan(o.id));
     if (orgs.length === 1 && !verwijderd && !portalen.length) return c.redirect(`/o/${orgs[0]!.id}/overzicht`);
-    return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} portalen={portalen.map((o) => ({ id: o.id, name: o.name }))} />);
+    return c.html(
+      <KiesOrganisatiePage
+        user={s.user}
+        orgs={orgs}
+        verwijderd={verwijderd}
+        portalen={portalen.map((o) => ({ id: o.id, name: o.name }))}
+        samenvoegen={samenvoegenAan(s.user.id)}
+      />,
+    );
+  });
+
+  // Twee organisaties met dezelfde naam samenvoegen (vlag QBICLE_ORG_SAMENVOEGEN).
+  app.get('/organisaties/samenvoegen', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    if (!samenvoegenAan(s.user.id)) return c.redirect('/overzicht');
+    const info = await organizationMergeInfo(p, s.user.id, c.req.query('van') ?? '', c.req.query('naar') ?? '');
+    return c.html(<OrganisatiesSamenvoegenPage user={s.user} info={info} />);
   });
 
   // Partnerportaal (vlag QBICLE_PARTNERPORTAAL) ------------------------------------------

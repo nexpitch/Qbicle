@@ -112,3 +112,27 @@ De tests in `packages/platform/test` en `apps/api/test` draaien tegen een echte 
 ```bash
 DATABASE_URL=postgres://qbicle:qbicle@localhost:5432/qbicle npm test
 ```
+
+## Dubbele organisaties (3-12-2026)
+
+Een eigenaar heeft per naam maar één organisatie (hoofdletters en spaties maken niet uit).
+Twee verschillende bedrijven mogen wel dezelfde handelsnaam hebben: we kijken alleen naar
+organisaties waar de gebruiker eigenaar of beheerder is, van dezelfde soort.
+
+- Aanmaken (`POST /organisaties`) en hernoemen met de naam van je andere organisatie geeft een
+  conflict; een slot per gebruiker en naam voorkomt dubbelen bij formulieren die tegelijk komen.
+  Registratie gebruikt bij dezelfde naam de bestaande organisatie (sinds 30-11).
+- Een domein staat maar in één organisatie van dezelfde gebruiker (sinds 30-11, `domains.ts`).
+- Oude dubbelen (van vóór 30-11) voeg je samen op "Kies een organisatie" (vlag
+  `QBICLE_ORG_SAMENVOEGEN`, standaard uit; `aan` of een lijst gebruikers-id's).
+  `POST /organisaties/:org/samenvoegen` met `naar` en `bevestigd`: alles van `:org` gaat naar
+  `naar` (domeinen met scans en bevindingen, assets, systemen, acties met logboek,
+  contactpersonen, koppelingen en instellingen). Wat de organisatie die blijft al had, wint.
+  Daarna verdwijnt de lege kopie, met een regel `org.samengevoegd` in het logboek van de organisatie
+  die blijft; het oude logboek van de kopie blijft alleen in de cockpit te zien.
+  Alleen eigenaar van beide, dezelfde naam, klantorganisaties, en niet als de kopie betalingen,
+  facturen, een machtiging, een lopend abonnement, andere gebruikers, een IT-partner, meldkanalen
+  of koppelingen met een wachtwoord heeft (die zijn versleuteld met de organisatie-id).
+  Welke tabellen meegaan staat expliciet in `SAMENVOEGEN_MEE`/`SAMENVOEGEN_NIET`; een test faalt
+  als een nieuwe tabel op geen van beide staat. De pagina zegt wie er daarna bij de gegevens kan.
+  Alles in één transactie: lukt iets niet, dan verandert er niets.

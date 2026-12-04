@@ -60,6 +60,7 @@ const LABELS: Record<string, string> = {
   'org.aangemaakt': 'Organisatie aangemaakt',
   'org.gewijzigd': 'Organisatie gewijzigd',
   'org.verwijderd': 'Organisatie verwijderd',
+  'org.samengevoegd': 'Organisaties samengevoegd',
   'lid.rol_gewijzigd': 'Rol van gebruiker gewijzigd',
   'lid.verwijderd': 'Gebruiker verwijderd',
   'lid.geblokkeerd': 'Gebruiker geblokkeerd',

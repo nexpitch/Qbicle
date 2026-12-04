@@ -202,6 +202,34 @@ async function assertDomeinVrij(q: Queryable, name: string, organizationId: stri
 }
 
 /**
+ * Het verplaatsen zelf, binnen een lopende transactie (ook gebruikt door samenvoegen in
+ * orgbeheer.ts). Geeft de ids van de assets die meegingen.
+ */
+export async function verplaatsDomeinIn(q: Queryable, domainId: string, van: string, naar: string): Promise<string[]> {
+  const verplaatst = await many<{ id: string }>(
+    q,
+    `UPDATE asset a SET organization_id = $2
+      WHERE a.domain_id = $1 AND a.organization_id = $3
+        AND NOT EXISTS (SELECT 1 FROM asset x WHERE x.organization_id = $2 AND x.type = a.type AND x.value = a.value)
+      RETURNING a.id`,
+    [domainId, naar, van],
+  );
+  const ids = verplaatst.map((r) => r.id);
+  if (ids.length) {
+    await q.query(
+      `DELETE FROM asset_identifier i WHERE i.asset_id = ANY($1::uuid[])
+         AND EXISTS (SELECT 1 FROM asset_identifier x WHERE x.organization_id = $2 AND x.type = i.type AND x.value = i.value AND x.scope = i.scope)`,
+      [ids, naar],
+    );
+    await q.query('UPDATE asset_identifier SET organization_id = $2 WHERE asset_id = ANY($1::uuid[])', [ids, naar]);
+  }
+  // Wat niet mee kon (bestond hier al): in de oude organisatie archiveren, los van het domein.
+  await q.query(`UPDATE asset SET status = 'verdwenen', domain_id = NULL WHERE domain_id = $1 AND organization_id = $2`, [domainId, van]);
+  await q.query('UPDATE domain SET organization_id = $2 WHERE id = $1', [domainId, naar]);
+  return ids;
+}
+
+/**
  * Verplaatst een domein van een andere organisatie van dezelfde gebruiker naar deze
  * (Erik, 30-11-2026). Je moet het domein in beide organisaties mogen beheren. De
  * bevestiging, scans, assets en bevindingen gaan mee; een asset die in deze
@@ -222,26 +250,7 @@ export async function moveDomain(p: Platform, actor: UserActor, toOrganizationId
   try {
     await withTransaction(p.pool, async (q) => {
       await q.query('SELECT 1 FROM domain WHERE id = $1 FOR UPDATE', [domainId]);
-      const verplaatst = await many<{ id: string }>(
-        q,
-        `UPDATE asset a SET organization_id = $2
-          WHERE a.domain_id = $1 AND a.organization_id = $3
-            AND NOT EXISTS (SELECT 1 FROM asset x WHERE x.organization_id = $2 AND x.type = a.type AND x.value = a.value)
-          RETURNING a.id`,
-        [domainId, toOrganizationId, bron.organization_id],
-      );
-      const ids = verplaatst.map((r) => r.id);
-      if (ids.length) {
-        await q.query(
-          `DELETE FROM asset_identifier i WHERE i.asset_id = ANY($1::uuid[])
-             AND EXISTS (SELECT 1 FROM asset_identifier x WHERE x.organization_id = $2 AND x.type = i.type AND x.value = i.value AND x.scope = i.scope)`,
-          [ids, toOrganizationId],
-        );
-        await q.query('UPDATE asset_identifier SET organization_id = $2 WHERE asset_id = ANY($1::uuid[])', [ids, toOrganizationId]);
-      }
-      // Wat niet mee kon (bestond hier al): in de oude organisatie archiveren, los van het domein.
-      await q.query(`UPDATE asset SET status = 'verdwenen', domain_id = NULL WHERE domain_id = $1 AND organization_id = $2`, [domainId, bron.organization_id]);
-      await q.query('UPDATE domain SET organization_id = $2 WHERE id = $1', [domainId, toOrganizationId]);
+      const ids = await verplaatsDomeinIn(q, domainId, bron.organization_id, toOrganizationId);
       await audit(q, actor, { organizationId: bron.organization_id, action: 'domein.verplaatst', subject: domainId, detail: { domein: bron.name, naar: toOrganizationId } });
       await audit(q, actor, { organizationId: toOrganizationId, action: 'domein.verplaatst', subject: domainId, detail: { domein: bron.name, van: bron.organization_id, assets: ids.length } });
     });
