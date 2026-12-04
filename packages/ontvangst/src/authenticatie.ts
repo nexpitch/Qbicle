@@ -40,9 +40,17 @@ export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string
   const delen = tokeniseer(regel);
   if (!delen || delen[0]?.split(/\s+/)[0]?.toLowerCase() !== id) return [];
   const uit: DkimUitslag[] = [];
+  const eenmalig = new Set<string>();
   for (const deel of delen.slice(1)) {
     const res = leesResultaat(deel);
     if (res === null) return []; // iets wat we niet begrijpen: niets vertrouwen
+    // spf, dmarc en iprev komen één keer voor in een echte regel; twee keer wijst op ingevoegde tekst.
+    if (EENMALIG.has(res.methode)) {
+      if (eenmalig.has(res.methode)) return [];
+      eenmalig.add(res.methode);
+    }
+    // Een HELO-naam of envelopadres hoort alleen tekens van een hostnaam of adres te bevatten.
+    for (const [naam, waarde] of res.props) if (naam.startsWith('smtp.') && !/^[a-z0-9._@+=-]{1,320}$/i.test(waarde)) return [];
     if (res.methode !== 'dkim') continue;
     const d = res.props.get('header.d') ?? res.props.get('header.i')?.split('@')[1];
     if (d && /^[a-z0-9.-]{1,253}$/i.test(d)) uit.push({ resultaat: res.resultaat, domein: d.toLowerCase().replace(/\.$/, '') });
@@ -95,6 +103,7 @@ function tokeniseer(regel: string): string[] | null {
 }
 
 const TOKEN = /^[a-z0-9][a-z0-9._-]*$/i;
+const EENMALIG = new Set(['spf', 'dmarc', 'iprev']);
 
 /** "methode=resultaat eigenschap=waarde ...", of null als het daar niet aan voldoet. */
 function leesResultaat(deel: string): { methode: string; resultaat: string; props: Map<string, string> } | null {
@@ -110,7 +119,8 @@ function leesResultaat(deel: string): { methode: string; resultaat: string; prop
     const naam = w.slice(0, i).toLowerCase();
     const waarde = w.slice(i + 1);
     if (!TOKEN.test(naam) || !waarde) return null;
-    if (!props.has(naam)) props.set(naam, waarde);
+    if (props.has(naam)) return null; // dezelfde eigenschap twee keer: niet te vertrouwen
+    props.set(naam, waarde);
   }
   return { methode: eerste[0]!.toLowerCase(), resultaat: eerste[1]!.toLowerCase(), props };
 }

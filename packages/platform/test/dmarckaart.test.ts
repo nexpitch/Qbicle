@@ -121,7 +121,15 @@ describe('vergrendeling van de rapportcontrole', () => {
         if (overslaan.has(naam)) continue;
         const pad = join(dir, naam);
         if (statSync(pad).isDirectory()) loop(pad);
-        else if (/\.(ts|tsx|js|mjs)$/.test(naam) && /(rapportControle\.liveGetest|liveGetest)\s*=[^=]/.test(readFileSync(pad, 'utf8'))) fout.push(pad);
+        else if (/\.(ts|tsx|js|mjs)$/.test(naam) && !pad.endsWith('rapportcontrole-slot.ts')) {
+          const tekst = readFileSync(pad, 'utf8');
+          // Elk gebruik telt, niet alleen "liveGetest =": ook Object.assign, ['liveGetest'] of een
+          // import van het slot. Alleen dmarc.ts mag het slot lezen, op precies één plek.
+          if (pad.endsWith(join('platform', 'src', 'dmarc.ts'))) {
+            const gebruik = tekst.match(/\brapportControle\b(?!Id)/g) ?? [];
+            if (gebruik.length !== 2 || !tekst.includes('if (!rapportControle.liveGetest) return null;') || /liveGetest/.test(tekst.replace('if (!rapportControle.liveGetest) return null;', ''))) fout.push(pad);
+          } else if (/liveGetest|rapportcontrole-slot|\brapportControle\b(?!Id)/.test(tekst)) fout.push(pad);
+        }
       }
     };
     for (const d of ['apps', 'packages', 'scripts']) loop(join(wortel, d));

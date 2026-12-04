@@ -131,12 +131,22 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    (onleesbare echte regel + nagemaakte regel); (e) een ondertekende mail met een extra `From`
    erboven telt niet (welke vorm geeft Brevo door voor dubbele kopregels?); (f) een meegestuurde
    `Authentication-Results` **zonder** onze id (`x=y; dkim=pass header.d=google.com`) telt niet.
+   De code wijst al af: `spf`, `dmarc` of `iprev` twee keer in één regel, een eigenschap twee keer
+   in één resultaat, een `smtp.helo`/`smtp.mailfrom` met tekens die niet in een hostnaam of adres
+   horen, en elke dubbele sleutel in de ruwe webhook-tekst (ook `From`, ook via `\uXXXX`). Na de
+   live-test beslissen of een geldige `dkim=pass` ook `header.s`/`header.b` en een
+   `dmarc=pass header.from=<zelfde domein>` moet hebben (alleen als Brevo die echt meestuurt).
    Leg vast dat Brevo dubbele kopregels als lijst (`string[]`) doorgeeft; plakt Brevo ze aan elkaar
    tot één tekst met alleen een spatie ertussen, dan is de controle niet te vertrouwen en blijft hij dicht.
    Ook blokkerend vóór `liveGetest`: "nieuwe afzender" bepalen op gecontroleerde gegevens (nu kan een
    nagemaakt rapport de afzenderrij vooraf aanmaken, waarna de melding bij een echt rapport uitblijft),
-   met een test. Alleen de Brevo-route telt (`route: 'brevo'`); de MIME-route pas na een eigen aanvalstest.
-   Meldingsmail over nieuwe afzenders gaat alleen uit bij gecontroleerde rapporten.
+   en de naam van een afzender alleen bijwerken vanuit gecontroleerde rapporten, met een test. Ook
+   een waarschuwing in de cockpit als `QBICLE_ONTVANGST_AUTHSERV` gezet is maar nog nooit een
+   Brevo-bericht met precies één regel met die id binnenkwam. Alleen de Brevo-route telt (`route: 'brevo'`); de MIME-route pas na een eigen aanvalstest.
+   Meldingsmail over nieuwe afzenders gaat alleen uit bij gecontroleerde rapporten. Bewuste keuze:
+   zolang `liveGetest` uit staat, gaat die mail dus helemaal niet uit. `QBICLE_DMARC` staat standaard
+   uit en Qbicle heeft nog geen live klanten; wie de vlag vóór `liveGetest` aanzet, beslist met Erik
+   of het verlies van die waarschuwing aanvaardbaar is.
    Bekend en aanvaard (alleen minder dekking, nooit onterecht "kan veilig"): wie het openbare adres
    kent, kan met nagemaakte rapporten "kan veilig" blijven tegenhouden, en een geraden Message-ID kan
    een echt bericht als "dubbel" laten overslaan. Vervolg na de live-test: laten zien onder

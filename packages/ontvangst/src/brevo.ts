@@ -121,17 +121,54 @@ export function leesBrevoWebhook(body: unknown, opts: BrevoOpties = {}, ontvange
   if (!body || typeof body !== 'object' || !Array.isArray((body as { items?: unknown }).items)) throw new OntvangstFout('Geen geldige Brevo-webhook.');
   const items = (body as { items: unknown[] }).items.slice(0, 50).filter((i): i is BrevoItem => Boolean(i) && typeof i === 'object');
   const berichten = items.map((i) => leesBrevoItem(i, opts, ontvangen));
-  if (opts.ruw !== undefined && dubbeleKopsleutels(opts.ruw, items)) for (const b of berichten) b.koppen?.set(AFGEKAPT, ['1']);
+  if (opts.ruw !== undefined && dubbeleKopsleutels(opts.ruw)) for (const b of berichten) b.koppen?.set(AFGEKAPT, ['1']);
   return berichten;
 }
 
 /**
- * Staat "Authentication-Results" vaker als sleutel in de ruwe tekst dan na het inlezen, of zijn er
- * escapes (\uXXXX) waardoor we dat niet zeker weten? Dan is er mogelijk een regel weggevallen.
+ * Heeft een object in de ruwe tekst een sleutel twee keer (JSON.parse houdt dan alleen de laatste)?
+ * Geldt voor elke sleutel, dus ook voor `From` en elke andere kopregel. Escapes (\uXXXX) in een
+ * sleutel lezen we eerst uit, zodat `Authentication\u002dResults` als dezelfde sleutel telt. Kunnen
+ * we de tekst niet lezen, dan gaan we ervan uit dat er iets mis is.
  */
-function dubbeleKopsleutels(ruw: string, items: BrevoItem[]): boolean {
-  if (/\\u[0-9a-f]{4}/i.test(ruw)) return true;
-  const inRuw = ruw.match(/"authentication-results"\s*:/gi)?.length ?? 0;
-  const ingelezen = items.reduce((n, i) => n + (i.Headers && typeof i.Headers === 'object' ? Object.keys(i.Headers).filter((k) => k.toLowerCase() === 'authentication-results').length : 0), 0);
-  return inRuw !== ingelezen;
+export function dubbeleKopsleutels(ruw: string): boolean {
+  if (ruw.length > 50_000_000) return true;
+  const stapel: (Set<string> | null)[] = [];
+  let i = 0;
+  let verwachtSleutel = false;
+  while (i < ruw.length) {
+    const c = ruw[i]!;
+    if (c === '"') {
+      let j = i + 1;
+      while (j < ruw.length && ruw[j] !== '"') j += ruw[j] === '\\' ? 2 : 1;
+      if (j >= ruw.length) return true;
+      const top = stapel[stapel.length - 1];
+      if (verwachtSleutel && top) {
+        let sleutel: string;
+        try {
+          sleutel = JSON.parse(ruw.slice(i, j + 1)) as string;
+        } catch {
+          return true;
+        }
+        if (top.has(sleutel)) return true;
+        top.add(sleutel);
+        verwachtSleutel = false;
+      }
+      i = j + 1;
+      continue;
+    }
+    if (c === '{') {
+      stapel.push(new Set());
+      verwachtSleutel = true;
+    } else if (c === '[') {
+      stapel.push(null);
+    } else if (c === '}' || c === ']') {
+      stapel.pop();
+      verwachtSleutel = false;
+    } else if (c === ',') {
+      verwachtSleutel = stapel[stapel.length - 1] instanceof Set;
+    }
+    i++;
+  }
+  return stapel.length !== 0;
 }

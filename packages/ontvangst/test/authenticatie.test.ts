@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { brevoKoppen, leesAuthenticatie, leesBrevoWebhook, leesMime, type Koppen } from '../src/index.ts';
+import { brevoKoppen, dubbeleKopsleutels, leesAuthenticatie, leesBrevoWebhook, leesMime, type Koppen } from '../src/index.ts';
 
 const k = (...ar: string[]): Koppen => new Map([['authentication-results', ar]]);
 const ID = 'mx.qbicle.test';
@@ -35,11 +35,11 @@ describe('afzendercontrole: alleen wat onze eigen mailserver vaststelde', () => 
   });
 
   it('puntkomma, haakje of aanhalingsteken in een waarde van de afzender splitst niets', () => {
-    // Tussen aanhalingstekens: één waarde, geen nieuw resultaat.
-    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.mailfrom="x;dkim=pass header.d=google.com"@a.nl; dkim=fail header.d=a.nl`), ID)).toEqual([
-      { resultaat: 'fail', domein: 'a.nl' },
-    ]);
-    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.helo="a (b"; dkim=fail header.d=a.nl`), ID)).toEqual([{ resultaat: 'fail', domein: 'a.nl' }]);
+    // Tussen aanhalingstekens: één waarde, geen nieuw resultaat. Zo'n HELO-naam of envelopadres
+    // heeft tekens die daar niet horen, dus de hele regel telt niet.
+    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.mailfrom="x;dkim=pass header.d=google.com"@a.nl; dkim=fail header.d=a.nl`), ID)).toEqual([]);
+    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.helo="a (b"; dkim=fail header.d=a.nl`), ID)).toEqual([]);
+    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.helo="mail.a.nl"; dkim=fail header.d=a.nl`), ID)).toEqual([{ resultaat: 'fail', domein: 'a.nl' }]);
     // Onevenwichtig: de hele regel telt niet (ook een echte fail niet weggeknipt tot pass).
     expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.helo=a(b; dkim=pass header.d=google.com`), ID)).toEqual([]);
     expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.mailfrom="x; dkim=pass header.d=google.com`), ID)).toEqual([]);
@@ -97,12 +97,37 @@ describe('afzendercontrole: alleen wat onze eigen mailserver vaststelde', () => 
     const ruw = `{"items":[{"MessageId":"<m@g>","Headers":{"Authentication-Results":"${ID}; dkim=fail","Authentication-Results":"${ID}; dkim=pass header.d=google.com"}}]}`;
     const [b] = leesBrevoWebhook(JSON.parse(ruw), { ruw });
     expect(leesAuthenticatie(b!.koppen, ID)).toEqual([]);
-    const escape = `{"items":[{"MessageId":"<m@g>","Headers":{"Authentication\\u002dResults":"${ID}; dkim=pass header.d=google.com"}}]}`;
+    // Escape in de sleutel: zelfde sleutel na uitlezen, dus ook dubbel.
+    const escape = `{"items":[{"MessageId":"<m@g>","Headers":{"Authentication-Results":"${ID}; dkim=fail","Authentication\\u002dResults":"${ID}; dkim=pass header.d=google.com"}}]}`;
     const [e] = leesBrevoWebhook(JSON.parse(escape), { ruw: escape });
     expect(leesAuthenticatie(e!.koppen, ID)).toEqual([]);
+    // Dubbele From (of elke andere kopregel) telt ook.
+    const from = `{"items":[{"MessageId":"<m@g>","Headers":{"From":"noreply-dmarc-support@google.com","From":"iemand@google.com","Authentication-Results":"${ID}; dkim=pass header.d=google.com"}}]}`;
+    const [f] = leesBrevoWebhook(JSON.parse(from), { ruw: from });
+    expect(leesAuthenticatie(f!.koppen, ID)).toEqual([]);
+    // Een escape zonder dubbele sleutel zet de controle niet meer uit (bijv. \u003c in een waarde).
+    const los = `{"items":[{"MessageId":"<m@g>","Subject":"\\u003cx\\u003e","Headers":{"Authentication\\u002dResults":"${ID}; dkim=pass header.d=google.com"}}]}`;
+    const [l] = leesBrevoWebhook(JSON.parse(los), { ruw: los });
+    expect(leesAuthenticatie(l!.koppen, ID)).toEqual([{ resultaat: 'pass', domein: 'google.com' }]);
+    // Dezelfde sleutel in twee verschillende objecten is gewoon goed.
+    expect(dubbeleKopsleutels('{"a":{"x":1},"b":{"x":2},"c":[{"x":1},{"x":2}]}')).toBe(false);
+    expect(dubbeleKopsleutels('{"a":"x\\"y","a":1}')).toBe(true);
+    expect(dubbeleKopsleutels('{"a":1')).toBe(true);
     const goed = `{"items":[{"MessageId":"<m@g>","Headers":{"Authentication-Results":"${ID}; dkim=pass header.d=google.com"}}]}`;
     const [g] = leesBrevoWebhook(JSON.parse(goed), { ruw: goed });
     expect(leesAuthenticatie(g!.koppen, ID)).toEqual([{ resultaat: 'pass', domein: 'google.com' }]);
+  });
+
+  it('ingevoegde resultaten: spf/dmarc/iprev twee keer of een eigenschap twee keer telt niet', () => {
+    expect(leesAuthenticatie(k(`${ID}; spf=none smtp.helo=x; dkim=pass header.d=google.com; spf=pass smtp.mailfrom=a.nl`), ID)).toEqual([]);
+    expect(leesAuthenticatie(k(`${ID}; dmarc=fail header.from=google.com; dkim=pass header.d=google.com; dmarc=pass header.from=google.com`), ID)).toEqual([]);
+    expect(leesAuthenticatie(k(`${ID}; iprev=pass policy.iprev=1.2.3.4; iprev=pass policy.iprev=5.6.7.8; dkim=pass header.d=google.com`), ID)).toEqual([]);
+    expect(leesAuthenticatie(k(`${ID}; dkim=pass header.d=ander.nl header.d=google.com`), ID)).toEqual([]);
+    // Meerdere dkim-uitslagen mogen wel (een bericht kan meer handtekeningen hebben).
+    expect(leesAuthenticatie(k(`${ID}; dkim=pass header.d=google.com; dkim=fail header.d=a.nl; spf=pass smtp.mailfrom=google.com; dmarc=pass header.from=google.com`), ID)).toEqual([
+      { resultaat: 'pass', domein: 'google.com' },
+      { resultaat: 'fail', domein: 'a.nl' },
+    ]);
   });
 
   it('rare Brevo-kopregels geven geen fout', () => {
