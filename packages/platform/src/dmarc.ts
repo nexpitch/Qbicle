@@ -28,7 +28,7 @@ import { PlatformError } from './errors.ts';
 import { ontvangstAan, ontvangstAdres, registreerVerwerker, type VerwerkerContext, type VerwerkResultaat } from './ontvangst.ts';
 import { authorize } from './organizations.ts';
 import { bewaarDkimSelectors, dkimNamenVan, type DkimNaam } from './dkimselector.ts';
-import { dmarcKaart, type DmarcKaart } from './dmarckaart.ts';
+import { dmarcKaart, MIN_RAPPORTEURS, type DmarcKaart } from './dmarckaart.ts';
 import { rapportControle } from './rapportcontrole-slot.ts';
 
 /**
@@ -535,7 +535,19 @@ export async function getMailNamensJou(p: Platform, userId: string, organisatieI
   const adres = ontvangstAan() ? await ontvangstAdres(p.pool, organisatieId, 'dmarc') : null;
   const domeinen = await many<{ id: string; name: string; bevestigd: boolean }>(p.pool, 'SELECT id, name, verified_at IS NOT NULL AS bevestigd FROM domain WHERE organization_id = $1 ORDER BY verified_at IS NULL, name', [organisatieId]);
   const uit: DomeinDmarc[] = [];
-  for (const d of domeinen) uit.push(await domeinDmarc(p, d, adres?.adres ?? null));
+  const stapAan = dmarcVolgendeStapAan();
+  for (const d of domeinen) {
+    const dd = await domeinDmarc(p, d, adres?.adres ?? null);
+    // Een stap op basis van rapporten (stap 1 of 2) alleen met gecontroleerde rapporten, net als de
+    // kaart: anders kan een nagemaakt rapport hier een strenger record laten kopiëren.
+    if (dd.plan.klaar && dd.plan.stap !== null && dd.plan.stap >= 1) {
+      const g = stapAan && adres ? await domeinDmarc(p, d, adres.adres, true) : null;
+      if (!g || !g.plan.klaar || g.probleemOngecontroleerd || g.aantalRapporteurs < MIN_RAPPORTEURS) {
+        dd.plan = { ...dd.plan, klaar: false, zin: `We kijken mee met de mail van ${d.name}. Of de volgende stap veilig kan, laten we zien zodra we dat met gecontroleerde rapporten kunnen bevestigen.` };
+      }
+    }
+    uit.push(dd);
+  }
   return {
     adres: adres?.adres ?? null,
     laatstOntvangen: adres?.laatstOntvangen ?? null,

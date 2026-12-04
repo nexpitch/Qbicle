@@ -237,6 +237,9 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     await verwerkInkomend(p, bericht(adres, rapport('nep-8', Date.now() - 3 * DAG, nep), { koppen: andereFrom }));
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
+    // De pagina Mail namens jou volgt dezelfde regel: met maar één gecontroleerde partij geen
+    // kopieerbaar strenger record, ook al zeggen alle (deels nagemaakte) rapporten dat alles klopt.
+    expect((await getMailNamensJou(p, u.userId, org)).domeinen[0]!.plan.klaar).toBe(false);
     // Via de MIME-route (eigen mailserver, nog niet live getest): niet bewezen, ook al klopt alles.
     await verwerkInkomend(p, bericht(adres, rapport('nep-9', Date.now() - 3 * DAG, nep), { route: 'mime' }));
     vergeetDmarcKaart();
@@ -253,6 +256,10 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     );
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Zet nepmail uit naam van bakkerij-jan.nl in de spam');
+    expect((await getMailNamensJou(p, u.userId, org)).domeinen[0]!.plan.klaar).toBe(true);
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = '';
+    expect((await getMailNamensJou(p, u.userId, org)).domeinen[0]!.plan.klaar).toBe(false);
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = 'aan';
 
     // Een niet-gecontroleerd rapport ziet een server die niet door de controle komt: dat houdt "kan
     // veilig" tegen (de gewone kaart), maar wordt geen vraag bovenaan Overzicht.

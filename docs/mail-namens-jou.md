@@ -117,6 +117,9 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
      "kan veilig"). Niet-gecontroleerde rapporten (ook van KPN, Proofpoint, Mimecast) kunnen alleen
      **tegenhouden**: haalt een afzender de drempel niet als we alles meetellen, dan geen "kan veilig" en
      geen "wij kijken mee" maar de gewone kaart. Een aanvaller kan zo hooguit uitstellen.
+   - De pagina Mail namens jou volgt dezelfde regel: een stap op basis van rapporten (strenger record
+     om te kopiëren) alleen als de gecontroleerde rapporten het ook zeggen (minstens twee partijen,
+     niets tegengehouden) en `QBICLE_DMARC_VOLGENDE_STAP` aan staat.
    - Een gecontroleerd rapport vervangt een niet-gecontroleerd met dezelfde rapporteur en hetzelfde id.
    - We lezen alleen `Authentication-Results` met de authserv-id van onze eigen mailserver
      (`QBICLE_ONTVANGST_AUTHSERV`), en alleen als er **precies één** zo'n regel is, met een tokenizer
