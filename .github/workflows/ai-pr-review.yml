@@ -120,7 +120,8 @@ jobs:
           git diff "$basis...HEAD" > review/pr.diff
           git show "$basis:.claude/agents/architect.md" > review/architect.md
           wc -l < review/pr.diff
-          git -c core.quotePath=false diff --name-only "$basis...HEAD" > "$RUNNER_TEMP/bestanden.txt"
+          # --no-renames: bij hernoemen telt ook het oude pad (anders lijkt workflow -> docs "alleen tekst").
+          git -c core.quotePath=false diff --no-renames --name-only "$basis...HEAD" > "$RUNNER_TEMP/bestanden.txt"
           # Besluit Erik 4-12 ("in deze fase is goed = goed genoeg"): per PR altijd Sonnet (medium).
           # Grondig (Opus) gebeurt in de eindreview vóór de freeze. Wil Erik Opus terug voor
           # kritieke onderdelen (CI, agentinstructies, database, API, koppelingen, scanner,
@@ -409,7 +410,8 @@ jobs:
               exit 1 ;;
           esac
       - name: Eerdere API-melding sluiten
-        if: always() && needs.review.result == 'success'
+        # Alleen na een echte API-aanroep (niet bij een PR met alleen documentatie).
+        if: always() && needs.review.result == 'success' && needs.review.outputs.ronde != 'tekst'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
