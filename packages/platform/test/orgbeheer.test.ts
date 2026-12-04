@@ -74,6 +74,15 @@ describe.skipIf(!hasDb)('dubbele organisaties bij registratie', () => {
     expect(subs.rows[0].n).toBe(1);
   });
 
+  it('opnieuw aanmelden met extra spaties in de naam gebruikt ook de bestaande organisatie (geen foutmelding)', async () => {
+    const email = 'eigenaar@spaties.nl';
+    await aanmelden(email, 'Samen BV');
+    const a = await inloggenMetLaatsteLink(email);
+    await aanmelden(email, 'Samen   BV');
+    const b = await inloggenMetLaatsteLink(email);
+    expect(b.reg).toMatchObject({ organizationId: a.reg!.organizationId, bestaand: true });
+  });
+
   it('een andere bedrijfsnaam is een nieuwe organisatie (bijvoorbeeld een tweede bedrijf)', async () => {
     const email = 'ondernemer@twee-bv.nl';
     await aanmelden(email, 'Eerste BV');

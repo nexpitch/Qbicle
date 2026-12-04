@@ -311,6 +311,21 @@ export interface SamenvoegInfo {
  * (een test bewaakt dat). Een nieuwe tabel gaat dus nooit vanzelf mee: wie hem toevoegt, kiest.
  */
 
+/**
+ * Verwijzingen naar `organization` met een andere kolomnaam dan organization_id. Ook die staan
+ * hier bewust (een test faalt bij een nieuwe), met wat er bij samenvoegen mee gebeurt.
+ */
+export const SAMENVOEGEN_ANDERE_KOLOMMEN = new Map<string, string>([
+  ['action_task.done_via', 'partner via wie het gebeurde; SET NULL, raakt de kopie niet'],
+  ['action_task.updated_via', 'idem'],
+  ['action_task_log.via_partner_org', 'idem'],
+  ['partner_access.client_org_id', 'lopende toegang blokkeert; ingetrokken verdwijnt met de kopie (ids in logboek)'],
+  ['partner_access.partner_org_id', 'alleen bij partnerorganisaties; die voegen we niet samen'],
+  ['partner_commissie.client_org_id', 'RESTRICT: verwijderen van de kopie faalt, alles terug'],
+  ['partner_commissie.partner_org_id', 'alleen bij partnerorganisaties'],
+  ['partner_uitbetaling.partner_org_id', 'alleen bij partnerorganisaties'],
+]);
+
 /** Gaat mee naar de organisatie die blijft (met ontdubbeling op de unieke sleutels). */
 export const SAMENVOEGEN_MEE = new Set([
   'action_task',
@@ -424,9 +439,12 @@ async function samenvoegBlokkades(q: Queryable, userId: string, vanId: string, n
     incasso: number;
     geheimen: number;
     ontvangst: number;
+    dubbeleAssets: number;
   }>(
     q,
     `SELECT
+       (SELECT count(*)::int FROM asset a WHERE a.organization_id = $1
+          AND EXISTS (SELECT 1 FROM asset b WHERE b.organization_id = $3 AND b.type = a.type AND b.value = a.value)) AS "dubbeleAssets",
        (SELECT count(*)::int FROM ontvangst_adres a WHERE a.organization_id = $1
           AND EXISTS (SELECT 1 FROM ontvangst_adres b WHERE b.organization_id = $3 AND b.dienst = a.dienst)) AS ontvangst,
        ((SELECT count(*) FROM meldkanaal WHERE organization_id = $1) + (SELECT count(*) FROM source_secret WHERE organization_id = $1))::int AS geheimen,
@@ -444,6 +462,14 @@ async function samenvoegBlokkades(q: Queryable, userId: string, vanId: string, n
     [vanId, userId, naarId],
   );
   const b: string[] = [];
+  // Dezelfde asset in allebei (bijv. twee domeinen op hetzelfde IP-adres): de scanresultaten
+  // daarvan hangen aan tabellen zonder organisatie en zouden met de kopie verdwijnen. Liever
+  // niets doen dan iets kwijtraken.
+  if (c!.dubbeleAssets) {
+    b.push(
+      `${c!.dubbeleAssets === 1 ? 'Eén server of website staat' : `${c!.dubbeleAssets} servers of websites staan`} in allebei (bijvoorbeeld hetzelfde IP-adres). Dat kunnen we nog niet vanzelf samenvoegen zonder scangeschiedenis kwijt te raken. Neem contact op met support, dan doen wij het.`,
+    );
+  }
   if (c!.ontvangst) {
     b.push(
       'Beide organisaties hebben een eigen ontvangstadres voor DMARC-rapporten of back-upmeldingen. Zet in je DMARC-record en je back-upsoftware eerst het adres van de organisatie die blijft, en haal het adres in de kopie weg. Anders komen er na het samenvoegen geen rapporten meer binnen.',
@@ -605,7 +631,8 @@ export async function mergeOrganizations(
     assets += losIds.length;
 
     // 3. Al het andere dat naar de organisatie verwijst. De lijst komt uit de database zelf,
-    //    zodat een nieuwe tabel automatisch meegaat. Wat de organisatie die blijft al heeft
+    //    Elke tabel staat bewust op SAMENVOEGEN_MEE of SAMENVOEGEN_NIET; een onbekende breekt
+    //    het samenvoegen af. Wat de organisatie die blijft al heeft
     //    (zelfde unieke sleutel), blijft in de kopie en verdwijnt met haar: dat was dubbel.
     const tabellen = await many<{ tabel: string }>(
       q,

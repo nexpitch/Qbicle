@@ -7,6 +7,7 @@ import {
   mergeOrganizations,
   organizationMergeInfo,
   renameOrganization,
+  SAMENVOEGEN_ANDERE_KOLOMMEN,
   SAMENVOEGEN_MEE,
   SAMENVOEGEN_NIET,
   samenvoegenAan,
@@ -119,7 +120,6 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
     await p.pool.query("INSERT INTO domain (organization_id, name, verification_token) VALUES ($1, $2, 'y')", [kopie, `nexpitch${n}.nl`]);
     await p.pool.query("INSERT INTO scan (domain_id, trigger, status, finished_at) VALUES ($1, 'handmatig', 'klaar', now())", [d2]);
     await p.pool.query("INSERT INTO asset (organization_id, type, value, source, visibility) VALUES ($1, 'website', 'https://dubbel.example', 'handmatig', 'primair')", [blijft]);
-    await p.pool.query("INSERT INTO asset (organization_id, type, value, source, visibility) VALUES ($1, 'website', 'https://dubbel.example', 'handmatig', 'primair')", [kopie]);
     await p.pool.query("INSERT INTO asset (organization_id, type, value, source, visibility, domain_id) VALUES ($1, 'website', $2, 'scan', 'primair', $3)", [kopie, `https://nexpitch${n}.com`, d2]);
     await p.pool.query("INSERT INTO asset (organization_id, type, value, source, visibility) VALUES ($1, 'website', 'https://los.example', 'handmatig', 'primair')", [kopie]);
     await p.pool.query("INSERT INTO systeem (organization_id, naam, soort, impact_uitval) VALUES ($1, 'Exact Online', 'boekhouding', 'stil')", [kopie]);
@@ -141,7 +141,7 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
     const domeinen = (await p.pool.query('SELECT name FROM domain WHERE organization_id = $1 ORDER BY name', [blijft])).rows.map((x) => x.name);
     expect(domeinen).toEqual([`nexpitch${n}.com`, `nexpitch${n}.nl`, d1.name].sort());
     expect(await tel('SELECT count(*)::int AS n FROM scan WHERE domain_id = $1', [d2])).toBe(1);
-    // Assets: de unieke gaan mee, de dubbele staat er één keer.
+    // Assets: die van de kopie gaan mee, die van de organisatie die blijft staan er nog.
     const assets = (await p.pool.query('SELECT value FROM asset WHERE organization_id = $1 ORDER BY value', [blijft])).rows.map((x) => x.value);
     expect(assets).toEqual(['https://dubbel.example', 'https://los.example', `https://nexpitch${n}.com`]);
     expect(await tel('SELECT count(*)::int AS n FROM systeem WHERE organization_id = $1', [blijft])).toBe(1);
@@ -293,5 +293,25 @@ describe.skipIf(!hasDb)('twee organisaties met dezelfde naam samenvoegen', () =>
     });
     expect(await tel('SELECT count(*)::int AS n FROM organization WHERE id = $1', [kopie])).toBe(1);
     await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: await vinger() })).resolves.toMatchObject({ naar: blijft });
+  });
+
+  it('dezelfde server of website in allebei (gedeeld IP-adres): blokkeert, zodat geen scangeschiedenis verdwijnt', async () => {
+    await p.pool.query(
+      "INSERT INTO asset (organization_id, type, value, source, visibility) VALUES ($1, 'website', 'https://gedeeld.example', 'handmatig', 'primair'), ($2, 'website', 'https://gedeeld.example', 'handmatig', 'primair')",
+      [blijft, kopie],
+    );
+    expect((await organizationMergeInfo(p, erik.userId, kopie, blijft)).blokkades.join(' ')).toMatch(/staat in allebei/);
+    await expect(mergeOrganizations(p, erik, kopie, blijft, { bevestigd: true, toegang: await vinger() })).rejects.toMatchObject({ code: 'conflict' });
+    expect(await tel('SELECT count(*)::int AS n FROM asset WHERE organization_id = $1', [kopie])).toBe(1);
+  });
+
+  it('verwijzingen naar organization met een andere kolomnaam zijn ook bewust ingedeeld', async () => {
+    const r = await p.pool.query(
+      `SELECT t.relname || '.' || a.attname AS kolom FROM pg_constraint c
+         JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey) JOIN pg_class t ON t.oid = c.conrelid
+        WHERE c.contype = 'f' AND c.confrelid = 'organization'::regclass AND a.attname <> 'organization_id'`,
+    );
+    const onbekend = r.rows.map((x) => x.kolom as string).filter((k) => !SAMENVOEGEN_ANDERE_KOLOMMEN.has(k));
+    expect(onbekend, 'zet nieuwe kolommen in SAMENVOEGEN_ANDERE_KOLOMMEN (orgbeheer.ts), met wat er bij samenvoegen gebeurt').toEqual([]);
   });
 });

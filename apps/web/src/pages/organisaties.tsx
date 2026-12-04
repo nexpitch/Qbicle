@@ -274,7 +274,9 @@ export function toegangTekst(t: SamenvoegInfo['naarToegang']): string {
   const wie: string[] = [];
   if (t.gebruikers > 0) wie.push(t.gebruikers === 1 ? '1 andere gebruiker' : `${t.gebruikers} andere gebruikers`);
   if (t.itPartners.length) wie.push(`je IT-partner ${t.itPartners.join(' en ')}`);
-  return wie.length ? ` Let op: daarna ziet ook ${wie.join(' en ')} deze gegevens.` : '';
+  return wie.length
+    ? ` Let op: daarna ziet ook ${wie.join(' en ')} deze gegevens, en kan die met de meegekomen koppelingen en scanopdrachten werken.`
+    : '';
 }
 
 function KantKaart(props: { titel: string; k: SamenvoegInfo['naar'] }) {
