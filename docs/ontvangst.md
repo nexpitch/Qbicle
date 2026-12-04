@@ -7,7 +7,7 @@ Vlag `QBICLE_ONTVANGST=aan` (standaard **uit**: de webhook geeft dan 404).
 ## Hoe mail binnenkomt
 
 1. MX van `rapport.qbicle.nl` wijst naar Brevo (Inbound Parsing).
-2. Brevo stuurt per bericht `POST /api/v1/ontvangst/brevo?geheim=<QBICLE_ONTVANGST_GEHEIM>`.
+2. Brevo stuurt per bericht `POST /api/v1/ontvangst/brevo?geheim=<QBICLE_ONTVANGST_GEHEIM>`. Voor de afzendercontrole van DMARC-rapporten moet Brevo daarnaast de kopregel `x-qbicle-brevo-geheim: <QBICLE_ONTVANGST_BREVO_GEHEIM>` meesturen (eigen geheim, nooit in de URL); zonder telt geen rapport als gecontroleerd.
    Bijlagen haalt de dienst zelf op met het DownloadToken (`BREVO_API_KEY`).
 3. Alternatief (eigen mailserver, tests): `POST /api/v1/ontvangst/mime` met het ruwe bericht.
 

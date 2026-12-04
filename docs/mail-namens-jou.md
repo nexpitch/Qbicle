@@ -148,6 +148,11 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    en de naam van een afzender alleen bijwerken vanuit gecontroleerde rapporten, met een test. Ook
    een waarschuwing in de cockpit als `QBICLE_ONTVANGST_AUTHSERV` gezet is maar nog nooit een
    Brevo-bericht met precies één regel met die id binnenkwam. Alleen de Brevo-route telt (`route: 'brevo'`); de MIME-route pas na een eigen aanvalstest.
+   De Brevo-route telt alleen met een eigen geheim (`QBICLE_ONTVANGST_BREVO_GEHEIM`, anders dan het
+   algemene) in de kopregel `x-qbicle-brevo-geheim`, nooit via de URL; de API-test laat zien dat de
+   URL en de MIME-route nooit "gecontroleerd" geven. Blokkerend vóór `liveGetest`: nagaan of Brevo een
+   eigen kopregel kan meesturen (anders een handtekening of IP-beperking van Brevo), en alle
+   ontvangstgeheimen vernieuwen op het moment dat de vergrendeling opengaat.
    Meldingsmail over nieuwe afzenders gaat alleen uit bij gecontroleerde rapporten. Bewuste keuze:
    zolang `liveGetest` uit staat, gaat die mail dus helemaal niet uit. `QBICLE_DMARC` staat standaard
    uit en Qbicle heeft nog geen live klanten; wie de vlag vóór `liveGetest` aanzet, beslist met Erik
