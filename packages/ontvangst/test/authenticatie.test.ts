@@ -48,6 +48,23 @@ describe('afzendercontrole: alleen wat onze eigen mailserver vaststelde', () => 
     expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.helo=een rare tekst; dkim=pass header.d=google.com`), ID)).toEqual([]);
   });
 
+  it('een onleesbare echte regel valt niet weg: dan wint een meegestuurde regel niet', () => {
+    // Echte regel onleesbaar gemaakt (losse quote of haakje in een waarde van de afzender) plus een nagemaakte.
+    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.helo="x; dkim=fail header.d=x.nl`, `${ID}; dkim=pass header.d=google.com`), ID)).toEqual([]);
+    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.helo=a(b; dkim=fail`, `${ID}; dkim=pass header.d=google.com`), ID)).toEqual([]);
+    // Een regel die onze id elders noemt, telt ook mee.
+    expect(leesAuthenticatie(k(`mx.ander.nl; spf=pass smtp.helo=${ID}`, `${ID}; dkim=pass header.d=google.com`), ID)).toEqual([]);
+  });
+
+  it('te veel of te lange Brevo-kopregels: afgekapt, en dan niets vertrouwen', () => {
+    const echt = `${ID}; dkim=pass header.d=google.com`;
+    const veel = brevoKoppen({ 'Authentication-Results': [...Array.from({ length: 60 }, () => 'mx.x.nl; dkim=none'), echt] });
+    expect(leesAuthenticatie(veel, ID)).toEqual([]);
+    const lang = brevoKoppen({ 'Authentication-Results': [echt], Received: 'x'.repeat(20_000) });
+    expect(leesAuthenticatie(lang, ID)).toEqual([]);
+    expect(leesAuthenticatie(brevoKoppen({ 'Authentication-Results': echt }), ID)).toEqual([{ resultaat: 'pass', domein: 'google.com' }]);
+  });
+
   it('kopregels komen mee uit ruwe MIME en uit de Brevo-webhook', () => {
     const raw = Buffer.from(`Authentication-Results: ${ID}; dkim=pass header.d=google.com\r\nFrom: a@google.com\r\nMessage-ID: <x@y>\r\n\r\nhoi`);
     expect(leesAuthenticatie(leesMime(raw).koppen, ID)).toEqual([{ resultaat: 'pass', domein: 'google.com' }]);

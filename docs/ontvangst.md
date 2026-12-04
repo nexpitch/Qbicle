@@ -37,9 +37,10 @@ Registreren gebeurt in `createApi` (apps/api).
 ## Afzendercontrole
 
 Elk bericht krijgt zijn kopregels mee (`koppen`; uit ruwe MIME of uit `Headers` van Brevo).
-`leesAuthenticatie` leest alleen de bovenste `Authentication-Results` met de authserv-id van onze
-eigen mailserver (`QBICLE_ONTVANGST_AUTHSERV`); een kopregel die de afzender zelf meestuurde, staat
-lager of heeft een andere id. Mail namens jou gebruikt dit om rapporten van bekende ontvangers te
+`leesAuthenticatie` vertrouwt alleen een `Authentication-Results` met de authserv-id van onze eigen
+mailserver (`QBICLE_ONTVANGST_AUTHSERV`), en alleen als **precies één** regel die id noemt (geteld op de
+ruwe tekst, ook onleesbare regels). Twijfel (twee regels, een onleesbare regel, afgekapte kopregels)
+betekent: niets vertrouwen. Op de volgorde van de kopregels vertrouwen we niet. Mail namens jou gebruikt dit om rapporten van bekende ontvangers te
 herkennen (docs/mail-namens-jou.md).
 
 ## Nog te verifiëren

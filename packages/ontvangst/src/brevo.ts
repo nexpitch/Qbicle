@@ -1,3 +1,4 @@
+import { AFGEKAPT } from './authenticatie.ts';
 import { GRENZEN, htmlNaarTekst, kaalAdres, OntvangstFout, type InkomendBericht, type Koppen } from './bericht.ts';
 
 /**
@@ -66,10 +67,19 @@ export async function brevoBijlage(token: string, opts: BrevoOpties): Promise<Bu
 export function brevoKoppen(h: BrevoItem['Headers']): Koppen {
   const koppen: Koppen = new Map();
   if (!h || typeof h !== 'object' || Array.isArray(h)) return koppen;
-  for (const [naam, waarde] of Object.entries(h).slice(0, 200)) {
-    const lijst = (Array.isArray(waarde) ? waarde : [waarde]).filter((x): x is string => typeof x === 'string').slice(0, 50).map((x) => x.slice(0, 8000));
-    if (lijst.length) koppen.set(naam.toLowerCase().slice(0, 100), [...(koppen.get(naam.toLowerCase()) ?? []), ...lijst]);
+  // Begrensd, maar nooit stil: wordt er iets weggelaten of afgekapt, dan markeren we dat en
+  // vertrouwt de afzendercontrole niets (de echte regel kan net weggevallen zijn).
+  let afgekapt = false;
+  const entries = Object.entries(h);
+  if (entries.length > 200) afgekapt = true;
+  for (const [naam, waarde] of entries.slice(0, 200)) {
+    const alle = (Array.isArray(waarde) ? waarde : [waarde]).filter((x): x is string => typeof x === 'string');
+    if (alle.length > 50 || alle.some((x) => x.length > 16_000) || naam.length > 100) afgekapt = true;
+    const lijst = alle.slice(0, 50).map((x) => x.slice(0, 16_000));
+    const sleutel = naam.toLowerCase().slice(0, 100);
+    if (lijst.length) koppen.set(sleutel, [...(koppen.get(sleutel) ?? []), ...lijst]);
   }
+  if (afgekapt) koppen.set(AFGEKAPT, ['1']);
   return koppen;
 }
 

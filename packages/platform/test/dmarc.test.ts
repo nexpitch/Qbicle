@@ -34,7 +34,11 @@ function rapport(id: string, eindMs: number, aanpassing: (x: string) => string =
 }
 
 /** Wat onze eigen mailserver (authserv-id mx.qbicle.test) over de handtekening van de rapportmail zei. */
-const ondertekend = (domein: string) => new Map([['authentication-results', [`mx.qbicle.test; dkim=pass header.d=${domein} header.s=20230601; spf=pass smtp.mailfrom=${domein}`]]]);
+const ondertekend = (domein: string, van = 'noreply-dmarc-support@google.com') =>
+  new Map([
+    ['authentication-results', [`mx.qbicle.test; dkim=pass header.d=${domein} header.s=20230601; spf=pass smtp.mailfrom=${domein}`]],
+    ['from', [van]],
+  ]);
 
 function bericht(aan: string, xml: string, extra: Partial<InkomendBericht> = {}): InkomendBericht {
   return {
@@ -214,17 +218,28 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
       }),
     );
     await verwerkInkomend(p, bericht(adres, rapport('nep-3', Date.now() - 3 * DAG, nep), { koppen: new Map([['authentication-results', ['mx.aanvaller.nl; dkim=pass header.d=google.com']]]) }));
-    await verwerkInkomend(p, bericht(adres, rapport('nep-4', Date.now() - 3 * DAG, nep), { van: 'iemand@outlook.com', koppen: ondertekend('outlook.com') }));
+    await verwerkInkomend(p, bericht(adres, rapport('nep-4', Date.now() - 3 * DAG, nep), { van: 'iemand@outlook.com', koppen: ondertekend('outlook.com', 'iemand@outlook.com') }));
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
-    expect((await p.pool.query("SELECT count(*)::int AS n FROM dmarc_rapport WHERE rapport_id LIKE 'nep-%' AND gecontroleerd_door IS NULL")).rows[0].n).toBe(4);
+    // Een echt ondertekende mail met een extra From erboven, of zonder From-kopregel: niet bewezen.
+    const tweeFrom = ondertekend('google.com');
+    tweeFrom.set('from', ['aanvaller@x.nl', 'noreply-dmarc-support@google.com']);
+    await verwerkInkomend(p, bericht(adres, rapport('nep-6', Date.now() - 3 * DAG, nep), { koppen: tweeFrom }));
+    const geenFrom = ondertekend('google.com');
+    geenFrom.delete('from');
+    await verwerkInkomend(p, bericht(adres, rapport('nep-7', Date.now() - 3 * DAG, nep), { koppen: geenFrom }));
+    const andereFrom = ondertekend('google.com', 'iemand@google.com');
+    await verwerkInkomend(p, bericht(adres, rapport('nep-8', Date.now() - 3 * DAG, nep), { koppen: andereFrom }));
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
+    expect((await p.pool.query("SELECT count(*)::int AS n FROM dmarc_rapport WHERE rapport_id LIKE 'nep-%' AND gecontroleerd_door IS NULL")).rows[0].n).toBe(7);
 
     // Een tweede partij (aantoonbaar Microsoft) bevestigt het: de volgende stap kan veilig.
     await verwerkInkomend(
       p,
       bericht(adres, rapport('ms-1', Date.now() - 3 * DAG, (x) => x.replace('<org_name>google.com</org_name>', '<org_name>Outlook.com</org_name>')), {
         van: 'dmarcreport@microsoft.com',
-        koppen: ondertekend('microsoft.com'),
+        koppen: ondertekend('microsoft.com', 'dmarcreport@microsoft.com'),
       }),
     );
     vergeetDmarcKaart();
@@ -236,6 +251,8 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Laat nepmail uit jouw naam tegenhouden');
     expect((await getMailNamensJou(p, u.userId, org)).domeinen[0]!.afzenders.some((a) => a.sleutel === 'ip:203.0.113.7' && a.status === 'vraag')).toBe(true);
+    // Een nagemaakt rapport mailt de eigenaren niet over een "nieuwe afzender".
+    expect(p.mailer.sent.some((m) => m.text.includes('203.0.113.7'))).toBe(false);
     await p.pool.query("DELETE FROM dmarc_rapport WHERE rapport_id = 'nep-5'");
     await p.pool.query("DELETE FROM dmarc_afzender WHERE sleutel = 'ip:203.0.113.7'");
 

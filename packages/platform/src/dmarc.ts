@@ -20,7 +20,7 @@ import {
   type Plan,
 } from '@qbicle/dmarc';
 import { normaliseerSelector } from '@qbicle/scanner';
-import { leesAuthenticatie, OntvangstFout, pakUit, type InkomendBericht } from '@qbicle/ontvangst';
+import { kaalAdres, leesAuthenticatie, OntvangstFout, pakUit, type InkomendBericht } from '@qbicle/ontvangst';
 import { audit, type Actor } from './audit.ts';
 import type { Platform } from './context.ts';
 import { many, one, withTransaction } from './db.ts';
@@ -250,7 +250,8 @@ export async function verwerkDmarcBericht(bericht: InkomendBericht, ctx: Verwerk
       continue;
     }
     if (u.nieuw) opgeslagen++;
-    await meldNieuweAfzenders(ctx.platform, ctx.organisatieId, u.domein, u.nieuweAfzenders);
+    // Alleen een gecontroleerd rapport mag eigenaren mailen; een nagemaakt rapport staat alleen op de pagina.
+    if (gecontroleerdDoor) await meldNieuweAfzenders(ctx.platform, ctx.organisatieId, u.domein, u.nieuweAfzenders);
   }
   await ctx.platform.pool.query(`DELETE FROM dmarc_rapport WHERE organization_id = $1 AND eind_at < now() - make_interval(days => $2)`, [ctx.organisatieId, DMARC_BEWAARDAGEN]);
   if (!opgeslagen && vreemd) return { status: 'genegeerd', reden: 'Rapport over een domein dat niet bij deze organisatie hoort.' };
@@ -378,9 +379,11 @@ export function rapportControleId(env: NodeJS.ProcessEnv = process.env): string 
 export function rapportGecontroleerdDoor(bericht: InkomendBericht, env: NodeJS.ProcessEnv = process.env): string | null {
   const id = rapportControleId(env);
   if (!id) return null;
-  // Precies één From-kopregel (als de kopregels er zijn), anders weten we niet welke telt.
+  // Precies één From-kopregel, en die moet hetzelfde adres hebben als `van`. Zonder kopregels of
+  // zonder From weten we niet waar DKIM over ging: niet bewezen.
   const froms = bericht.koppen?.get('from');
-  const van = froms && froms.length !== 1 ? null : bericht.van || null;
+  if (!froms || froms.length !== 1 || kaalAdres(froms[0]!) !== bericht.van) return null;
+  const van = bericht.van || null;
   return bekendeRapporteur(leesAuthenticatie(bericht.koppen, id), van);
 }
 

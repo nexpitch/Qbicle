@@ -104,3 +104,15 @@ describe('DMARC-kaart in gewone taal', () => {
     expect(dmarcKaart({ domein: 'bakkerij.nl', plan, afzenders: [] })).toBeNull();
   });
 });
+
+describe('vergrendeling van de rapportcontrole', () => {
+  it('staat in de broncode uit, en geen andere broncode zet hem om', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const src = join(import.meta.dirname, '../src');
+    expect(readFileSync(join(src, 'dmarc.ts'), 'utf8')).toContain('export const rapportControle = { liveGetest: false };');
+    for (const f of readdirSync(src).filter((x) => x.endsWith('.ts'))) {
+      expect(readFileSync(join(src, f), 'utf8')).not.toMatch(/rapportControle\.liveGetest\s*=/);
+    }
+  });
+});

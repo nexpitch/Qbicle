@@ -127,7 +127,10 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    (c) **aanvalstest**: een testbericht dat zelf al `Authentication-Results: <onze id>; dkim=pass
    header.d=google.com` meestuurt, telt niet (Brevo houdt dan twee regels over, of overschrijft er een:
    controleer welke); (d) een testbericht met een `;` of `(` in de HELO-naam en in het
-   envelopadres laat geen `dkim=pass` ontstaan.
+   envelopadres laat geen `dkim=pass` ontstaan, ook niet in combinatie met een meegestuurde regel
+   (onleesbare echte regel + nagemaakte regel); (e) een ondertekende mail met een extra `From`
+   erboven telt niet (welke vorm geeft Brevo door voor dubbele kopregels?).
+   Meldingsmail over nieuwe afzenders gaat alleen uit bij gecontroleerde rapporten.
    Daarna pas `rapportControle.liveGetest = true` in `packages/platform/src/dmarc.ts` (een PR met
    review, met de echte Brevo-`Headers` als testbestand); tot dan telt niets als gecontroleerd, wat
    de omgevingsvariabelen ook zeggen.

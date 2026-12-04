@@ -4,14 +4,19 @@ import type { Koppen } from './bericht.ts';
  * Wat onze eigen ontvangende mailserver over de afzender vaststelde (Authentication-Results,
  * RFC 8601). Een afzender kan zelf zo'n kopregel meesturen, dus streng:
  * - alleen kopregels met de authserv-id van onze eigen mailserver (QBICLE_ONTVANGST_AUTHSERV);
- * - precies één zo'n regel: staan er meer (een meegestuurde met onze id), dan vertrouwen we niets.
- *   Zo maakt het niet uit of een webhook de volgorde of dubbele kopregels goed doorgeeft;
+ * - precies één regel die onze id noemt (geteld op de ruwe tekst, ook onleesbare regels): staan er
+ *   meer, dan vertrouwen we niets. Zo maakt het niet uit of een webhook de volgorde of dubbele
+ *   kopregels goed doorgeeft, en kan een aanvaller de echte regel niet onleesbaar laten wegvallen;
+ * - afgekapte kopregels (te veel of te lang): niets;
  * - een echte tokenizer (aanhalingstekens, commentaar, escapes): een puntkomma of haakje in een
  *   waarde die de afzender kiest (smtp.mailfrom, smtp.helo) splitst niets. Onevenwichtige
  *   haakjes of aanhalingstekens, of een deel dat niet klopt met "methode=resultaat eigenschap=waarde":
  *   de hele regel telt niet.
  * Zonder geconfigureerde id: niets.
  */
+/** Markering in `koppen`: er zijn kopregels weggelaten of afgekapt (te veel of te lang). */
+export const AFGEKAPT = 'x-qbicle-afgekapt';
+
 export interface DkimUitslag {
   resultaat: string;
   /** header.d (of het domein uit header.i), kleine letters. */
@@ -21,11 +26,16 @@ export interface DkimUitslag {
 export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string | undefined): DkimUitslag[] {
   const id = (authservId ?? '').trim().toLowerCase();
   if (!koppen || !id) return [];
-  const delen = (koppen.get('authentication-results') ?? []).map(tokeniseer);
-  const van = delen.filter((d) => d !== null && d[0]?.split(/\s+/)[0]?.toLowerCase() === id);
-  if (van.length !== 1) return [];
+  // Kopregels afgekapt bij het inlezen: dan kan de echte regel ontbreken. Niets vertrouwen.
+  if (koppen.has(AFGEKAPT)) return [];
+  // Tel op de ruwe tekst: elke regel die onze id ergens noemt, telt mee, ook als hij onleesbaar is.
+  // Zo kan een aanvaller de echte regel niet onleesbaar maken en de zijne laten overblijven.
+  const metId = (koppen.get('authentication-results') ?? []).filter((r) => r.toLowerCase().includes(id));
+  if (metId.length !== 1) return [];
+  const delen = tokeniseer(metId[0]!);
+  if (!delen || delen[0]?.split(/\s+/)[0]?.toLowerCase() !== id) return [];
   const uit: DkimUitslag[] = [];
-  for (const deel of van[0]!.slice(1)) {
+  for (const deel of delen.slice(1)) {
     const res = leesResultaat(deel);
     if (res === null) return []; // iets wat we niet begrijpen: niets vertrouwen
     if (res.methode !== 'dkim') continue;
@@ -40,7 +50,7 @@ export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string
  * valt weg en aanhalingstekens worden opgelost. null bij onevenwichtige invoer.
  */
 function tokeniseer(regel: string): string[] | null {
-  if (regel.length > 8000) return null;
+  if (regel.length > 16_000) return null;
   const delen: string[] = [];
   let huidig = '';
   let diepte = 0;
