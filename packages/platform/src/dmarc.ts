@@ -290,10 +290,12 @@ const ADRES_SINDS = `(SELECT oa.aangemaakt_at FROM ontvangst_adres oa JOIN domai
 /** Rapporten over een periode in de toekomst zijn nagemaakt of kapot: die tellen nergens mee. */
 const GELDIG = `r.begin_at <= now() AND r.eind_at <= now() + interval '1 day'`;
 /**
- * Een begindatum, maar nooit vóór ons adres bestond. Geen rapporten = NULL (niet de aanmaakdatum:
+ * Een begindatum, maar nooit vóór ons adres bestond en nooit meer dan 2 dagen vóór we het eerste
+ * rapport echt ontvingen (de begindatum kiest de afzender zelf, het ontvangstmoment niet). Geen rapporten = NULL (niet de aanmaakdatum:
  * dan zouden we "al weken meegekeken" zeggen zonder iets gemeten te hebben).
  */
-const begrensd = (minimum: string) => `CASE WHEN ${minimum} IS NULL THEN NULL ELSE greatest(${minimum}, ${ADRES_SINDS}) END`;
+const begrensd = (minimum: string) =>
+  `CASE WHEN ${minimum} IS NULL THEN NULL ELSE greatest(${minimum}, min(r.ontvangen_at) - interval '2 days', ${ADRES_SINDS}) END`;
 
 /**
  * De DMARC-kaart van één domein voor dashboard en assetpagina (zie dmarckaart.ts). De DNS wordt
@@ -326,20 +328,31 @@ export function dmarcVolgendeStapAan(env: NodeJS.ProcessEnv = process.env): bool
 }
 export async function dmarcKaartVanDomein(
   p: Pick<Platform, 'pool' | 'dns'>,
-  d: { id: string; name: string; bevestigd: boolean },
+  organizationId: string,
+  domainId: string,
   onsAdres: string,
   timeoutMs = 2000,
 ): Promise<DmarcKaart | null> {
-  const sleutel = `${d.id}:${onsAdres}`;
+  const sleutel = `${domainId}:${onsAdres}`;
   const hit = kaartCache.get(sleutel);
   if (hit && Date.now() - hit.at < KAART_CACHE_MS) return hit.kaart;
   // Lopende opvraging voor hetzelfde domein: daarop wachten in plaats van een tweede te starten.
   // Zo hoopt werk bij een trage nameserver zich niet op per paginaweergave.
   let bezig = lopend.get(sleutel);
   if (!bezig) {
-    bezig = domeinDmarc(p, d, onsAdres)
+    // Het domein altijd binnen de eigen organisatie opzoeken: deze functie is exporteerbaar.
+    bezig = one<{ id: string; name: string; bevestigd: boolean }>(
+      p.pool,
+      'SELECT id, name::text AS name, verified_at IS NOT NULL AS bevestigd FROM domain WHERE id = $1 AND organization_id = $2',
+      [domainId, organizationId],
+    )
+      .then((d) => (d ? domeinDmarc(p, d, onsAdres) : null))
       .then((uit) => {
+        if (!uit) return null;
         const kaart = dmarcKaart({ ...uit, volgendeStapAan: dmarcVolgendeStapAan() });
+        // "Ter info" (lager in de lijst) pas als we de rapporten vertrouwen: zolang de afzender van
+        // rapportmail niet gecontroleerd wordt, houdt de actie haar niveau (alleen de tekst verandert).
+        if (kaart && !dmarcVolgendeStapAan()) kaart.info = false;
         // Ook "niet gecontroleerd" bewaren we (kort): anders vraagt elke weergave de DNS opnieuw.
         bewaar(sleutel, kaart);
         return kaart;
@@ -400,7 +413,7 @@ export async function getMailNamensJou(p: Platform, userId: string, organisatieI
  * Geen autorisatie hier: de aanroeper controleert de rechten. `onsAdres` null = het
  * ontvangstadres staat uit; dan rekenen we zonder rapporten.
  */
-export async function domeinDmarc(p: Pick<Platform, 'pool' | 'dns'>, d: { id: string; name: string; bevestigd: boolean }, onsAdres: string | null): Promise<DomeinDmarc> {
+async function domeinDmarc(p: Pick<Platform, 'pool' | 'dns'>, d: { id: string; name: string; bevestigd: boolean }, onsAdres: string | null): Promise<DomeinDmarc> {
   const [dns, stats, afz, dkimNamen, dkimRun] = await Promise.all([
     dmarcRecords(p, d.name),
     // Rapporten komen van buiten en kunnen nagemaakt zijn: een begindatum vóór ons adres bestond,

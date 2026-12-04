@@ -51,7 +51,7 @@ een afzender noemt nooit een merknaam (een naam uit een rapport kan nepmail zelf
 staan op de pagina.
 
 - Dashboard, Acties en de assetpagina van de klant krijgen dezelfde titel en zin; bij "wij kijken mee"
-  is de actie ter info. Partnerportaal, weekmail en stand-pdf houden de gewone tekst (geen live DNS).
+  is de actie ter info, maar pas met `QBICLE_DMARC_VOLGENDE_STAP=aan` (tot dan houdt ze haar niveau). Partnerportaal, partneromgeving, weekmail, stand-pdf en de assistent houden de gewone tekst (geen live DNS).
 - "Wij kijken mee" alleen als er echt iets binnenkomt: adres actief, en een rapport in de laatste
   7 dagen of het adres is jonger dan 7 dagen. Na 56 dagen zonder volledige bescherming: de gewone uitleg. Het gewicht in het getal blijft: nog niet beschermd is niet in orde.
 - Nieuwe DMARC-regels (`dmarc-instellen`) sturen de rapporten naar ons ontvangstadres in plaats

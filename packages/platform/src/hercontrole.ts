@@ -415,7 +415,7 @@ async function dmarcContext(
   const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
   if (!adres?.actief) return null;
   if (!acties.includes('dmarc-aanscherpen')) return { onsAdres: adres.adres, kaart: null };
-  const kaart = await dmarcKaartVanDomein(p, { id: a.domain_id, name: a.domain_name, bevestigd: a.verified }, adres.adres);
+  const kaart = await dmarcKaartVanDomein(p, organizationId, a.domain_id, adres.adres);
   return { onsAdres: adres.adres, kaart };
 }
 

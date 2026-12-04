@@ -177,6 +177,8 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     // Rapporten met een begindatum van vóór ons adres tellen niet mee (nagemaakt?): het adres bestaat
     // in deze test pas net, dus eerst terugzetten alsof de klant het drie weken geleden instelde.
     await p.pool.query(`UPDATE ontvangst_adres SET aangemaakt_at = now() - interval '21 days' WHERE organization_id = $1`, [org]);
+    // Idem het ontvangstmoment (de wachttijd telt vanaf wanneer wij rapporten echt ontvingen).
+    await p.pool.query(`UPDATE dmarc_rapport SET ontvangen_at = eind_at WHERE organization_id = $1`, [org]);
     process.env.QBICLE_DMARC_VOLGENDE_STAP = 'aan';
     vergeetDmarcKaart();
 
@@ -211,6 +213,14 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     vergeetDmarcKaart();
     expect(await actie()).toMatchObject({ title: 'Wij kijken mee met de mail van bakkerij-jan.nl', level: 'info' });
     expect((await gids()).wacht).toMatchObject({ naarPagina: null });
+    // Zolang we rapporten niet vertrouwen (vlag uit) houdt de actie haar niveau; alleen de tekst verandert.
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = '';
+    vergeetDmarcKaart();
+    const zonder = await actie();
+    expect(zonder.title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
+    expect(zonder.level).not.toBe('info');
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = 'aan';
+    vergeetDmarcKaart();
 
     // Vlag uit: de gewone tekst, zonder vaktermen en zonder controle-opdracht voor de klant.
     process.env.QBICLE_DMARC = '';

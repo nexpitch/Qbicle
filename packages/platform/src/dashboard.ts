@@ -1616,13 +1616,9 @@ async function dmarcActieUitControle(
   if (!actie || !domeinIds?.size || !dns || !dmarcAan() || !ontvangstAan()) return;
   const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
   if (!adres?.actief) return;
-  const doms = await many<{ id: string; name: string; bevestigd: boolean }>(
-    p.pool,
-    'SELECT id, name::text AS name, verified_at IS NOT NULL AS bevestigd FROM domain WHERE organization_id = $1 AND id = ANY($2::uuid[]) ORDER BY name',
-    [organizationId, [...domeinIds]],
-  );
+  const doms = [...domeinIds];
   // Parallel en met een harde tijdgrens: een trage nameserver mag het dashboard niet ophouden.
-  const kaarten = (await Promise.all(doms.map((d) => dmarcKaartVanDomein({ pool: p.pool, dns }, d, adres.adres)))).filter((k) => k !== null);
+  const kaarten = (await Promise.all(doms.map((id) => dmarcKaartVanDomein({ pool: p.pool, dns }, organizationId, id, adres.adres)))).filter((k) => k !== null);
   // Niet gecontroleerd bij één van de domeinen: dan de gewone tekst (nooit "in orde").
   if (!kaarten.length || kaarten.length < doms.length) return;
   const volgorde = ['vraag', 'instellen', 'kan', 'meekijken-aanzetten', 'wacht'] as const;
