@@ -315,6 +315,8 @@ const kaartCache = new Map<string, { at: number; kaart: DmarcKaart | null }>();
 const KAART_CACHE_MS = 60_000;
 const lopend = new Map<string, Promise<DmarcKaart | null>>();
 const MAX_LOPEND = 4;
+/** Eén organisatie (met trage nameservers) houdt nooit alle plekken bezet. */
+const MAX_LOPEND_PER_ORG = 2;
 /** Verhoogd bij elk antwoord van de klant: een opvraging die al liep, schrijft dan niets meer terug. */
 const generatie = new Map<string, number>();
 let generatieAlles = 0;
@@ -339,12 +341,14 @@ function bewaar(sleutel: string, kaart: DmarcKaart | null): void {
  */
 export function dmarcVolgendeStapAan(env: NodeJS.ProcessEnv = process.env): boolean {
   // Hard uit in de code tot we alleen gecontroleerde rapporteurs tellen (docs/mail-namens-jou.md,
-  // punt 4). Alleen de tests (VITEST) kunnen het nu aanzetten, zodat de kaart al getest is.
-  if (!RAPPORTEURS_GECONTROLEERD && !env.VITEST) return false;
+  // punt 4). Alleen de tests zetten `dmarcTestStand` om (geen omgevingsvariabele), zodat de kaart al getest is.
+  if (!RAPPORTEURS_GECONTROLEERD && !dmarcTestStand.volgendeStapLos) return false;
   return (env.QBICLE_DMARC_VOLGENDE_STAP ?? '').trim().toLowerCase() === 'aan';
 }
 /** Pas op true als rapporteurs alleen nog tellen met gecontroleerde rapportmail van een bekende ontvanger. */
 const RAPPORTEURS_GECONTROLEERD = false;
+/** Alleen voor tests; productiecode zet dit nooit om. */
+export const dmarcTestStand = { volgendeStapLos: false };
 export async function dmarcKaartVanDomein(
   p: Pick<Platform, 'pool' | 'dns'>,
   organizationId: string,
@@ -359,7 +363,7 @@ export async function dmarcKaartVanDomein(
   // Zo hoopt werk bij een trage nameserver zich niet op per paginaweergave.
   let bezig = lopend.get(sleutel);
   // Over alle organisaties heen hooguit zoveel opvragingen tegelijk: daarboven de gewone tekst.
-  if (!bezig && lopend.size >= MAX_LOPEND) return null;
+  if (!bezig && (lopend.size >= MAX_LOPEND || [...lopend.keys()].filter((k) => k.startsWith(`${organizationId}:`)).length >= MAX_LOPEND_PER_ORG)) return null;
   if (!bezig) {
     const gen = generatieVan(domainId);
     const bewaarAls = (kaart: DmarcKaart | null) => {

@@ -16,6 +16,7 @@ import {
   registreerVerwerker,
   vergeetDmarcKaart,
   dmarcVolgendeStapAan,
+  dmarcTestStand,
   verwerkInkomend,
   verwijderVerwerker,
   vernieuwOntvangstAdres,
@@ -55,6 +56,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
   beforeAll(async () => {
     process.env.QBICLE_ONTVANGST = 'aan';
     process.env.QBICLE_DMARC = 'aan';
+    dmarcTestStand.volgendeStapLos = true;
     p = await createTestPlatform();
     p.ptr = async (ip) => (ip === '209.85.220.41' ? ['mail-sor-f41.google.com.'] : []);
     registreerDmarc();
@@ -66,6 +68,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
   });
   afterAll(async () => {
     process.env = env;
+    dmarcTestStand.volgendeStapLos = false;
     await p?.close();
   });
   beforeEach(() => p.mailer.sent.splice(0));
@@ -232,7 +235,9 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     expect(zonder.title).toBe('Laat nepmail uit jouw naam tegenhouden');
     expect(zonder.level).not.toBe('info');
     // Buiten de tests is "kan veilig" hard uit tot de rapportmail gecontroleerd wordt.
-    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan' })).toBe(false);
+    dmarcTestStand.volgendeStapLos = false;
+    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', VITEST: 'true' })).toBe(false);
+    dmarcTestStand.volgendeStapLos = true;
     // Rapport over een periode in de toekomst (of veel te lang): niet opgeslagen, telt nergens mee.
     const rijenVoor = (await p.pool.query('SELECT count(*)::int AS n FROM dmarc_rij')).rows[0].n as number;
     await verwerkInkomend(p, bericht(adres, rapport('r-2099', Date.UTC(2099, 0, 1))));

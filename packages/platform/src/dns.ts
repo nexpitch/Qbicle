@@ -1,4 +1,5 @@
 import { Resolver } from 'node:dns/promises';
+import { isPublicIp } from '@qbicle/scanner';
 
 /**
  * Geeft de TXT-records van een naam; elk record als één samengevoegde string.
@@ -34,7 +35,8 @@ export function systemTxtResolver(servers?: string[]): TxtResolver {
   async function viaAuthoritative(name: string, zone: string): Promise<string[] | null> {
     try {
       const ns = (await r.resolveNs(zone)).slice(0, 4);
-      const ips = (await Promise.all(ns.map((h) => r.resolve4(h).catch(() => [] as string[])))).flat();
+      // Alleen publieke adressen: een nameserver die naar 10.x, 127.0.0.1 of 169.254.x wijst, vragen we niets.
+      const ips = (await Promise.all(ns.map((h) => r.resolve4(h).catch(() => [] as string[])))).flat().filter(isPublicIp);
       if (!ips.length) return null;
       const direct = new Resolver({ timeout: 4000, tries: 1 });
       direct.setServers(ips.slice(0, 4));
