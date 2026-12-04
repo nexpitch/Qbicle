@@ -198,30 +198,48 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     await beoordeelAfzender(p, u, org, d.domainId, 'mailchimp', 'niet_van_ons');
     expect(await actie()).toMatchObject({ title: 'Wij kijken mee met de mail van bakkerij-jan.nl', level: 'info' });
 
-    // Een nagemaakt rapport ("Yahoo" in de XML, maar zonder geldige handtekening van Yahoo) telt niet
-    // als tweede partij. Ook niet met een eigen Authentication-Results eronder (die staat lager dan de
-    // onze) of met een andere authserv-id.
-    // Er zit ook een nieuwe, onbekende server in die niet door de controle komt: zonder bewijs geen
-    // vraag "is dit van jullie?" bovenaan Overzicht (die staat alleen op de pagina Mail namens jou).
-    const nep = (x: string) => x.replace('<org_name>google.com</org_name>', '<org_name>Yahoo</org_name>').replaceAll('45.137.21.9', '203.0.113.7');
+    // Nagemaakte rapporten tellen niet als tweede partij: "Yahoo" in de XML zonder handtekening; twee
+    // Authentication-Results met onze id (een meegestuurde erbij: dan vertrouwen we niets); een andere
+    // authserv-id; en een gratis outlook.com-account (geldige DKIM, maar niet het vaste rapportadres).
+    const nep = (x: string) => x.replace('<org_name>google.com</org_name>', '<org_name>Yahoo</org_name>');
     await verwerkInkomend(p, bericht(adres, rapport('nep-1', Date.now() - 3 * DAG, nep), { koppen: new Map() }));
     await verwerkInkomend(
       p,
       bericht(adres, rapport('nep-2', Date.now() - 3 * DAG, nep), {
-        koppen: new Map([['authentication-results', ['mx.qbicle.test; dkim=fail header.d=aanvaller.nl', 'mx.qbicle.test; dkim=pass header.d=yahoo.com']]]),
+        van: 'noreply-dmarc-support@google.com',
+        koppen: new Map([['authentication-results', ['mx.qbicle.test; dkim=pass header.d=google.com', 'mx.qbicle.test; dkim=fail header.d=aanvaller.nl']]]),
       }),
     );
-    await verwerkInkomend(p, bericht(adres, rapport('nep-3', Date.now() - 3 * DAG, nep), { koppen: new Map([['authentication-results', ['mx.aanvaller.nl; dkim=pass header.d=yahoo.com']]]) }));
+    await verwerkInkomend(p, bericht(adres, rapport('nep-3', Date.now() - 3 * DAG, nep), { koppen: new Map([['authentication-results', ['mx.aanvaller.nl; dkim=pass header.d=google.com']]]) }));
+    await verwerkInkomend(p, bericht(adres, rapport('nep-4', Date.now() - 3 * DAG, nep), { van: 'iemand@outlook.com', koppen: ondertekend('outlook.com') }));
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Wij kijken mee met de mail van bakkerij-jan.nl');
-    expect((await p.pool.query("SELECT count(*)::int AS n FROM dmarc_rapport WHERE rapport_id LIKE 'nep-%' AND gecontroleerd_door IS NULL")).rows[0].n).toBe(3);
-    expect((await getMailNamensJou(p, u.userId, org)).domeinen[0]!.afzenders.some((a) => a.sleutel === 'ip:203.0.113.7' && a.status === 'vraag')).toBe(true);
+    expect((await p.pool.query("SELECT count(*)::int AS n FROM dmarc_rapport WHERE rapport_id LIKE 'nep-%' AND gecontroleerd_door IS NULL")).rows[0].n).toBe(4);
 
     // Een tweede partij (aantoonbaar Microsoft) bevestigt het: de volgende stap kan veilig.
     await verwerkInkomend(
       p,
-      bericht(adres, rapport('ms-1', Date.now() - 3 * DAG, (x) => x.replace('<org_name>google.com</org_name>', '<org_name>Outlook.com</org_name>')), { koppen: ondertekend('microsoft.com') }),
+      bericht(adres, rapport('ms-1', Date.now() - 3 * DAG, (x) => x.replace('<org_name>google.com</org_name>', '<org_name>Outlook.com</org_name>')), {
+        van: 'dmarcreport@microsoft.com',
+        koppen: ondertekend('microsoft.com'),
+      }),
     );
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Zet nepmail uit naam van bakkerij-jan.nl in de spam');
+
+    // Een niet-gecontroleerd rapport ziet een server die niet door de controle komt: dat houdt "kan
+    // veilig" tegen (de gewone kaart), maar wordt geen vraag bovenaan Overzicht.
+    await verwerkInkomend(p, bericht(adres, rapport('nep-5', Date.now() - 2 * DAG, (x) => nep(x).replaceAll('45.137.21.9', '203.0.113.7')), { koppen: new Map() }));
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Laat nepmail uit jouw naam tegenhouden');
+    expect((await getMailNamensJou(p, u.userId, org)).domeinen[0]!.afzenders.some((a) => a.sleutel === 'ip:203.0.113.7' && a.status === 'vraag')).toBe(true);
+    await p.pool.query("DELETE FROM dmarc_rapport WHERE rapport_id = 'nep-5'");
+    await p.pool.query("DELETE FROM dmarc_afzender WHERE sleutel = 'ip:203.0.113.7'");
+
+    // Een nagemaakt rapport met dezelfde rapporteur en hetzelfde id blokkeert het echte niet.
+    await verwerkInkomend(p, bericht(adres, rapport('zelfde-id', Date.now() - 2 * DAG), { koppen: new Map() }));
+    await verwerkInkomend(p, bericht(adres, rapport('zelfde-id', Date.now() - 2 * DAG)));
+    expect((await p.pool.query("SELECT gecontroleerd_door FROM dmarc_rapport WHERE rapport_id = 'zelfde-id'")).rows).toEqual([{ gecontroleerd_door: 'google' }]);
     vergeetDmarcKaart();
     expect((await actie()).title).toBe('Zet nepmail uit naam van bakkerij-jan.nl in de spam');
     // Zonder optie (API, export, cron): geen live DNS en de gewone kaart.

@@ -1,32 +1,38 @@
 /**
- * Bekende ontvangers die DMARC-rapporten sturen, met de domeinen waarmee ze hun rapportmail
- * ondertekenen (DKIM). Bron: `dmarc-rapporteurs` in config/bronnen.json (eigen lijst, mens keurt).
+ * Bekende ontvangers die DMARC-rapporten sturen. Bron: `dmarc-rapporteurs` in config/bronnen.json
+ * (eigen lijst, mens keurt).
  *
- * Alleen een rapport waarvan onze eigen mailserver een geldige DKIM-handtekening van een van deze
- * domeinen zag, telt als "aantoonbaar van die partij". Een domein dat hier ten onrechte ontbreekt,
- * kost alleen dekking (het rapport telt dan niet), geen veiligheid: niemand anders kan geldig
- * ondertekenen namens google.com. Daarom liever te weinig dan te veel.
- * Te verifiëren met echte rapporten (docs/mail-namens-jou.md, blokkerende punten 2 en 4).
+ * Een rapport telt alleen als "aantoonbaar van die partij" als (a) de rapportmail precies één
+ * From-kopregel heeft met precies dit adres, en (b) onze eigen mailserver een geldige
+ * DKIM-handtekening zag van precies dit domein (geen subdomeinen). Domeinen waarmee ook gewone
+ * gebruikers mailen (outlook.com, hotmail.com, yahoo.com, gmail.com) zijn geen bewijs: een gratis
+ * account ondertekent daar ook geldig. Daarom alleen het eigen bedrijfsdomein met het vaste
+ * afzenderadres van de rapporten.
+ * Een partij die hier ontbreekt, kost alleen dekking (haar rapporten kunnen "kan veilig" dan wel
+ * tegenhouden, niet aanzetten), geen veiligheid. Yahoo pas toevoegen na een echt rapport.
+ * Te verifiëren met echte rapporten (docs/mail-namens-jou.md, punt 4).
  */
 export interface BekendeRapporteur {
   id: string;
   naam: string;
-  /** DKIM-domeinen (header.d); een subdomein telt ook. */
-  dkim: string[];
+  /** Het vaste afzenderadres van de rapportmail (kleine letters). */
+  van: string;
+  /** Het DKIM-domein (header.d), exact. */
+  dkim: string;
 }
 
 export const BEKENDE_RAPPORTEURS: readonly BekendeRapporteur[] = [
-  { id: 'google', naam: 'Google', dkim: ['google.com'] },
-  { id: 'microsoft', naam: 'Microsoft', dkim: ['microsoft.com', 'outlook.com'] },
-  { id: 'yahoo', naam: 'Yahoo', dkim: ['yahoo.com', 'yahooinc.com'] },
+  { id: 'google', naam: 'Google', van: 'noreply-dmarc-support@google.com', dkim: 'google.com' },
+  { id: 'microsoft', naam: 'Microsoft', van: 'dmarcreport@microsoft.com', dkim: 'microsoft.com' },
 ];
 
-/** Welke bekende ontvanger ondertekende geldig (dkim=pass)? null = geen. */
-export function bekendeRapporteur(dkim: { resultaat: string; domein: string }[]): string | null {
-  for (const u of dkim) {
-    if (u.resultaat !== 'pass') continue;
-    const r = BEKENDE_RAPPORTEURS.find((b) => b.dkim.some((d) => u.domein === d || u.domein.endsWith(`.${d}`)));
-    if (r) return r.id;
-  }
-  return null;
+/**
+ * Welke bekende ontvanger stuurde dit aantoonbaar? `van` = het enige From-adres (null als er geen
+ * of meer dan één From-kopregel was). null = niet bewezen.
+ */
+export function bekendeRapporteur(dkim: { resultaat: string; domein: string }[], van: string | null): string | null {
+  if (!van) return null;
+  const r = BEKENDE_RAPPORTEURS.find((b) => b.van === van.toLowerCase());
+  if (!r) return null;
+  return dkim.some((u) => u.resultaat === 'pass' && u.domein === r.dkim) ? r.id : null;
 }

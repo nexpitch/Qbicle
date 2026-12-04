@@ -2,43 +2,64 @@ import { describe, expect, it } from 'vitest';
 import { brevoKoppen, leesAuthenticatie, leesBrevoWebhook, leesMime, type Koppen } from '../src/index.ts';
 
 const k = (...ar: string[]): Koppen => new Map([['authentication-results', ar]]);
+const ID = 'mx.qbicle.test';
 
 describe('afzendercontrole: alleen wat onze eigen mailserver vaststelde', () => {
   it('leest dkim=pass met header.d van onze eigen authserv-id', () => {
-    expect(leesAuthenticatie(k('mx.qbicle.test; dkim=pass (2048-bit key) header.d=google.com header.s=20230601 header.b=abc; spf=pass smtp.mailfrom=google.com'), 'mx.qbicle.test')).toEqual([
+    expect(leesAuthenticatie(k(`${ID}; dkim=pass (2048-bit key) header.d=google.com header.s=20230601 header.b=abc+/=; spf=pass smtp.mailfrom=google.com`), ID)).toEqual([
       { resultaat: 'pass', domein: 'google.com' },
     ]);
   });
 
-  it('header.i als er geen header.d is; meerdere handtekeningen', () => {
-    expect(leesAuthenticatie(k('MX.Qbicle.Test 1; dkim=pass header.i=@Microsoft.com; dkim=fail header.d=x.nl'), 'mx.qbicle.test')).toEqual([
+  it('header.i als er geen header.d is; meerdere handtekeningen; versienummer na de id', () => {
+    expect(leesAuthenticatie(k('MX.Qbicle.Test 1; dkim=pass header.i=@Microsoft.com; dkim=fail header.d=x.nl'), ID)).toEqual([
       { resultaat: 'pass', domein: 'microsoft.com' },
       { resultaat: 'fail', domein: 'x.nl' },
     ]);
   });
 
-  it('alleen de bovenste regel van onze server telt: een meegestuurde regel staat lager', () => {
-    expect(leesAuthenticatie(k('mx.qbicle.test; dkim=none', 'mx.qbicle.test; dkim=pass header.d=google.com'), 'mx.qbicle.test')).toEqual([]);
+  it('twee regels met onze id (een meegestuurde erbij): niets vertrouwen, welke volgorde ook', () => {
+    expect(leesAuthenticatie(k(`${ID}; dkim=none`, `${ID}; dkim=pass header.d=google.com`), ID)).toEqual([]);
+    expect(leesAuthenticatie(k(`${ID}; dkim=pass header.d=google.com`, `${ID}; dkim=fail header.d=google.com`), ID)).toEqual([]);
   });
 
   it('een andere authserv-id, geen id ingesteld of geen kopregels: niets', () => {
-    expect(leesAuthenticatie(k('mx.aanvaller.nl; dkim=pass header.d=google.com'), 'mx.qbicle.test')).toEqual([]);
-    expect(leesAuthenticatie(k('mx.qbicle.test; dkim=pass header.d=google.com'), '')).toEqual([]);
-    expect(leesAuthenticatie(undefined, 'mx.qbicle.test')).toEqual([]);
+    expect(leesAuthenticatie(k('mx.aanvaller.nl; dkim=pass header.d=google.com'), ID)).toEqual([]);
+    expect(leesAuthenticatie(k(`${ID}; dkim=pass header.d=google.com`), '')).toEqual([]);
+    expect(leesAuthenticatie(undefined, ID)).toEqual([]);
   });
 
   it('commentaar kan de authserv-id of het resultaat niet vervalsen', () => {
-    expect(leesAuthenticatie(k('(mx.qbicle.test) mx.aanvaller.nl; dkim=pass header.d=google.com'), 'mx.qbicle.test')).toEqual([]);
-    expect(leesAuthenticatie(k('mx.qbicle.test; dkim=fail (dkim=pass header.d=google.com) header.d=x.nl'), 'mx.qbicle.test')).toEqual([{ resultaat: 'fail', domein: 'x.nl' }]);
+    expect(leesAuthenticatie(k(`(${ID}) mx.aanvaller.nl; dkim=pass header.d=google.com`), ID)).toEqual([]);
+    expect(leesAuthenticatie(k(`${ID}; dkim=fail (dkim=pass header.d=google.com) header.d=x.nl`), ID)).toEqual([{ resultaat: 'fail', domein: 'x.nl' }]);
   });
 
-  it('kopregels komen mee uit ruwe MIME en uit de Brevo-webhook, in volgorde', () => {
-    const raw = Buffer.from('Authentication-Results: mx.qbicle.test; dkim=pass header.d=google.com\r\nAuthentication-Results: mx.qbicle.test; dkim=fail\r\nFrom: a@google.com\r\nMessage-ID: <x@y>\r\n\r\nhoi');
-    expect(leesAuthenticatie(leesMime(raw).koppen, 'mx.qbicle.test')).toEqual([{ resultaat: 'pass', domein: 'google.com' }]);
+  it('puntkomma, haakje of aanhalingsteken in een waarde van de afzender splitst niets', () => {
+    // Tussen aanhalingstekens: één waarde, geen nieuw resultaat.
+    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.mailfrom="x;dkim=pass header.d=google.com"@a.nl; dkim=fail header.d=a.nl`), ID)).toEqual([
+      { resultaat: 'fail', domein: 'a.nl' },
+    ]);
+    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.helo="a (b"; dkim=fail header.d=a.nl`), ID)).toEqual([{ resultaat: 'fail', domein: 'a.nl' }]);
+    // Onevenwichtig: de hele regel telt niet (ook een echte fail niet weggeknipt tot pass).
+    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.helo=a(b; dkim=pass header.d=google.com`), ID)).toEqual([]);
+    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.mailfrom="x; dkim=pass header.d=google.com`), ID)).toEqual([]);
+    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.helo=a) dkim=pass header.d=google.com`), ID)).toEqual([]);
+    // Een deel dat geen "methode=resultaat eigenschap=waarde" is: niets vertrouwen.
+    expect(leesAuthenticatie(k(`${ID}; spf=pass smtp.helo=een rare tekst; dkim=pass header.d=google.com`), ID)).toEqual([]);
+  });
+
+  it('kopregels komen mee uit ruwe MIME en uit de Brevo-webhook', () => {
+    const raw = Buffer.from(`Authentication-Results: ${ID}; dkim=pass header.d=google.com\r\nFrom: a@google.com\r\nMessage-ID: <x@y>\r\n\r\nhoi`);
+    expect(leesAuthenticatie(leesMime(raw).koppen, ID)).toEqual([{ resultaat: 'pass', domein: 'google.com' }]);
     const [b] = leesBrevoWebhook({
-      items: [{ MessageId: '<m@g>', From: { Address: 'noreply-dmarc-support@google.com' }, Headers: { 'Authentication-Results': ['mx.qbicle.test; dkim=pass header.d=google.com', 'mx.qbicle.test; dkim=fail'], Subject: 'x' } }],
+      items: [{ MessageId: '<m@g>', From: { Address: 'noreply-dmarc-support@google.com' }, Headers: { 'Authentication-Results': `${ID}; dkim=pass header.d=google.com`, Subject: 'x' } }],
     });
-    expect(leesAuthenticatie(b!.koppen, 'mx.qbicle.test')).toEqual([{ resultaat: 'pass', domein: 'google.com' }]);
+    expect(leesAuthenticatie(b!.koppen, ID)).toEqual([{ resultaat: 'pass', domein: 'google.com' }]);
+    // Dezelfde kopregel onder twee schrijfwijzen telt als twee: dan niets.
+    const [c] = leesBrevoWebhook({
+      items: [{ MessageId: '<m@g>', Headers: { 'Authentication-Results': `${ID}; dkim=fail`, 'authentication-results': `${ID}; dkim=pass header.d=google.com` } }],
+    });
+    expect(leesAuthenticatie(c!.koppen, ID)).toEqual([]);
   });
 
   it('rare Brevo-kopregels geven geen fout', () => {

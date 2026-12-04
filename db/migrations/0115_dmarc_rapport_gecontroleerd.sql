@@ -2,7 +2,7 @@
 --
 -- Het ontvangstadres staat openbaar in het DMARC-record, dus iedereen kan rapporten sturen.
 -- Alleen als de rapportmail een geldige DKIM-handtekening van een bekende ontvanger droeg
--- (Google, Microsoft, Yahoo; vaste lijst in packages/dmarc/src/rapporteurs.ts), zoals onze
+-- (Google, Microsoft; vast rapportadres en domein in packages/dmarc/src/rapporteurs.ts), zoals onze
 -- ontvangende mailserver die controleerde, vullen we hier die ontvanger in. NULL = niet
 -- gecontroleerd. Alleen gecontroleerde rapporten tellen voor "deze stap kan nu veilig".
 ALTER TABLE dmarc_rapport

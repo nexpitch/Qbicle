@@ -2,11 +2,15 @@ import type { Koppen } from './bericht.ts';
 
 /**
  * Wat onze eigen ontvangende mailserver over de afzender vaststelde (Authentication-Results,
- * RFC 8601). Een afzender kan zelf zo'n kopregel meesturen, dus:
+ * RFC 8601). Een afzender kan zelf zo'n kopregel meesturen, dus streng:
  * - alleen kopregels met de authserv-id van onze eigen mailserver (QBICLE_ONTVANGST_AUTHSERV);
- * - daarvan alleen de bovenste: die voegt de laatste server (de onze) toe. Een nagemaakte regel
- *   met dezelfde id staat altijd lager.
- * Zonder geconfigureerde id: niets (dan controleren we niets en tellen rapporten niet als bewezen).
+ * - precies één zo'n regel: staan er meer (een meegestuurde met onze id), dan vertrouwen we niets.
+ *   Zo maakt het niet uit of een webhook de volgorde of dubbele kopregels goed doorgeeft;
+ * - een echte tokenizer (aanhalingstekens, commentaar, escapes): een puntkomma of haakje in een
+ *   waarde die de afzender kiest (smtp.mailfrom, smtp.helo) splitst niets. Onevenwichtige
+ *   haakjes of aanhalingstekens, of een deel dat niet klopt met "methode=resultaat eigenschap=waarde":
+ *   de hele regel telt niet.
+ * Zonder geconfigureerde id: niets.
  */
 export interface DkimUitslag {
   resultaat: string;
@@ -17,26 +21,80 @@ export interface DkimUitslag {
 export function leesAuthenticatie(koppen: Koppen | undefined, authservId: string | undefined): DkimUitslag[] {
   const id = (authservId ?? '').trim().toLowerCase();
   if (!koppen || !id) return [];
-  const regel = (koppen.get('authentication-results') ?? []).find((r) => authserv(r) === id);
-  if (!regel) return [];
+  const delen = (koppen.get('authentication-results') ?? []).map(tokeniseer);
+  const van = delen.filter((d) => d !== null && d[0]?.split(/\s+/)[0]?.toLowerCase() === id);
+  if (van.length !== 1) return [];
   const uit: DkimUitslag[] = [];
-  for (const deel of zonderCommentaar(regel).split(';').slice(1)) {
-    const m = deel.trim().match(/^dkim\s*=\s*([a-z]+)\b(.*)$/i);
-    if (!m) continue;
-    const d = m[2]!.match(/\bheader\.d\s*=\s*"?([a-z0-9.-]+)"?/i)?.[1] ?? m[2]!.match(/\bheader\.i\s*=\s*"?[^@\s;"]*@([a-z0-9.-]+)"?/i)?.[1];
-    if (d) uit.push({ resultaat: m[1]!.toLowerCase(), domein: d.toLowerCase().replace(/\.$/, '') });
+  for (const deel of van[0]!.slice(1)) {
+    const res = leesResultaat(deel);
+    if (res === null) return []; // iets wat we niet begrijpen: niets vertrouwen
+    if (res.methode !== 'dkim') continue;
+    const d = res.props.get('header.d') ?? res.props.get('header.i')?.split('@')[1];
+    if (d && /^[a-z0-9.-]{1,253}$/i.test(d)) uit.push({ resultaat: res.resultaat, domein: d.toLowerCase().replace(/\.$/, '') });
   }
   return uit;
 }
 
-/** De authserv-id: het eerste woord vóór de eerste puntkomma (eventueel gevolgd door een versie). */
-function authserv(regel: string): string {
-  return zonderCommentaar(regel).split(';')[0]!.trim().split(/\s+/)[0]!.toLowerCase();
+/**
+ * Splitst op puntkomma's op het hoogste niveau, buiten aanhalingstekens en commentaar; commentaar
+ * valt weg en aanhalingstekens worden opgelost. null bij onevenwichtige invoer.
+ */
+function tokeniseer(regel: string): string[] | null {
+  if (regel.length > 8000) return null;
+  const delen: string[] = [];
+  let huidig = '';
+  let diepte = 0;
+  let inQuote = false;
+  for (let i = 0; i < regel.length; i++) {
+    const c = regel[i]!;
+    if (c === '\\' && (inQuote || diepte > 0)) {
+      if (i + 1 >= regel.length) return null;
+      if (inQuote && diepte === 0) huidig += regel[i + 1];
+      i++;
+      continue;
+    }
+    if (diepte > 0) {
+      if (c === '(') diepte++;
+      else if (c === ')') diepte--;
+      if (diepte > 10) return null;
+      if (diepte === 0) huidig += ' ';
+      continue;
+    }
+    if (inQuote) {
+      if (c === '"') inQuote = false;
+      else huidig += /\s/.test(c) ? '\u0001' : c; // een quote is één waarde: spaties splitsen hem niet
+      continue;
+    }
+    if (c === '"') inQuote = true;
+    else if (c === '(') diepte = 1;
+    else if (c === ')') return null;
+    else if (c === ';') {
+      delen.push(huidig.trim());
+      huidig = '';
+    } else huidig += c;
+  }
+  if (diepte !== 0 || inQuote) return null;
+  delen.push(huidig.trim());
+  return delen.filter((d, i) => i === 0 || d !== '');
 }
 
-function zonderCommentaar(s: string): string {
-  // Commentaar tussen haakjes (mag genest) weghalen; begrensd tegen rare invoer.
-  let uit = s.slice(0, 8000);
-  for (let i = 0; i < 5 && /\([^()]*\)/.test(uit); i++) uit = uit.replace(/\([^()]*\)/g, ' ');
-  return uit;
+const TOKEN = /^[a-z0-9][a-z0-9._-]*$/i;
+
+/** "methode=resultaat eigenschap=waarde ...", of null als het daar niet aan voldoet. */
+function leesResultaat(deel: string): { methode: string; resultaat: string; props: Map<string, string> } | null {
+  if (deel.trim().toLowerCase() === 'none') return { methode: 'none', resultaat: 'none', props: new Map() };
+  const woorden = deel.split(/\s+/).filter(Boolean);
+  const eerste = woorden.shift()?.split('=');
+  if (!eerste || eerste.length !== 2 || !TOKEN.test(eerste[0]!) || !TOKEN.test(eerste[1]!)) return null;
+  const props = new Map<string, string>();
+  for (const w of woorden) {
+    // Elk woord moet "eigenschap=waarde" zijn; anders begrijpen we het deel niet.
+    const i = w.indexOf('=');
+    if (i <= 0) return null;
+    const naam = w.slice(0, i).toLowerCase();
+    const waarde = w.slice(i + 1);
+    if (!TOKEN.test(naam) || !waarde) return null;
+    if (!props.has(naam)) props.set(naam, waarde);
+  }
+  return { methode: eerste[0]!.toLowerCase(), resultaat: eerste[1]!.toLowerCase(), props };
 }

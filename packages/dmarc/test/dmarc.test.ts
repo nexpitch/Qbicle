@@ -178,20 +178,21 @@ describe('stappenplan naar weigeren', () => {
   });
 });
 
-describe('bekende rapporteurs: alleen een geldige handtekening van hun eigen domein telt', () => {
-  it('herkent Google, Microsoft en Yahoo, ook op een subdomein', async () => {
+describe('bekende rapporteurs: vast rapportadres én geldige handtekening van precies dat domein', () => {
+  it('Google en Microsoft met hun vaste rapportadres', async () => {
     const { bekendeRapporteur } = await import('../src/index.ts');
-    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'google.com' }])).toBe('google');
-    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'mail.microsoft.com' }])).toBe('microsoft');
-    expect(bekendeRapporteur([{ resultaat: 'fail', domein: 'yahoo.com' }, { resultaat: 'pass', domein: 'yahooinc.com' }])).toBe('yahoo');
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'google.com' }], 'noreply-dmarc-support@google.com')).toBe('google');
+    expect(bekendeRapporteur([{ resultaat: 'fail', domein: 'x.nl' }, { resultaat: 'pass', domein: 'microsoft.com' }], 'DMARCreport@microsoft.com')).toBe('microsoft');
   });
 
-  it('geen pass, een lijkend domein of een onbekende partij: niet bewezen', async () => {
+  it('gratis accounts, subdomeinen, ander adres, geen pass of geen enkel From-adres: niet bewezen', async () => {
     const { bekendeRapporteur } = await import('../src/index.ts');
-    expect(bekendeRapporteur([{ resultaat: 'fail', domein: 'google.com' }])).toBeNull();
-    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'notgoogle.com' }])).toBeNull();
-    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'google.com.aanvaller.nl' }])).toBeNull();
-    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'aanvaller.nl' }])).toBeNull();
-    expect(bekendeRapporteur([])).toBeNull();
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'outlook.com' }], 'iemand@outlook.com')).toBeNull();
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'yahoo.com' }], 'iemand@yahoo.com')).toBeNull();
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'gmail.com' }], 'noreply-dmarc-support@google.com')).toBeNull();
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'mail.google.com' }], 'noreply-dmarc-support@google.com')).toBeNull();
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'google.com' }], 'iemand@google.com')).toBeNull();
+    expect(bekendeRapporteur([{ resultaat: 'fail', domein: 'google.com' }], 'noreply-dmarc-support@google.com')).toBeNull();
+    expect(bekendeRapporteur([{ resultaat: 'pass', domein: 'google.com' }], null)).toBeNull();
   });
 });

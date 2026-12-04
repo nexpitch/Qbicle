@@ -2,6 +2,7 @@ import { Resolver } from 'node:dns/promises';
 import {
   afzenderStatus,
   BEKENDE_AFZENDERS,
+  DREMPEL_GESLAAGD,
   bekendeRapporteur,
   geslaagd,
   herkenAfzender,
@@ -136,6 +137,15 @@ export async function slaRapportOp(p: Platform, organisatieId: string, r: DmarcR
     r.rijen.map((x) => x.ip),
   );
   return withTransaction(p.pool, async (q) => {
+    // Een nagemaakt rapport mag een echt (gecontroleerd) rapport met dezelfde rapporteur en hetzelfde
+    // id niet blokkeren: het ongecontroleerde maakt dan plaats (de rijen gaan mee via cascade).
+    if (gecontroleerdDoor) {
+      await q.query(`DELETE FROM dmarc_rapport WHERE organization_id = $1 AND rapporteur = $2 AND rapport_id = $3 AND gecontroleerd_door IS NULL`, [
+        organisatieId,
+        r.rapporteur.toLowerCase(),
+        r.rapportId,
+      ]);
+    }
     const rapport = await one<{ id: string }>(
       q,
       `INSERT INTO dmarc_rapport (organization_id, domain_id, rapporteur, rapport_id, begin_at, eind_at, beleid_p, beleid_sp, beleid_pct, gecontroleerd_door)
@@ -277,6 +287,12 @@ export interface DomeinDmarc {
   rapporteurs: string[];
   /** Zoveel verschillende partijen stuurden rapporten (voor "kan veilig" minstens twee). */
   aantalRapporteurs: number;
+  /**
+   * Alleen bij de kaart: een eigen of onbekende afzender haalt de drempel niet als we álle rapporten
+   * meetellen (ook niet-gecontroleerde). Dan geen "kan veilig" en geen "wij kijken mee": zulke
+   * rapporten kunnen een stap tegenhouden, nooit aanzetten.
+   */
+  probleemOngecontroleerd: boolean;
   /** Wanneer ons ontvangstadres is aangemaakt (null = er is er geen). */
   adresSinds: Date | null;
   laatsteRapport: Date | null;
@@ -351,7 +367,10 @@ export function rapportControleId(env: NodeJS.ProcessEnv = process.env): string 
 export function rapportGecontroleerdDoor(bericht: InkomendBericht, env: NodeJS.ProcessEnv = process.env): string | null {
   const id = rapportControleId(env);
   if (!id) return null;
-  return bekendeRapporteur(leesAuthenticatie(bericht.koppen, id));
+  // Precies één From-kopregel (als de kopregels er zijn), anders weten we niet welke telt.
+  const froms = bericht.koppen?.get('from');
+  const van = froms && froms.length !== 1 ? null : bericht.van || null;
+  return bekendeRapporteur(leesAuthenticatie(bericht.koppen, id), van);
 }
 
 /**
@@ -395,7 +414,9 @@ export async function dmarcKaartVanDomein(
       .then((d) => (d ? domeinDmarc(p, d, onsAdres, true) : null))
       .then((uit) => {
         if (!uit) return null;
-        const kaart = dmarcKaart({ ...uit, volgendeStapAan: dmarcVolgendeStapAan() });
+        let kaart = dmarcKaart({ ...uit, volgendeStapAan: dmarcVolgendeStapAan() });
+        // Niet-gecontroleerde rapporten zien een probleem: nooit "kan veilig" of "alles goed".
+        if (kaart && uit.probleemOngecontroleerd && (kaart.soort === 'kan' || kaart.soort === 'wacht')) kaart = null;
         // "Ter info" (lager in de lijst) pas als we de rapporten vertrouwen: zolang de afzender van
         // rapportmail niet gecontroleerd wordt, houdt de actie haar niveau (alleen de tekst verandert).
         if (kaart && !dmarcVolgendeStapAan()) kaart.info = false;
@@ -425,6 +446,22 @@ export async function dmarcKaartVanDomein(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function probleemInAlleRapporten(p: Pick<Platform, 'pool'>, domainId: string): Promise<boolean> {
+  const r = await one<{ probleem: boolean }>(
+    p.pool,
+    `SELECT EXISTS (
+        SELECT 1 FROM dmarc_afzender a
+          JOIN dmarc_rij r ON r.domain_id = a.domain_id AND r.afzender = a.sleutel
+                          AND r.eind_at > now() - make_interval(days => $2) AND r.eind_at <= now() + interval '1 day'
+         WHERE a.domain_id = $1 AND a.oordeel IS DISTINCT FROM 'niet_van_ons'
+         GROUP BY a.sleutel
+        HAVING sum(r.aantal) > 0 AND (coalesce(sum(r.aantal) FILTER (WHERE r.geslaagd), 0))::float / sum(r.aantal) < $3
+      ) AS probleem`,
+    [domainId, WACHTDAGEN, DREMPEL_GESLAAGD],
+  );
+  return r?.probleem ?? false;
 }
 
 /** Voor tests en na een antwoord van de klant. */
@@ -549,6 +586,7 @@ async function domeinDmarc(
     rapporten: stats?.rapporten ?? 0,
     rapporteurs: stats?.rapporteurs ?? [],
     aantalRapporteurs: stats?.aantal_rapporteurs ?? 0,
+    probleemOngecontroleerd: alleenGecontroleerd ? await probleemInAlleRapporten(p, d.id) : false,
     adresSinds: stats?.adres_sinds ?? null,
     laatsteRapport: stats?.laatste ?? null,
     dkim: {

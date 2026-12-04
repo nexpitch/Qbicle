@@ -107,17 +107,26 @@ Alleen DNS, geen verbinding met de servers (scangrenzen).
    Microsoft geen rapporten naar ons (RFC 7489 §7.1: een ander domein moet toestemming geven).
 2. Testen met een eigen domein (nexpitch.nl) en één echte Brevo-webhook: veldnamen verifiëren.
 3. Jurist: rua-rapporten in de verwerkersovereenkomst.
-4. Rapportmail controleren (gebouwd, PR na 205): een rapport telt voor "kan veilig" en "wij kijken
-   mee" alleen als onze eigen mailserver een geldige DKIM-handtekening zag van een **bekende
-   ontvanger** (Google, Microsoft, Yahoo; vaste lijst `packages/dmarc/src/rapporteurs.ts`, bron
-   `dmarc-rapporteurs`). `org_name` in de XML telt daarvoor niet; "minstens twee partijen" = twee
-   verschillende bekende ontvangers. Alle kaarten die op rapporten leunen ("vraag", "instellen",
-   "wij kijken mee", "kan veilig"), plus de wachttijd en "ander beleid gezien", gebruiken alleen
-   gecontroleerde rapporten; zonder controle blijft alleen "Laat Qbicle meekijken" over (uit onze
-   eigen DNS-meting). De pagina Mail namens jou toont alles.
-   We vertrouwen alleen de **bovenste** `Authentication-Results` met de authserv-id van onze eigen
-   mailserver (`QBICLE_ONTVANGST_AUTHSERV`). Nog te doen vóór die aan gaat: met één echt rapport via
-   Brevo nagaan (a) dat Brevo zelf een `Authentication-Results` bovenaan zet en in `Headers` meestuurt,
-   (b) welke authserv-id dat is, en (c) met welk DKIM-domein Google en Microsoft hun rapportmail
-   ondertekenen. Zonder `QBICLE_ONTVANGST_AUTHSERV` blijft "kan veilig" uit, wat
-   `QBICLE_DMARC_VOLGENDE_STAP` ook zegt.
+4. Rapportmail controleren (gebouwd, PR 207): een rapport is "aantoonbaar van een bekende ontvanger"
+   als de mail precies één From heeft met het **vaste rapportadres** (noreply-dmarc-support@google.com,
+   dmarcreport@microsoft.com; lijst `packages/dmarc/src/rapporteurs.ts`, bron `dmarc-rapporteurs`) én
+   onze eigen mailserver een geldige DKIM-handtekening zag van **precies** dat domein. Gratis-maildomeinen
+   (outlook.com, yahoo.com, gmail.com) en subdomeinen tellen niet. `org_name` in de XML telt niet;
+   "minstens twee partijen" = twee verschillende bekende ontvangers.
+   - Gecontroleerde rapporten kunnen een kaart **aanzetten** ("vraag", "instellen", "wij kijken mee",
+     "kan veilig"). Niet-gecontroleerde rapporten (ook van KPN, Proofpoint, Mimecast) kunnen alleen
+     **tegenhouden**: haalt een afzender de drempel niet als we alles meetellen, dan geen "kan veilig" en
+     geen "wij kijken mee" maar de gewone kaart. Een aanvaller kan zo hooguit uitstellen.
+   - Een gecontroleerd rapport vervangt een niet-gecontroleerd met dezelfde rapporteur en hetzelfde id.
+   - We lezen alleen `Authentication-Results` met de authserv-id van onze eigen mailserver
+     (`QBICLE_ONTVANGST_AUTHSERV`), en alleen als er **precies één** zo'n regel is, met een tokenizer
+     volgens RFC 8601 (onevenwichtige quotes of haakjes, of een onbegrijpelijk deel: niets vertrouwen).
+   **Blokkerend vóór `QBICLE_ONTVANGST_AUTHSERV` aan gaat**, met echte mail via Brevo:
+   (a) Brevo zet zelf een `Authentication-Results` en geeft die in `Headers` door; welke authserv-id;
+   (b) een echt rapport van Google en van Microsoft telt (adres en DKIM-domein kloppen);
+   (c) **aanvalstest**: een testbericht dat zelf al `Authentication-Results: <onze id>; dkim=pass
+   header.d=google.com` meestuurt, telt niet (Brevo houdt dan twee regels over, of overschrijft er een:
+   controleer welke); (d) een testbericht met een `;` of `(` in de HELO-naam en in het
+   envelopadres laat geen `dkim=pass` ontstaan.
+   Zonder `QBICLE_ONTVANGST_AUTHSERV` blijft "kan veilig" uit, wat `QBICLE_DMARC_VOLGENDE_STAP` ook zegt,
+   en tellen geen rapporten als gecontroleerd (dan blijft op de kaart alleen "Laat Qbicle meekijken").
