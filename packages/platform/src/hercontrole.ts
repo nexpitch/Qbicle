@@ -8,7 +8,7 @@ import { describeDnsHost, systemHostLookup, type HostLookup } from './dnshost.ts
 import { instructionsFor } from './domains.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
-import { dmarcAan, dmarcKaartVanDomein } from './dmarc.ts';
+import { dmarcAan, dmarcKaartVanDomein, dmarcVolgendeStapAan } from './dmarc.ts';
 import { ontvangstAan, zoekOntvangstAdres } from './ontvangst.ts';
 import { kanHercontroleren, oplosGids, type OplosContext, type RapportAdres, type OplosGids } from './oplossen.ts';
 import { hit, LIMITS } from './ratelimit.ts';
@@ -416,9 +416,10 @@ async function dmarcContext(
   const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
   if (!adres?.actief) return null;
   // De kaart vraagt live DNS: alleen op de assetpagina van de klant (niet voor de assistent).
-  if (!acties.includes('dmarc-aanscherpen') || !metKaart) return { onsAdres: adres.adres, kaart: null };
+  const volgendeStapAan = dmarcVolgendeStapAan();
+  if (!acties.includes('dmarc-aanscherpen') || !metKaart) return { onsAdres: adres.adres, kaart: null, volgendeStapAan };
   const kaart = await dmarcKaartVanDomein(p, organizationId, a.domain_id, adres.adres);
-  return { onsAdres: adres.adres, kaart };
+  return { onsAdres: adres.adres, kaart, volgendeStapAan };
 }
 
 export async function getAssetOplossingen(

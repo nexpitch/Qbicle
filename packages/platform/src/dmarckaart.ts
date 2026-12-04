@@ -85,7 +85,9 @@ export function dmarcKaart(d: {
       ...basis,
       soort: 'meekijken-aanzetten',
       titel: `Laat Qbicle meekijken met de mail van ${domein}`,
-      zin: 'Dan controleren wij of je de bescherming tegen nepmail veilig strenger kunt zetten. Er verandert niets aan jullie mail.',
+      zin: d.volgendeStapAan
+        ? 'Dan controleren wij of je de bescherming tegen nepmail veilig strenger kunt zetten. Er verandert niets aan jullie mail.'
+        : 'Dan kijken wij mee en zie je wie er namens jullie mailt. Er verandert niets aan jullie mail.',
       record,
       naar: 1,
     };

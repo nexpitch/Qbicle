@@ -1623,14 +1623,16 @@ async function dmarcActieUitControle(
   const doms = [...domeinIds];
   // Veel domeinen: de gewone tekst (anders bezet één dashboard de databaseverbindingen).
   if (doms.length > DMARC_KAART_MAX_DOMEINEN) return;
-  // Twee tegelijk en samen binnen één tijdgrens: een trage nameserver mag het dashboard niet ophouden.
+  // Eén tegelijk (maximaal één opvraging per organisatie) en samen binnen één tijdgrens: een trage
+  // nameserver mag het dashboard niet ophouden.
   const tot = Date.now() + 2000;
   const kaarten: DmarcKaart[] = [];
-  for (let i = 0; i < doms.length; i += 2) {
+  for (const id of doms) {
     const rest = tot - Date.now();
     if (rest <= 0) return;
-    const deel = await Promise.all(doms.slice(i, i + 2).map((id) => dmarcKaartVanDomein({ pool: p.pool, dns }, organizationId, id, adres.adres, rest)));
-    for (const k of deel) if (k) kaarten.push(k);
+    const k = await dmarcKaartVanDomein({ pool: p.pool, dns }, organizationId, id, adres.adres, rest);
+    if (!k) return;
+    kaarten.push(k);
   }
   // Niet gecontroleerd bij één van de domeinen: dan de gewone tekst (nooit "in orde").
   if (!kaarten.length || kaarten.length < doms.length) return;
