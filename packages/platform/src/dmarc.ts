@@ -29,6 +29,7 @@ import { ontvangstAan, ontvangstAdres, registreerVerwerker, type VerwerkerContex
 import { authorize } from './organizations.ts';
 import { bewaarDkimSelectors, dkimNamenVan, type DkimNaam } from './dkimselector.ts';
 import { dmarcKaart, type DmarcKaart } from './dmarckaart.ts';
+import { rapportControle } from './rapportcontrole-slot.ts';
 
 /**
  * Mail namens jou (DMARC). Zie docs/mail-namens-jou.md.
@@ -356,13 +357,6 @@ function bewaar(sleutel: string, kaart: DmarcKaart | null): void {
   kaartCache.set(sleutel, { at: Date.now(), kaart });
 }
 
-/**
- * Vergrendeling in de code: pas op true (met review) als punt 4 in docs/mail-namens-jou.md met echte
- * mail via Brevo is nagelopen, inclusief de aanvalstest, en de echte Headers als testbestand vastliggen.
- * Tot dan telt geen enkel rapport als gecontroleerd, wat de omgevingsvariabelen ook zeggen. Alleen de
- * tests zetten dit object om (niet via een omgevingsvariabele).
- */
-export const rapportControle = { liveGetest: false };
 
 /**
  * De authserv-id van onze eigen ontvangende mailserver (Brevo): alleen haar Authentication-Results

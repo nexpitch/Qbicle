@@ -1477,12 +1477,13 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/ontvangst/brevo', (c) =>
     ontvangst(c, (raw) => {
       let json: unknown;
+      const tekst = raw.toString('utf8');
       try {
-        json = JSON.parse(raw.toString('utf8'));
+        json = JSON.parse(tekst);
       } catch {
         throw new OntvangstFout('Geen geldige JSON.');
       }
-      return leesBrevoWebhook(json, { apiKey: process.env.BREVO_API_KEY });
+      return leesBrevoWebhook(json, { apiKey: process.env.BREVO_API_KEY, ruw: tekst });
     }),
   );
   // Ruwe MIME (eigen mailserver of tests): de body is het volledige bericht.

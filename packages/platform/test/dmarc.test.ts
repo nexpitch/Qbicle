@@ -17,11 +17,11 @@ import {
   vergeetDmarcKaart,
   dmarcKaartVanDomein,
   dmarcVolgendeStapAan,
-  rapportControle,
   verwerkInkomend,
   verwijderVerwerker,
   vernieuwOntvangstAdres,
 } from '../src/index.ts';
+import { rapportControle } from '../src/rapportcontrole-slot.ts';
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 

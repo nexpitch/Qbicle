@@ -44,6 +44,11 @@ export const BREVO_BIJLAGE_URL = 'https://api.brevo.com/v3/inbound/attachments/'
 
 export interface BrevoOpties {
   apiKey?: string;
+  /**
+   * Het ruwe webhook-lichaam. JSON.parse houdt bij een dubbele sleutel alleen de laatste over; met de
+   * ruwe tekst zien we dat (en dan vertrouwt de afzendercontrole niets).
+   */
+  ruw?: string;
   fetch?: typeof fetch;
 }
 
@@ -73,7 +78,9 @@ export function brevoKoppen(h: BrevoItem['Headers']): Koppen {
   const entries = Object.entries(h);
   if (entries.length > 200) afgekapt = true;
   for (const [naam, waarde] of entries.slice(0, 200)) {
-    const alle = (Array.isArray(waarde) ? waarde : [waarde]).filter((x): x is string => typeof x === 'string');
+    const ruwe: unknown[] = Array.isArray(waarde) ? waarde : [waarde];
+    const alle = ruwe.filter((x): x is string => typeof x === 'string');
+    if (alle.length !== ruwe.length) afgekapt = true; // een waarde die geen tekst is: niet stil weglaten
     if (alle.length > 50 || alle.some((x) => x.length > 16_000) || naam.length > 100) afgekapt = true;
     const lijst = alle.slice(0, 50).map((x) => x.slice(0, 16_000));
     const sleutel = naam.toLowerCase().slice(0, 100);
@@ -112,6 +119,19 @@ export function leesBrevoItem(item: BrevoItem, opts: BrevoOpties = {}, ontvangen
 /** De hele webhook-body. Een ongeldige body is een fout; een leeg `items` is gewoon niets. */
 export function leesBrevoWebhook(body: unknown, opts: BrevoOpties = {}, ontvangen = new Date()): InkomendBericht[] {
   if (!body || typeof body !== 'object' || !Array.isArray((body as { items?: unknown }).items)) throw new OntvangstFout('Geen geldige Brevo-webhook.');
-  const items = (body as { items: unknown[] }).items.slice(0, 50);
-  return items.filter((i): i is BrevoItem => Boolean(i) && typeof i === 'object').map((i) => leesBrevoItem(i, opts, ontvangen));
+  const items = (body as { items: unknown[] }).items.slice(0, 50).filter((i): i is BrevoItem => Boolean(i) && typeof i === 'object');
+  const berichten = items.map((i) => leesBrevoItem(i, opts, ontvangen));
+  if (opts.ruw !== undefined && dubbeleKopsleutels(opts.ruw, items)) for (const b of berichten) b.koppen?.set(AFGEKAPT, ['1']);
+  return berichten;
+}
+
+/**
+ * Staat "Authentication-Results" vaker als sleutel in de ruwe tekst dan na het inlezen, of zijn er
+ * escapes (\uXXXX) waardoor we dat niet zeker weten? Dan is er mogelijk een regel weggevallen.
+ */
+function dubbeleKopsleutels(ruw: string, items: BrevoItem[]): boolean {
+  if (/\\u[0-9a-f]{4}/i.test(ruw)) return true;
+  const inRuw = ruw.match(/"authentication-results"\s*:/gi)?.length ?? 0;
+  const ingelezen = items.reduce((n, i) => n + (i.Headers && typeof i.Headers === 'object' ? Object.keys(i.Headers).filter((k) => k.toLowerCase() === 'authentication-results').length : 0), 0);
+  return inRuw !== ingelezen;
 }

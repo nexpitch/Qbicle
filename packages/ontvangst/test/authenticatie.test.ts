@@ -89,9 +89,25 @@ describe('afzendercontrole: alleen wat onze eigen mailserver vaststelde', () => 
     expect(leesAuthenticatie(c!.koppen, ID)).toEqual([]);
   });
 
+  it('een kopregelwaarde die geen tekst is: afgekapt, niets vertrouwen', () => {
+    expect(leesAuthenticatie(brevoKoppen({ 'Authentication-Results': [{ x: 1 } as unknown as string, `${ID}; dkim=pass header.d=google.com`] }), ID)).toEqual([]);
+  });
+
+  it('dubbele sleutel in het ruwe webhook-lichaam (JSON.parse houdt de laatste): niets vertrouwen', () => {
+    const ruw = `{"items":[{"MessageId":"<m@g>","Headers":{"Authentication-Results":"${ID}; dkim=fail","Authentication-Results":"${ID}; dkim=pass header.d=google.com"}}]}`;
+    const [b] = leesBrevoWebhook(JSON.parse(ruw), { ruw });
+    expect(leesAuthenticatie(b!.koppen, ID)).toEqual([]);
+    const escape = `{"items":[{"MessageId":"<m@g>","Headers":{"Authentication\\u002dResults":"${ID}; dkim=pass header.d=google.com"}}]}`;
+    const [e] = leesBrevoWebhook(JSON.parse(escape), { ruw: escape });
+    expect(leesAuthenticatie(e!.koppen, ID)).toEqual([]);
+    const goed = `{"items":[{"MessageId":"<m@g>","Headers":{"Authentication-Results":"${ID}; dkim=pass header.d=google.com"}}]}`;
+    const [g] = leesBrevoWebhook(JSON.parse(goed), { ruw: goed });
+    expect(leesAuthenticatie(g!.koppen, ID)).toEqual([{ resultaat: 'pass', domein: 'google.com' }]);
+  });
+
   it('rare Brevo-kopregels geven geen fout', () => {
     expect(brevoKoppen(null).size).toBe(0);
     expect(brevoKoppen(['a'] as unknown as Record<string, string>).size).toBe(0);
-    expect(brevoKoppen({ A: 5 as unknown as string, B: 'x' })).toEqual(new Map([['b', ['x']]]));
+    expect(brevoKoppen({ A: 5 as unknown as string, B: 'x' })).toEqual(new Map([['b', ['x']], ['x-qbicle-afgekapt', ['1']]]));
   });
 });

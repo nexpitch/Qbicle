@@ -106,13 +106,25 @@ describe('DMARC-kaart in gewone taal', () => {
 });
 
 describe('vergrendeling van de rapportcontrole', () => {
-  it('staat in de broncode uit, en geen andere broncode zet hem om', async () => {
-    const { readFileSync, readdirSync } = await import('node:fs');
+  it('staat in de broncode uit, staat niet in de index, en geen code buiten de tests zet hem om', async () => {
+    const { readFileSync, readdirSync, statSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = join(import.meta.dirname, '../src');
-    expect(readFileSync(join(src, 'dmarc.ts'), 'utf8')).toContain('export const rapportControle = { liveGetest: false };');
-    for (const f of readdirSync(src).filter((x) => x.endsWith('.ts'))) {
-      expect(readFileSync(join(src, f), 'utf8')).not.toMatch(/rapportControle\.liveGetest\s*=/);
-    }
+    expect(readFileSync(join(src, 'rapportcontrole-slot.ts'), 'utf8')).toContain('export const rapportControle = { liveGetest: false };');
+    expect(readFileSync(join(src, 'index.ts'), 'utf8')).not.toContain('rapportcontrole-slot');
+    // Hele repo: apps, packages en scripts, behalve tests en node_modules.
+    const wortel = join(import.meta.dirname, '../../..');
+    const overslaan = new Set(['node_modules', 'test', 'tests', '.git', 'dist', 'build', 'coverage']);
+    const fout: string[] = [];
+    const loop = (dir: string) => {
+      for (const naam of readdirSync(dir)) {
+        if (overslaan.has(naam)) continue;
+        const pad = join(dir, naam);
+        if (statSync(pad).isDirectory()) loop(pad);
+        else if (/\.(ts|tsx|js|mjs)$/.test(naam) && /(rapportControle\.liveGetest|liveGetest)\s*=[^=]/.test(readFileSync(pad, 'utf8'))) fout.push(pad);
+      }
+    };
+    for (const d of ['apps', 'packages', 'scripts']) loop(join(wortel, d));
+    expect(fout).toEqual([]);
   });
 });
