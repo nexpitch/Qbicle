@@ -501,7 +501,7 @@ export async function completeSignup(
             EXISTS (SELECT 1 FROM subscription x WHERE x.organization_id = o.id) AS ever_sub
        FROM membership m JOIN organization o ON o.id = m.organization_id
       WHERE m.user_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND o.kind = $3
-        AND lower(btrim(o.name)) = lower(btrim($2))
+        AND lower(regexp_replace(btrim(o.name), '\\s+', ' ', 'g')) = lower(regexp_replace(btrim($2), '\\s+', ' ', 'g'))
       ORDER BY (SELECT max(at) FROM org_laatst_gebruikt g WHERE g.organization_id = o.id AND g.user_id = $1) DESC NULLS LAST,
                (SELECT count(*) FROM domain d WHERE d.organization_id = o.id) DESC, o.created_at DESC
       LIMIT 1`,
