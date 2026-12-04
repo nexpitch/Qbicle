@@ -243,9 +243,12 @@ function dmarcKaartGids(ctx: OplosContext, k: DmarcKaart, zone: string): OplosGi
     waarschuwingen:
       k.soort === 'meekijken-aanzetten'
         ? ['Er verandert niets aan jullie mail. Het beleid blijft hetzelfde; alleen het adres van Qbicle komt erbij.']
-        : k.naar === 2
-          ? ['Gaat dit een paar weken goed, dan laten we weten wanneer de laatste stap (nepmail weigeren) kan.']
-          : [],
+        : [
+            // Voor de IT-partner (staat onder Technisch en in de doorstuurtekst): rapporten komen van
+            // buiten en kunnen nagemaakt zijn, dus zeggen we wat we zagen en laten we een eigen blik toe.
+            'Voor de IT-partner: Qbicle zag minstens twee weken DMARC-rapporten van minstens twee partijen waarin alle eigen mail door SPF of DKIM kwam. Kijk bij twijfel mee op de pagina Mail namens jou in Qbicle.',
+            ...(k.naar === 2 ? ['Gaat dit een paar weken goed, dan laten we weten wanneer de laatste stap (nepmail weigeren) kan.'] : []),
+          ],
   });
 }
 

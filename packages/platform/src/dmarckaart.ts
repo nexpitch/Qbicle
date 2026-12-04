@@ -39,12 +39,20 @@ export interface DmarcKaart {
 
 interface Afzender {
   naam: string;
+  /** 'onbekend': de naam is een servernaam die de afzender zelf kiest; nooit als merk tonen. */
+  soort: string;
   status: 'in_orde' | 'instellen' | 'vraag' | 'nep';
 }
 
+/**
+ * Rapporten komen van buiten en kunnen nagemaakt zijn (het adres staat openbaar in het record).
+ * Daarom zeggen we pas "kan veilig" als ze van minstens zoveel verschillende partijen komen.
+ */
+export const MIN_RAPPORTEURS = 2;
+
 const opsomming = (namen: string[]) => (namen.length <= 1 ? (namen[0] ?? '') : `${namen.slice(0, -1).join(', ')} en ${namen.at(-1)}`);
 
-export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[] }): DmarcKaart | null {
+export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[]; aantalRapporteurs?: number }): DmarcKaart | null {
   const { domein, plan } = d;
   if (plan.stap === null) return null;
   const record = plan.volgende ? { naam: plan.volgende.naam, waarde: plan.volgende.record } : null;
@@ -69,6 +77,7 @@ export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[
 
   if (plan.stap === 3) {
     if (!instellen.length) return null;
+    if (instellen.some((a) => a.soort === 'onbekend')) return onbekendInstellen(basis, domein);
     const namen = opsomming(instellen.map((a) => a.naam));
     return {
       ...basis,
@@ -80,6 +89,18 @@ export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[
   }
 
   if (vragen.length) {
+    // Een onbekende server noemen we niet bij zijn naam: die kiest de afzender zelf, en een
+    // vertrouwd klinkende naam ("exact-facturen.nl") mag de klant niet tot "ja, van ons" verleiden.
+    if (vragen.some((a) => a.soort === 'onbekend')) {
+      return {
+        ...basis,
+        soort: 'vraag',
+        titel: `Er gaat mail namens ${domein} via een server die we niet kennen`,
+        zin: 'Dat kan een dienst van jullie zijn, of iemand die zich voordoet als jullie. Kijk het na, twijfel je, vraag het dan je IT-partner.',
+        forWho: 'zelf',
+        naarPagina: true,
+      };
+    }
     const een = vragen.length === 1;
     return {
       ...basis,
@@ -94,6 +115,7 @@ export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[
   }
 
   if (instellen.length) {
+    if (instellen.some((a) => a.soort === 'onbekend')) return onbekendInstellen(basis, domein);
     const namen = opsomming(instellen.map((a) => a.naam));
     return {
       ...basis,
@@ -104,7 +126,7 @@ export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[
     };
   }
 
-  if (plan.klaar && record && plan.volgende) {
+  if (plan.klaar && record && plan.volgende && (d.aantalRapporteurs ?? 0) >= MIN_RAPPORTEURS) {
     const naar = plan.volgende.naar;
     const dagen = Math.max(plan.dagenGekeken, WACHTDAGEN);
     const titel =
@@ -131,10 +153,24 @@ export function dmarcKaart(d: { domein: string; plan: Plan; afzenders: Afzender[
     zin:
       plan.stap === 1 && plan.stand === 'unk'
         ? 'De eerste gegevens komen meestal binnen een paar dagen binnen. Daarna laten we weten wanneer de volgende stap veilig kan.'
-        : plan.dagenNog > 0
+        : plan.klaar
+          ? 'Tot nu toe komt alle eigen mail goed aan. We wachten nog op gegevens van een tweede mailpartij, zodat we het zeker weten.'
+          : plan.dagenNog > 0
           ? `Over ${plan.dagenNog === 1 ? 'één dag' : `${plan.dagenNog} dagen`} laten we weten of de volgende stap veilig kan.`
           : 'We laten het weten zodra de volgende stap veilig kan.',
     forWho: 'zelf',
     info: true,
+  };
+}
+
+/** Jullie zeiden "van ons" over een server die we niet kennen: eerst laten nagaan, niet blind instellen. */
+function onbekendInstellen(basis: Omit<DmarcKaart, 'soort' | 'titel' | 'zin'>, domein: string): DmarcKaart {
+  return {
+    ...basis,
+    soort: 'instellen',
+    titel: `Laat een onbekende server voor ${domein} nakijken`,
+    zin: 'Jullie gaven aan dat deze server van jullie is, maar we kennen hem niet. Laat je IT-partner nagaan of dat klopt voordat hij wordt ingesteld.',
+    forWho: 'it-partner',
+    naarPagina: true,
   };
 }

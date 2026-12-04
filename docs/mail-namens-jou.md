@@ -53,6 +53,12 @@ De klant leest nooit zelf rapporten: "wij regelen de techniek". De actie "DMARC 
   controle-opdracht voor de klant; de voorwaarde voor de IT-partner staat onder "Technisch" en in
   de doorstuurtekst.
 - Vakterm in klanttekst alleen onder "Technisch" (`OplosGids.technisch`).
+- Rapporten komen van buiten en kunnen nagemaakt zijn (ons adres staat openbaar in het record).
+  Daarom: begindatums vóór het aanmaken van ons adres of in de toekomst tellen niet mee voor de
+  wachttijd, "kan veilig" pas met rapporten van minstens twee partijen, en voor de IT-partner staat
+  onder Technisch wat we zagen. Een onbekende server noemen we nooit bij zijn (zelfgekozen) naam.
+- De kaart leest de DNS live: hooguit 2 seconden, 5 minuten bewaard, parallel per domein.
+- Nog te doen: de afzender van rapportmail controleren (SPF/DKIM van de rapporteur via Brevo).
 
 ## DKIM-namen uit de rapporten
 

@@ -26,6 +26,7 @@ import { PlatformError } from './errors.ts';
 import { ontvangstAan, ontvangstAdres, registreerVerwerker, type VerwerkerContext, type VerwerkResultaat } from './ontvangst.ts';
 import { authorize } from './organizations.ts';
 import { bewaarDkimSelectors, dkimNamenVan, type DkimNaam } from './dkimselector.ts';
+import { dmarcKaart, type DmarcKaart } from './dmarckaart.ts';
 
 /**
  * Mail namens jou (DMARC). Zie docs/mail-namens-jou.md.
@@ -263,6 +264,8 @@ export interface DomeinDmarc {
   berichten: number;
   rapporten: number;
   rapporteurs: string[];
+  /** Zoveel verschillende partijen stuurden rapporten (voor "kan veilig" minstens twee). */
+  aantalRapporteurs: number;
   laatsteRapport: Date | null;
   /**
    * Handtekening (DKIM): uitkomst van de laatste controle en de extra namen die we kennen
@@ -278,6 +281,47 @@ export interface MailNamensJou {
   /** Het ene getal: onbekende afzenders deze week, over alle bevestigde domeinen. */
   onbekendDezeWeek: number;
   meetdagen: number;
+}
+
+/** Wanneer het ontvangstadres van de organisatie van domein $1 is aangemaakt (SQL-deel). */
+const ADRES_SINDS = `(SELECT oa.aangemaakt_at FROM ontvangst_adres oa JOIN domain dd ON dd.organization_id = oa.organization_id WHERE dd.id = $1 AND oa.dienst = 'dmarc')`;
+
+/**
+ * De DMARC-kaart van één domein voor dashboard en assetpagina (zie dmarckaart.ts). De DNS wordt
+ * live gelezen, dus: kort bewaard, en na `timeoutMs` geven we op (null = de gewone tekst; niet
+ * gecontroleerd is nooit "in orde"). Een antwoord op "is dit van jullie?" wist de bewaarde kaart.
+ */
+const kaartCache = new Map<string, { at: number; kaart: DmarcKaart | null }>();
+const KAART_CACHE_MS = 5 * 60_000;
+export async function dmarcKaartVanDomein(
+  p: Pick<Platform, 'pool' | 'dns'>,
+  d: { id: string; name: string; bevestigd: boolean },
+  onsAdres: string,
+  timeoutMs = 2000,
+): Promise<DmarcKaart | null> {
+  const sleutel = `${d.id}:${onsAdres}`;
+  const hit = kaartCache.get(sleutel);
+  if (hit && Date.now() - hit.at < KAART_CACHE_MS) return hit.kaart;
+  let timer: NodeJS.Timeout | undefined;
+  const opgegeven = new Promise<'timeout'>((klaar) => {
+    timer = setTimeout(() => klaar('timeout'), timeoutMs);
+  });
+  try {
+    const uit = await Promise.race([domeinDmarc(p, d, onsAdres), opgegeven]);
+    if (uit === 'timeout') return null;
+    const kaart = dmarcKaart(uit);
+    // Niet gecontroleerd (DNS gaf geen antwoord) bewaren we niet: volgende keer opnieuw proberen.
+    if (uit.plan.stap !== null) kaartCache.set(sleutel, { at: Date.now(), kaart });
+    return kaart;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Voor tests en na een antwoord van de klant. */
+export function vergeetDmarcKaart(domainId?: string): void {
+  if (!domainId) return kaartCache.clear();
+  for (const k of kaartCache.keys()) if (k.startsWith(`${domainId}:`)) kaartCache.delete(k);
 }
 
 async function dmarcRecords(p: Pick<Platform, 'dns'>, domein: string): Promise<{ status: 'ok'; records: string[] } | { status: 'mislukt' }> {
@@ -311,11 +355,15 @@ export async function getMailNamensJou(p: Platform, userId: string, organisatieI
 export async function domeinDmarc(p: Pick<Platform, 'pool' | 'dns'>, d: { id: string; name: string; bevestigd: boolean }, onsAdres: string | null): Promise<DomeinDmarc> {
   const [dns, stats, afz, dkimNamen, dkimRun] = await Promise.all([
     dmarcRecords(p, d.name),
-    one<{ eerste: Date | null; laatste: Date | null; rapporten: number; rapporteurs: string[] | null }>(
+    // Rapporten komen van buiten en kunnen nagemaakt zijn: een begindatum vóór ons adres bestond,
+    // of in de toekomst, telt niet mee voor hoe lang we al meekijken.
+    one<{ eerste: Date | null; laatste: Date | null; rapporten: number; rapporteurs: string[] | null; aantal_rapporteurs: number }>(
       p.pool,
-      `SELECT min(begin_at) AS eerste, max(eind_at) AS laatste, count(*)::int AS rapporten,
-              (array_agg(DISTINCT rapporteur))[1:5] AS rapporteurs
-         FROM dmarc_rapport WHERE domain_id = $1`,
+      `SELECT greatest(min(r.begin_at) FILTER (WHERE r.begin_at <= now()), ${ADRES_SINDS}) AS eerste,
+              max(r.eind_at) AS laatste, count(*)::int AS rapporten,
+              (array_agg(DISTINCT r.rapporteur))[1:5] AS rapporteurs,
+              count(DISTINCT r.rapporteur)::int AS aantal_rapporteurs
+         FROM dmarc_rapport r WHERE r.domain_id = $1`,
       [d.id],
     ),
     many<{ sleutel: string; naam: string; soort: AfzenderSoort; bekend: boolean; oordeel: Oordeel | null; eerst_gezien: Date; aantal: number; geslaagd: number; geweigerd: number; in_spam: number; week_mis: number; ips: string[] }>(
@@ -349,8 +397,8 @@ export async function domeinDmarc(p: Pick<Platform, 'pool' | 'dns'>, d: { id: st
   const sinds = p_nu
     ? await one<{ sinds: Date | null }>(
         p.pool,
-        `SELECT min(begin_at) AS sinds FROM dmarc_rapport WHERE domain_id = $1 AND beleid_p = $2
-            AND begin_at > coalesce((SELECT max(eind_at) FROM dmarc_rapport WHERE domain_id = $1 AND beleid_p IS DISTINCT FROM $2), '-infinity')`,
+        `SELECT greatest(min(r.begin_at) FILTER (WHERE r.begin_at <= now()), ${ADRES_SINDS}) AS sinds FROM dmarc_rapport r WHERE r.domain_id = $1 AND r.beleid_p = $2
+            AND r.begin_at > coalesce((SELECT max(eind_at) FROM dmarc_rapport WHERE domain_id = $1 AND beleid_p IS DISTINCT FROM $2), '-infinity')`,
         [d.id, p_nu],
       )
     : undefined;
@@ -371,6 +419,7 @@ export async function domeinDmarc(p: Pick<Platform, 'pool' | 'dns'>, d: { id: st
     berichten: afz.reduce((s, a) => s + a.aantal, 0),
     rapporten: stats?.rapporten ?? 0,
     rapporteurs: stats?.rapporteurs ?? [],
+    aantalRapporteurs: stats?.aantal_rapporteurs ?? 0,
     laatsteRapport: stats?.laatste ?? null,
     dkim: {
       stand: dkimRun?.outcome === 'ok' || dkimRun?.outcome === 'finding' ? 'gevonden' : dkimRun?.outcome === 'unknown' ? 'onbekend' : 'niet_gecontroleerd',
@@ -392,6 +441,7 @@ export async function beoordeelAfzender(p: Platform, actor: Actor & { userId: st
     [organisatieId, domainId, sleutel, oordeel, actor.userId],
   );
   if (!r.rowCount) throw new PlatformError('niet_gevonden', 'Deze afzender kennen we niet.');
+  vergeetDmarcKaart(domainId);
   await audit(p.pool, actor, { organizationId: organisatieId, action: 'dmarc.afzender_beoordeeld', subject: domainId, detail: { sleutel, oordeel } });
 }
 

@@ -5,13 +5,13 @@ import { dmarcKaart } from '../src/dmarckaart.ts';
 const ONS = 'dmarc-abc@rapport.qbicle.nl';
 const nu = new Date('2026-12-20T12:00:00Z');
 const dagen = (n: number) => new Date(nu.getTime() - n * 86_400_000);
-const afzender = (naam: string, aantal: number, geslaagd: number, oordeel: AfzenderStand['oordeel'] = null): AfzenderStand => ({
-  sleutel: naam.toLowerCase(), naam, soort: 'nieuwsbrief', bekend: true, aantal, geslaagd, oordeel, eerstGezien: dagen(20), instellen: null,
+const afzender = (naam: string, aantal: number, geslaagd: number, oordeel: AfzenderStand['oordeel'] = null, soort: AfzenderStand['soort'] = 'nieuwsbrief'): AfzenderStand => ({
+  sleutel: naam.toLowerCase(), naam, soort, bekend: true, aantal, geslaagd, oordeel, eerstGezien: dagen(20), instellen: null,
 });
 
-function kaart(record: string, eerste: Date | null, afz: AfzenderStand[] = []) {
+function kaart(record: string, eerste: Date | null, afz: AfzenderStand[] = [], aantalRapporteurs = 2) {
   const plan = maakPlan({ domein: 'bakkerij.nl', dns: { status: 'ok', records: [record] }, onsAdres: ONS, eersteRapport: eerste, beleidSinds: null, afzenders: afz, nu });
-  return dmarcKaart({ domein: 'bakkerij.nl', plan, afzenders: afz.map((a) => ({ naam: a.naam, status: a.geslaagd / a.aantal >= 0.98 ? 'in_orde' : a.oordeel === 'van_ons' ? 'instellen' : 'vraag' })) });
+  return dmarcKaart({ domein: 'bakkerij.nl', plan, aantalRapporteurs, afzenders: afz.map((a) => ({ naam: a.naam, soort: a.soort, status: a.geslaagd / a.aantal >= 0.98 ? 'in_orde' : a.oordeel === 'van_ons' ? 'instellen' : 'vraag' })) });
 }
 
 /** Wat de klant leest: geen vaktermen (Erik 4-12-2026). */
@@ -54,6 +54,22 @@ describe('DMARC-kaart in gewone taal', () => {
     expect(k.record!.waarde).toBe(`v=DMARC1; p=quarantine; rua=mailto:${ONS}`);
     expect(k.zin).toMatch(/20 dagen meegekeken/);
     expect(`${k.titel} ${k.zin}`).not.toMatch(JARGON);
+  });
+
+  it('rapporten van maar één partij (kunnen nagemaakt zijn): nog geen "kan veilig"', () => {
+    const k = kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(20), [afzender('Microsoft 365', 500, 500)], 1)!;
+    expect(k).toMatchObject({ soort: 'wacht', record: null });
+    expect(k.zin).toMatch(/tweede mailpartij/);
+  });
+
+  it('onbekende server: nooit bij zijn zelfgekozen naam, en niet blind laten instellen', () => {
+    const v = kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(20), [afzender('exact-facturen.nl', 100, 0, null, 'onbekend')])!;
+    expect(v.soort).toBe('vraag');
+    expect(`${v.titel} ${v.zin}`).not.toContain('exact-facturen.nl');
+    expect(v.zin).toMatch(/voordoet als jullie/);
+    const i = kaart(`v=DMARC1; p=none; rua=mailto:${ONS}`, dagen(20), [afzender('exact-facturen.nl', 100, 0, 'van_ons', 'onbekend')])!;
+    expect(i).toMatchObject({ soort: 'instellen', titel: 'Laat een onbekende server voor bakkerij.nl nakijken' });
+    expect(i.zin).not.toContain('exact-facturen.nl');
   });
 
   it('volledig beschermd of niet gecontroleerd: geen kaart', () => {

@@ -27,8 +27,7 @@ import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { notFound } from './errors.ts';
 import { platformKeuzeUit, websitePlatform, type PlatformKeuze, type WebsitePlatform } from './websiteplatform.ts';
 import { authorize, isUuid } from './organizations.ts';
-import { dmarcAan, domeinDmarc } from './dmarc.ts';
-import { dmarcKaart } from './dmarckaart.ts';
+import { dmarcAan, dmarcKaartVanDomein } from './dmarc.ts';
 import { ontvangstAan, zoekOntvangstAdres } from './ontvangst.ts';
 import { bepaalKritiek, hostVan, scoreContextAan, systeemAdressen, type KritiekReden } from './bedrijfscontext.ts';
 
@@ -1617,11 +1616,8 @@ async function dmarcActieUitControle(
     'SELECT id, name::text AS name, verified_at IS NOT NULL AS bevestigd FROM domain WHERE organization_id = $1 AND id = ANY($2::uuid[]) ORDER BY name',
     [organizationId, [...domeinIds]],
   );
-  const kaarten = [];
-  for (const d of doms) {
-    const k = dmarcKaart(await domeinDmarc({ pool: p.pool, dns }, d, adres.adres));
-    if (k) kaarten.push(k);
-  }
+  // Parallel en met een harde tijdgrens: een trage nameserver mag het dashboard niet ophouden.
+  const kaarten = (await Promise.all(doms.map((d) => dmarcKaartVanDomein({ pool: p.pool, dns }, d, adres.adres)))).filter((k) => k !== null);
   // Niet gecontroleerd bij één van de domeinen: dan de gewone tekst (nooit "in orde").
   if (!kaarten.length || kaarten.length < doms.length) return;
   const volgorde = ['vraag', 'instellen', 'kan', 'meekijken-aanzetten', 'wacht'] as const;

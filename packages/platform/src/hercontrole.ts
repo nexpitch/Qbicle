@@ -8,9 +8,8 @@ import { describeDnsHost, systemHostLookup, type HostLookup } from './dnshost.ts
 import { instructionsFor } from './domains.ts';
 import { notFound, PlatformError } from './errors.ts';
 import { authorize, isUuid } from './organizations.ts';
-import { dmarcAan, domeinDmarc } from './dmarc.ts';
-import { dmarcKaart } from './dmarckaart.ts';
-import { ontvangstAan, ontvangstAdres } from './ontvangst.ts';
+import { dmarcAan, dmarcKaartVanDomein } from './dmarc.ts';
+import { ontvangstAan, zoekOntvangstAdres } from './ontvangst.ts';
 import { kanHercontroleren, oplosGids, type OplosContext, type RapportAdres, type OplosGids } from './oplossen.ts';
 import { hit, LIMITS } from './ratelimit.ts';
 
@@ -412,10 +411,12 @@ async function dmarcContext(
 ): Promise<OplosContext['dmarc']> {
   if (!dmarcAan() || !ontvangstAan() || !a.domain_id || !a.domain_name || a.domain_name === DEMO_DOMAIN) return null;
   if (!acties.some((x) => x === 'dmarc-instellen' || x === 'dmarc-aanscherpen')) return null;
-  const adres = await ontvangstAdres(p.pool, organizationId, 'dmarc');
+  // Alleen opzoeken: een pagina bekijken maakt geen adres aan (dat gebeurt bij Mail namens jou).
+  const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
+  if (!adres) return null;
   if (!acties.includes('dmarc-aanscherpen')) return { onsAdres: adres.adres, kaart: null };
-  const d = await domeinDmarc(p, { id: a.domain_id, name: a.domain_name, bevestigd: a.verified }, adres.adres);
-  return { onsAdres: adres.adres, kaart: dmarcKaart(d) };
+  const kaart = await dmarcKaartVanDomein(p, { id: a.domain_id, name: a.domain_name, bevestigd: a.verified }, adres.adres);
+  return { onsAdres: adres.adres, kaart };
 }
 
 export async function getAssetOplossingen(
