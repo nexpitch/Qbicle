@@ -1,4 +1,5 @@
 import type { ForWho } from '@qbicle/score';
+import type { DmarcKaart } from './dmarckaart.ts';
 import { hoofddomein, mtaStsVoorstel } from '@qbicle/scanner';
 
 /**
@@ -79,6 +80,12 @@ export interface OplosGids {
   doorsturen: string;
   /** Het e-mailadres dat in de regel of het bestand staat, en waar de klant het wijzigt. */
   adres: GidsAdres | null;
+  /** Andere titel en zin dan de actie zelf (bijvoorbeeld uit de DMARC-controle van Qbicle). */
+  kop: { titel: string; waarom: string } | null;
+  /** Qbicle kijkt mee en er hoeft nu niets: alleen deze zin en eventueel een knop, geen stappen. */
+  wacht: { zin: string; naarPagina: 'mail-namens-jou' | null } | null;
+  /** Stappen en waarden alleen onder "Technisch": de klant stuurt het door, de IT-partner leest mee. */
+  technisch: boolean;
 }
 
 /**
@@ -127,6 +134,12 @@ export interface OplosContext {
   securityAdres?: RapportAdres | null;
   /** MX-records van het domein uit de laatste scan (voor het MTA-STS-beleid). */
   mxHosts?: string[];
+  /**
+   * Mail namens jou staat aan (QBICLE_DMARC + ontvangstadres): de rapporten gaan naar Qbicle en
+   * `kaart` is wat onze eigen controle zegt (null = niet gecontroleerd of geen DMARC-actie).
+   */
+  /** volgendeStapAan: alleen dan beloven we een seintje als de volgende stap veilig kan. */
+  dmarc?: { onsAdres: string; kaart: DmarcKaart | null; volgendeStapAan?: boolean } | null;
   now?: Date;
 }
 
@@ -178,8 +191,8 @@ function zelfOfIt(ctx: OplosContext): string {
     : 'Kun je zelf als je kunt inloggen bij het DNS-beheer van je domein. Anders stuur je het door naar je IT-partner.';
 }
 
-type Gids = Omit<OplosGids, 'doorsturen' | 'inlog' | 'regels' | 'wijzigingen' | 'headers' | 'bestand' | 'voorwaarde' | 'waarschuwingen' | 'wachten' | 'adres'> &
-  Partial<Pick<OplosGids, 'regels' | 'wijzigingen' | 'headers' | 'bestand' | 'voorwaarde' | 'waarschuwingen' | 'wachten' | 'adres'>>;
+type Optioneel = 'regels' | 'wijzigingen' | 'headers' | 'bestand' | 'voorwaarde' | 'waarschuwingen' | 'wachten' | 'adres' | 'kop' | 'wacht' | 'technisch';
+type Gids = Omit<OplosGids, 'doorsturen' | 'inlog' | Optioneel> & Partial<Pick<OplosGids, Optioneel>>;
 
 function af(ctx: OplosContext, g: Gids): OplosGids {
   const full: OplosGids = {
@@ -190,6 +203,9 @@ function af(ctx: OplosContext, g: Gids): OplosGids {
     voorwaarde: null,
     waarschuwingen: [],
     wachten: g.ingreep.startsWith('dns') || g.ingreep === 'instelling' ? DNS_WACHTEN : WEB_WACHTEN,
+    kop: null,
+    wacht: null,
+    technisch: false,
     ...g,
     inlog: g.ingreep.startsWith('dns') && ctx.dns ? { naam: ctx.dns.naam, url: ctx.dns.inlog } : null,
     adres: g.adres ?? null,
@@ -199,11 +215,50 @@ function af(ctx: OplosContext, g: Gids): OplosGids {
   return full;
 }
 
+/**
+ * De DMARC-kaart uit onze eigen controle (zie dmarckaart.ts) als uitleg. Bij "wacht", "vraag" en
+ * "instellen" geen stappen: alleen de zin en eventueel een knop naar Mail namens jou.
+ */
+function dmarcKaartGids(ctx: OplosContext, k: DmarcKaart, zone: string): OplosGids {
+  const kop = { titel: k.titel, waarom: k.zin };
+  if (!k.record) {
+    return af(ctx, {
+      ingreep: 'instelling',
+      wie: k.forWho,
+      wieTekst: '',
+      duur: '',
+      stappen: [],
+      kop,
+      wacht: { zin: k.zin, naarPagina: k.naarPagina ? 'mail-namens-jou' : null },
+    });
+  }
+  return af(ctx, {
+    ingreep: 'dns-aanpassen',
+    wie: 'it-partner',
+    wieTekst: 'Stuur dit naar wie je domein beheert. Zelf doen kan ook; de uitleg staat onder Technisch.',
+    duur: 'Ongeveer 5 minuten',
+    stappen: [...dnsStappen(ctx, 'TXT', true).slice(0, -1), `Vervang de waarde van de bestaande regel van type TXT op ${k.record.naam} door de waarde hieronder. Er mag maar één zo'n regel zijn. Sla op.`],
+    regels: [{ type: 'TXT', naam: k.record.naam, kort: korteNaam(k.record.naam, zone), waarde: k.record.waarde }],
+    kop,
+    technisch: true,
+    waarschuwingen:
+      k.soort === 'meekijken-aanzetten'
+        ? ['Er verandert niets aan jullie mail. Het beleid blijft hetzelfde; alleen het adres van Qbicle komt erbij.']
+        : [
+            // Voor de IT-partner (staat onder Technisch en in de doorstuurtekst): rapporten komen van
+            // buiten en kunnen nagemaakt zijn, dus zeggen we wat we zagen en laten we een eigen blik toe.
+            'Voor de IT-partner: in de DMARC-rapporten die Qbicle de afgelopen twee weken ontving, kwam alle eigen mail door SPF of DKIM. Kijk bij twijfel mee op de pagina Mail namens jou in Qbicle.',
+            ...(k.naar === 2 ? ['Gaat dit een paar weken goed, dan laten we weten wanneer de laatste stap (nepmail weigeren) kan.'] : []),
+          ],
+  });
+}
+
 export function doorstuurTekst(ctx: OplosContext, g: Omit<OplosGids, 'doorsturen'>): string {
   const regels = [
     `Hoi, kun je dit voor ons regelen voor ${hoofd(ctx)}?`,
     '',
-    ctx.titel,
+    g.kop?.titel ?? ctx.titel,
+    ...(g.kop ? [g.kop.waarom] : []),
     '',
     'Wat er moet gebeuren:',
     ...g.stappen.map((s, i) => `${i + 1}. ${s}`),
@@ -335,7 +390,9 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
       });
     }
     case 'dmarc-instellen': {
-      const regel: DnsRegel = { type: 'TXT', naam: dmarcNaam, kort: dmarcKort, waarde: `v=DMARC1; p=none; rua=${rua}` };
+      // Mail namens jou aan: de rapporten gaan naar Qbicle, wij lezen ze. De klant krijgt geen XML in zijn mailbox.
+      const ons = ctx.dmarc?.onsAdres;
+      const regel: DnsRegel = { type: 'TXT', naam: dmarcNaam, kort: dmarcKort, waarde: `v=DMARC1; p=none; rua=${ons ? `mailto:${ons}` : rua}` };
       const dubbel = findingKey === 'dmarc.multiple';
       return af(ctx, {
         ingreep: dubbel || findingKey === 'dmarc.syntax' ? 'dns-aanpassen' : 'dns-toevoegen',
@@ -348,8 +405,16 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
             ? [...dnsStappen(ctx, 'TXT', true).slice(0, -1), `De regel op ${dmarcNaam} klopt niet. Vervang de waarde door de waarde hieronder.`]
             : dnsStappen(ctx, 'TXT'),
         regels: [regel],
-        adres: dmarcAdres,
-        waarschuwingen: [
+        adres: ons ? null : dmarcAdres,
+        waarschuwingen: ons
+          ? [
+              'Er verandert niets aan jullie eigen mail. Wie er namens jullie mailt, komt bij Qbicle binnen; wij lezen het voor je.',
+              ctx.dmarc?.volgendeStapAan === true
+                ? 'Over ongeveer twee weken laten we weten of je de volgende stap veilig kunt zetten.'
+                : 'Op de pagina Mail namens jou zie je wie er namens jullie mailt. Je IT-partner bepaalt wanneer de volgende stap kan.',
+              ...subdomeinNotitie(ctx, 'DMARC'),
+            ]
+          : [
           'Dit is de meekijkstand (p=none): er verandert nog niets aan het afleveren van je mail. Je krijgt wel rapporten over wie er uit jullie naam mailt.',
           ...ruaNotitie,
           'Na 2 tot 4 weken kun je DMARC strenger zetten. Qbicle laat je zien wanneer.',
@@ -358,38 +423,44 @@ export function oplosGids(findingKey: string, actionKey: string, ctx: OplosConte
       });
     }
     case 'dmarc-aanscherpen': {
+      // Mail namens jou aan: onze eigen controle beslist. De klant leest nooit zelf rapporten.
+      const kaart = ctx.dmarc?.kaart;
+      if (kaart) return dmarcKaartGids(ctx, kaart, zone);
       const waar = `de TXT-regel op ${dmarcNaam}`;
-      const basis = {
-        ingreep: 'dns-aanpassen' as const,
-        wie: 'it-partner' as const,
-        wieTekst: 'Doe dit samen met je IT-partner: die kan in de rapporten zien of al je echte mail goed gaat.',
-        duur: 'Ongeveer 10 minuten',
-        stappen: dnsStappen(ctx, 'TXT', true),
-      };
       if (findingKey === 'dmarc.no_rua') {
         return af(ctx, {
-          ...basis,
+          ingreep: 'dns-aanpassen',
           wie: 'zelf',
           wieTekst: zelfOfIt(ctx),
           duur: 'Ongeveer 5 minuten',
+          stappen: dnsStappen(ctx, 'TXT', true),
           wijzigingen: [{ waar, van: 'v=DMARC1; p=…', naar: `v=DMARC1; p=…; rua=${rua}` }],
           adres: dmarcAdres,
           waarschuwingen: [`Laat p= staan zoals het is en voeg alleen ; rua=${rua} toe.`, ...ruaNotitie],
         });
       }
-      const voorwaarde =
-        'Doe dit alleen als de DMARC-rapporten van de afgelopen weken laten zien dat al jullie echte mail (ook nieuwsbrief, webshop en facturen) door SPF of DKIM komt. Anders belandt die mail in de spam.';
+      // Zonder onze eigen controle: de klant stuurt het door. De voorwaarde is voor de IT-partner
+      // en staat alleen onder "Technisch" en in de doorstuurtekst (Erik 4-12-2026).
+      const voorIt =
+        'Doe dit alleen als de DMARC-rapporten van de afgelopen weken laten zien dat alle echte mail (ook nieuwsbrief, webshop en facturen) door SPF of DKIM komt. Anders belandt die mail in de spam.';
+      const basis = {
+        ingreep: 'aanvragen' as const,
+        wie: 'it-partner' as const,
+        wieTekst: 'Stuur dit naar je IT-partner. Die kijkt eerst of al jullie eigen mail goed aankomt en zet het dan strenger.',
+        duur: 'Ongeveer 10 minuten voor je IT-partner',
+        stappen: dnsStappen(ctx, 'TXT', true),
+        technisch: true,
+      };
       if (findingKey === 'dmarc.partial') {
-        return af(ctx, { ...basis, voorwaarde, wijzigingen: [{ waar, van: 'pct=…', naar: '(weghalen, dan geldt het voor alle mail)' }] });
+        return af(ctx, { ...basis, wijzigingen: [{ waar, van: 'pct=…', naar: '(weghalen, dan geldt het voor alle mail)' }], waarschuwingen: [voorIt] });
       }
       if (findingKey === 'dmarc.sp_none') {
-        return af(ctx, { ...basis, voorwaarde, wijzigingen: [{ waar, van: 'sp=none', naar: 'sp=quarantine' }] });
+        return af(ctx, { ...basis, wijzigingen: [{ waar, van: 'sp=none', naar: 'sp=quarantine' }], waarschuwingen: [voorIt] });
       }
       return af(ctx, {
         ...basis,
-        voorwaarde,
         wijzigingen: [{ waar, van: 'p=none', naar: 'p=quarantine' }],
-        waarschuwingen: ['Eerst quarantine (verdachte mail naar de spam). Gaat dat een paar weken goed, dan kan p=reject (weigeren).'],
+        waarschuwingen: [voorIt, 'Eerst quarantine (verdachte mail naar de spam). Gaat dat een paar weken goed, dan kan p=reject (weigeren).'],
       });
     }
     case 'mta-sts-instellen':

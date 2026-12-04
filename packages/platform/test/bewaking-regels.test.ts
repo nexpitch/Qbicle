@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { signalenVoorAsset, uitgeverNietToegestaan, vergelijk } from '../src/bewaking-regels.ts';
+import { ctFeiten, signalenVoorAsset, uitgeverNietToegestaan, vergelijk, vergelijkVerzameling, type Feiten } from '../src/bewaking-regels.ts';
 import { bewakingStand } from '../src/bewaking.ts';
 
 const domein = { type: 'domein', value: 'voorbeeld.nl' };
@@ -55,6 +55,46 @@ describe('bewakingsregels', () => {
     const s = signalenVoorAsset(site, { 'web.headers': ['x-content-type-options'] }, [{ 'web.headers': ['strict-transport-security', 'x-content-type-options'] }]);
     expect(s[0]).toMatchObject({ ernst: 'warn' });
     expect(s[0]!.uitleg).toContain('strict-transport-security');
+  });
+});
+
+describe('certificaatlogboeken: een haperende bron is geen verandering (QB-055FD945)', () => {
+  const ct = (namen: string[]) => ({ namen, uitgevers: namen.length ? ["Let's Encrypt"] : [], recent: [] });
+
+  it('een lege lijst van het logboek is geen feit', () => {
+    expect(ctFeiten(ct([]))).toEqual({});
+    expect(ctFeiten(null)).toEqual({});
+    expect(ctFeiten(ct(['en.voorbeeld.nl']))).toEqual({ 'ct.namen': ['en.voorbeeld.nl'], 'ct.uitgevers': ["Let's Encrypt"] });
+  });
+
+  it('een naam is alleen nieuw als hij in geen enkele eerdere waarneming stond', () => {
+    expect(vergelijkVerzameling([['a.voorbeeld.nl'], ['a.voorbeeld.nl', 'en.voorbeeld.nl']], ['en.voorbeeld.nl'])).toBeNull();
+    expect(vergelijkVerzameling([['a.voorbeeld.nl'], ['en.voorbeeld.nl']], ['a.voorbeeld.nl', 'en.voorbeeld.nl'])).toBeNull();
+    expect(vergelijkVerzameling([['a.voorbeeld.nl']], ['a.voorbeeld.nl', 'shop.voorbeeld.nl'])).toEqual(['a.voorbeeld.nl']);
+    expect(vergelijkVerzameling([], ['shop.voorbeeld.nl'])).toBeNull();
+  });
+
+  it('het verloop van en.nexpitch.com op 2 en 3 december: geen enkel signaal', () => {
+    // Nieuwste eerst, zoals uit de database: afwisselend geen antwoord, een lege lijst (oude
+    // waarnemingen van vóór deze fix) en de echte lijst.
+    const en = { 'ct.namen': ['en.voorbeeld.nl'], 'ct.uitgevers': ["Let's Encrypt"] };
+    const leeg = { 'ct.namen': [], 'ct.uitgevers': [] };
+    const niets = {};
+    const eerder = [leeg, niets, niets, niets, niets, niets, leeg, leeg, en, niets, leeg, leeg, niets, niets, niets, en];
+    expect(signalenVoorAsset(domein, en, eerder)).toEqual([]);
+  });
+
+  it('een echt nieuwe naam geeft nog steeds een signaal, ook als het logboek tussendoor haperde', () => {
+    const eerder: Feiten[] = [{}, { 'ct.namen': [] }, { 'ct.namen': ['en.voorbeeld.nl'] }];
+    const s = signalenVoorAsset(domein, { 'ct.namen': ['en.voorbeeld.nl', 'shop.voorbeeld.nl'] }, eerder);
+    expect(s).toEqual([expect.objectContaining({ feit: 'ct.namen', ernst: 'warn', titel: 'Nieuw certificaat voor shop.voorbeeld.nl' })]);
+  });
+
+  it('checks die even niets gaven maken het venster niet leeg', () => {
+    // Zeven rondes zonder MX-antwoord, daarvoor steeds dezelfde MX: niets nieuws.
+    const mx = { 'mail.mx': ['mx.voorbeeld.nl'] };
+    const eerder = [{}, {}, {}, {}, {}, {}, {}, mx, mx];
+    expect(signalenVoorAsset(domein, mx, eerder)).toEqual([]);
   });
 });
 

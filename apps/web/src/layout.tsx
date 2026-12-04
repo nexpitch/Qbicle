@@ -4,6 +4,7 @@ import { poortscanAan } from '@qbicle/poortscan';
 import { shodanAan } from '@qbicle/shodan';
 import { backupAan, datalekAan, datalekAankondiging, datalekGratisAan, dmarcAan } from '@qbicle/platform';
 import { STATIC_VERSION } from './static-version.ts';
+import { ontwerpV08Aan } from './ontwerp.ts';
 
 const euroFmt = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' });
 const euroHeel = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -79,6 +80,8 @@ export function Layout(props: {
 }) {
   const { user, org } = props;
   const kq = kopQuery(org, props.partner);
+  // Ontwerp v0.8: klantomgeving (stap 1) en partnerportaal (stap 3), achter de vlag. Openbare pagina's nog niet.
+  const v08 = ontwerpV08Aan(org?.id ?? props.partner?.id);
   const link = (href: string, label: string, key: string, cls?: string) => (
     <a href={href} class={cls} aria-current={props.active === key ? 'page' : undefined}>
       {label}
@@ -93,6 +96,7 @@ export function Layout(props: {
         <link rel="icon" href="/static/icoon.png" />
         <link rel="stylesheet" href={`/static/app.css?v=${STATIC_VERSION}`} />
         <link rel="stylesheet" href={`/static/qbicle.css?v=${STATIC_VERSION}`} />
+        {v08 ? <link rel="stylesheet" href={`/static/v08.css?v=${STATIC_VERSION}`} /> : null}
         <script src={`/static/app.js?v=${STATIC_VERSION}`} defer></script>
         {props.refreshSeconds ? (
           <noscript>
@@ -100,11 +104,13 @@ export function Layout(props: {
           </noscript>
         ) : null}
       </head>
-      <body>
+      <body data-ontwerp={v08 ? 'v08' : undefined}>
         <KopContext.Provider value={kq}>
         <header class="top">
           <div class="top-in">
-            <a class="logo" href={user ? '/overzicht' : '/aanmelden'} aria-label="Qbicle, naar de start">
+            {/* In een organisatie blijft het logo in die organisatie: met twee of meer organisaties gaf
+                /overzicht anders het keuzescherm zonder menu (Erik 3-12: "het menu is weg"). */}
+            <a class="logo" href={user ? (org ? `/o/${org.id}/overzicht` : '/overzicht') : '/aanmelden'} aria-label="Qbicle, naar de start">
               <img src="/static/woordmerk.png" alt="Qbicle" width="104" height="44" />
             </a>
             {props.minimal ? null : user ? (
@@ -113,7 +119,6 @@ export function Layout(props: {
                 {org ? link(`/o/${org.id}/overzicht`, 'Overzicht', 'overzicht') : null}
                 {org ? link(`/o/${org.id}/acties`, 'Acties', 'acties') : null}
                 {org ? link(`/o/${org.id}/assets`, 'Assets', 'assets') : null}
-                {org ? link(`/o/${org.id}/domeinen`, 'Domeinen', 'domeinen') : null}
                 {org && process.env.QBICLE_CONNECTOR === 'aan' ? link(`/o/${org.id}/apparaten`, 'Apparaten', 'apparaten') : null}
                 {org?.systemen ? link(`/o/${org.id}/systemen`, 'Systemen', 'systemen') : null}
                 {org ? link(`/o/${org.id}/koppelingen`, 'Koppelingen', 'koppelingen') : null}
@@ -202,7 +207,7 @@ function TopHulp(props: { user?: PageUser | undefined; org?: NavOrg | undefined;
           </summary>
           <div class="profiel-menu">
             <p class="profiel-mail">{user.email}</p>
-            {org ? <a href={`/o/${org.id}/account`} aria-current={props.active === 'account' ? 'page' : undefined}>Account</a> : null}
+            {org ? <a href={`/o/${org.id}/account`} aria-current={props.active === 'account' ? 'page' : undefined}>Account, abonnement en facturen</a> : null}
             {org ? <a href={`/o/${org.id}/stand`} aria-current={props.active === 'stand' ? 'page' : undefined}>Mijn stand (pdf)</a> : null}
             {org ? <a href={`/o/${org.id}/meldingen#mail`}>Mail bij meldingen</a> : null}
             <a href="/overzicht">Andere organisatie</a>

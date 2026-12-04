@@ -2,20 +2,26 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { InkomendBericht } from '@qbicle/ontvangst';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   addDomain,
   beoordeelAfzender,
   createOrganization,
+  getAssetOplossingen,
+  getDashboard,
   getMailNamensJou,
   leesAdres,
   ontvangstAdres,
   registreerDmarc,
   registreerVerwerker,
+  vergeetDmarcKaart,
+  dmarcKaartVanDomein,
+  dmarcVolgendeStapAan,
   verwerkInkomend,
   verwijderVerwerker,
   vernieuwOntvangstAdres,
 } from '../src/index.ts';
+import { dmarcTestStand } from '../src/dmarc-teststand.ts';
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 
@@ -51,6 +57,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
   beforeAll(async () => {
     process.env.QBICLE_ONTVANGST = 'aan';
     process.env.QBICLE_DMARC = 'aan';
+    dmarcTestStand.volgendeStapLos = true;
     p = await createTestPlatform();
     p.ptr = async (ip) => (ip === '209.85.220.41' ? ['mail-sor-f41.google.com.'] : []);
     registreerDmarc();
@@ -62,6 +69,7 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
   });
   afterAll(async () => {
     process.env = env;
+    dmarcTestStand.volgendeStapLos = false;
     await p?.close();
   });
   beforeEach(() => p.mailer.sent.splice(0));
@@ -151,6 +159,141 @@ describe.skipIf(!hasDb)('Mail namens jou: rapporten ontvangen en verwerken', () 
     const log = await p.pool.query(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'dmarc.afzender_beoordeeld'`);
     expect(log.rows[0].n).toBe(2);
     await expect(beoordeelAfzender(p, u, org, d.domainId, 'bestaat-niet', 'van_ons')).rejects.toThrow();
+  });
+
+  it('de DMARC-actie volgt onze eigen controle: de klant leest nooit zelf rapporten', async () => {
+    const d = (await getMailNamensJou(p, u.userId, org)).domeinen[0]!;
+    const asset = (
+      await p.pool.query(
+        `INSERT INTO asset (organization_id, domain_id, type, value, source, visibility) VALUES ($1, $2, 'domein', 'bakkerij-jan.nl', 'dns', 'primair') RETURNING id`,
+        [org, d.domainId],
+      )
+    ).rows[0].id as string;
+    const finding = (
+      await p.pool.query(
+        `INSERT INTO finding (asset_id, check_key, finding_key, fingerprint, certainty, title, detail, first_seen, last_seen)
+         VALUES ($1, 'mail.dmarc', 'dmarc.p_none', 'fp-dmarc-p-none', 'vastgesteld', 'DMARC staat alleen op meekijken', '', now(), now()) RETURNING id`,
+        [asset],
+      )
+    ).rows[0].id as string;
+    const actie = async () => (await getDashboard(p, u.userId, org, undefined, { metDmarcKaart: true })).actions.find((a) => a.key === 'dmarc-aanscherpen')!;
+    const gids = async () => (await getAssetOplossingen(p, u.userId, org, asset, { metDmarcKaart: true })).perBevinding.get(finding)!.gids!;
+
+    // Rapporten met een begindatum van vóór ons adres tellen niet mee (nagemaakt?): het adres bestaat
+    // in deze test pas net, dus eerst terugzetten alsof de klant het drie weken geleden instelde.
+    await p.pool.query(`UPDATE ontvangst_adres SET aangemaakt_at = now() - interval '21 days' WHERE organization_id = $1`, [org]);
+    // Idem het ontvangstmoment (de wachttijd telt vanaf wanneer wij rapporten echt ontvingen).
+    await p.pool.query(`UPDATE dmarc_rapport SET ontvangen_at = eind_at WHERE organization_id = $1`, [org]);
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = 'aan';
+    vergeetDmarcKaart();
+
+    // Mailchimp is van jullie maar nog niet goed: eerst laten instellen, geen volgende stap.
+    expect(await actie()).toMatchObject({ title: 'Laat Mailchimp goed instellen voor bakkerij-jan.nl', forWho: 'it-partner' });
+    const g1 = await gids();
+    expect(g1.wacht).toMatchObject({ naarPagina: 'mail-namens-jou' });
+    expect(g1.stappen).toEqual([]);
+
+    // Mailchimp blijkt niet van jullie: alles klopt, maar de rapporten komen van één partij. Nog wachten.
+    await beoordeelAfzender(p, u, org, d.domainId, 'mailchimp', 'niet_van_ons');
+    expect(await actie()).toMatchObject({ title: 'Wij kijken mee met de mail van bakkerij-jan.nl', level: 'info' });
+
+    // Een tweede partij bevestigt het: de volgende stap kan veilig.
+    await verwerkInkomend(p, bericht(adres, rapport('ms-1', Date.now() - 3 * DAG, (x) => x.replace('<org_name>google.com</org_name>', '<org_name>Outlook.com</org_name>'))));
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Zet nepmail uit naam van bakkerij-jan.nl in de spam');
+    // Zonder optie (API, export, cron): geen live DNS en de gewone kaart.
+    vergeetDmarcKaart();
+    const dnsSpion = vi.spyOn(p.dns, 'resolveTxt');
+    const zonderOptie = (await getDashboard(p, u.userId, org)).actions.find((a) => a.key === 'dmarc-aanscherpen')!;
+    expect(zonderOptie.title).toBe('Laat nepmail uit jouw naam tegenhouden');
+    // Idem een asset zonder optie (de assistent): geen live DNS, geen kaart.
+    const assetZonder = (await getAssetOplossingen(p, u.userId, org, asset)).perBevinding.get(finding)!.gids!;
+    expect(assetZonder.regels.some((r) => r.naam === '_dmarc.bakkerij-jan.nl' && /p=quarantine/.test(r.waarde))).toBe(false);
+    expect(dnsSpion).not.toHaveBeenCalled();
+    dnsSpion.mockRestore();
+    // "Kan veilig" uit (standaard): de gewone kaart, waarin de IT-partner zelf meekijkt.
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = '';
+    vergeetDmarcKaart();
+    expect((await actie()).title).toBe('Laat nepmail uit jouw naam tegenhouden');
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = 'aan';
+    vergeetDmarcKaart();
+    const g2 = await gids();
+    expect(g2.wacht).toBeNull();
+    expect(g2.voorwaarde).toBeNull();
+    expect(g2.regels[0]).toMatchObject({ naam: '_dmarc.bakkerij-jan.nl', waarde: `v=DMARC1; p=quarantine; rua=mailto:${adres}` });
+
+    // Net op quarantine gezet: wij kijken mee, ter info, zonder knop.
+    p.dns.set('_dmarc.bakkerij-jan.nl', [`v=DMARC1; p=quarantine; rua=mailto:${adres}`]);
+    await verwerkInkomend(p, bericht(adres, rapport('r-q', Date.now(), (x) => x.replace(/<p>none<\/p>/, '<p>quarantine</p>'))));
+    vergeetDmarcKaart();
+    expect(await actie()).toMatchObject({ title: 'Wij kijken mee met de mail van bakkerij-jan.nl', level: 'info' });
+    expect((await gids()).wacht).toMatchObject({ naarPagina: null });
+    // Zolang we rapporten niet vertrouwen (vlag uit): geen "wij kijken mee" (we beloven geen bericht
+    // dat nooit komt) maar de gewone kaart met stappen voor de IT-partner, op het eigen niveau.
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = '';
+    vergeetDmarcKaart();
+    const zonder = await actie();
+    expect(zonder.title).toBe('Laat nepmail uit jouw naam tegenhouden');
+    expect(zonder.level).not.toBe('info');
+    // Buiten de tests is "kan veilig" hard uit tot de rapportmail gecontroleerd wordt.
+    dmarcTestStand.volgendeStapLos = false;
+    expect(dmarcVolgendeStapAan({ QBICLE_DMARC_VOLGENDE_STAP: 'aan', VITEST: 'true' })).toBe(false);
+    dmarcTestStand.volgendeStapLos = true;
+    // Rapport over een periode in de toekomst (of veel te lang): niet opgeslagen, telt nergens mee.
+    const rijenVoor = (await p.pool.query('SELECT count(*)::int AS n FROM dmarc_rij')).rows[0].n as number;
+    await verwerkInkomend(p, bericht(adres, rapport('r-2099', Date.UTC(2099, 0, 1))));
+    expect((await p.pool.query("SELECT count(*)::int AS n FROM dmarc_rapport WHERE rapport_id = 'r-2099'")).rows[0].n).toBe(0);
+    expect((await p.pool.query('SELECT count(*)::int AS n FROM dmarc_rij')).rows[0].n).toBe(rijenVoor);
+    process.env.QBICLE_DMARC_VOLGENDE_STAP = 'aan';
+    vergeetDmarcKaart();
+
+    // Vlag uit: de gewone tekst, zonder vaktermen en zonder controle-opdracht voor de klant.
+    process.env.QBICLE_DMARC = '';
+    expect((await actie()).title).toBe('Laat nepmail uit jouw naam tegenhouden');
+    const g3 = await gids();
+    expect(g3).toMatchObject({ technisch: true, voorwaarde: null, wacht: null });
+    process.env.QBICLE_DMARC = 'aan';
+
+    // Een assetpagina bekijken maakt geen ontvangstadres aan.
+    const org2 = (await createOrganization(p, u, { name: 'Bakkerij Twee', kind: 'klant' })).id;
+    const d2 = await addDomain(p, u, org2, { name: 'bakkerij-twee.nl' });
+    await p.pool.query("UPDATE domain SET verified_at = now(), verification_method = 'dns-txt' WHERE id = $1", [d2.id]);
+    const a2 = (await p.pool.query(`INSERT INTO asset (organization_id, domain_id, type, value, source, visibility) VALUES ($1, $2, 'domein', 'bakkerij-twee.nl', 'dns', 'primair') RETURNING id`, [org2, d2.id])).rows[0].id as string;
+    const f2 = (await p.pool.query(`INSERT INTO finding (asset_id, check_key, finding_key, fingerprint, certainty, title, detail, first_seen, last_seen) VALUES ($1, 'mail.dmarc', 'dmarc.missing', 'fp-dmarc-2', 'vastgesteld', 'DMARC staat niet aan', '', now(), now()) RETURNING id`, [a2])).rows[0].id as string;
+    const g4 = (await getAssetOplossingen(p, u.userId, org2, a2, { metDmarcKaart: true })).perBevinding.get(f2)!.gids!;
+    expect(g4.regels[0]!.waarde).not.toContain('rapport.qbicle.nl');
+    expect((await p.pool.query('SELECT count(*)::int AS n FROM ontvangst_adres WHERE organization_id = $1', [org2])).rows[0].n).toBe(0);
+
+    // Adres al weken oud maar nog geen enkel rapport: niet "alle mail komt goed aan" (niets gemeten).
+    const adres2 = (await ontvangstAdres(p.pool, org2, 'dmarc')).adres;
+    await p.pool.query(`UPDATE ontvangst_adres SET aangemaakt_at = now() - interval '30 days' WHERE organization_id = $1`, [org2]);
+    p.dns.set('_dmarc.bakkerij-twee.nl', [`v=DMARC1; p=none; rua=mailto:${adres2}`]);
+    const twee = (await getMailNamensJou(p, u.userId, org2)).domeinen[0]!;
+    expect(twee.plan).toMatchObject({ stap: 1, klaar: false, label: 'Wacht op rapporten' });
+
+    p.dns.set('_dmarc.bakkerij-jan.nl', [`v=DMARC1; p=none; rua=mailto:${adres}`]);
+    await beoordeelAfzender(p, u, org, d.domainId, 'mailchimp', 'van_ons');
+    await p.pool.query(`DELETE FROM dmarc_rapport WHERE rapporteur = 'outlook.com'`);
+    delete process.env.QBICLE_DMARC_VOLGENDE_STAP;
+    vergeetDmarcKaart();
+    await p.pool.query('DELETE FROM finding WHERE id = $1', [finding]);
+    await p.pool.query('DELETE FROM asset WHERE id = $1', [asset]);
+  });
+
+  it('een antwoord tijdens een trage opvraging start geen tweede opvraging', async () => {
+    const d = (await getMailNamensJou(p, u.userId, org)).domeinen[0]!;
+    vergeetDmarcKaart();
+    let los: () => void = () => {};
+    const traag = vi.spyOn(p.dns, 'resolveTxt').mockImplementation(() => new Promise<string[]>((klaar) => (los = () => klaar([`v=DMARC1; p=none; rua=mailto:${adres}`]))));
+    expect(await dmarcKaartVanDomein(p, org, d.domainId, adres, 20)).toBeNull(); // te traag: gewone tekst
+    vergeetDmarcKaart(d.domainId); // zoals na "is dit van jullie?"
+    expect(await dmarcKaartVanDomein(p, org, d.domainId, adres, 20)).toBeNull();
+    expect(await dmarcKaartVanDomein(p, org, d.domainId, adres, 20)).toBeNull();
+    expect(traag).toHaveBeenCalledTimes(1);
+    los();
+    traag.mockRestore();
+    await new Promise((r) => setTimeout(r, 50));
+    vergeetDmarcKaart();
   });
 
   it('nieuwe onbekende afzender na de inleerperiode: één melding per mail, één keer', async () => {

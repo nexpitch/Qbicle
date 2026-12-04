@@ -27,6 +27,9 @@ import { SCAN_INTERVAL_DAYS } from './scanstatus.ts';
 import { notFound } from './errors.ts';
 import { platformKeuzeUit, websitePlatform, type PlatformKeuze, type WebsitePlatform } from './websiteplatform.ts';
 import { authorize, isUuid } from './organizations.ts';
+import { dmarcAan, dmarcKaartVanDomein } from './dmarc.ts';
+import type { DmarcKaart } from './dmarckaart.ts';
+import { ontvangstAan, zoekOntvangstAdres } from './ontvangst.ts';
 import { bepaalKritiek, hostVan, scoreContextAan, systeemAdressen, type KritiekReden } from './bedrijfscontext.ts';
 
 /**
@@ -176,6 +179,35 @@ export interface TrendPoint {
   urgency: number;
   /** Aantal open acties op dat moment (zelfde rekenwijze als de actielijst). */
   acties: number;
+  /** Diezelfde open acties per urgentie, zoals de kerncijfers ze indelen; samen precies `acties`. */
+  perNiveau: { crit: number; warn: number; info: number };
+  /**
+   * Bevindingen sinds het vorige punt: nieuw gezien en opgelost (waarvan urgent). Bij het eerste
+   * punt 0: wat daarvoor gebeurde valt buiten het verloop.
+   */
+  nieuw: number;
+  opgelost: number;
+  opgelostUrgent: number;
+  /**
+   * Acties die de klant (of zijn IT-partner) zelf afvinkte en die de controle sinds het vorige punt
+   * bevestigde (niet meer gezien, checklist-status "bevestigd"). Alleen dit heet "opgelost met Qbicle".
+   */
+  bevestigd: number;
+  /**
+   * Volledige controles sinds het vorige punt (bij het eerste punt: de 7 dagen ervoor), per domein dat
+   * toen al bewaakt werd: "volledig" als elk domein een volledige scan had, "deels" als een deel,
+   * "geen" als geen enkel. Hercontroles van losse punten tellen niet. Zonder volledige controle is de
+   * stand (deels) doorgetrokken, niet gemeten: nooit als "in orde" tonen.
+   */
+  controle: 'volledig' | 'deels' | 'geen';
+  /** Wat er sinds het vorige punt opviel, belangrijkste eerst (hooguit 3). Alleen echte gebeurtenissen. */
+  gebeurtenissen: TrendGebeurtenis[];
+}
+
+export interface TrendGebeurtenis {
+  soort: 'urgent-gevonden' | 'urgent-opgelost' | 'domein';
+  /** Korte zin in gewone taal, met de volledige naam van het asset. */
+  tekst: string;
 }
 
 /** Iets met een einddatum dat je op tijd wilt zien aankomen, zoals een certificaat. */
@@ -388,6 +420,9 @@ function toScoreFinding(f: FindingRow, a: AssetRow, vulns: VulnRow[], kritiek = 
   };
 }
 
+/** Volgorde van acties: urgentie eerst. "Nog niet zeker" (telt niet mee) na "Mag wachten". */
+const ACTIE_VOLGORDE: Record<Level, number> = { crit: 0, warn: 1, info: 2, unk: 3, ok: 4 };
+
 function levelFromWeight(weight: number, kev: boolean): Level {
   if (kev || weight >= CRIT_WEIGHT) return 'crit';
   return weight > 0 ? 'warn' : 'unk';
@@ -491,6 +526,135 @@ function openActies(r: ScoreResult): number {
   return new Set(r.contributions.filter((c) => c.weight > 0).map((c) => c.action)).size;
 }
 
+/**
+ * Urgentie per actie, met dezelfde indeling als de actielijst (zie `actions` in getDashboard): per actie
+ * het totale gewicht; alleen lichte punten zijn "ter info", een actief misbruikt lek is altijd urgent.
+ */
+export function actieNiveaus(r: ScoreResult, kevFps: ReadonlySet<string>): Map<string, 'crit' | 'warn' | 'info'> {
+  const per = new Map<string, { weight: number; info: boolean; kev: boolean }>();
+  for (const c of r.contributions) {
+    if (c.weight <= 0) continue;
+    const g = per.get(c.action) ?? { weight: 0, info: true, kev: false };
+    g.weight += c.weight;
+    g.info &&= c.info;
+    g.kev ||= kevFps.has(c.fingerprint);
+    per.set(c.action, g);
+  }
+  const uit = new Map<string, 'crit' | 'warn' | 'info'>();
+  for (const [actie, g] of per) {
+    const lvl = g.info && !g.kev && g.weight < CRIT_WEIGHT ? 'info' : levelFromWeight(g.weight, g.kev);
+    uit.set(actie, lvl === 'crit' ? 'crit' : lvl === 'info' ? 'info' : 'warn');
+  }
+  return uit;
+}
+
+/** Open acties per urgentie; samen precies `openActies(r)`. */
+export function actiesPerNiveau(r: ScoreResult, kevFps: ReadonlySet<string>): { crit: number; warn: number; info: number } {
+  const uit = { crit: 0, warn: 0, info: 0 };
+  for (const lvl of actieNiveaus(r, kevFps).values()) uit[lvl]++;
+  return uit;
+}
+
+/** Fingerprints van bevindingen die op moment t (null = nu) open zijn op een actief asset en een actief misbruikt lek hebben. */
+function kevOpen(l: Loaded, byId: Map<string, AssetRow>, t: Date | null): Set<string> {
+  return new Set(
+    l.findings
+      .filter((f) => (t ? openAt(f, t) : !f.resolved_at && !f.accepted_at) && byId.get(f.asset_id)?.status === 'actief')
+      .filter((f) => f.certainty === 'vastgesteld' && (l.vulns.get(f.id) ?? []).some((v) => v.in_kev))
+      .map((f) => f.fingerprint),
+  );
+}
+
+/**
+ * De weekpunten van het verloop. Per punt de stand (urgentie, acties per urgentie) en wat er sinds het
+ * vorige punt gebeurde. Het niveau van een opgeloste bevinding komt uit de stand van het vorige punt,
+ * dat van een nieuwe uit de stand van dit punt; staat hij in geen van beide, dan telt hij niet als urgent.
+ */
+function trendPunten(o: {
+  l: Loaded;
+  byId: Map<string, AssetRow>;
+  now: Date;
+  firstKnown: Date | null;
+  current: ScoreResult;
+  outcomes: Outcome[];
+  /** Afgeronde volledige scans (geen hercontroles), per domein. */
+  controles: { domainId: string; at: number }[];
+  /** Momenten waarop een afgevinkte actie door de controle is bevestigd. */
+  bevestigingen: number[];
+}): TrendPoint[] {
+  const { l, byId, now } = o;
+  const punten: TrendPoint[] = [];
+  if (!o.firstKnown) return punten;
+  const actief = (f: FindingRow) => byId.get(f.asset_id)?.status === 'actief';
+  type Stand = { t: Date; r: ScoreResult; niveaus: Map<string, 'crit' | 'warn' | 'info'>; actieVan: Map<string, string> };
+  // Urgent op actieniveau: de actie waar de bevinding toen onder viel was urgent (zoals de kerncijfers tellen).
+  const urgentIn = (st: Stand, f: FindingRow): boolean => {
+    const actie = st.actieVan.get(f.fingerprint);
+    return actie !== undefined && st.niveaus.get(actie) === 'crit';
+  };
+  let vorige: Stand | null = null;
+  for (let w = TREND_WEEKS; w >= 0; w--) {
+    const t = w === 0 ? now : new Date(now.getTime() - w * 7 * DAY);
+    if (t < o.firstKnown) continue;
+    const r = w === 0 ? o.current : scoreAt(l, byId, t, o.outcomes);
+    const kev = kevOpen(l, byId, w === 0 ? null : t);
+    const nu: Stand = {
+      t,
+      r,
+      niveaus: actieNiveaus(r, kev),
+      actieVan: new Map(r.contributions.filter((c) => c.weight > 0).map((c) => [c.fingerprint, c.action])),
+    };
+    const van = vorige ? vorige.t : new Date(t.getTime() - 7 * DAY);
+    const tussen = (d: Date | null) => d !== null && d > van && d <= t;
+    let nieuw = 0;
+    let opgelost = 0;
+    let opgelostUrgent = 0;
+    const gebeurtenissen: TrendGebeurtenis[] = [];
+    if (vorige) {
+      for (const f of l.findings) {
+        if (!actief(f)) continue;
+        const label = assetLabel(byId.get(f.asset_id)!);
+        if (tussen(f.first_seen)) {
+          nieuw++;
+          if (urgentIn(nu, f)) gebeurtenissen.push({ soort: 'urgent-gevonden', tekst: `Urgent gevonden op ${label}: ${f.title}` });
+        }
+        if (tussen(f.resolved_at)) {
+          opgelost++;
+          if (urgentIn(vorige, f)) {
+            opgelostUrgent++;
+            gebeurtenissen.push({ soort: 'urgent-opgelost', tekst: `Urgent opgelost op ${label}: ${f.title}` });
+          }
+        }
+      }
+      for (const a of l.assets) {
+        if (a.type === 'domein' && a.status === 'actief' && tussen(a.first_seen)) {
+          gebeurtenissen.push({ soort: 'domein', tekst: `Nieuw domein in beeld: ${assetLabel(a)}` });
+        }
+      }
+    }
+    const volgorde = { 'urgent-gevonden': 0, 'urgent-opgelost': 1, domein: 2 } as const;
+    gebeurtenissen.sort((x, y) => volgorde[x.soort] - volgorde[y.soort]);
+    // Bewaakte domeinen: die al eens volledig gescand zijn op moment t. Elk moet in deze week een volledige scan hebben.
+    const bewaakt = new Set(o.controles.filter((c) => c.at <= t.getTime()).map((c) => c.domainId));
+    const gescand = new Set(o.controles.filter((c) => c.at > van.getTime() && c.at <= t.getTime()).map((c) => c.domainId));
+    const controle = gescand.size === 0 ? 'geen' : [...bewaakt].every((d) => gescand.has(d)) ? 'volledig' : 'deels';
+    punten.push({
+      at: t,
+      urgency: r.urgency,
+      acties: openActies(r),
+      perNiveau: actiesPerNiveau(r, kev),
+      nieuw,
+      opgelost,
+      opgelostUrgent,
+      bevestigd: vorige ? o.bevestigingen.filter((b) => b > van.getTime() && b <= t.getTime()).length : 0,
+      controle,
+      gebeurtenissen: gebeurtenissen.slice(0, 3),
+    });
+    vorige = nu;
+  }
+  return punten;
+}
+
 const MAANDEN = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
 
 /**
@@ -535,7 +699,12 @@ const ACTIVITY_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   'bevinding.geaccepteerd': () => 'Een bevinding is geaccepteerd',
 };
 
-export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, organizationId: string, now = new Date()): Promise<Dashboard> {
+/**
+ * `metDmarcKaart`: de DMARC-actie volgt onze eigen controle (live DNS, zie dmarcActieUitControle).
+ * Standaard uit: alleen Overzicht en Acties in de webapp zetten het aan. API, partnerportaal,
+ * weekmail, stand-pdf en assistent doen zo geen live DNS en een trage nameserver houdt daar niets op.
+ */
+export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, organizationId: string, now = new Date(), opties: { metDmarcKaart?: boolean } = {}): Promise<Dashboard> {
   await authorize(p.pool, userId, organizationId, 'bevindingen:lezen');
   const base = `/o/${organizationId}`;
   const trendStart = new Date(now.getTime() - TREND_WEEKS * 7 * DAY);
@@ -729,7 +898,13 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
         ...(kritiek ? { kritiek } : {}),
       };
     })
-    .sort((x, y) => y.weight - x.weight);
+    // Eerst op urgentie (Nu doen, Binnenkort, Mag wachten, Nog niet zeker), dan op gewicht
+    // (Erik 3-12-2026). Alleen op gewicht kon een "Mag wachten" boven een "Nu doen" staan,
+    // bijvoorbeeld een lek dat actief misbruikt wordt maar weinig weegt.
+    .sort((x, y) => ACTIE_VOLGORDE[x.level] - ACTIE_VOLGORDE[y.level] || y.weight - x.weight);
+
+  if (opties.metDmarcKaart === true) await dmarcActieUitControle(p, organizationId, actions, domeinenVanActie.get('dmarc-aanscherpen'));
+  actions.sort((x, y) => ACTIE_VOLGORDE[x.level] - ACTIE_VOLGORDE[y.level] || y.weight - x.weight);
 
   // Stand per domein: zwaarste actie die over een asset van dat domein gaat.
   const domeinRijen = await many<{ id: string; name: string; verified_at: Date | null }>(
@@ -774,17 +949,31 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
     return { naam: n.platform, findingCount: n.fingerprints.length, assets: [...refs.values()] };
   });
 
-  // Trend: wekelijks punt, teruggerekend uit de geschiedenis van bevindingen.
+  // Trend: wekelijks punt, teruggerekend uit de geschiedenis van bevindingen, met per week wat er
+  // bij kwam, wat is opgelost en of er echt gecontroleerd is.
   const firstKnown = l.assets.reduce<Date | null>((m, a) => (!m || a.first_seen < m ? a.first_seen : m), null);
-  const trend: TrendPoint[] = [];
-  if (firstKnown) {
-    for (let w = TREND_WEEKS; w >= 0; w--) {
-      const t = w === 0 ? now : new Date(now.getTime() - w * 7 * DAY);
-      if (t < firstKnown) continue;
-      const r = w === 0 ? current : scoreAt(l, byId, t, outcomes);
-      trend.push({ at: t, urgency: r.urgency, acties: openActies(r) });
-    }
-  }
+  // Volledige scans (geen hercontroles) in het venster van het verloop, plus per domein de eerste
+  // volledige scan (vanaf dan geldt het domein als bewaakt). Zo blijft het aantal rijen begrensd.
+  const controleRijen = await many<{ domain_id: string; finished_at: Date }>(
+    p.pool,
+    `SELECT s.domain_id, s.finished_at FROM scan s JOIN domain d ON d.id = s.domain_id
+      WHERE d.organization_id = $1 AND s.status = 'klaar' AND s.check_keys IS NULL AND s.finished_at > $2
+     UNION ALL
+     SELECT s.domain_id, min(s.finished_at) FROM scan s JOIN domain d ON d.id = s.domain_id
+      WHERE d.organization_id = $1 AND s.status = 'klaar' AND s.check_keys IS NULL AND s.finished_at IS NOT NULL
+      GROUP BY s.domain_id`,
+    [organizationId, new Date(trendStart.getTime() - 7 * DAY)],
+  );
+  const controles = controleRijen.map((s) => ({ domainId: s.domain_id, at: s.finished_at.getTime() }));
+  const bevestigingen = (
+    await many<{ confirmed_at: Date }>(
+      p.pool,
+      `SELECT confirmed_at FROM action_task
+        WHERE organization_id = $1 AND status = 'bevestigd' AND done_at IS NOT NULL AND confirmed_at > $2`,
+      [organizationId, new Date(trendStart.getTime() - 7 * DAY)],
+    )
+  ).map((r) => r.confirmed_at.getTime());
+  const trend = trendPunten({ l, byId, now, firstKnown, current, outcomes, controles, bevestigingen });
   const urgencyBefore = firstKnown && firstKnown <= since ? scoreAt(l, byId, since, outcomes).urgency : null;
 
   const ref = (f: FindingRow): DashboardAssetRef => {
@@ -840,12 +1029,12 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
   const meldingen: Melding[] = [];
   const unverified = domains.total - domains.verified;
   if (domains.total === 0) {
-    meldingen.push({ level: 'unk', text: 'Je hebt nog geen domein toegevoegd. Zonder domein kunnen we niets voor je bewaken.', href: `${base}/domeinen`, linkText: 'Domein toevoegen' });
+    meldingen.push({ level: 'unk', text: 'Je hebt nog geen domein toegevoegd. Zonder domein kunnen we niets voor je bewaken.', href: `${base}/assets?onderdeel=domeinen`, linkText: 'Domein toevoegen' });
   } else if (unverified > 0) {
     meldingen.push({
       level: 'warn',
       text: `${naamLijst(domains.onbevestigd)} ${unverified === 1 ? 'is' : 'zijn'} nog niet bevestigd. Pas na bevestiging scannen we ${unverified === 1 ? 'het' : 'ze'}.`,
-      href: `${base}/domeinen`,
+      href: `${base}/assets?onderdeel=domeinen`,
       linkText: 'Bevestigen',
     });
   }
@@ -894,11 +1083,11 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
   // Eén heldere volgende stap.
   let nextStep: NextStep;
   if (domains.total === 0) {
-    nextStep = { title: 'Voeg je domein toe', text: 'Begin met het domein van je website en e-mail. Daarna zoeken we de rest erbij.', href: `${base}/domeinen`, label: 'Domein toevoegen' };
+    nextStep = { title: 'Voeg je domein toe', text: 'Begin met het domein van je website en e-mail. Daarna zoeken we de rest erbij.', href: `${base}/assets?onderdeel=domeinen`, label: 'Domein toevoegen' };
   } else if (domains.verified === 0) {
-    nextStep = { title: 'Bevestig dat het domein van jullie is', text: 'Met één DNS-regel of een mail naar admin@ of postmaster@. Daarna starten we de eerste scan.', href: `${base}/domeinen`, label: 'Domein bevestigen' };
+    nextStep = { title: 'Bevestig dat het domein van jullie is', text: 'Met één DNS-regel of een mail naar admin@ of postmaster@. Daarna starten we de eerste scan.', href: `${base}/assets?onderdeel=domeinen`, label: 'Domein bevestigen' };
   } else if (!lastScanAt && actions.length === 0) {
-    nextStep = { title: 'Je eerste scan komt eraan', text: 'We kijken naar alles wat van buitenaf zichtbaar is. Je krijgt een mail zodra het klaar is.', href: `${base}/domeinen`, label: 'Bekijk je domeinen' };
+    nextStep = { title: 'Je eerste scan komt eraan', text: 'We kijken naar alles wat van buitenaf zichtbaar is. Je krijgt een mail zodra het klaar is.', href: `${base}/assets?onderdeel=domeinen`, label: 'Bekijk je domeinen' };
   } else if (actions[0]) {
     const a = actions[0];
     const voor = naamLijst(a.assets.map((x) => x.label));
@@ -928,7 +1117,7 @@ export async function getDashboard(p: Pick<Platform, 'pool'>, userId: string, or
       label: a.assets.length === 1 ? 'Bekijk wat we zagen' : 'Bekijk deze actie',
     };
   } else {
-    nextStep = { title: 'Alles in orde', text: 'We vonden niets dat je nu hoeft op te pakken. We blijven je systemen bewaken en melden het als er iets verandert.', href: `${base}/domeinen`, label: 'Bekijk je domeinen' };
+    nextStep = { title: 'Alles in orde', text: 'We vonden niets dat je nu hoeft op te pakken. We blijven je systemen bewaken en melden het als er iets verandert.', href: `${base}/assets?onderdeel=domeinen`, label: 'Bekijk je domeinen' };
   }
 
   return {
@@ -1409,4 +1598,48 @@ export async function getBedrijfskern(p: Pick<Platform, 'pool'>, userId: string,
     naarDirect: met.band.key === 'direct' && zonder.band.key !== 'direct',
     gijzelsoftware: met.bandRaisedByRansomware,
   };
+}
+
+/**
+ * Mail namens jou aan: de actie "DMARC strenger zetten" volgt onze eigen controle op de rapporten
+ * (Erik 4-12-2026). Kijken we nog mee en hoeft er niets, dan is het ter info ("Wij kijken mee"),
+ * geen aandachtspunt. Het gewicht in het getal blijft: nog niet beschermd is niet in orde.
+ * Bij meerdere domeinen telt het domein waar nu iets moet gebeuren.
+ */
+/** Meer domeinen met deze actie: de gewone tekst. */
+const DMARC_KAART_MAX_DOMEINEN = 5;
+
+async function dmarcActieUitControle(
+  p: Pick<Platform, 'pool'> & { dns?: Platform['dns'] },
+  organizationId: string,
+  actions: DashboardAction[],
+  domeinIds: Set<string> | undefined,
+): Promise<void> {
+  const actie = actions.find((a) => a.key === 'dmarc-aanscherpen');
+  const dns = p.dns;
+  if (!actie || !domeinIds?.size || !dns || !dmarcAan() || !ontvangstAan()) return;
+  const adres = await zoekOntvangstAdres(p.pool, organizationId, 'dmarc');
+  if (!adres?.actief) return;
+  const doms = [...domeinIds];
+  // Veel domeinen: de gewone tekst (anders bezet één dashboard de databaseverbindingen).
+  if (doms.length > DMARC_KAART_MAX_DOMEINEN) return;
+  // Eén tegelijk (maximaal één opvraging per organisatie) en samen binnen één tijdgrens: een trage
+  // nameserver mag het dashboard niet ophouden.
+  const tot = Date.now() + 2000;
+  const kaarten: DmarcKaart[] = [];
+  for (const id of doms) {
+    const rest = tot - Date.now();
+    if (rest <= 0) return;
+    const k = await dmarcKaartVanDomein({ pool: p.pool, dns }, organizationId, id, adres.adres, rest);
+    if (!k) return;
+    kaarten.push(k);
+  }
+  // Niet gecontroleerd bij één van de domeinen: dan de gewone tekst (nooit "in orde").
+  if (!kaarten.length || kaarten.length < doms.length) return;
+  const volgorde = ['vraag', 'instellen', 'kan', 'meekijken-aanzetten', 'wacht'] as const;
+  const k = [...kaarten].sort((x, y) => volgorde.indexOf(x.soort) - volgorde.indexOf(y.soort))[0]!;
+  actie.title = k.titel;
+  actie.why = k.zin;
+  actie.forWho = k.forWho;
+  if (k.info) actie.level = 'info';
 }

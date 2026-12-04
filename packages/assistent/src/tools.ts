@@ -125,7 +125,7 @@ function bron(ctx: ToolContext, b: Bron): string {
 const org = (ctx: ToolContext) => `/o/${ctx.organizationId}`;
 
 async function overzicht(ctx: ToolContext) {
-  const d = await getDashboard(ctx.p, ctx.userId, ctx.organizationId);
+  const d = await getDashboard(ctx.p, ctx.userId, ctx.organizationId, undefined, { metDmarcKaart: false });
   return {
     bron_id: bron(ctx, { id: 'overzicht', soort: 'overzicht', label: 'Overzicht', href: `${org(ctx)}/overzicht` }),
     heeft_gegevens: d.hasData,
@@ -154,7 +154,7 @@ async function overzicht(ctx: ToolContext) {
 }
 
 async function assetsZoeken(ctx: ToolContext, input: { zoekterm?: string }) {
-  const d = await getDashboard(ctx.p, ctx.userId, ctx.organizationId);
+  const d = await getDashboard(ctx.p, ctx.userId, ctx.organizationId, undefined, { metDmarcKaart: false });
   const term = String(input.zoekterm ?? '').trim().toLowerCase().slice(0, 100);
   const gevonden = d.assets.filter((a) => !term || a.label.toLowerCase().includes(term) || (a.ookAls ?? []).some((n) => n.toLowerCase().includes(term)));
   return {

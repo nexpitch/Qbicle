@@ -484,6 +484,17 @@ describe.skipIf(!hasDb)('web-app', () => {
       const soort = await (await get(`/o/${org}/assets?soort=servers`)).text();
       expect(soort).toContain('Wat we gecontroleerd hebben');
       expect(html).toContain('Verloop');
+      // Verloop: kopzin, staafjes per urgentie, weekregel en teller met echte opgeloste punten.
+      const verloop = html.match(/id="verloop".*?<\/section>/s)![0];
+      expect(verloop).toMatch(/Sinds \d+ \w+ (is 1 punt|zijn \d+ punten) opgelost\./);
+      expect(verloop).toContain('class="vl-staaf');
+      expect(verloop).toContain('data-weekregel');
+      // Voorbeelddata heeft geen afgevinkte acties: dus geen claim "met Qbicle".
+      expect(verloop).toMatch(/punten? opgelost/);
+      expect(verloop).not.toContain('met Qbicle');
+      expect(verloop).toContain('niet volledige controle die week');
+      expect(verloop).toContain('Geen controle in deze week');
+      expect(verloop).not.toMatch(/sneller dan|in orde/i);
       expect(html).toContain('Netwerkapparatuur');
       expect(html).not.toMatch(/style="/);
 
@@ -574,7 +585,7 @@ describe.skipIf(!hasDb)('web-app', () => {
       // Kop van het overzicht: één zin met één link, geen lijst met domeinnamen of "en 1 meer".
       const kop = html.match(/<p class="kop-domeinen">.*?<\/p>/s)![0];
       expect(kop).toMatch(/domein(en)? (vraagt|vragen) aandacht|in orde|nog niet gecontroleerd/);
-      expect(kop).toContain(`href="/o/${org}/domeinen"`);
+      expect(kop).toContain(`href="/o/${org}/assets?onderdeel=domeinen"`);
       expect(kop).not.toContain('voorbeeldbedrijf.example');
       expect(html).not.toMatch(/en \d+ meer<\/p>/);
       // Voorbeelddata staat tussen eigen gegevens: bovenaan gezegd, met één knop om weg te halen.
@@ -586,18 +597,29 @@ describe.skipIf(!hasDb)('web-app', () => {
       expect(html).toMatch(/Hoe hoger, hoe eerder je iets moet doen\. Dit getal komt uit je \d+ open acties\./);
       // Voorbeelddata heeft geen urgente actie: dan geen "Direct oppakken" bij het getal.
       expect(html).not.toMatch(/class="stand-band"[^]*?Direct oppakken[^]*?class="ring-uitleg"/);
-      const domHtml = await (await get(`/o/${org}/domeinen`)).text();
+      const domHtml = await (await get(`/o/${org}/assets?onderdeel=domeinen`)).text();
       expect(domHtml).toContain('voorbeeldbedrijf.example');
-      // Domeinoverzicht bovenaan: per domein status en wat aandacht nodig heeft.
-      const tabel = domHtml.match(/<section class="card domein-overzicht".*?<\/section>/s)![0];
-      expect(tabel).toContain('Wat aandacht nodig heeft');
-      expect(tabel).toContain('voorbeeldbedrijf.example');
-      expect(tabel).toMatch(/Urgent|Aandacht/);
+      // Domeinen staan onder Assets (2-12-2026): geen los menu-item, beheer in Assets › Domeinen.
+      expect(html).not.toMatch(/<nav aria-label="Hoofdmenu">[^]*?>Domeinen<\/a>[^]*?<\/nav>/);
+      expect(domHtml).toContain('aria-current="page">Assets</a>');
+      expect(domHtml).toContain('id="domein-toevoegen"');
+      expect(domHtml).toContain(`href="/o/${org}/assets?onderdeel=domeinen#domein-toevoegen"`);
+      expect(domHtml).toContain('class="card stack assetlijst"');
+      // Oude adres blijft werken en neemt de meldingen mee.
+      const oud = await get(`/o/${org}/domeinen?toegevoegd=1&bestaat=0`);
+      expect(oud.status).toBe(301);
+      expect(oud.headers.get('location')).toBe(`/o/${org}/assets?onderdeel=domeinen&toegevoegd=1&bestaat=0`);
       await json(`/api/v1/organisaties/${org}/domeinen/lijst`, { domeinen: 'kopieer-test.nl' }, cookie);
-      const dom = await (await get(`/o/${org}/domeinen`)).text();
+      const dom = await (await get(`/o/${org}/assets?onderdeel=domeinen`)).text();
       expect(dom).toContain('data-kopieer="_qbicle-verificatie.kopieer-test.nl"');
       expect(dom).toContain('data-kopieer="_qbicle-verificatie"');
       expect(dom).toMatch(/data-kopieer="qbicle-verificatie=[0-9a-f]{32}"/);
+      // Een nog niet bevestigd domein staat in de lijst met "Nog bevestigen", ook in Alles.
+      const wacht = dom.match(/<table class="table domein-tabel wachtende-domeinen".*?<\/table>/s)![0];
+      expect(wacht).toContain('kopieer-test.nl');
+      expect(wacht).toContain('Nog bevestigen');
+      expect(wacht).toContain(`href="/o/${org}/assets?onderdeel=domeinen#domein-kopieer-test.nl"`);
+      expect(await (await get(`/o/${org}/assets`)).text()).toContain('Domeinen die nog wachten');
       expect((await get(`/o/${org}/assets/00000000-0000-0000-0000-000000000000`)).status).toBe(404);
 
       // Domein beheren: waarschuwing met gevolgen, verwijderen alleen met de naam ingetypt.

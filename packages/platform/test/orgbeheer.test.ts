@@ -15,6 +15,7 @@ import {
   organizationDeleteInfo,
   registerSignup,
 } from '../src/index.ts';
+import { cleanName } from '../src/organizations.ts';
 import { createTestPlatform, hasDb, type TestPlatform } from './support/db.ts';
 import { loginAs } from './support/users.ts';
 
@@ -23,6 +24,14 @@ describe('naamSleutel', () => {
     expect(naamSleutel('  Nexpitch ')).toBe(naamSleutel('nexpitch'));
     expect(naamSleutel('Bakker  Bouw')).toBe(naamSleutel('bakker bouw'));
     expect(naamSleutel('Nexpitch BV')).not.toBe(naamSleutel('Nexpitch'));
+  });
+});
+
+describe('cleanName', () => {
+  it('een vaste spatie of breed teken telt als het gewone', () => {
+    expect(cleanName('Nexpitch\u00a0BV')).toBe('Nexpitch BV');
+    expect(cleanName('\uff2eexpitch')).toBe('Nexpitch');
+    expect(naamSleutel(cleanName('nexpitch\u2003 bv'))).toBe(naamSleutel('Nexpitch BV'));
   });
 });
 
@@ -74,6 +83,15 @@ describe.skipIf(!hasDb)('dubbele organisaties bij registratie', () => {
     expect(subs.rows[0].n).toBe(1);
   });
 
+  it('opnieuw aanmelden met extra spaties in de naam gebruikt ook de bestaande organisatie (geen foutmelding)', async () => {
+    const email = 'eigenaar@spaties.nl';
+    await aanmelden(email, 'Samen BV');
+    const a = await inloggenMetLaatsteLink(email);
+    await aanmelden(email, 'Samen   BV');
+    const b = await inloggenMetLaatsteLink(email);
+    expect(b.reg).toMatchObject({ organizationId: a.reg!.organizationId, bestaand: true });
+  });
+
   it('een andere bedrijfsnaam is een nieuwe organisatie (bijvoorbeeld een tweede bedrijf)', async () => {
     const email = 'ondernemer@twee-bv.nl';
     await aanmelden(email, 'Eerste BV');
@@ -96,8 +114,14 @@ describe.skipIf(!hasDb)('organisatiekeuze en opruimen', () => {
     p = await createTestPlatform();
     eigenaar = await loginAs(p, 'erik@keuze.nl');
     oud = (await createOrganization(p, eigenaar, { name: 'nexpitch', kind: 'klant' })).id;
-    actueel = (await createOrganization(p, eigenaar, { name: 'nexpitch', kind: 'klant' })).id;
-    leeg = (await createOrganization(p, eigenaar, { name: 'Nexpitch', kind: 'klant' })).id;
+    // Dubbele namen ontstaan niet meer via de app (3-12): oude data van vóór die regel.
+    const dubbel = async (naam: string) => {
+      const id = (await p.pool.query("INSERT INTO organization (name, kind, created_by) VALUES ($1, 'klant', $2) RETURNING id", [naam, eigenaar.userId])).rows[0].id;
+      await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')", [id, eigenaar.userId]);
+      return id as string;
+    };
+    actueel = await dubbel('nexpitch');
+    leeg = await dubbel('Nexpitch');
     // Oude data van vóór de domeinregel: hetzelfde domein in twee organisaties.
     await addDomain(p, eigenaar, actueel, { name: 'nexpitch.com' });
     await addDomain(p, eigenaar, actueel, { name: 'qbicle.nl' });

@@ -1,5 +1,5 @@
 import type { ForWho } from '@qbicle/score';
-import { ASSET_GROUPS, FOR_WHO_LABELS, type AssetGroupKey } from './dashboard.ts';
+import { ASSET_GROUPS, FOR_WHO_LABELS, type AssetGroupKey, type Level } from './dashboard.ts';
 
 /**
  * Acties indelen in groepen die een klant zonder IT-kennis direct snapt.
@@ -134,6 +134,21 @@ export function groepeerActies<T extends { key: string; forWho: ForWho }>(items:
   return [...groepen.values()].sort((a, b) => Number(a.key === 'overig') - Number(b.key === 'overig'));
 }
 
+/**
+ * Urgentie van een actie in woorden die zeggen wanneer je iets doet (Erik 3-12-2026,
+ * gekozen boven Urgent/Aandacht/Ter info). Eén bron voor de actiekaart, de kerncijfers
+ * op het overzicht, de filterzin en het partnerportaal. De niveaus zelf (crit, warn,
+ * info, unk) en het filter ?urgentie= blijven hetzelfde; de score verandert niet.
+ * "Nog niet zeker" is nooit "in orde": het telt alleen nu niet mee.
+ */
+export const URGENTIE_WOORDEN: Record<Level, { tekst: string; uitleg: string }> = {
+  crit: { tekst: 'Nu doen', uitleg: 'Weegt zwaar in je urgentie. Pak dit deze week op.' },
+  warn: { tekst: 'Binnenkort', uitleg: 'Telt mee in je urgentie. Plan het in de komende weken.' },
+  info: { tekst: 'Mag wachten', uitleg: 'Klein punt. Goed om te doen als je toch bezig bent.' },
+  unk: { tekst: 'Nog niet zeker', uitleg: 'We weten het nog niet zeker, dus het telt nu niet mee. Dit is niet hetzelfde als in orde.' },
+  ok: { tekst: 'Opgelost', uitleg: 'De laatste scan ziet dit niet meer.' },
+};
+
 export function leesIndeling(v: string | undefined | null): ActieIndeling {
   return v === 'wie' ? 'wie' : 'onderdeel';
 }
@@ -142,7 +157,7 @@ export function leesIndeling(v: string | undefined | null): ActieIndeling {
  * Filters op /o/:org/acties, voor doorklikken vanaf het overzicht (een tegel, een getal).
  * Combineerbaar. Onbekende waarden negeren we, dan zie je gewoon alles.
  * - onderdeel: een tegel van "Alles in beeld" (AssetGroupKey); de actie telt mee als één van zijn assets daar hoort
- * - urgentie:  crit (Urgent), warn (Aandacht) of info (Ter info: alles wat niet crit of warn is)
+ * - urgentie:  crit (Nu doen), warn (Binnenkort) of info (Mag wachten: alles wat niet crit of warn is)
  * - wie:       wie het oplost (ForWho)
  */
 export interface ActiesFilter {
@@ -191,13 +206,12 @@ const WIE_IN_ZIN: Record<ForWho, string> = {
   platform: 'voor je platform',
 };
 
-/** Eén zin bovenaan: wat er gefilterd is, zoals "3 urgente acties bij Websites en certificaten". */
+/** Eén zin bovenaan: wat er gefilterd is, zoals "3 acties bij Websites en certificaten om nu te doen". */
 export function filterZin(aantal: number, f: ActiesFilter): string {
-  const bijv = f.urgentie === 'crit' ? 'urgente ' : '';
-  const delen = [`${aantal} ${bijv}${aantal === 1 ? 'actie' : 'acties'}`];
+  const een = aantal === 1;
+  const bij = f.urgentie === 'crit' ? ' om nu te doen' : f.urgentie === 'warn' ? (een ? ' die binnenkort moet' : ' die binnenkort moeten') : f.urgentie === 'info' ? (een ? ' die mag wachten' : ' die mogen wachten') : '';
+  const delen = [`${aantal} ${een ? 'actie' : 'acties'}`];
   if (f.onderdeel) delen.push(`bij ${ASSET_GROUPS.find((g) => g.key === f.onderdeel)!.label}`);
   if (f.wie) delen.push(WIE_IN_ZIN[f.wie]);
-  if (f.urgentie === 'warn') delen.push(aantal === 1 ? 'die aandacht vraagt' : 'die aandacht vragen');
-  if (f.urgentie === 'info') delen.push('ter info');
-  return delen.join(' ') + '.';
+  return delen.join(' ') + bij + '.';
 }

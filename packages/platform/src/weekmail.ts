@@ -151,7 +151,7 @@ export function kiesEenDing(i: DingInput): EenDing {
       zin: 'Voeg je domein toe, dan kijken we deze week voor het eerst mee.',
       waarom: 'Zonder domein kunnen we niets controleren. Dat is iets anders dan "in orde".',
       voorWie: 'Voor jezelf',
-      knop: { tekst: 'Domein toevoegen', pad: `${base}/domeinen` },
+      knop: { tekst: 'Domein toevoegen', pad: `${base}/assets?onderdeel=domeinen` },
       gewicht: 50,
     };
   }
@@ -164,7 +164,7 @@ export function kiesEenDing(i: DingInput): EenDing {
       zin: `Bevestig dat ${naam} van jullie is, dan controleren we het elke week.`,
       waarom: 'Een domein dat niet bevestigd is, controleren we niet. Niet gecontroleerd is niet hetzelfde als in orde.',
       voorWie: 'Voor jezelf of je IT-partner',
-      knop: { tekst: 'Domein bevestigen', pad: `${base}/domeinen` },
+      knop: { tekst: 'Domein bevestigen', pad: `${base}/assets?onderdeel=domeinen` },
       gewicht: d.domains.verified === 0 ? 50 : 45,
     };
   }
@@ -341,7 +341,7 @@ async function weekmailVoor(
 }
 
 async function dingVoorOrganisatie(p: WeekmailPlatform, userId: string, org: { id: string; name: string }, c: { now: Date; sinds: Date; env: NodeJS.ProcessEnv }): Promise<EenDing> {
-  const dashboard = await getDashboard(p, userId, org.id, c.now);
+  const dashboard = await getDashboard(p, userId, org.id, c.now, { metDmarcKaart: false });
   const opgepakt = await many<{ action_key: string }>(
     p.pool,
     `SELECT action_key FROM action_task WHERE organization_id = $1 AND status IN ('gedaan', 'bevestigd', 'genegeerd')`,

@@ -18,7 +18,7 @@ export function DatalekkenPage(props: { user: PageUser; org: NavOrg; o: DatalekO
 
   let stand: { kind: 'crit' | 'warn' | 'ok' | 'unk'; getal: string; eenheid: string; label: string; zin: string; knop?: { tekst: string; href: string } };
   if (!bevestigd.length) {
-    stand = { kind: 'unk', getal: '–', eenheid: 'niet gecontroleerd', label: 'Niet gecontroleerd', zin: 'We zoeken alleen naar adressen van domeinen die bewezen van jullie zijn.', knop: { tekst: 'Domein bevestigen', href: `${base}/domeinen` } };
+    stand = { kind: 'unk', getal: '–', eenheid: 'niet gecontroleerd', label: 'Niet gecontroleerd', zin: 'We zoeken alleen naar adressen van domeinen die bewezen van jullie zijn.', knop: { tekst: 'Domein bevestigen', href: `${base}/assets?onderdeel=domeinen` } };
   } else if (!gecontroleerd.length) {
     stand = { kind: 'unk', getal: '–', eenheid: 'niet gecontroleerd', label: 'Nog niet gecontroleerd', zin: 'De eerste controle staat ingepland. Niet gecontroleerd is niet hetzelfde als geen lekken.' };
   } else if (o.grens && o.open > 0) {
@@ -501,7 +501,7 @@ export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondi
                     </div>
                     <p class="small">
                       {BEWIJS[d.bewijs].zin}{' '}
-                      {d.bewijs === 'klaar' ? null : <a href={`/o/${org.id}/domeinen#${d.bewijs === 'onbevestigd' ? 'domein' : 'txt'}-${d.naam}`}>Zo zet je het record</a>}
+                      {d.bewijs === 'klaar' ? null : <a href={`/o/${org.id}/assets?onderdeel=domeinen#${d.bewijs === 'onbevestigd' ? 'domein' : 'txt'}-${d.naam}`}>Zo zet je het record</a>}
                     </p>
                     {d.bronRegel ? <BronRegel naam={d.naam} waarde={d.bronRegel.waarde} /> : null}
                   </div>
@@ -509,7 +509,7 @@ export function DatalekkenUitPage(props: { user: PageUser; org: NavOrg; aankondi
               ))}
             </ul>
           ) : (
-            <a class="btn secondary" href={`/o/${org.id}/domeinen`}>
+            <a class="btn secondary" href={`/o/${org.id}/assets?onderdeel=domeinen`}>
               Domein toevoegen
             </a>
           )}

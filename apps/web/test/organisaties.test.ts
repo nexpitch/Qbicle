@@ -58,6 +58,18 @@ describe.skipIf(!hasDb)('organisatiekeuze in de web-app', () => {
     expect(kies).toContain(`/o/${leeg}/verwijderen`);
     expect(kies).not.toContain(`/o/${actief}/verwijderen`);
     expect(kies).not.toContain('Opruimen');
+    // Het keuzescherm heeft geen menu: abonnement en facturen staan er per organisatie bij (Erik 3-12).
+    expect(kies).toContain(`href="/o/${actief}/abonnement"`);
+    expect(kies).toContain('Abonnement en facturen');
+    // In een organisatie blijft het logo in die organisatie, en het profielmenu noemt abonnement en facturen.
+    const binnen = await (await web.request(`/o/${actief}/overzicht`, { headers: { cookie } })).text();
+    expect(binnen).toContain(`class="logo" href="/o/${actief}/overzicht"`);
+    expect(binnen).toContain('Account, abonnement en facturen');
+    // Een lezer ziet de knop niet (die mag het abonnement niet inzien).
+    await p.pool.query("UPDATE membership SET role = 'lezer' WHERE organization_id = $1 AND user_id = $2", [leeg, uid]);
+    const alsLezer = await (await web.request('/overzicht', { headers: { cookie } })).text();
+    expect(alsLezer).not.toContain(`href="/o/${leeg}/abonnement"`);
+    await p.pool.query("UPDATE membership SET role = 'eigenaar' WHERE organization_id = $1 AND user_id = $2", [leeg, uid]);
 
     // De actieve organisatie: de pagina legt uit waarom niet, zonder formulier; de API weigert ook met vinkje.
     const actiefPagina = await (await web.request(`/o/${actief}/verwijderen`, { headers: { cookie } })).text();
@@ -101,7 +113,7 @@ describe.skipIf(!hasDb)('organisatiekeuze in de web-app', () => {
 
     const lijst = (await (await req(`/api/v1/organisaties/${hier}/domeinen/lijst`, 'POST', { domeinen: 'privacyminds.nl' }, cookie)).json()) as any;
     expect(lijst).toMatchObject({ aantal: 0, bestaatAl: 0, eldersTekst: 'privacyminds.nl' });
-    const pagina = await (await web.request(`/o/${hier}/domeinen?toegevoegd=0&bestaat=0&elders=privacyminds.nl&bevestigd=`, { headers: { cookie } })).text();
+    const pagina = await (await web.request(`/o/${hier}/assets?onderdeel=domeinen&toegevoegd=0&bestaat=0&elders=privacyminds.nl&bevestigd=`, { headers: { cookie } })).text();
     expect(pagina).toContain('staat in je organisatie');
     expect(pagina).toContain('Oude test');
     expect(pagina).toContain('Verplaats naar Verplaats BV');
@@ -112,4 +124,50 @@ describe.skipIf(!hasDb)('organisatiekeuze in de web-app', () => {
     expect(ok.status, await ok.clone().text()).toBe(200);
     expect((await p.pool.query('SELECT organization_id FROM domain WHERE id = $1', [dom])).rows[0].organization_id).toBe(hier);
   });
+
+  it('samenvoegen (vlag aan): één knop op het overzicht, uitlegpagina, alleen met vinkje', async () => {
+    const vorig = process.env.QBICLE_ORG_SAMENVOEGEN;
+    delete process.env.QBICLE_ORG_SAMENVOEGEN;
+    try {
+      const { cookie } = await aanmeldenEnInloggen('Samen BV');
+      // Vlag uit (standaard): de pagina stuurt terug naar het overzicht.
+      expect((await web.request('/organisaties/samenvoegen?van=a&naar=b', { headers: { cookie } })).headers.get('location')).toBe('/overzicht');
+      process.env.QBICLE_ORG_SAMENVOEGEN = 'aan';
+      const ik = (await (await web.request('/api/v1/ik', { headers: { cookie } })).json()) as any;
+      const uid = ik.gebruiker.id as string;
+      const blijft = ik.organisaties.find((o: any) => o.name === 'Samen BV').id as string;
+      await web.request(`/o/${blijft}/overzicht`, { headers: { cookie } });
+      const kopie = (await p.pool.query("INSERT INTO organization (name, kind, created_by) VALUES ('samen bv', 'klant', $1) RETURNING id", [uid])).rows[0].id;
+      await p.pool.query("INSERT INTO membership (organization_id, user_id, role) VALUES ($1, $2, 'eigenaar')", [kopie, uid]);
+      await p.pool.query("INSERT INTO domain (organization_id, name, verification_token) VALUES ($1, 'samen-bv.nl', 'x')", [kopie]);
+
+      const kies = await (await web.request('/overzicht', { headers: { cookie } })).text();
+      expect(kies).toContain('oude fout bij het aanmelden');
+      expect(kies).toContain(`/organisaties/samenvoegen?van=${kopie}&amp;naar=${blijft}`);
+      expect(kies).not.toContain('meerdere organisaties met dezelfde naam');
+
+      const pagina = await (await web.request(`/organisaties/samenvoegen?van=${kopie}&naar=${blijft}`, { headers: { cookie } })).text();
+      expect(pagina).toContain('Organisaties samenvoegen');
+      expect(pagina).toContain('samen-bv.nl');
+      expect(pagina).toContain('name="bevestigd"');
+      expect(pagina).toContain('Wissel om');
+      // Ongeldige ids geven "niet gevonden", geen foutpagina met details.
+      expect((await web.request('/organisaties/samenvoegen?van=x&naar=y', { headers: { cookie } })).status).toBe(404);
+      const toegang = /name="toegang" value="([0-9a-f]{32})"/.exec(pagina)?.[1];
+      expect(toegang).toBeTruthy();
+
+      expect((await req(`/api/v1/organisaties/${kopie}/samenvoegen`, 'POST', { naar: blijft, toegang }, cookie)).status).toBe(400);
+      // Zonder vingerafdruk van wie erbij kan: geweigerd (de pagina moet getoond zijn).
+      expect((await req(`/api/v1/organisaties/${kopie}/samenvoegen`, 'POST', { naar: blijft, bevestigd: 'ja' }, cookie)).status).toBe(400);
+      expect((await p.pool.query('SELECT 1 FROM organization WHERE id = $1', [kopie])).rowCount).toBe(1);
+      const ok = await req(`/api/v1/organisaties/${kopie}/samenvoegen`, 'POST', { naar: blijft, bevestigd: 'ja', toegang }, cookie);
+      expect(ok.status, await ok.clone().text()).toBe(200);
+      expect((await p.pool.query('SELECT 1 FROM organization WHERE id = $1', [kopie])).rowCount).toBe(0);
+      expect((await p.pool.query("SELECT organization_id FROM domain WHERE name = 'samen-bv.nl'")).rows[0].organization_id).toBe(blijft);
+    } finally {
+      if (vorig === undefined) delete process.env.QBICLE_ORG_SAMENVOEGEN;
+      else process.env.QBICLE_ORG_SAMENVOEGEN = vorig;
+    }
+  });
+
 });

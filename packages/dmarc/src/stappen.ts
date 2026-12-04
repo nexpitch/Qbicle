@@ -118,6 +118,8 @@ export interface Plan {
   volgende: VolgendeStap | null;
   /** Dagen dat we al meekijken (sinds het eerste rapport). */
   dagenGekeken: number;
+  /** Zoveel dagen kijken we nog mee voordat de volgende stap kan (0 = niet wachten op tijd). */
+  dagenNog: number;
 }
 
 const STAP_TITEL: Record<1 | 2 | 3, string> = {
@@ -163,7 +165,7 @@ const dagenTussen = (a: Date, b: Date) => Math.floor((b.getTime() - a.getTime())
 export function maakPlan(i: PlanInput): Plan {
   const nu = i.nu ?? new Date();
   const dagenGekeken = i.eersteRapport ? Math.max(0, dagenTussen(i.eersteRapport, nu)) : 0;
-  const basis = { dagenGekeken };
+  const basis = { dagenGekeken, dagenNog: 0 };
   if (i.dns.status === 'mislukt') {
     return { ...basis, stap: null, beleid: null, stand: 'unk', label: 'Niet gecontroleerd', zin: `We konden het DMARC-record van ${i.domein} nu niet opvragen. Dat is niet hetzelfde als in orde; we proberen het later opnieuw.`, klaar: false, wachtOp: [], volgende: null };
   }
@@ -188,6 +190,7 @@ export function maakPlan(i: PlanInput): Plan {
   if (!i.eersteRapport) {
     return {
       ...basis,
+      dagenNog: WACHTDAGEN,
       stap: 1,
       beleid,
       stand: 'unk',
@@ -226,8 +229,11 @@ export function maakPlan(i: PlanInput): Plan {
   }
 
   const wachtOp: string[] = [];
-  const sinds = beleid === 'none' ? i.eersteRapport : (i.beleidSinds ?? i.eersteRapport);
-  const gekeken = dagenTussen(sinds, nu);
+  // Strenger dan none maar nog geen rapport onder dit beleid: dan hebben we het nog niet gezien.
+  // Niet terugvallen op het eerste rapport ooit, anders sla je de wachttijd onder quarantine over.
+  const sinds = beleid === 'none' ? i.eersteRapport : i.beleidSinds;
+  const gekeken = sinds ? dagenTussen(sinds, nu) : 0;
+  const dagenNog = Math.max(0, WACHTDAGEN - gekeken);
   if (gekeken < WACHTDAGEN) {
     const nog = WACHTDAGEN - gekeken;
     wachtOp.push(`We kijken nog ${nog === 1 ? 'één dag' : `${nog} dagen`} mee, zodat ook mail die maar af en toe gaat (facturen, nieuwsbrief) in beeld is.`);
@@ -240,6 +246,7 @@ export function maakPlan(i: PlanInput): Plan {
   const stap = beleid === 'none' ? 1 : 2;
   return {
     ...basis,
+    dagenNog,
     stap,
     beleid,
     // Nog niet volledig beschermd is nooit groen, ook niet als alles klopt.

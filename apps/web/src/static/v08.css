@@ -1,0 +1,265 @@
+/* Qbicle ontwerp v0.8 (stap 1): lichte dashboardstijl met donkere verhaalplaat.
+   Besluit Erik 2-12-2026: Nachtglas voor de website, lichte stijl met verhaalplaat voor het dashboard
+   (klantdemo v2). Deze laag laadt alleen met de vlag QBICLE_ONTWERP_V08 en komt ná qbicle.css.
+   Hij verandert geen opbouw of tekst, alleen hoe het eruitziet; zonder vlag blijft alles zoals het was.
+   Regels: docs/ontwerp-v08.md. Kleur is nooit de enige drager: elk getal heeft een woord erbij.
+
+   Contrast (berekend volgens WCAG 2.2, ook op het lichtste punt van de petrolgloed, 45% Petrol over Nacht):
+   - Op Nacht #0A2233: wit 16,3:1, #EAF3F2 14,4:1, #C9DADC 11,3:1, #A7BEC6 8,4:1,
+     #FFB0B8 9,4:1, #F4C77F 10,3:1, #9FDDB4 10,5:1, #9DBEE0 8,4:1.
+   - Glasvak op het lichtste punt, met de muis erop (#224B61): #C9DADC 6,5:1, #A7BEC6 4,8:1, #9DBEE0 4,8:1.
+     #8FA7B1 (3,7:1) alleen voor grote getallen (2rem), daar is 3:1 de grens.
+   - Hoofdknop in de plaat: Nacht op salie #A9D6A0 9,9:1, muis erop Nacht op #C3E5BC 11,8:1.
+   - Focusring salie op Nacht 9,9:1 (zelfde als in de kop). */
+
+:root {
+  /* Lichter en rustiger dan v1 */
+  --bg: #F2F6F5;
+  --line: #E1EAE8;
+  --line-strong: #CBDAD8;
+  --r-plaat: 18px;
+  --r-tegel: 14px;
+  --r-knop: 11px;
+  --radius: var(--r-plaat);
+
+  /* Grote getallen dun (Manrope 200/300), zoals in de demo */
+  --t-getal: 200 clamp(2.8rem, 6vw, 3.6rem)/1 var(--f-display);
+
+  /* Verhaalplaat: tekst en status op donker */
+  --vp-bg: var(--q-nacht);
+  --vp-fg: #EAF3F2;
+  --vp-sterk: #FFFFFF;
+  --vp-zacht: #C9DADC;
+  --vp-gedempt: #A7BEC6;
+  --vp-nul: #8FA7B1;
+  --vp-lijn: rgba(255, 255, 255, .12);
+  --vp-glas: rgba(255, 255, 255, .06);
+  --vp-glas-hover: rgba(255, 255, 255, .11);
+  --vp-crit: #FFB0B8;
+  --vp-warn: #F4C77F;
+  --vp-ok: #9FDDB4;
+  --vp-info: #9DBEE0;
+  --vp-unk: #C5D2D8;
+  --vp-knop: var(--q-salie);
+  --vp-knop-hover: #C3E5BC;
+}
+
+/* ── Typografie: rustiger koppen ─────────────────────────────────── */
+h1 { font-weight: 600; letter-spacing: -.03em; }
+h2 { font-weight: 650; }
+h3 { font-weight: 650; }
+
+/* ── Platen en tegels: dunne rand, geen schaduw ─────────────────── */
+.card { border: 1px solid var(--line); box-shadow: none; }
+.card .card { border-radius: var(--r-tegel); }
+.tile { border-radius: var(--r-tegel); }
+.btn { border-radius: var(--r-knop); }
+
+/* Losse grote getallen dun en groot; tabellen houden hun tekstfont. */
+.kpi-value, .groot-getal, .bw-getal b, .gc-getal b, .pp-getal, .group-count, .alles-dekking b, .bedrag, .price b {
+  font-weight: 300; letter-spacing: -.035em;
+}
+.groot-getal b { font-weight: 300; }
+
+/* ── Verhaalplaat: het urgentieblok bovenaan Overzicht ──────────── */
+.stand, .gc-uitkomst, .status-held {
+  position: relative; isolation: isolate; overflow: hidden;
+  border-radius: 24px; color: var(--vp-fg);
+  background:
+    radial-gradient(70% 90% at 100% 0%, rgba(72, 191, 184, .20), transparent 60%),
+    radial-gradient(60% 80% at 0% 100%, rgba(3, 77, 108, .45), transparent 70%),
+    var(--vp-bg);
+  box-shadow: 0 30px 60px -36px rgba(10, 34, 51, .55);
+}
+/* Isometrisch raster heel zacht op de achtergrond: de beeldtaal van het merk, geen logo. */
+.stand::before, .gc-uitkomst::before, .status-held::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: .06;
+  background:
+    repeating-linear-gradient(30deg, #fff 0 1px, transparent 1px 40px),
+    repeating-linear-gradient(150deg, #fff 0 1px, transparent 1px 40px);
+  -webkit-mask: radial-gradient(80% 100% at 80% 0%, #000, transparent 75%);
+          mask: radial-gradient(80% 100% at 80% 0%, #000, transparent 75%);
+}
+.stand :focus-visible { outline-color: var(--q-salie); }
+.stand h2 { color: var(--vp-sterk); font-weight: 600; letter-spacing: -.025em; font-size: clamp(1.4rem, 3vw, 2rem); line-height: 1.14; max-width: 24ch; }
+.stand .eyebrow, .stand .small, .stand .ring-uitleg { color: var(--vp-gedempt); }
+.stand .stand-tekst p, .stand .stand-voor { color: var(--vp-zacht); }
+.stand .stand-tekst p.stand-waarom { color: var(--vp-fg); }
+.stand a:not(.btn), .stand a:not(.btn):visited { color: var(--vp-fg); }
+.stand a:not(.btn):hover { color: var(--vp-sterk); }
+.stand .stand-voor b { color: var(--vp-sterk); }
+
+/* "Lost je dit op, dan daalt je urgentie van 77 naar 64": getallen groot, het nieuwe getal zacht mint. */
+.stand .stand-tekst p.stand-effect { background: transparent; padding: 0; color: var(--vp-zacht); font-weight: 500; font-size: 1.02rem; }
+.stand .stand-effect b { font: 600 1.35rem/1 var(--f-display); color: var(--vp-sterk); margin-inline: 2px; }
+.stand .stand-effect b:last-of-type { color: var(--vp-ok); }
+
+/* Eén hoofdknop: salie met Nacht-tekst, alleen hier. */
+.stand .btn, .stand a.btn, .stand a.btn:visited { background: var(--vp-knop); color: var(--q-nacht); padding: 14px 20px; font-weight: 700; }
+.stand .btn:hover, .stand a.btn:hover, .stand .btn:active, .stand a.btn:active, .stand .btn:focus-visible, .stand a.btn:focus-visible {
+  background: var(--vp-knop-hover); color: var(--q-nacht);
+}
+.stand .stand-knoppen { gap: 12px 22px; margin-top: 10px; }
+
+/* Urgentiemeter op donker */
+.stand .ring svg { width: clamp(160px, 22vw, 200px); }
+.stand .ring-spoor { stroke: rgba(255, 255, 255, .10); stroke-width: 12; }
+.stand .ring-meter { stroke-width: 12; stroke: var(--vp-unk); }
+.stand .ring-meter.lvl-ok { stroke: var(--vp-ok); }
+.stand .ring-meter.lvl-warn { stroke: var(--vp-warn); }
+.stand .ring-meter.lvl-crit { stroke: var(--vp-crit); }
+.stand .ring-meter.lvl-info { stroke: var(--vp-info); }
+.stand .ring-getal { fill: var(--vp-sterk); font-size: 60px; letter-spacing: -.05em; }
+.stand .ring-eenheid { fill: var(--vp-gedempt); font-weight: 500; }
+
+/* Statuslabel en verschil op donker: doorschijnend, met dezelfde tekst als altijd. */
+.stand .status { background: rgba(197, 210, 216, .12); color: var(--vp-unk); box-shadow: inset 0 0 0 1px rgba(197, 210, 216, .3); }
+.stand .status i { background: var(--vp-unk); }
+.stand .st-crit { background: rgba(255, 163, 172, .14); color: var(--vp-crit); box-shadow: inset 0 0 0 1px rgba(255, 163, 172, .35); }
+.stand .st-crit i { background: var(--vp-crit); }
+.stand .st-warn { background: rgba(244, 199, 127, .14); color: var(--vp-warn); box-shadow: inset 0 0 0 1px rgba(244, 199, 127, .35); }
+.stand .st-warn i { background: var(--vp-warn); }
+.stand .st-ok { background: rgba(159, 221, 180, .14); color: var(--vp-ok); box-shadow: inset 0 0 0 1px rgba(159, 221, 180, .35); }
+.stand .st-ok i { background: var(--vp-ok); }
+.stand .delta.down { color: var(--vp-ok); }
+.stand .delta.up { color: var(--vp-crit); }
+
+/* Open acties per urgentie onderin de plaat, als glasvakken. Elk vak heeft getal én woord. */
+.stand .stand-acties { border-top-color: var(--vp-lijn); }
+.stand .stand-acties-kop { color: var(--vp-sterk); font-weight: 600; }
+.stand .kerncijfers a {
+  background: var(--vp-glas); color: var(--vp-fg);
+  border: 1px solid var(--vp-lijn); border-left: 4px solid var(--vp-lijn);
+}
+.stand .kerncijfers a:hover { background: var(--vp-glas-hover); color: var(--vp-sterk); }
+.stand .kerncijfers a:hover .kc-pijl { color: var(--vp-sterk); }
+.stand .kerncijfers .kc-crit { border-left-color: var(--vp-crit); }
+.stand .kerncijfers .kc-warn { border-left-color: var(--vp-warn); }
+.stand .kerncijfers .kc-info { border-left-color: var(--vp-info); }
+.stand .kerncijfers .kc-opgelost { border-left-color: var(--vp-ok); }
+.stand .kerncijfers .kc-nul { border-left-color: var(--vp-lijn); }
+.stand .kerncijfers b { font-weight: 300; font-size: 2rem; color: var(--vp-sterk); letter-spacing: -.035em; }
+.stand .kerncijfers .kc-crit:not(.kc-nul) b { color: var(--vp-crit); }
+.stand .kerncijfers .kc-nul b { color: var(--vp-nul); }
+.stand .kerncijfers span { color: var(--vp-fg); }
+.stand .kerncijfers small, .stand .kerncijfers .kc-pijl { color: var(--vp-gedempt); }
+
+@media (max-width: 640px) {
+  .stand { border-radius: 20px; padding: 22px 20px; }
+  .stand .btn, .stand a.btn { width: 100%; }
+  .stand .stand-knoppen { width: 100%; }
+}
+
+/* ── Stap 2: Overzicht in de indeling van klantdemo v2 ──────────── */
+.groet { margin: 0 0 2px; font: 500 1rem/1.3 var(--f-ui); color: var(--muted); }
+
+/* Vandaag voor je gedaan: wat de bewaking echt deed. */
+.vg { display: grid; gap: 16px; }
+.vg-kop { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px 16px; flex-wrap: wrap; }
+.vg-kop p { margin: 4px 0 0; }
+.vg-cellen { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.vg-cel > a, .vg-cel { color: var(--fg); text-decoration: none; }
+.vg-cel { display: grid; border-radius: var(--r-tegel); background: var(--surface-2); border: 1px solid var(--line); min-width: 0; }
+.vg-cel > a { display: grid; }
+.vg-cel, .vg-cel > a { gap: 6px; align-content: start; }
+.vg-cel:not(:has(> a)) { padding: 14px 16px; }
+.vg-cel > a { padding: 14px 16px; border-radius: var(--r-tegel); transition: background-color .15s var(--ease); }
+.vg-cel > a:hover { background: #E3EFF3; color: var(--fg); }
+.vg-cel b { font: 300 2.4rem/1 var(--f-display); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+.vg-cel span { font-size: .88rem; color: var(--muted); overflow-wrap: anywhere; }
+.vg-cel .status { margin-top: 4px; }
+.vg-log { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.vg-log li { display: grid; grid-template-columns: 7.5rem 12px minmax(0, auto) minmax(0, 1fr); gap: 4px 10px; align-items: baseline; padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: .88rem; }
+.vg-log li:last-child { border-bottom: 0; }
+.vg-log li::before { content: ""; grid-column: 2; grid-row: 1; width: 8px; height: 8px; transform: rotate(45deg); border-radius: 1.5px; background: var(--st-ok-dot); align-self: center; }
+.vg-log li.vg-warn::before { background: var(--st-warn-dot); }
+.vg-log li.vg-unk::before { background: transparent; border: 1.5px dashed var(--st-unk-dot); width: 7px; height: 7px; }
+.vg-log time { grid-column: 1; grid-row: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vg-log b { font-weight: 600; }
+.vg-log span { color: var(--muted); }
+
+/* Open acties als één verdeelde balk; getal en woord staan er altijd bij. */
+.vb { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px 28px; align-items: center; }
+.vb h2 { margin-bottom: 12px; }
+.vb h2 a { color: inherit; }
+.vb-balk { display: flex; gap: 3px; min-height: 44px; border-radius: var(--r-knop); overflow: hidden; }
+.vb-deel { display: flex; align-items: center; gap: 8px; padding: 0 14px; min-width: 4.5rem; white-space: nowrap; text-decoration: none; font: 600 .9rem var(--f-ui); transition: filter .15s var(--ease); }
+.vb-deel:hover { filter: brightness(.96); }
+.vb-deel:focus-visible { outline-offset: -3px; }
+.vb-deel b { font-size: 1rem; }
+.vb-ruit { width: 8px; height: 8px; transform: rotate(45deg); border-radius: 1.5px; background: currentColor; flex: none; }
+.vb-crit, .vb-crit:hover { background: var(--st-crit-bg); color: var(--st-crit); }
+.vb-warn, .vb-warn:hover { background: var(--st-warn-bg); color: var(--st-warn); }
+.vb-info, .vb-info:hover { background: var(--st-info-bg); color: var(--st-info); }
+.vb-g1 { flex-grow: 1; } .vb-g2 { flex-grow: 2; } .vb-g3 { flex-grow: 3; } .vb-g4 { flex-grow: 4; } .vb-g5 { flex-grow: 5; }
+.vb-g6 { flex-grow: 6; } .vb-g7 { flex-grow: 7; } .vb-g8 { flex-grow: 8; } .vb-g9 { flex-grow: 9; } .vb-g10 { flex-grow: 10; }
+.vb-g11 { flex-grow: 11; } .vb-g12 { flex-grow: 12; } .vb-g13 { flex-grow: 13; } .vb-g14 { flex-grow: 14; } .vb-g15 { flex-grow: 15; }
+.vb-g16 { flex-grow: 16; } .vb-g17 { flex-grow: 17; } .vb-g18 { flex-grow: 18; } .vb-g19 { flex-grow: 19; } .vb-g20 { flex-grow: 20; }
+.vb-legenda { display: flex; gap: 4px 18px; flex-wrap: wrap; margin: 10px 0 0; }
+.vb-opgelost { border-left: 1px solid var(--line); padding-left: 28px; display: grid; gap: 4px; color: var(--fg); text-decoration: none; }
+.vb-opgelost:hover { color: var(--fg); }
+.vb-opgelost b { font: 300 2.8rem/1 var(--f-display); letter-spacing: -.035em; color: var(--st-ok); }
+.vb-opgelost span { color: var(--muted); font-size: .88rem; }
+
+@media (max-width: 760px) {
+  .vg-cellen { grid-template-columns: minmax(0, 1fr); }
+  .vg-log li { grid-template-columns: 6.5rem 12px minmax(0, 1fr); }
+  .vg-log span { grid-column: 3; }
+  .vb { grid-template-columns: minmax(0, 1fr); }
+  .vb-woord { display: none; }
+  .vb-opgelost { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; display: flex; align-items: baseline; gap: 10px; }
+}
+
+/* ── Stap 3: partnerportaal ─────────────────────────────────────── */
+/* De drie kerncijfers bovenaan "Je klanten" als één donkere plaat met glasvakken, net als de verhaalplaat. */
+.pp-kpis {
+  position: relative; isolation: isolate; overflow: hidden; gap: 10px;
+  padding: clamp(14px, 2.4vw, 22px); border-radius: 24px;
+  background:
+    radial-gradient(70% 90% at 100% 0%, rgba(72, 191, 184, .20), transparent 60%),
+    radial-gradient(60% 80% at 0% 100%, rgba(3, 77, 108, .45), transparent 70%),
+    var(--vp-bg);
+  box-shadow: 0 30px 60px -36px rgba(10, 34, 51, .55);
+}
+.pp-kpis .kpi { background: var(--vp-glas); border: 1px solid var(--vp-lijn); color: var(--vp-fg); }
+.pp-kpis .kpi-main { border-top: 4px solid var(--vp-ok); }
+.pp-kpis .kpi:not(.kpi-main) { border-top: 4px solid var(--vp-lijn); }
+.pp-kpis .kpi-main.lvl-warn { border-top-color: var(--vp-warn); }
+.pp-kpis .kpi-main.lvl-crit { border-top-color: var(--vp-crit); }
+.pp-kpis .kpi-label { color: var(--vp-gedempt); }
+.pp-kpis .kpi-value { color: var(--vp-sterk); font-size: 2.6rem; }
+.pp-kpis .kpi-main.lvl-crit .kpi-value { color: var(--vp-crit); }
+.pp-kpis .kpi-main.lvl-warn .kpi-value { color: var(--vp-warn); }
+.pp-kpis .small, .pp-kpis .muted { color: var(--vp-zacht); }
+.pp-kpis :focus-visible { outline-color: var(--q-salie); }
+
+/* Urgentie per klant: groot en dun, zoals de meter. */
+.pp-getal { font-weight: 300; font-size: 2.3rem; letter-spacing: -.035em; }
+
+/* ── Openbare pagina's (stap 4b): één donkere plaat per pagina ──────
+   Alleen met de vlag op 'aan' (openbare pagina's hebben geen organisatie). Zelfde plaat, tinten en contrast
+   als de verhaalplaat; de rest van de pagina blijft licht. */
+
+/* Gratis check: het ene getal op de plaat, één hoofdknop in salie. */
+.gc-uitkomst { border: 0; padding: clamp(30px, 5vw, 46px) clamp(20px, 4vw, 40px); }
+.gc-uitkomst :focus-visible { outline-color: var(--q-salie); }
+.gc-uitkomst .eyebrow, .gc-uitkomst .small, .gc-uitkomst .muted { color: var(--vp-gedempt); }
+.gc-uitkomst .gc-getal b { color: var(--vp-sterk); font-weight: 200; font-size: clamp(4rem, 12vw, 5.6rem); letter-spacing: -.05em; }
+.gc-uitkomst .gc-getal span { color: var(--vp-gedempt); }
+.gc-uitkomst .gc-band { color: var(--vp-sterk); font-weight: 600; }
+.gc-uitkomst .lead { color: var(--vp-zacht); }
+.gc-uitkomst a:not(.btn), .gc-uitkomst a:not(.btn):visited { color: var(--vp-fg); }
+.gc-uitkomst .btn, .gc-uitkomst a.btn, .gc-uitkomst a.btn:visited { background: var(--vp-knop); color: var(--q-nacht); padding: 14px 22px; font-weight: 700; }
+.gc-uitkomst a.btn:hover, .gc-uitkomst a.btn:active, .gc-uitkomst a.btn:focus-visible { background: var(--vp-knop-hover); color: var(--q-nacht); }
+
+/* Systeemstatus: het oordeel op de plaat. De ruit houdt zijn vorm (gestippeld = niet gemeten), dus kleur draagt nooit alleen. */
+.status-held { box-shadow: 0 30px 60px -36px rgba(10, 34, 51, .55); }
+.status-held :focus-visible { outline-color: var(--q-salie); }
+.status-held h1 { color: var(--vp-sterk); font-weight: 600; }
+.status-held p, .status-held .muted { color: var(--vp-zacht); }
+.status-held a, .status-held a:visited, .status-held .waarom { color: var(--vp-fg); }
+.status-held a:hover { color: var(--vp-sterk); }
+.status-held .status-held-teken { background: var(--vp-ok); }
+.status-held.sh-warn .status-held-teken { background: var(--vp-warn); }
+.status-held.sh-crit .status-held-teken { background: var(--vp-crit); }
+.status-held.sh-unk .status-held-teken { background: transparent; border-color: var(--vp-unk); }

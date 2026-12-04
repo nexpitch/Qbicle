@@ -29,7 +29,8 @@ export function isUuid(x: unknown): x is string {
 }
 
 export function cleanName(input: string): string {
-  const name = input.replace(/\s+/g, ' ').trim();
+  // NFKC: een vaste spatie of 'breed' teken telt als het gewone, zodat "Nexpitch" niet twee keer kan.
+  const name = input.normalize('NFKC').replace(/\s+/g, ' ').trim();
   if (name.length < 1 || name.length > 120) {
     throw new PlatformError('ongeldige_invoer', 'Geef een naam van 1 tot 120 tekens.');
   }
@@ -84,6 +85,34 @@ export async function authorize(q: Queryable, userId: string, organizationId: st
   return access;
 }
 
+/** Zelfde vergelijking als naamSleutel (orgbeheer.ts): hoofdletters en spaties maken niet uit. */
+const NAAM_SQL = "lower(regexp_replace(btrim(o.name), '\\s+', ' ', 'g'))";
+
+/**
+ * Eén eigenaar, één organisatie per naam (Erik, 3-12-2026: "je kunt toch geen 2 bedrijven
+ * hebben met exact dezelfde naam"). Twee verschillende bedrijven mogen wel dezelfde
+ * handelsnaam hebben; we kijken dus alleen naar organisaties waar deze gebruiker eigenaar
+ * of beheerder is, van dezelfde soort. Een slot per gebruiker en naam voorkomt dat twee
+ * tegelijk verstuurde formulieren er samen toch twee maken. Audit-organisaties (één per
+ * deal) vallen erbuiten.
+ */
+async function assertGeenEigenNaam(q: Queryable, userId: string, name: string, kind: OrgKind, behalve: string | null): Promise<void> {
+  // Normaliseren in de database, zodat slot en vergelijking precies dezelfde sleutel gebruiken.
+  // Het slot is per naam (niet per gebruiker): ook eigenaar en beheerder tegelijk maken er één.
+  await q.query(`SELECT pg_advisory_xact_lock(hashtext('org-naam:' || ${NAAM_SQL.replace('o.name', '$1::text')}))`, [name]);
+  const dubbel = await one<{ name: string }>(
+    q,
+    `SELECT o.name FROM membership m JOIN organization o ON o.id = m.organization_id
+      WHERE m.user_id = $1 AND m.role IN ('eigenaar', 'beheerder') AND o.kind = $3
+        AND ${NAAM_SQL} = ${NAAM_SQL.replace('o.name', '$2::text')} AND ($4::uuid IS NULL OR o.id <> $4::uuid)
+      LIMIT 1`,
+    [userId, name, kind, behalve],
+  );
+  if (dubbel) {
+    throw new PlatformError('conflict', `Je hebt al een organisatie met de naam "${dubbel.name}". Open die, of kies een andere naam.`);
+  }
+}
+
 export async function createOrganization(
   p: Platform,
   actor: Actor & { userId: string },
@@ -91,6 +120,7 @@ export async function createOrganization(
 ): Promise<Organization> {
   const name = cleanName(input.name);
   return withTransaction(p.pool, async (q) => {
+    if (input.kind !== 'audit') await assertGeenEigenNaam(q, actor.userId, name, input.kind, null);
     const org = await one<OrgRow>(
       q,
       'INSERT INTO organization (name, kind, created_by) VALUES ($1, $2, $3) RETURNING id, name, kind, plan, created_at',
@@ -117,11 +147,11 @@ export async function renameOrganization(
 ): Promise<Organization> {
   await authorize(p.pool, actor.userId, organizationId, 'org:wijzigen');
   const name = cleanName(rawName);
-  const org = await one<OrgRow>(
-    p.pool,
-    'UPDATE organization SET name = $2 WHERE id = $1 RETURNING id, name, kind, plan, created_at',
-    [organizationId, name],
-  );
+  const org = await withTransaction(p.pool, async (q) => {
+    const huidig = await one<{ kind: OrgKind }>(q, 'SELECT kind FROM organization WHERE id = $1', [organizationId]);
+    if (huidig && huidig.kind !== 'audit') await assertGeenEigenNaam(q, actor.userId, name, huidig.kind, organizationId);
+    return one<OrgRow>(q, 'UPDATE organization SET name = $2 WHERE id = $1 RETURNING id, name, kind, plan, created_at', [organizationId, name]);
+  });
   await audit(p.pool, actor, { organizationId, action: 'org.gewijzigd', subject: organizationId, detail: { naam: name } });
   return toOrg(org!);
 }

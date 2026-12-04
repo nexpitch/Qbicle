@@ -69,6 +69,7 @@ import {
   createClientForPartner,
   createOrganization,
   deleteOrganization,
+  mergeOrganizations,
   moveDomain,
   getDomain,
   getOrganization,
@@ -150,12 +151,22 @@ import {
   createDeal,
   acceptDealNda,
   inviteToDeal,
+  saveDealKoperPlan,
+  uploadDealDocument,
+  deleteDealDocument,
+  uploadDealBibliotheek,
+  magBewijsToevoegen,
+  deleteDealBibliotheek,
+  verbindDealGoogle,
+  stopDealKoppeling,
+  saveDealVragenlijst,
   acceptDealInvite,
   removeFromDeal,
   deleteDeal,
   getDealVoortgang,
   DEAL_ROLLEN,
 } from '@qbicle/platform';
+import { bodyLimit } from 'hono/body-limit';
 import { createNodeNet, type Net } from '@qbicle/scanner';
 import { setStartgidsStap, setWebsitePlatform, startProefMetBetaalmethode, zetBedrijfsprofiel, zetBedrijfskern, zetKritiek, zetNis2 } from '@qbicle/platform';
 import { blokkeerLid, deblokkeerLid, listGeblokkeerd, verwijderGeblokkeerdLid } from '@qbicle/platform';
@@ -354,6 +365,12 @@ const schemas = {
     bewaardagen: z.coerce.number().int().optional(),
   }),
   dealInvite: z.object({ email, rol: z.enum(DEAL_ROLLEN) }),
+  // Platte velden uit het formulier; dealvragenlijst.ts houdt alleen bekende velden met geldige waarden over.
+  // Bewijs in de kluis: documenten (≤5 MB) en lijsten met bibliotheken (≤3 MB), als base64.
+  dealDocument: z.object({ onderwerp: z.string().max(40), bestand: z.string().max(7_100_000), bestandnaam: z.string().max(200).nullish() }),
+  dealBibliotheek: z.object({ applicatie: z.string().max(80), bestand: z.string().max(4_200_000), bestandnaam: z.string().max(200).nullish(), osv: vink.optional() }),
+  dealGoogle: z.object({ beheerder: z.string().max(254) }),
+  dealVragenlijst: z.record(z.string().max(40), z.union([z.string().max(300), z.number()])).refine((o) => Object.keys(o).length <= 200),
   dealDelete: z.object({ bevestiging: z.string().max(80) }),
   billingDetails: z.object({
     naam: z.string().max(200).nullish(),
@@ -473,6 +490,68 @@ async function wpJson(c: Context): Promise<Record<string, unknown>> {
     throw new PlatformError('ongeldige_invoer', 'De aanvraag is geen geldige JSON.');
   }
 }
+
+/**
+ * Hooguit een paar grote uploads tegelijk per proces (lezen, base64, uitpakken kosten geheugen en CPU),
+ * en per gebruiker en per deal één tegelijk; elke poging telt mee in een limiet per uur. Duurt een aanvraag langer dan UPLOAD_PLEK_MS (bijvoorbeeld heel
+ * langzaam versturen), dan breken we de verbinding af; de plek komt pas vrij als de aanvraag echt
+ * klaar is. Alleen als vangnet komt de plek in de procesteller na UPLOAD_VANGNET_MS toch vrij.
+ * Rechten worden vóór het nemen van een plek gecontroleerd.
+ */
+const MAX_UPLOADS_TEGELIJK = 3;
+const UPLOAD_PLEK_MS = 30_000;
+const UPLOAD_VANGNET_MS = 120_000;
+let uploadsBezig = 0;
+const uploadsPerGebruiker = new Set<string>();
+const uploadsPerDeal = new Set<string>();
+export function neemUploadPlek(userId: string, dealId: string, afbreken: () => void, ms = { plek: UPLOAD_PLEK_MS, vangnet: UPLOAD_VANGNET_MS }): (() => void) | null {
+  // Eén tegelijk per gebruiker én per deal: één deal (met zelf uitgenodigde accounts) krijgt nooit alle plekken.
+  if (uploadsBezig >= MAX_UPLOADS_TEGELIJK || uploadsPerGebruiker.has(userId) || uploadsPerDeal.has(dealId)) return null;
+  uploadsBezig++;
+  uploadsPerGebruiker.add(userId);
+  uploadsPerDeal.add(dealId);
+  let telVrij = false;
+  const procesVrij = () => {
+    if (telVrij) return;
+    telVrij = true;
+    uploadsBezig--;
+  };
+  const teLang = setTimeout(afbreken, ms.plek);
+  const vangnet = setTimeout(procesVrij, ms.vangnet);
+  teLang.unref?.();
+  vangnet.unref?.();
+  return () => {
+    clearTimeout(teLang);
+    clearTimeout(vangnet);
+    procesVrij();
+    uploadsPerGebruiker.delete(userId);
+    uploadsPerDeal.delete(dealId);
+  };
+}
+
+/**
+ * Minimumsnelheid: is er na UPLOAD_TRAAG_MS minder dan UPLOAD_TRAAG_BYTES binnen (en loopt de aanvraag nog),
+ * dan breken we af. Zo houdt wie bijna niets verstuurt een plek geen 30 seconden vast.
+ */
+const UPLOAD_TRAAG_MS = 10_000;
+const UPLOAD_TRAAG_BYTES = 100_000;
+export function minimumSnelheid(
+  incoming: { complete?: boolean; socket?: { bytesRead?: number } } | undefined,
+  afbreken: () => void,
+  ms = UPLOAD_TRAAG_MS,
+  minBytes = UPLOAD_TRAAG_BYTES,
+) {
+  const start = incoming?.socket?.bytesRead ?? 0;
+  const t = setTimeout(() => {
+    // Al helemaal binnen (bijvoorbeeld een kleine lijst die nog bij OSV wordt getoetst): niet afbreken.
+    if (incoming?.socket && !incoming.complete && (incoming.socket.bytesRead ?? 0) - start < minBytes) afbreken();
+  }, ms);
+  t.unref?.();
+  return t;
+}
+
+/** Grens op de grootte van de aanvraag, vóórdat we iets in het geheugen lezen. */
+const grens = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ fout: 'te_groot', bericht: 'Het bestand is te groot.' }, 413) });
 
 async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
   let raw: unknown = {};
@@ -770,6 +849,17 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const input = await body(c, z.object({ bevestigd: z.union([z.literal('ja'), z.literal(true)]).optional(), bevestiging: z.string().max(300).optional() }));
     const r = await deleteOrganization(p, user(c), param(c, 'org'), { bevestigd: input.bevestigd !== undefined, naam: input.bevestiging });
     return c.json({ verwijderd: r.name });
+  });
+
+  // Twee organisaties met dezelfde naam samenvoegen (vlag QBICLE_ORG_SAMENVOEGEN): alles van
+  // :org gaat naar `naar`, daarna verdwijnt de lege kopie. Alleen met bevestiging (orgbeheer.ts).
+  v1.post('/organisaties/:org/samenvoegen', requireUser, async (c) => {
+    const input = await body(
+      c,
+      z.object({ naar: z.string().max(40), bevestigd: z.union([z.literal('ja'), z.literal(true)]).optional(), toegang: z.string().max(64) }),
+    );
+    const r = await mergeOrganizations(p, user(c), param(c, 'org'), input.naar, { bevestigd: input.bevestigd !== undefined, toegang: input.toegang });
+    return c.json(r);
   });
 
   // Leden en uitnodigingen ----------------------------------------------------------
@@ -1174,6 +1264,68 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   });
   v1.delete('/audit/deals/:deal/uitnodigingen/:inv', requireUser, async (c) => {
     await removeFromDeal(p, user(c), param(c, 'deal'), { inviteId: param(c, 'inv') });
+    return c.body(null, 204);
+  });
+  v1.post('/audit/deals/:deal/vragenlijst', requireUser, async (c) => {
+    const input = await body(c, schemas.dealVragenlijst);
+    const indienen = input.actie === 'indienen';
+    await saveDealVragenlijst(p, user(c), param(c, 'deal'), input, { indienen });
+    return c.json({ bericht: indienen ? 'Ingediend. De koperskant ziet je antwoorden nu in het rapport.' : 'Opgeslagen.' });
+  });
+  v1.post('/audit/deals/:deal/koperplan', requireUser, async (c) => {
+    await saveDealKoperPlan(p, user(c), param(c, 'deal'), await body(c, schemas.dealVragenlijst));
+    return c.json({ bericht: 'Opgeslagen.' });
+  });
+  // Uploads naar de kluis: eerst goedkoop de rechten (deal, rol, vlag), dan een plek, dan pas inlezen.
+  /** Eerst de rechten (deal, rol, NDA, betaald), dan de limiet, dan pas een plek en inlezen. */
+  const uploadPlek: MiddlewareHandler<Env> = async (c, next) => {
+    const kant = await magBewijsToevoegen(p, user(c).userId, param(c, 'deal'));
+    // Te lang of te traag: verbinding dicht, zodat het lezen stopt en het geheugen vrijkomt (alleen onder de echte server).
+    const incoming = (c.env as { incoming?: { destroy?: (e?: Error) => void; complete?: boolean; socket?: { bytesRead?: number } } } | undefined)?.incoming;
+    const afbreken = (reden: string) => incoming?.destroy?.(new Error(reden));
+    // Elke poging telt mee vóór het lezen, zodat steeds opnieuw beginnen na het afbreken ook ophoudt.
+    await hit(p.pool, LIMITS.auditUploadPerGebruiker, user(c).userId);
+    await hit(p.pool, LIMITS.auditUploadPerDeal, param(c, 'deal'));
+    // Eén plek per deal per kant: een verkoper die traag uploadt, houdt de koperskant niet tegen (en andersom).
+    const geefVrij = neemUploadPlek(user(c).userId, `${param(c, 'deal')}:${kant}`, () => {
+      if (!incoming?.complete) afbreken('upload te langzaam');
+    });
+    if (!geefVrij) return c.json({ fout: 'druk', bericht: 'Er loopt al een upload, of het is even druk. Probeer het over een minuut opnieuw.' }, 503);
+    const traag = minimumSnelheid(incoming, () => afbreken('upload te traag'));
+    try {
+      await next();
+    } finally {
+      clearTimeout(traag);
+      geefVrij();
+    }
+  };
+  v1.post('/audit/deals/:deal/documenten', requireUser, uploadPlek, grens(7_200_000), async (c) => {
+    const input = await body(c, schemas.dealDocument);
+    const r = await uploadDealDocument(p, user(c), param(c, 'deal'), { onderwerp: input.onderwerp, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null });
+    return c.json({ id: r.id, bericht: 'Document in de kluis gezet.' }, 201);
+  });
+  v1.delete('/audit/deals/:deal/documenten/:doc', requireUser, async (c) => {
+    await deleteDealDocument(p, user(c), param(c, 'deal'), param(c, 'doc'));
+    return c.body(null, 204);
+  });
+  v1.post('/audit/deals/:deal/bibliotheken', requireUser, uploadPlek, grens(4_300_000), async (c) => {
+    const input = await body(c, schemas.dealBibliotheek);
+    const r = await uploadDealBibliotheek(p, user(c), param(c, 'deal'), { applicatie: input.applicatie, bestand: input.bestand, bestandnaam: input.bestandnaam ?? null, osv: Boolean(input.osv) });
+    return c.json({ id: r.id, bericht: `Gelezen: ${r.oordeel.zin}` }, 201);
+  });
+  v1.delete('/audit/deals/:deal/bibliotheken/:id', requireUser, async (c) => {
+    await deleteDealBibliotheek(p, user(c), param(c, 'deal'), param(c, 'id'));
+    return c.body(null, 204);
+  });
+  v1.post('/audit/deals/:deal/koppelingen/google', requireUser, async (c) => {
+    const { beheerder } = await body(c, schemas.dealGoogle);
+    const k = await verbindDealGoogle(p, user(c), param(c, 'deal'), beheerder);
+    return c.json({ status: k.status, bericht: k.status === 'gelezen' ? 'Google Workspace gelezen (alleen-lezen).' : (k.melding ?? 'Lezen is niet gelukt.') }, k.status === 'gelezen' ? 200 : 422);
+  });
+  v1.delete('/audit/deals/:deal/koppelingen/:bron', requireUser, async (c) => {
+    const bron = c.req.param('bron');
+    if (bron !== 'microsoft365' && bron !== 'google') throw new PlatformError('ongeldige_invoer', 'Onbekende koppeling.');
+    await stopDealKoppeling(p, user(c), param(c, 'deal'), bron);
     return c.body(null, 204);
   });
   v1.post('/audit/deals/:deal/verwijderen', requireUser, async (c) => {
@@ -1912,6 +2064,7 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.post('/organisaties/:org/mail-namens-jou/afzender', requireUser, async (c) => {
     if (!dmarcAan()) throw new PlatformError('niet_gevonden', 'Mail namens jou staat nog niet aan.');
     const b = await body(c, schemas.dmarcOordeel);
+    await hit(p.pool, LIMITS.dmarcOordeelPerGebruiker, user(c).userId);
     await beoordeelAfzender(p, user(c), param(c, 'org'), b.domainId, b.sleutel, b.oordeel === 'terug' ? null : b.oordeel);
     return c.json({ ok: true });
   });

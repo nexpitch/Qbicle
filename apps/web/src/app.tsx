@@ -50,6 +50,8 @@ import {
   markOrganizationUsed,
   vindDomeinBijGebruiker,
   organizationDeleteInfo,
+  organizationMergeInfo,
+  samenvoegenAan,
   PlatformError,
   syncPayment,
   type Platform,
@@ -101,6 +103,17 @@ import {
   getDeal,
   getDealBetaling,
   getDealRapport,
+  getDealVragenlijst,
+  getDealBewijs,
+  downloadDealDocument,
+  verbindDealM365,
+  kluisKoppelModus,
+  kluisM365State,
+  kluisM365StateOk,
+  kluisGoogleClientId,
+  auditKluisAan,
+  bewezenDealDomeinen,
+  kluisDomeinRecord,
   getDealVoortgang,
   dealVoorBetaling,
   listAuditAccounts,
@@ -118,13 +131,15 @@ import {
   AuditNieuwPage,
   AuditStartPage,
   AuditTokenPage,
+  AuditVragenlijstPage,
+  AuditBewijsPage,
 } from './pages/audit.tsx';
 import { dealPdf } from './dealpdf.ts';
 import { invoicePdf } from './pdf.ts';
 import { FacturenPage, facturenCsv } from './pages/facturen.tsx';
 import { AccountPage, UitnodigingPage } from './pages/account.tsx';
 import { BewakingKaart, BewakingPage } from './pages/bewaking.tsx';
-import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DekkingPage, DomeinBeherenPage, DomeinenPage, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
+import { AssetPage, nagemaaktDomeinUitTitel, AssetsPage, DashboardPage, DekkingPage, DomeinBeherenPage, DomeinenBeheer, koppelingenSectie, systemenSectie, WaarStaatDomeinPage } from './pages/dashboard.tsx';
 import type { NagemaaktBeoordeling } from '@qbicle/platform';
 import { loadContact } from '@qbicle/platform';
 import { OffertePage, OfferteVerstuurdPage } from './pages/offerte.tsx';
@@ -143,7 +158,7 @@ import {
 import { ScanPage } from './pages/scan.tsx';
 import { ActiesPage } from './pages/acties.tsx';
 import { LogboekPage } from './pages/logboek.tsx';
-import { KiesOrganisatiePage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
+import { KiesOrganisatiePage, OrganisatiesSamenvoegenPage, OrganisatieVerwijderenPage } from './pages/organisaties.tsx';
 import { SysteemFormPage, SystemenPage } from './pages/systemen.tsx';
 import { BedrijfskernPage } from './pages/bedrijfskern.tsx';
 import { NieuweScanopdrachtPage, PoortscanPage, PoortscanUitPage, ScanadresBevestigdPage, ScanopdrachtPage } from './pages/poortscan.tsx';
@@ -218,6 +233,7 @@ function loadStatic(): Map<string, StaticFile> {
   const add = (name: string, path: string, type: string) => files.set(name, { body: readFileSync(path), type });
   add('app.css', join(here, 'static/app.css'), 'text/css; charset=utf-8');
   add('qbicle.css', join(here, 'static/qbicle.css'), 'text/css; charset=utf-8');
+  add('v08.css', join(here, 'static/v08.css'), 'text/css; charset=utf-8');
   add('app.js', join(here, 'static/app.js'), 'text/javascript; charset=utf-8');
   add('woordmerk.png', join(here, 'static/woordmerk.png'), 'image/png');
   add('icoon.png', join(here, 'static/icoon.png'), 'image/png');
@@ -434,7 +450,24 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const verwijderd = c.req.query('verwijderd')?.slice(0, 120);
     const portalen = orgs.filter((o) => o.via === 'lid' && (o.kind === 'it-partner' || o.kind === 'adviseur') && partnerportaalAan(o.id));
     if (orgs.length === 1 && !verwijderd && !portalen.length) return c.redirect(`/o/${orgs[0]!.id}/overzicht`);
-    return c.html(<KiesOrganisatiePage user={s.user} orgs={orgs} verwijderd={verwijderd} portalen={portalen.map((o) => ({ id: o.id, name: o.name }))} />);
+    return c.html(
+      <KiesOrganisatiePage
+        user={s.user}
+        orgs={orgs}
+        verwijderd={verwijderd}
+        portalen={portalen.map((o) => ({ id: o.id, name: o.name }))}
+        samenvoegen={samenvoegenAan(s.user.id)}
+      />,
+    );
+  });
+
+  // Twee organisaties met dezelfde naam samenvoegen (vlag QBICLE_ORG_SAMENVOEGEN).
+  app.get('/organisaties/samenvoegen', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/inloggen');
+    if (!samenvoegenAan(s.user.id)) return c.redirect('/overzicht');
+    const info = await organizationMergeInfo(p, s.user.id, c.req.query('van') ?? '', c.req.query('naar') ?? '');
+    return c.html(<OrganisatiesSamenvoegenPage user={s.user} info={info} />);
   });
 
   // Partnerportaal (vlag QBICLE_PARTNERPORTAAL) ------------------------------------------
@@ -597,7 +630,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     const [d, b, access] = await Promise.all([
-      getDashboard(p, ctx.s.user.id, ctx.org.id),
+      getDashboard(p, ctx.s.user.id, ctx.org.id, undefined, { metDmarcKaart: true }),
       getBilling(p, ctx.s.user.id, ctx.org.id).catch(() => null),
       resolveAccess(p.pool, ctx.s.user.id, ctx.org.id),
     ]);
@@ -656,6 +689,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         gekoppeld={gekoppeld}
         checklist={checklist}
         bewaking={<BewakingKaart b={bewaking} base={`/o/${ctx.org.id}`} />}
+        bewakingData={bewaking}
         itPartner={itPartner}
         alBekend={c.req.query('al-bekend') !== undefined}
       />,
@@ -678,7 +712,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       <ActiesPage
         user={ctx.user}
         org={ctx.org}
-        c={await getChecklist(p, ctx.s.user.id, ctx.org.id)}
+        c={await getChecklist(p, ctx.s.user.id, ctx.org.id, undefined, { metDmarcKaart: true })}
         indeling={leesIndeling(c.req.query('indeling'))}
         filter={leesActiesFilter({ onderdeel: c.req.query('onderdeel'), urgentie: c.req.query('urgentie'), wie: c.req.query('wie') })}
       />,
@@ -721,6 +755,35 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     return c.html(<BewakingPage user={ctx.user} org={ctx.org} b={b} kanalen={kanalen} />);
   });
 
+  /** Alles wat Assets › Domeinen nodig heeft voor het domeinbeheer (was de losse pagina Domeinen). */
+  async function domeinBeheer(c: Context, ctx: NonNullable<Awaited<ReturnType<typeof withOrg>>>) {
+    const [domains, scans] = await Promise.all([listDomains(p, ctx.s.user.id, ctx.org.id), domainScanInfo(p, ctx.s.user.id, ctx.org.id)]);
+    const overview = await domainOverview(p, ctx.s.user.id, ctx.org.id, domains);
+    const q = c.req.query();
+    const added = q.toegevoegd !== undefined ? { aantal: Number(q.toegevoegd) || 0, bestaatAl: Number(q.bestaat) || 0, ongeldig: (q.ongeldig ?? '').slice(0, 300) } : undefined;
+    // Domeinen die niet zijn toegevoegd omdat ze al ergens anders staan: per domein waar, en wat je kunt doen.
+    const namen = (v: string | undefined) => [...new Set((v ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z0-9.-]{3,253}$/.test(x)))].slice(0, 20);
+    const elders = await Promise.all(
+      namen(q.elders).map(async (domein) => ({ domein, waar: await vindDomeinBijGebruiker(p.pool, domein, ctx.org.id, ctx.s.user.id) })),
+    );
+    return {
+      user: ctx.user,
+      org: ctx.org,
+      domains,
+      magBeheren: can(ctx.access, 'domeinen:beheren'),
+      magScannen: can(ctx.access, 'scans:starten'),
+      scans,
+      sent: q.mail === 'verstuurd',
+      testMail: p.mailMode === 'console',
+      verwijderd: q.verwijderd?.slice(0, 300),
+      overview,
+      added,
+      elders,
+      bevestigdElders: namen(q.bevestigd),
+      verplaatst: q.verplaatst?.slice(0, 300),
+    };
+  }
+
   app.get('/o/:org/assets', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
@@ -732,6 +795,9 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     // Gedeeld lijstpatroon: ?onderdeel= (oud: ?soort=), ?status=, ?zoek=, ?sortering=, ?indeling=.
     const filter = leesAssetFilter(c.req.query());
     const soort = filter.onderdeel;
+    const magDomeinToevoegen = can(ctx.access, 'domeinen:beheren');
+    // Assets › Domeinen is de plek voor domeinbeheer: toevoegen, bevestigen, scannen en suggesties.
+    const domeinen = soort === 'domeinen' ? await domeinBeheer(c, ctx) : undefined;
     let mail;
     if (soort === 'mail') {
       const gw = koppelingen.get(ctx.org.id, 'google-workspace');
@@ -742,7 +808,17 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       };
     }
     return c.html(
-      <AssetsPage user={ctx.user} org={ctx.org} d={d} filter={filter} gekoppeld={gekoppeld} mail={mail}>
+      <AssetsPage
+        user={ctx.user}
+        org={ctx.org}
+        d={d}
+        filter={filter}
+        gekoppeld={gekoppeld}
+        mail={mail}
+        magDomeinToevoegen={magDomeinToevoegen}
+        domeinMeldingen={domeinen ? <DomeinenBeheer {...domeinen} deel="meldingen" /> : undefined}
+        domeinBeheer={domeinen ? <DomeinenBeheer {...domeinen} deel="beheer" /> : undefined}
+      >
         {soort ? null : <CloudAssetsSectie orgId={ctx.org.id} standen={koppelingen.lijst(ctx.org.id)} />}
       </AssetsPage>,
     );
@@ -764,7 +840,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!ctx) return c.redirect('/inloggen');
     const [a, opl] = await Promise.all([
       getAssetDetail(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
-      getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset')),
+      getAssetOplossingen(p, ctx.s.user.id, ctx.org.id, c.req.param('asset'), { metDmarcKaart: true }),
     ]);
     if (!can(ctx.access, 'scans:starten')) for (const o of opl.perBevinding.values()) o.kanHercontrole = false;
     // Nagemaakte domeinen: de keuze "van ons / niet van ons" staat ook bij de bevinding zelf.
@@ -811,52 +887,20 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     });
   });
 
-  app.get('/o/:org/domeinen', async (c) => {
-    const ctx = await withOrg(c);
-    if (!ctx) return c.redirect('/inloggen');
-    const [domains, access, scans] = await Promise.all([
-      listDomains(p, ctx.s.user.id, ctx.org.id),
-      resolveAccess(p.pool, ctx.s.user.id, ctx.org.id),
-      domainScanInfo(p, ctx.s.user.id, ctx.org.id),
-    ]);
-    const magBeheren = Boolean(access && can(access, 'domeinen:beheren'));
-    const magScannen = Boolean(access && can(access, 'scans:starten'));
-    // Stand per domein (zelfde berekening als het overzicht); zonder leesrecht op bevindingen geen tabel.
-    const perDomein = access && can(access, 'bevindingen:lezen') ? (await getDashboard(p, ctx.s.user.id, ctx.org.id)).perDomein : undefined;
-    const overview = await domainOverview(p, ctx.s.user.id, ctx.org.id, domains);
-    const q = c.req.query();
-    const added = q.toegevoegd !== undefined ? { aantal: Number(q.toegevoegd) || 0, bestaatAl: Number(q.bestaat) || 0, ongeldig: (q.ongeldig ?? '').slice(0, 300) } : undefined;
-    // Domeinen die niet zijn toegevoegd omdat ze al ergens anders staan: per domein waar, en wat je kunt doen.
-    const namen = (v: string | undefined) => [...new Set((v ?? '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z0-9.-]{3,253}$/.test(x)))].slice(0, 20);
-    const elders = await Promise.all(
-      namen(q.elders).map(async (domein) => ({ domein, waar: await vindDomeinBijGebruiker(p.pool, domein, ctx.org.id, ctx.s.user.id) })),
-    );
-    return c.html(
-      <DomeinenPage
-        user={ctx.user}
-        org={ctx.org}
-        domains={domains}
-        magBeheren={magBeheren}
-        magScannen={magScannen}
-        scans={scans}
-        sent={q.mail === 'verstuurd'}
-        testMail={p.mailMode === 'console'}
-        verwijderd={q.verwijderd?.slice(0, 300)}
-        overview={overview}
-        added={added}
-        perDomein={perDomein}
-        elders={elders}
-        bevestigdElders={namen(q.bevestigd)}
-        verplaatst={q.verplaatst?.slice(0, 300)}
-      />,
-    );
+  // Domeinen staan onder Assets (Erik 2-12-2026). Oude links, bladwijzers en mails blijven werken:
+  // alles gaat door naar Assets › Domeinen, met de meldingen (?toegevoegd=, ?mail=, ...) erbij.
+  app.get('/o/:org/domeinen', (c) => {
+    const q = new URL(c.req.url).searchParams;
+    q.delete('onderdeel');
+    const rest = q.toString();
+    return c.redirect(`/o/${encodeURIComponent(c.req.param('org'))}/assets?onderdeel=domeinen${rest ? `&${rest}` : ''}`, 301);
   });
 
   app.get('/o/:org/domeinen/:dom/beheren', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
     const access = await resolveAccess(p.pool, ctx.s.user.id, ctx.org.id);
-    if (!access || !can(access, 'domeinen:beheren')) return c.redirect(`/o/${ctx.org.id}/domeinen`);
+    if (!access || !can(access, 'domeinen:beheren')) return c.redirect(`/o/${ctx.org.id}/assets?onderdeel=domeinen`);
     const [impact, domains] = await Promise.all([domainImpact(p, ctx.s.user.id, ctx.org.id, c.req.param('dom')), listDomains(p, ctx.s.user.id, ctx.org.id)]);
     const overview = await domainOverview(p, ctx.s.user.id, ctx.org.id, domains);
     return c.html(<DomeinBeherenPage user={ctx.user} org={ctx.org} impact={impact} overview={overview} />);
@@ -1647,6 +1691,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     if (!s) return c.redirect('/audit/inloggen');
     const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
     if (!toegang.ndaGeaccepteerd) return c.html(<AuditNdaPage user={s.user} deal={deal} />);
+    // De verkoper ziet alleen de vragenlijst, niet het rapport van de koperskant.
+    if (toegang.rol === 'verkoper') return c.redirect(`/audit/d/${deal.id}/vragenlijst`);
     const [voortgang, betaling] = await Promise.all([getDealVoortgang(p, s.user.id, deal.id), getDealBetaling(p, s.user.id, deal.id)]);
     const rapport = deal.status === 'opgeleverd' ? await getDealRapport(p, s.user.id, deal.id) : null;
     return c.html(
@@ -1657,7 +1703,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const s = needUser(c);
     if (!s) return c.redirect('/audit/inloggen');
     const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
-    if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
+    if (!toegang.ndaGeaccepteerd || toegang.rol === 'verkoper') return c.redirect(`/audit/d/${deal.id}`);
     const pdf = dealPdf(deal, await getDealRapport(p, s.user.id, deal.id));
     const naam = deal.codenaam.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'deal';
     return c.body(pdf as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="Qbicle-Audit-${naam}.pdf"` });
@@ -1665,7 +1711,8 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/audit/d/:deal/factuur.pdf', async (c) => {
     const s = needUser(c);
     if (!s) return c.redirect('/audit/inloggen');
-    const { deal } = await getDeal(p, s.user.id, c.req.param('deal'));
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (toegang.rol === 'verkoper') return c.redirect(`/audit/d/${deal.id}`);
     const b = await getDealBetaling(p, s.user.id, deal.id);
     if (!b?.invoiceId) return c.html(<NietGevonden user={s.user} />, 404);
     const inv = await getInvoice(p, s.user.id, deal.organizationId, b.invoiceId);
@@ -1673,11 +1720,97 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
     const pdf = invoicePdf(inv, { status: pay.status === 'betaald' ? 'Betaald' : 'Open', test: isTestProvider(pay.provider) });
     return c.body(pdf as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${inv.number}.pdf"` });
   });
+  app.get('/audit/d/:deal/vragenlijst', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!auditKluisAan(deal.organizationId)) return c.html(<NietGevonden user={s.user} />, 404);
+    if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
+    return c.html(<AuditVragenlijstPage user={s.user} deal={deal} toegang={toegang} v={await getDealVragenlijst(p, s.user.id, deal.id)} />);
+  });
+  // Bewijs in de kluis: documenten, koppeling alleen-lezen en bibliotheken.
+  app.get('/audit/d/:deal/bewijs', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
+    if (!auditKluisAan(deal.organizationId)) return c.html(<NietGevonden user={s.user} />, 404);
+    if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
+    const [bewijs, v] = await Promise.all([getDealBewijs(p, s.user.id, deal.id), getDealVragenlijst(p, s.user.id, deal.id)]);
+    const m365 = kluisKoppelModus('microsoft365');
+    const state = kluisM365State(deal.id, s.user.id);
+    const terug = `${p.config.auditOrigin ?? p.config.appOrigin}/audit/koppeling/microsoft365/terug`;
+    const m365Link =
+      m365 === 'echt'
+        ? azureToestemmingsLink(process.env.QBICLE_AUDIT_M365_CLIENT_ID, terug, state)
+        : m365 === 'test'
+          ? `/audit/koppeling/microsoft365/terug?test=1&admin_consent=True&tenant=11111111-2222-4333-8444-555555555555&state=${encodeURIComponent(state)}`
+          : null;
+    const koppeling = c.req.query('koppeling');
+    const google = kluisKoppelModus('google');
+    // Bij een echte koppeling eerst eigendomsbewijs: een TXT-record per domein.
+    const domeinBewijs =
+      m365 === 'echt' || google === 'echt'
+        ? await (async () => {
+            const bewezen = new Set(await bewezenDealDomeinen(p, deal.id, deal.domeinen));
+            return deal.domeinen.map((d) => ({ domein: d, ...kluisDomeinRecord(deal.id, d), bewezen: bewezen.has(d) }));
+          })()
+        : null;
+    return c.html(
+      <AuditBewijsPage
+        userId={s.user.id}
+        domeinBewijs={domeinBewijs}
+        user={s.user}
+        deal={deal}
+        toegang={toegang}
+        bewijs={bewijs}
+        maatwerk={v.invoer.apps.filter((a) => a.soort === 'maatwerk' || a.soort === 'standaard-aangepast').map((a) => a.naam)}
+        m365={{ modus: m365, link: m365Link }}
+        google={{ modus: google, clientId: kluisGoogleClientId() }}
+        melding={
+          koppeling === 'bewijs'
+            ? 'Microsoft gaf toestemming, maar we lezen pas als het TXT-record op een domein van het bedrijf staat. Zet het record en probeer het opnieuw.'
+            : koppeling === 'mislukt'
+              ? 'De toestemming in Microsoft is niet gelukt of afgebroken. Probeer het opnieuw met een beheerdersaccount.'
+              : null
+        }
+      />,
+    );
+  });
+  app.get('/audit/d/:deal/documenten/:doc', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const d = await downloadDealDocument(p, { userId: s.user.id, email: s.user.email, ip: clientIp(c, opts.trustProxy) }, c.req.param('deal'), c.req.param('doc'));
+    return c.body(new Uint8Array(d.bestand) as Uint8Array<ArrayBuffer>, 200, {
+      'content-type': d.mime,
+      'content-disposition': `attachment; filename="${d.naam.replace(/"/g, '')}"`,
+      'x-content-type-options': 'nosniff',
+    });
+  });
+  // Terugkeer na de toestemming van een Microsoft-beheerder van de verkoper. De tenant komt alleen
+  // via deze terugkeer binnen; de state is gebonden aan deal en gebruiker.
+  app.get('/audit/koppeling/microsoft365/terug', async (c) => {
+    const s = needUser(c);
+    if (!s) return c.redirect('/audit/inloggen');
+    const dealId = kluisM365StateOk(c.req.query('state') ?? '', s.user.id);
+    if (!dealId) return c.redirect('/audit');
+    const modus = kluisKoppelModus('microsoft365');
+    const tenant = c.req.query('tenant') ?? '';
+    if (modus === 'uit' || (modus === 'echt' && c.req.query('test')) || c.req.query('admin_consent') !== 'True' || !/^[0-9a-f-]{36}$/i.test(tenant)) {
+      return c.redirect(`/audit/d/${dealId}/bewijs?koppeling=mislukt`);
+    }
+    try {
+      await verbindDealM365(p, { userId: s.user.id, email: s.user.email, ip: clientIp(c, opts.trustProxy) }, dealId, tenant, { modus });
+    } catch (err) {
+      if (!(err instanceof PlatformError)) throw err;
+      return c.redirect(`/audit/d/${dealId}/bewijs?koppeling=${err.message.includes('TXT-record') ? 'bewijs' : 'mislukt'}`);
+    }
+    return c.redirect(`/audit/d/${dealId}/bewijs#koppeling`);
+  });
   app.get('/audit/d/:deal/deelnemers', async (c) => {
     const s = needUser(c);
     if (!s) return c.redirect('/audit/inloggen');
     const { deal, toegang } = await getDeal(p, s.user.id, c.req.param('deal'));
-    if (!toegang.ndaGeaccepteerd) return c.redirect(`/audit/d/${deal.id}`);
+    if (!toegang.ndaGeaccepteerd || toegang.rol === 'verkoper') return c.redirect(`/audit/d/${deal.id}`);
     return c.html(<AuditDeelnemersPage user={s.user} deal={deal} toegang={toegang} deelnemers={await listDealMembers(p, s.user.id, deal.id)} />);
   });
 

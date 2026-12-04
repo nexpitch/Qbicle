@@ -239,6 +239,23 @@
       "valideerregel": "Prijs, limieten en voorwaarden voor gebruik namens klanten nagelopen."
     },
     {
+      "id": "osv-dev",
+      "naam": "OSV.dev (Open Source Vulnerabilities)",
+      "soort": "live",
+      "url": "https://osv.dev",
+      "licentie": "Data CC-BY-4.0 (bronvermelding), API gratis; per bron (GitHub Advisory, PyPA, Go, RustSec) eigen open licentie",
+      "waarvoor": "Qbicle Audit: bekende kwetsbaarheden in bibliotheken van maatwerk (alleen pakketnaam en versie; interne pakketnamen met de naam of het domein van het doelbedrijf gaan niet mee).",
+      "bestanden": [
+        "packages/platform/src/dealbewijs.ts"
+      ],
+      "eigenaar": "Agent bronnenbeheer (maandelijks: voorwaarden en beschikbaarheid API); Erik bij wijziging voorwaarden",
+      "frequentieDagen": 30,
+      "laatsteControle": "2026-12-03",
+      "impact": "score",
+      "automatisch": false,
+      "valideerregel": "Voorwaarden en licentie (CC-BY-4.0) nagelopen; querybatch geeft per vraag een resultaat; bronvermelding staat in het tabblad Bewijs; bij storing toont het rapport 'niet gecontroleerd'."
+    },
+    {
       "id": "software-kennis",
       "naam": "Startset softwarekennis",
       "soort": "eigen-lijst",
@@ -340,6 +357,24 @@
       "impact": "juridisch",
       "automatisch": false,
       "valideerregel": "Nieuwe WCAG-versie of wijziging EAA/implementatiewet nagelopen; alleen als voorstel."
+    },
+    {
+      "id": "anthropic-prijzen",
+      "naam": "Prijzen en modellen Claude API (Anthropic)",
+      "soort": "live",
+      "url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "licentie": "Openbare prijsinformatie van de leverancier; alleen getallen overgenomen",
+      "waarvoor": "AI-kosten per model in config/gebruik.json (cap assistent, marge per klant) en de modelkeuze-regel in docs/modelkeuze.md.",
+      "bestanden": [
+        "config/gebruik.json",
+        "docs/modelkeuze.md"
+      ],
+      "eigenaar": "Agent die AI-kosten of modelkeuze aanraakt; Erik keurt de PR",
+      "frequentieDagen": 30,
+      "laatsteControle": "2026-12-03",
+      "impact": "kosten",
+      "automatisch": false,
+      "valideerregel": "Prijzen per model (invoer, uitvoer, cache lezen en schrijven) gelijk aan de officiële prijspagina; Haiku 5.5 rekent boven 100.000 tokens het hogere tarief; nieuw of vervallen model ook in config/assistent en docs/modelkeuze.md bijwerken."
     }
   ]
 }

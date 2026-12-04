@@ -151,7 +151,7 @@ export function bouwStartgids(i: GidsInput): Startgids {
     titel: 'Voeg je domein toe',
     uitleg: 'Het domein van je website en e-mail. Daar zoeken we de rest bij.',
     status: auto(d.domains.total > 0),
-    knop: { label: 'Domein toevoegen', href: `${base}/domeinen` },
+    knop: { label: 'Domein toevoegen', href: `${base}/assets?onderdeel=domeinen` },
     automatisch: true,
     overslaan: null,
   });
@@ -162,7 +162,7 @@ export function bouwStartgids(i: GidsInput): Startgids {
     uitleg: 'Met één DNS-regel of een mail naar admin@ of postmaster@. Daarna start de eerste scan.',
     status: d.domains.verified > 0 ? 'gedaan' : d.domains.total > 0 ? 'open' : 'wacht',
     ...(d.domains.total > 0 ? {} : { wachtTekst: 'Kan zodra je een domein hebt toegevoegd.' }),
-    knop: { label: 'Domein bevestigen', href: `${base}/domeinen` },
+    knop: { label: 'Domein bevestigen', href: `${base}/assets?onderdeel=domeinen` },
     automatisch: true,
     overslaan: null,
   });

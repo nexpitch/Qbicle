@@ -85,7 +85,7 @@ describe.skipIf(!hasDb)('e-mailbescherming in de klantomgeving', () => {
       expect(html).toContain('Bekend, we blijven kijken');
       expect(html).toContain('Keuze wijzigen');
 
-      html = await page(`/o/${a.org}/domeinen`);
+      html = await page(`/o/${a.org}/assets?onderdeel=domeinen`);
       expect(html).toContain('Wat is van ons?');
       expect(html).toContain('Van ons, bevestigd');
       expect(html).toMatch(/Niet van ons[\s\S]*keuze-voorbeeld\.com/);

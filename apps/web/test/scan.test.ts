@@ -37,7 +37,7 @@ describe.skipIf(!hasDb)('scans zichtbaar in de web-app', () => {
   const post = (path: string) => web.request(path, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie }, body: '{}' });
 
   it('bevestigd domein: eerste scan gepland, knop nu scannen, melding als de scanner niet draait', async () => {
-    const html = await (await get(`/o/${org}/domeinen`)).text();
+    const html = await (await get(`/o/${org}/assets?onderdeel=domeinen`)).text();
     expect(html).toContain('Nog niet gescand');
     expect(html).toContain('De eerste scan start binnen een minuut.');
     expect(html).toContain('Scan nu starten');
@@ -59,7 +59,7 @@ describe.skipIf(!hasDb)('scans zichtbaar in de web-app', () => {
     expect(page).toContain('De scan begint over een paar seconden.');
     expect(page).toMatch(/<script src="\/static\/app\.js\?v=[0-9a-f]{10}"/);
     expect(page).toContain('http-equiv="refresh"');
-    expect(await (await get(`/o/${org}/domeinen`)).text()).toContain('Bekijk de scan die nu loopt');
+    expect(await (await get(`/o/${org}/assets?onderdeel=domeinen`)).text()).toContain('Bekijk de scan die nu loopt');
 
     const cfg = healthyConfig(D);
     cfg.txt![`_dmarc.${D}`] = [];
@@ -77,7 +77,7 @@ describe.skipIf(!hasDb)('scans zichtbaar in de web-app', () => {
     const klaar = await (await get(`/o/${org}/scans/${scanId}`)).text();
     expect(klaar).toContain('Bekijk de resultaten');
 
-    const dom = await (await get(`/o/${org}/domeinen`)).text();
+    const dom = await (await get(`/o/${org}/assets?onderdeel=domeinen`)).text();
     expect(dom).toMatch(/Laatste scan<\/dt><dd>\w+dag \d+ \w+ 2026 om \d\d:\d\d/);
     expect(dom).toContain('We scannen elke week automatisch opnieuw.');
     expect(dom).toContain('Net gescand');

@@ -18,7 +18,7 @@ const ERNST_KIND = { crit: 'crit', warn: 'warn', info: 'ok' } as const;
 function dag(d: Date | string): string {
   return new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' });
 }
-function wanneer(d: Date | string, now = new Date()): string {
+export function wanneer(d: Date | string, now = new Date()): string {
   const t = tijd(d);
   if (dag(d) === dag(now)) return `vandaag ${t}`;
   if (dag(d) === dag(new Date(now.getTime() - 86400000))) return `gisteren ${t}`;
@@ -43,8 +43,8 @@ function agentStatus(a: BewakingAgent) {
 
 // Kaart op het overzicht ----------------------------------------------------------------
 
-const STAND_KIND = { direct: 'crit', aandacht: 'warn', achter: 'unk', rustig: 'ok', leren: 'unk', uit: 'unk', geen_domein: 'unk' } as const;
-const STAND_LABEL = {
+export const STAND_KIND = { direct: 'crit', aandacht: 'warn', achter: 'unk', rustig: 'ok', leren: 'unk', uit: 'unk', geen_domein: 'unk' } as const;
+export const STAND_LABEL = {
   direct: 'Direct nakijken',
   aandacht: 'Beoordelen',
   achter: 'Niet gecontroleerd',

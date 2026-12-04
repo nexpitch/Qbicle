@@ -36,6 +36,11 @@ export const LIMITS = {
   supportVraagPerGebruiker: { bucket: 'support-gebruiker', max: 10, windowSeconds: 3600 },
   datalekAdresmailPerOrg: { bucket: 'datalekadres-org', max: 10, windowSeconds: 86400 },
   wachtwoordcheckPerGebruiker: { bucket: 'wachtwoordcheck-gebruiker', max: 30, windowSeconds: 3600 },
+  // Mail namens jou: antwoord op "is dit van jullie?" (wist ook de bewaarde DMARC-kaart).
+  dmarcOordeelPerGebruiker: { bucket: 'dmarc-oordeel-gebruiker', max: 120, windowSeconds: 3600 },
+  // Audit-kluis: elke poging een uploadplek te nemen telt, vóór het lezen (ook afgebroken pogingen).
+  auditUploadPerGebruiker: { bucket: 'audit-upload-gebruiker', max: 60, windowSeconds: 3600 },
+  auditUploadPerDeal: { bucket: 'audit-upload-deal', max: 100, windowSeconds: 3600 },
 } as const satisfies Record<string, Limit>;
 
 /**

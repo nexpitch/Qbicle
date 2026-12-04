@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ACTIONS, WEIGHTS } from '@qbicle/score';
+import type { DmarcKaart } from '../src/dmarckaart.ts';
 import { korteNaam, oplosGids, ZELF_TE_DOEN, type OplosContext } from '../src/oplossen.ts';
 
 const base: OplosContext = { naam: 'bakkerij.nl', zone: 'bakkerij.nl', dns: null, mail: null, titel: 'Titel' };
@@ -61,11 +62,48 @@ describe('zo los je het op', () => {
     expect(st.adres).toMatchObject({ wijzigVia: 'security' });
   });
 
-  it('DMARC strenger zetten alleen na controle van de rapporten, en eerst quarantine', () => {
+  it('DMARC strenger zetten zonder onze controle: klant stuurt door, controle-opdracht alleen voor de IT-partner', () => {
     const g = oplosGids('dmarc.p_none', 'dmarc-aanscherpen', base)!;
-    expect(g.voorwaarde).toMatch(/rapporten/);
+    // Geen "Eerst controleren" voor de klant (Erik 4-12-2026): alles onder Technisch en in de doorstuurtekst.
+    expect(g.voorwaarde).toBeNull();
+    expect(g.technisch).toBe(true);
+    expect(g.wie).toBe('it-partner');
+    expect(g.wieTekst).not.toMatch(/DMARC|SPF|DKIM|rapport/);
+    expect(g.waarschuwingen.join(' ')).toMatch(/rapporten/);
+    expect(g.doorsturen).toMatch(/rapporten.*SPF of DKIM/);
     expect(g.wijzigingen).toEqual([expect.objectContaining({ van: 'p=none', naar: 'p=quarantine' })]);
     expect(JSON.stringify(g)).not.toMatch(/p=reject;/);
+  });
+
+  it('DMARC aanzetten met Mail namens jou: de rapporten gaan naar Qbicle, niet naar de klant', () => {
+    const ons = 'dmarc-abc123@rapport.qbicle.nl';
+    const g = oplosGids('dmarc.missing', 'dmarc-instellen', { ...base, rapportAdres: { email: 'jan@bakkerij.nl', bron: 'account' }, dmarc: { onsAdres: ons, kaart: null } })!;
+    expect(g.regels[0]!.waarde).toBe(`v=DMARC1; p=none; rua=mailto:${ons}`);
+    expect(g.adres).toBeNull();
+    expect(g.waarschuwingen.join(' ')).toMatch(/verandert niets/);
+    // Volgende stap uit (standaard): geen belofte van een seintje over twee weken.
+    expect(g.waarschuwingen.join(' ')).not.toMatch(/twee weken/);
+    const aan = oplosGids('dmarc.missing', 'dmarc-instellen', { ...base, dmarc: { onsAdres: ons, kaart: null, volgendeStapAan: true } })!;
+    expect(aan.waarschuwingen.join(' ')).toMatch(/twee weken/);
+  });
+
+  it('DMARC strenger met Mail namens jou: wachten is één zin zonder stappen, "kan" geeft het hele record', () => {
+    const wacht: DmarcKaart = { soort: 'wacht', domein: 'bakkerij.nl', titel: 'Wij kijken mee met de mail van bakkerij.nl', zin: 'Over 9 dagen laten we weten of de volgende stap veilig kan.', forWho: 'zelf', info: true, record: null, naar: null, naarPagina: false };
+    const w = oplosGids('dmarc.p_none', 'dmarc-aanscherpen', { ...base, dmarc: { onsAdres: 'x@rapport.qbicle.nl', kaart: wacht } })!;
+    expect(w.wacht).toEqual({ zin: wacht.zin, naarPagina: null });
+    expect(w.stappen).toEqual([]);
+    expect(w.regels).toEqual([]);
+    expect(w.kop?.titel).toBe(wacht.titel);
+
+    const record = { naam: '_dmarc.bakkerij.nl', waarde: 'v=DMARC1; p=quarantine; rua=mailto:x@rapport.qbicle.nl' };
+    const kan: DmarcKaart = { ...wacht, soort: 'kan', titel: 'Zet nepmail uit naam van bakkerij.nl in de spam', zin: 'We hebben 14 dagen meegekeken: al jullie eigen mail komt goed aan. Deze stap kan nu veilig.', info: false, forWho: 'it-partner', record, naar: 2 };
+    const k = oplosGids('dmarc.p_none', 'dmarc-aanscherpen', { ...base, dmarc: { onsAdres: 'x@rapport.qbicle.nl', kaart: kan } })!;
+    expect(k.wacht).toBeNull();
+    expect(k.voorwaarde).toBeNull();
+    expect(k.technisch).toBe(true);
+    expect(k.regels).toEqual([{ type: 'TXT', naam: '_dmarc.bakkerij.nl', kort: '_dmarc', waarde: record.waarde }]);
+    expect(k.doorsturen).toContain(kan.titel);
+    expect(k.doorsturen).toContain(record.waarde);
   });
 
   it('SPF alleen kant-en-klaar als we de mailpartij kennen, altijd met ~all', () => {

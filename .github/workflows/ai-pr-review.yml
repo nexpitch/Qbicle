@@ -18,6 +18,15 @@ name: AI-securityreview per PR
 #   Wijzigingen in .github/ en .claude/ blijven daarom altijd mensenwerk. De poort is een
 #   extra drempel naast menselijke review, geen vervanging.
 #
+# Wachten: de agent start pas 10 minuten na de laatste push (nieuwere push = deze run afgebroken).
+# Een afgebroken run (nieuwere push of handmatig) maakt de check "Architect-review" rood, nooit
+# groen: oordeel draait met always(). De nieuwste push krijgt een eigen check op zijn eigen commit.
+#
+# Kosten (docs/modelkeuze.md): Opus met inspanning high alleen bij gevoelige onderdelen,
+# anders Sonnet met medium, en een budgetplafond per review. Een eerder oordeel hergebruiken
+# doen we bewust niet: elke workflow schrijft als github-actions[bot], dus een opmerking is geen
+# betrouwbaar bewijs van een eerdere review (securityreview PR 187).
+#
 # Aanzetten: repository-secret ANTHROPIC_API_KEY (dezelfde als de wekelijkse review) en
 # repository-variabele QBICLE_PR_REVIEW=aan. Zonder die variabele slaat hij over.
 #
@@ -47,7 +56,7 @@ jobs:
       github.event.pull_request.draft == false &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     outputs:
@@ -67,6 +76,12 @@ jobs:
         run: |
           echo "QBICLE_PR_REVIEW staat aan, maar het secret ANTHROPIC_API_KEY ontbreekt. Zet de sleutel of zet de variabele uit." | tee -a "$GITHUB_STEP_SUMMARY"
           exit 1
+      - name: Wachten tot er even niet gepusht wordt (10 minuten)
+        # Besluit Erik 4-12: agents pushen vaak meerdere keren kort na elkaar. Komt er binnen
+        # 10 minuten een nieuwe push, dan breekt de concurrency-regel deze run af voordat er
+        # tokens gebruikt zijn; alleen de laatste versie wordt beoordeeld. Wachten kost geen
+        # API-tokens, wel 10 runnerminuten per run.
+        run: sleep 600
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -88,8 +103,15 @@ jobs:
           git diff "$basis...HEAD" > review/pr.diff
           git show "$basis:.claude/agents/architect.md" > review/architect.md
           wc -l < review/pr.diff
-          gevoelig=nee
-          if git -c core.quotePath=false diff --name-only "$basis...HEAD" | grep -qE '^(apps/api|apps/cockpit|packages/(koppelingen|scanner|worker|poortscan|platform|ontvangst|connector))/|^db/|^\.github/|^\.claude/|auth|sessie|betal|mollie|webhook'; then gevoelig=ja; fi
+          # Faalt veilig: standaard zwaar (Opus, high). Alleen als ELK gewijzigd bestand tekst,
+          # documentatie, een test of een afbeelding is, licht (Sonnet, medium). Nieuwe pakketten
+          # vallen zo vanzelf onder zwaar. Instructiebestanden (.claude/, CLAUDE.md) zijn nooit licht.
+          gevoelig=ja
+          if ! git -c core.quotePath=false diff --name-only "$basis...HEAD" \
+               | grep -qvE '^docs/.*\.(md|png|jpe?g|svg)$|^[^/]+\.md$|^packages/help/artikelen/[a-z0-9-]+\.md$|\.test\.ts$'; then
+            gevoelig=nee
+          fi
+          if git -c core.quotePath=false diff --name-only "$basis...HEAD" | grep -qE '(^|/)CLAUDE(\.local)?\.md$|(^|/)AGENTS\.md$'; then gevoelig=ja; fi
           echo "gevoelig=$gevoelig" >> "$GITHUB_OUTPUT"
           # Claude Code laadt projectinstellingen, hooks en instructies uit de werkmap. Zet die
           # terug op de basisbranch, zodat een PR geen eigen hooks of regels laat meedraaien.
@@ -106,9 +128,12 @@ jobs:
           # Eigen token meegeven: anders haalt de action via OIDC een GitHub App-token op
           # (vraagt id-token: write). De rechten blijven die van deze job.
           github_token: ${{ github.token }}
-          # Zwaar model alleen als de PR gevoelige onderdelen raakt.
+          # Zwaar model alleen als de PR gevoelige onderdelen raakt (docs/modelkeuze.md).
+          # Budgetplafond per review: een gewone review kost $0,25 tot $0,40; daarboven is iets mis.
           claude_args: >-
             --model ${{ steps.diff.outputs.gevoelig == 'ja' && 'opus' || 'sonnet' }}
+            --effort ${{ steps.diff.outputs.gevoelig == 'ja' && 'high' || 'medium' }}
+            --max-budget-usd ${{ steps.diff.outputs.gevoelig == 'ja' && '3' || '1.5' }}
             --allowedTools "Read,Glob,Grep,Write" --max-turns 40
             --settings '{"disableAllHooks":true}'
           prompt: |
@@ -162,6 +187,8 @@ jobs:
     # De required check. Draait los van de agentjob, zonder checkout.
     name: Architect-review
     needs: review
+    # always(), niet !cancelled(): een overgeslagen job telt als geslaagd, dus een afgebroken
+    # run moet hier rood worden (securityreview PR 203).
     if: >-
       always() &&
       vars.QBICLE_PR_REVIEW == 'aan' &&
@@ -175,6 +202,11 @@ jobs:
       # Eén melding (issue met label api-melding) als de Claude-API niet werkt.
       issues: write
     steps:
+      - name: Agentjob afgebroken
+        if: needs.review.result == 'cancelled'
+        run: |
+          echo "De review is afgebroken (nieuwere push of handmatig): geen oordeel. De nieuwste push krijgt een eigen review." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Meldscript van de basisbranch
         # Alleen scripts/api-fout.sh, uit de basisbranch (niet uit de PR).
         uses: actions/checkout@v7
@@ -206,7 +238,7 @@ jobs:
       - name: Agentjob geslaagd
         if: needs.review.result != 'success' && needs.review.outputs.api_fout == ''
         run: |
-          echo "De agentjob is niet geslaagd (${{ needs.review.result }}): fork-PR, ontbrekende sleutel, gereserveerde bestanden of een ongeldige review. Zie de job 'Architect-review (agent)'." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "De agentjob is niet geslaagd (${{ needs.review.result }}): fork-PR, ontbrekende sleutel, gereserveerde bestanden, een ongeldige review, het budgetplafond gehaald of geen API-tegoed. Zie de job 'Architect-review (agent)'." | tee -a "$GITHUB_STEP_SUMMARY"
           exit 1
       - uses: actions/download-artifact@v7
         with:

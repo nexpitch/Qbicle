@@ -16,6 +16,7 @@ import {
   type Verbind,
 } from '@qbicle/poortscan';
 import { bewaakPoortscan, many, meldViaKanalen, one, sterkBevestigdeDomeinen, type IpBron, type Kluis, type Mailer, type PoortBewaakResultaat } from '@qbicle/platform';
+import { meldEenmaal } from './meld-eenmaal.ts';
 
 /**
  * Runner voor poortscans met scanopdracht. Los van de gewone scan-worker, zodat de
@@ -211,17 +212,24 @@ export async function voerVolgendePoortscanUit(ctx: PoortscanContext): Promise<R
 }
 
 /** Eén melding per run, ook als er meer poorten open gingen. */
-async function meldPoorten(ctx: PoortscanContext, organizationId: string, r: PoortBewaakResultaat): Promise<void> {
+async function meldPoorten(ctx: PoortscanContext, organizationId: string, bewaakt: PoortBewaakResultaat): Promise<void> {
+  // Eén wijziging, één melding: wat al gemeld is, valt eraf.
+  await meldEenmaal(ctx.pool, bewaakt.melden, (melden) => verstuurPoorten(ctx, organizationId, { ...bewaakt, melden }));
+}
+
+async function verstuurPoorten(ctx: PoortscanContext, organizationId: string, r: PoortBewaakResultaat): Promise<'verstuurd' | 'niemand' | 'mislukt'> {
   const link = `${ctx.appOrigin ?? 'http://localhost:3000'}/o/${organizationId}/bewaking`;
   const urgent = r.melden.some((m) => m.ernst === 'crit');
+  let viaKanaal = 0;
   if (ctx.kluis) {
     try {
-      await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, { ernst: urgent ? 'crit' : 'warn', titel: 'Er staat een poort open die we niet kenden', regels: r.melden.map((m) => m.titel), link }, { fetch: ctx.kanaalFetch, mailer: ctx.mailer });
+      viaKanaal = (await meldViaKanalen(ctx.pool, ctx.kluis, organizationId, { ernst: urgent ? 'crit' : 'warn', titel: 'Er staat een poort open die we niet kenden', regels: r.melden.map((m) => m.titel), link }, { fetch: ctx.kanaalFetch, mailer: ctx.mailer })).verstuurd;
     } catch (err) {
       ctx.log?.(`Teams/Slack-melding mislukt: ${err instanceof Error ? err.message : err}`);
     }
   }
-  if (!ctx.mailer) return;
+  // Geen mailer (bijv. sleutel kapot): alleen gemeld als een kanaal het echt afleverde.
+  if (!ctx.mailer) return viaKanaal > 0 ? 'verstuurd' : 'mislukt';
   const to = await many<{ email: string }>(
     ctx.pool,
     `SELECT u.email FROM membership m JOIN app_user u ON u.id = m.user_id
@@ -246,6 +254,8 @@ async function meldPoorten(ctx: PoortscanContext, organizationId: string, r: Poo
       // LoggingMailer legt de fout al vast in de cockpit.
     }
   }
-  if (verstuurd) await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [r.melden.map((m) => m.id)]);
+  if (!verstuurd) return to.length ? 'mislukt' : 'niemand';
+  await ctx.pool.query('UPDATE bewaking_signaal SET gemaild_at = now() WHERE id = ANY($1::uuid[])', [r.melden.map((m) => m.id)]);
+  return 'verstuurd';
 }
 
