@@ -1714,7 +1714,8 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
     if (!echteKoppelingAan(k as KoppelingId, org)) throw new PlatformError('conflict', 'Deze koppeling staat voor jullie organisatie niet open in de bèta.');
     const { versie } = await body(c, schemas.betaToestemming);
-    const stand = viaKoppeling(() => koppelingen.betaToestemming(org, k, versie, user(c).email));
+    // Zonder Search Console-uitkomst: die gaat alleen via de routes met het DNS-filter naar buiten.
+    const { searchConsole: _sc1, ...stand } = viaKoppeling(() => koppelingen.betaToestemming(org, k, versie, user(c).email));
     await audit(p.pool, c.get('actor'), {
       organizationId: org,
       action: 'koppeling.beta_toestemming',
@@ -1962,7 +1963,8 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const org = param(c, 'org');
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'org:lezen');
-    return c.json(viaKoppeling(() => koppelingen.interesse(org, k)));
+    const { searchConsole: _sc2, ...stand } = viaKoppeling(() => koppelingen.interesse(org, k));
+    return c.json(stand);
   });
 
   // Cloud-, hosting- en opslagpartijen (handmatig of herkend; zonder API "niet gecontroleerd") ----

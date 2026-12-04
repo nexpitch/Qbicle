@@ -104,6 +104,11 @@ case "${1:-}" in
   uit)
     install -m 600 .env .env.bak
     lijst_min QBICLE_ECHTE_KOPPELINGEN "$KOPPELING"
+    if [[ -z "$(waarde QBICLE_ECHTE_KOPPELINGEN)" ]]; then
+      zet QBICLE_ECHTE_KOPPELINGEN_ORGS ""
+    else
+      echo "Let op: deze koppelingen staan nog echt aan voor $(waarde QBICLE_ECHTE_KOPPELINGEN_ORGS): $(waarde QBICLE_ECHTE_KOPPELINGEN)"
+    fi
     echo "Uitgezet (reservekopie: .env.bak). De pagina staat weer in testmodus. Start opnieuw: bash scripts/klantomgeving.sh"
     ;;
   status)

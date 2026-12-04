@@ -92,7 +92,9 @@ Alleen de opdrachtregel, zonder klantomgeving:
   Vóór livegang: apart productieproject en -serviceaccount op de BV, sleutel in de kluis of Workload Identity, en
   een rotatieafspraak (`docs/google-live.md`). Intrekken in Qbicle stopt het lezen; pas als de klant het account ook
   in Search Console weghaalt, is de toegang helemaal weg (staat in de bèta-tekst en na intrekken op de pagina).
-- Nog open vóór de pentest: per eigendom vastleggen welke organisatie het als eerste koppelde, opslag in de database
+- Nog open vóór bèta bij andere klanten: per eigendom vastleggen welke organisatie het als eerste koppelde, en een
+  eigendom van een subdomein overslaan als een andere organisatie dat subdomein zelf bevestigd heeft (nu ziet de
+  organisatie met het hoofddomein het ook), opslag in de database
   (bouwplan stap 2), en een lijst organisaties per koppeling in plaats van één `QBICLE_ECHTE_KOPPELINGEN_ORGS`.
 - Nog in het geheugen (teststand), zoals de andere koppelingen tot bouwplan stap 2; na een herstart opnieuw Controleren.
 
