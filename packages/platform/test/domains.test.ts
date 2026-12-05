@@ -3,6 +3,7 @@ import {
   addDomain,
   checkPendingDomains,
   confirmEmailVerification,
+  actueelDnsBewezenDomeinen,
   createOrganization,
   extractToken,
   getDomain,
@@ -180,6 +181,23 @@ describe.skipIf(!hasDb)('domeinverificatie en scans', () => {
     await startEmailVerification(p, anna, org, d.id, ' Erik.de-Vries@Eigen-Adres.nl ');
     const token = extractToken(p.mailer.last('erik.de-vries@eigen-adres.nl')!.text, 'qbd_')!;
     expect(await confirmEmailVerification(p, token, { userId: null })).toEqual({ domain: 'eigen-adres.nl' });
+  });
+
+  it('een mail ververst nooit het DNS-bewijs van een via DNS bevestigd domein', async () => {
+    // Direct in de tabel (niet via addDomain: die telt mee voor de daglimiet van de andere tests).
+    const d = (await p.pool.query<{ id: string }>(
+      `INSERT INTO domain (organization_id, name, verification_token, verified_at, verification_method, verification_checked_at)
+       VALUES ($1, 'dns-oud.nl', 't-dns-oud', now() - interval '20 days', 'dns-txt', now() - interval '10 days') RETURNING id`,
+      [org],
+    )).rows[0]!;
+    expect(await actueelDnsBewezenDomeinen(p.pool, org)).not.toContain('dns-oud.nl');
+    await startEmailVerification(p, anna, org, d.id, 'info@dns-oud.nl');
+    const token = extractToken(p.mailer.last('info@dns-oud.nl')!.text, 'qbd_')!;
+    await confirmEmailVerification(p, token, { userId: null });
+    expect(await actueelDnsBewezenDomeinen(p.pool, org)).not.toContain('dns-oud.nl');
+    await p.pool.query(`UPDATE domain SET verification_checked_at = now() WHERE id = $1`, [d.id]);
+    expect(await actueelDnsBewezenDomeinen(p.pool, org)).toContain('dns-oud.nl');
+    await p.pool.query(`DELETE FROM domain WHERE id = $1`, [d.id]);
   });
 
   it('geen eigen adres op een openbare maildienst', async () => {

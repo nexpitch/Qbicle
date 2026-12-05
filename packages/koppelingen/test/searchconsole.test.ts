@@ -77,3 +77,78 @@ describe('Search Console beoordelen', () => {
     expect(k.rechten.every((r) => r.naam.includes('readonly'))).toBe(true);
   });
 });
+
+describe('Search Console: echte koppeling (sleutel en controle)', () => {
+  it('sleutel alleen uit een pad; JSON in de omgeving, onleesbaar of leeg = null; adres alleen als serviceaccount', async () => {
+    const { searchConsoleSleutel, searchConsoleServiceAccount } = await import('../src/google/searchconsole.ts');
+    const json = JSON.stringify({ type: 'service_account', client_email: 'qbicle-sc@nexpitch-qbicle.iam.gserviceaccount.com', private_key: '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n' });
+    expect(searchConsoleSleutel({})).toBeNull();
+    expect(searchConsoleServiceAccount({ QBICLE_SEARCH_CONSOLE_SLEUTEL: json })).toBeNull(); // JSON in de omgeving: geweigerd
+    expect(searchConsoleServiceAccount({ QBICLE_SEARCH_CONSOLE_SLEUTEL: '/geheim/x.json' }, () => json)).toBe('qbicle-sc@nexpitch-qbicle.iam.gserviceaccount.com');
+    expect(searchConsoleSleutel({ QBICLE_SEARCH_CONSOLE_SLEUTEL: '/bestaat/niet.json' })).toBeNull();
+    expect(searchConsoleSleutel({ QBICLE_SEARCH_CONSOLE_SLEUTEL: '{kapot' })).toBeNull();
+  });
+
+  it('controle: alleen eigen domeinen, eigendommen van anderen nooit in de uitkomst', async () => {
+    const { controleerSearchConsole, searchConsoleTestClient } = await import('../src/google/searchconsole.ts');
+    const r = await controleerSearchConsole(searchConsoleTestClient('problemen'), { domeinen: ['voorbeeld.nl'] });
+    expect(r.uitkomst.eigendommen.map((e) => e.eigendom)).toEqual(['sc-domain:voorbeeld.nl']);
+    expect(r.uitkomst.overgeslagen).toEqual([]);
+    expect(JSON.stringify(r)).not.toContain('andermans-site');
+    expect(r.teVeel).toHaveLength(1);
+    expect(r.bevindingen.length).toBeGreaterThan(0);
+    const leeg = await controleerSearchConsole(searchConsoleTestClient('normaal'), { domeinen: [] });
+    expect(leeg.uitkomst.leeg).toMatch(/bevestigd domein/);
+  });
+
+  it('foutmeldingen in gewone taal, zonder tekst van Google', async () => {
+    const { searchConsoleFoutMelding } = await import('../src/google/searchconsole.ts');
+    const { GoogleFout } = await import('../src/google/client.ts');
+    expect(searchConsoleFoutMelding(new GoogleFout('geen_recht', 'User does not have sufficient permission'))).toMatch(/toegevoegd als gebruiker/);
+    expect(searchConsoleFoutMelding(new GoogleFout('dienst_uit', 'API has not been used'))).toMatch(/ligt aan ons/);
+    expect(searchConsoleFoutMelding(new Error('x'))).not.toContain('x');
+  });
+});
+
+describe('Search Console: redenen per onderdeel', () => {
+  it('een quotafout van Google wordt een vaste zin, zonder projectnummer', async () => {
+    const { leesSearchConsole, beoordeelSearchConsole, searchConsoleTestFetch } = await import('../src/google/searchconsole.ts');
+    const { GoogleClient } = await import('../src/google/client.ts');
+    const { generateKeyPairSync } = await import('node:crypto');
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const basis = searchConsoleTestFetch('normaal');
+    const f = (async (input: any, init?: any) => {
+      if (String(input).endsWith('/sitemaps')) return new Response(JSON.stringify({ error: { message: "Quota exceeded for consumer 'project_number:123456'" } }), { status: 429 });
+      return basis(input, init);
+    }) as typeof fetch;
+    const client = new GoogleClient({ sleutel: { client_email: 'x@y.iam.gserviceaccount.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() }, scopes: ['https://www.googleapis.com/auth/webmasters.readonly'], fetch: f });
+    const u = beoordeelSearchConsole(await leesSearchConsole(client, { domeinen: ['voorbeeld.nl'] }));
+    const sm = u.eigendommen[0]!.punten.find((x) => x.key === 'sitemaps')!;
+    expect(sm.stand).toBe('niet');
+    expect(JSON.stringify(u)).not.toContain('project_number');
+  });
+});
+
+describe('Search Console: zichtbaarheid en gegokte voorpagina', () => {
+  it('eigendom van een domein zonder actueel DNS-bewijs verdwijnt uit de stand', async () => {
+    const { searchConsoleZichtbaar, KoppelingenTeststand } = await import('../src/teststand.ts');
+    const t = new KoppelingenTeststand();
+    t.starten('o1', 'google-search-console', 'mkb', 'a@b.nl');
+    const s = t.testToestemming('o1', 'google-search-console', 'gelukt');
+    expect(searchConsoleZichtbaar(s, ['voorbeeld.nl'])).toBe(s);
+    const weg = searchConsoleZichtbaar(s, []);
+    expect(weg.searchConsole!.eigendommen).toEqual([]);
+    expect(weg.bevindingen).toEqual([]);
+    expect(weg.status).toBe('fout');
+  });
+
+  it('domeineigendom zonder bekende website: niet gecontroleerd als Google beide adressen niet kent', () => {
+    const ruw: ScRuw = {
+      overgeslagen: [],
+      eigendommen: [{ site: { siteUrl: 'sc-domain:voorbeeld.nl', permissionLevel: 'siteRestrictedUser' }, voorpagina: 'https://www.voorbeeld.nl/', voorpaginaGegokt: true, inspectie: { verdict: 'NEUTRAL', coverageState: 'URL is unknown to Google' }, sitemaps: [], zoekresultaten: null, fouten: [] }],
+    };
+    const index = beoordeelSearchConsole(ruw).eigendommen[0]!.punten.find((x) => x.key === 'index')!;
+    expect(index.stand).toBe('niet');
+    expect(index.zin).toMatch(/^Niet gecontroleerd/);
+  });
+});

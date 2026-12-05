@@ -6,6 +6,9 @@ import {
   appsToegangAan,
   azureToestemmingsLink,
   echteKoppelingAan,
+  searchConsoleServiceAccount,
+  searchConsoleZichtbaar,
+  type KoppelingStand,
   externeIdVoor,
   koppelGeheim,
   KoppelingFout,
@@ -18,6 +21,7 @@ import {
   aanmeldStand,
   isOidcProvider,
   authenticate,
+  actueelDnsBewezenDomeinen,
   getBewaking,
   listMeldkanalen,
   authorize,
@@ -635,7 +639,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
       resolveAccess(p.pool, ctx.s.user.id, ctx.org.id),
     ]);
     const demo = demoDataAllowed() && Boolean(access && can(access, 'org:wijzigen'));
-    const standen = koppelingen.lijst(ctx.org.id);
+    const standen = await zichtbareStanden(ctx.org.id, koppelingen.lijst(ctx.org.id));
     const gekoppeld = standen.filter((k) => k.status === 'actief' || k.status === 'let_op').map((k) => k.id);
     const extra = [
       koppelingenSectie(standen, await huidigPakket(ctx.org.id), `/o/${ctx.org.id}`, await pakketgrens(p, ctx.org.id, 'koppelingen')),
@@ -1221,6 +1225,12 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
 
   // Koppelingen (testmodus) ------------------------------------------------------------
   const koppelingen = teststandVoor(p);
+  /** Search Console (echte koppeling): alleen eigendommen van domeinen met actueel DNS-bewijs tonen. */
+  async function zichtbareStanden(org: string, standen: KoppelingStand[]): Promise<KoppelingStand[]> {
+    if (!echteKoppelingAan('google-search-console', org) || !standen.some((x) => x.searchConsole)) return standen;
+    const domeinen = await actueelDnsBewezenDomeinen(p.pool, org);
+    return standen.map((x) => searchConsoleZichtbaar(x, domeinen));
+  }
   const huidigPakket = async (org: string) =>
     (await one<{ plan: string }>(
       p.pool,
@@ -1231,7 +1241,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/koppelingen', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    const standen = koppelingen.lijst(ctx.org.id);
+    const standen = await zichtbareStanden(ctx.org.id, koppelingen.lijst(ctx.org.id));
     const actief = new Set<string>(standen.filter((s) => s.status === 'actief' || s.status === 'let_op').map((s) => s.id));
     const partijen = await listCloudPartijen(p, ctx.s.user.id, ctx.org.id, actief);
     const info = await listMeldkanalen(p, ctx.s.user.id, ctx.org.id);
@@ -1288,7 +1298,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
   app.get('/o/:org/koppelingen/cloud', async (c) => {
     const ctx = await withOrg(c);
     if (!ctx) return c.redirect('/inloggen');
-    const standen = koppelingen.lijst(ctx.org.id);
+    const standen = await zichtbareStanden(ctx.org.id, koppelingen.lijst(ctx.org.id));
     const actief = new Set(standen.filter((x) => x.status === 'actief' || x.status === 'let_op').map((x) => x.id));
     const o = await listCloudPartijen(p, ctx.user.id, ctx.org.id, actief).catch(() => null);
     const anders = o ? { herkend: o.suggesties.length, nietGecontroleerd: o.geregistreerd.filter((g) => g.controle !== 'via_koppeling').length } : undefined;
@@ -1419,6 +1429,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         ...(appsToegangAan(org) ? { appsToestemmingsLink: appsLink(org, echt) } : {}),
       };
     }
+    if (k === 'google-search-console' && echteKoppelingAan(k, org)) return { serviceAccount: searchConsoleServiceAccount() };
     return undefined;
   };
 
@@ -1438,7 +1449,7 @@ export function createWeb(p: Platform, opts: ApiOptions): Hono<{ Variables: Vars
         user={ctx.user}
         org={ctx.org}
         k={k}
-        s={koppelingen.get(ctx.org.id, k.id)}
+        s={(await zichtbareStanden(ctx.org.id, [koppelingen.get(ctx.org.id, k.id)]))[0]!}
         plan={await huidigPakket(ctx.org.id)}
         grens={k.beschikbaarheid === 'binnenkort' ? null : await pakketgrens(p, ctx.org.id, 'koppelingen')}
         magWijzigen={magWijzigen}

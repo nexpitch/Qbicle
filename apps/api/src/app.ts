@@ -59,6 +59,7 @@ import {
   setMeldingenMail,
   type KoppelingMeldingInput,
   hit,
+  actueelDnsBewezenDomeinen,
   LIMITS,
   BILLING_INTERVALS,
   acceptInvitation,
@@ -190,7 +191,14 @@ import {
   CloudflareFout,
   controleerAwsRol,
   controleerAzure,
+  controleerSearchConsole,
+  GoogleClient,
+  GoogleFout,
   GraphClient,
+  SEARCH_CONSOLE_SCOPES,
+  searchConsoleFoutMelding,
+  searchConsoleSleutel,
+  searchConsoleZichtbaar,
   GraphFout,
   leesM365VoorOrganisatie,
   appsToegangAan,
@@ -213,6 +221,7 @@ import {
   teststandVoor,
   TokenCloudFout,
   vindIntegratie,
+  vindKoppeling,
   verifieerCloudflareToken,
   vindTokenCloud,
   type KoppelingId,
@@ -1696,7 +1705,13 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
   v1.get('/organisaties/:org/koppelingen', requireUser, async (c) => {
     const org = param(c, 'org');
     await authorize(p.pool, user(c).userId, org, 'org:lezen');
-    return c.json({ testmodus: true, pakket: await huidigPakket(org), koppelingen: koppelingen.lijst(org) });
+    let standen = koppelingen.lijst(org);
+    // Search Console (echte koppeling): alleen eigendommen van domeinen met actueel DNS-bewijs.
+    if (echteKoppelingAan('google-search-console', org) && standen.some((x) => x.searchConsole)) {
+      const domeinen = await actueelDnsBewezenDomeinen(p.pool, org);
+      standen = standen.map((x) => searchConsoleZichtbaar(x, domeinen));
+    }
+    return c.json({ testmodus: true, pakket: await huidigPakket(org), koppelingen: standen });
   });
   v1.post('/organisaties/:org/koppelingen/:koppeling/starten', requireUser, inPakket('koppelingen'), async (c) => {
     const org = param(c, 'org');
@@ -1713,7 +1728,8 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
     if (!echteKoppelingAan(k as KoppelingId, org)) throw new PlatformError('conflict', 'Deze koppeling staat voor jullie organisatie niet open in de bèta.');
     const { versie } = await body(c, schemas.betaToestemming);
-    const stand = viaKoppeling(() => koppelingen.betaToestemming(org, k, versie, user(c).email));
+    // Zonder Search Console-uitkomst: die gaat alleen via de routes met het DNS-filter naar buiten.
+    const { searchConsole: _sc1, ...stand } = viaKoppeling(() => koppelingen.betaToestemming(org, k, versie, user(c).email));
     await audit(p.pool, c.get('actor'), {
       organizationId: org,
       action: 'koppeling.beta_toestemming',
@@ -1834,6 +1850,53 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
       return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'azure', e.message)));
     }
   });
+  // Google Search Console: de klant voegt het Qbicle-serviceaccount toe als gebruiker "Beperkt"; wij lezen
+  // met webmasters.readonly. Eigendomscontrole: alleen eigendommen van de bevestigde domeinen van déze
+  // organisatie. Eigendommen van anderen (het serviceaccount is gedeeld) gaan nooit naar de klant.
+  const scLaatste = new Map<string, number>();
+  v1.post('/organisaties/:org/koppelingen/google-search-console/controleren', requireUser, inPakket('koppelingen'), async (c) => {
+    const org = param(c, 'org');
+    await authorize(p.pool, user(c).userId, org, 'domeinen:beheren');
+    if (!echteKoppelingAan('google-search-console', org)) return c.json(viaKoppeling(() => koppelingen.testToestemming(org, 'google-search-console', 'gelukt')));
+    const stand = koppelingen.get(org, 'google-search-console');
+    const st = stand.status;
+    if (st === 'niet_gekoppeld' || st === 'ingetrokken') throw new PlatformError('conflict', 'Start eerst de koppeling.');
+    // Bèta-toestemming voor precies de huidige tekst, ook als de koppeling eerder in testmodus werd gestart.
+    const scBeta = vindKoppeling('google-search-console')?.beta;
+    if (!scBeta || stand.betaToestemming?.versie !== scBeta.versie) throw new PlatformError('conflict', 'Geef eerst toestemming voor de bèta. Klik op Koppeling intrekken en start opnieuw.');
+    // Niet vaker dan eens per 20 seconden per organisatie (Google-quota, dubbelklikken).
+    const nu = Date.now();
+    if (nu - (scLaatste.get(org) ?? 0) < 20_000) throw new PlatformError('conflict', 'We lezen net al. Wacht even en probeer het over een halve minuut opnieuw.');
+    scLaatste.set(org, nu);
+    if (scLaatste.size > 5_000) scLaatste.delete(scLaatste.keys().next().value!);
+    await hit(p.pool, LIMITS.searchConsolePerOrg, org); // ook over processen heen: max 30 per dag
+    const sleutel = searchConsoleSleutel();
+    if (!sleutel) return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'google-search-console', 'Qbicle heeft het Google-account voor Search Console nog niet ingesteld. Dit ligt aan ons, niet aan jullie.')));
+    // Alleen via DNS bevestigde domeinen: een mailbox op het domein bewijst niet dat iemand namens het bedrijf
+    // mag lezen, en het gedeelde serviceaccount is hier de enige grens tussen klanten.
+    // Ook oud DNS-bewijs telt niet: het TXT-record moet de afgelopen 3 dagen nog gezien zijn (zoals bij de datalekcheck).
+    const alle = (await listDomains(p, user(c).userId, org)).filter((d) => d.verified);
+    const domeinen = await actueelDnsBewezenDomeinen(p.pool, org);
+    if (!domeinen.length && alle.length) {
+      const melding = 'Bevestig je domein via DNS (een TXT-record) om Search Console te koppelen, en laat het record staan. Bevestigen per e-mail is hiervoor niet genoeg.';
+      if (st === 'actief' || st === 'let_op') throw new PlatformError('conflict', melding);
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'google-search-console', melding)));
+    }
+    try {
+      const r = await controleerSearchConsole(new GoogleClient({ sleutel, scopes: SEARCH_CONSOLE_SCOPES }), { domeinen });
+      const n = r.uitkomst.eigendommen.length;
+      const uit = viaKoppeling(() => koppelingen.searchConsoleGelezen(org, { ...r, notitie: `Search Console gelezen: ${n} ${n === 1 ? 'eigendom' : 'eigendommen'} van jullie bevestigde domeinen.` }));
+      await audit(p.pool, c.get('actor'), { organizationId: org, action: 'koppeling.gelezen', subject: 'google-search-console', detail: { eigendommen: n } });
+      return c.json(uit);
+    } catch (e) {
+      if (!(e instanceof GoogleFout)) throw e;
+      // Alleen de soort loggen, nooit de tekst van Google (kan ons projectnummer bevatten) of iets van de sleutel.
+      console.warn(`[searchconsole] lezen mislukt voor organisatie ${org}: ${e.soort}${e.status ? ` (${e.status})` : ''}`);
+      // Was hij al actief, dan blijft de vorige uitkomst staan en zeggen we alleen dat opnieuw lezen mislukte.
+      if (st === 'actief' || st === 'let_op') throw new PlatformError('conflict', searchConsoleFoutMelding(e));
+      return c.json(viaKoppeling(() => koppelingen.echtMislukt(org, 'google-search-console', searchConsoleFoutMelding(e))));
+    }
+  });
   // Apps met toegang (Microsoft 365): een aparte Entra-app met alleen Directory.Read.All
   // (QBICLE_M365_APPS_CLIENT_ID/SECRET). Nooit via de gewone M365-app: die houdt zijn zes rechten.
   const leesAppsM365 = async (tenant: string, accounts: Parameters<typeof leesM365AppsToegang>[1]) => {
@@ -1914,7 +1977,8 @@ export function createApi(p: Platform & { assistent?: Assistent | null }, opts: 
     const org = param(c, 'org');
     const k = koppelingId(c);
     await authorize(p.pool, user(c).userId, org, 'org:lezen');
-    return c.json(viaKoppeling(() => koppelingen.interesse(org, k)));
+    const { searchConsole: _sc2, ...stand } = viaKoppeling(() => koppelingen.interesse(org, k));
+    return c.json(stand);
   });
 
   // Cloud-, hosting- en opslagpartijen (handmatig of herkend; zonder API "niet gecontroleerd") ----

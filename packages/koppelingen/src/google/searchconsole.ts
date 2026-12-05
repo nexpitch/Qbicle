@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { isSameOrSubdomain } from '@qbicle/scanner';
-import { GoogleClient, redenVan, type Fetch, type ServiceAccountSleutel } from './client.ts';
+import { GoogleClient, GoogleFout, leesSleutel, redenVan as redenVanGoogle, type Fetch, type ServiceAccountSleutel } from './client.ts';
 
 /**
  * Google Search Console, alleen-lezen (Erik 2-12-2026: in 1.0).
@@ -58,6 +59,8 @@ export interface ScInspectie {
 export interface ScEigendomRuw {
   site: ScSite;
   voorpagina: string;
+  /** Domeineigendom zonder bekende website: we probeerden www en zonder www. */
+  voorpaginaGegokt?: boolean;
   inspectie: ScInspectie | null;
   sitemaps: ScSitemap[] | null;
   /** Totalen van de afgelopen 28 dagen (Googles meting), of null als niet te lezen. */
@@ -97,6 +100,12 @@ export function voorpaginaVan(siteUrl: string, websites: string[]): string {
   return w ? (w.endsWith('/') ? w : `${w}/`) : `https://www.${d}/`;
 }
 
+/** Reden per onderdeel voor de klant: vaste zinnen, nooit de tekst van Google (kan jargon of ons projectnummer bevatten). */
+function redenVan(e: unknown): string {
+  if (e instanceof GoogleFout && (e.soort === 'geen_recht' || e.soort === 'dienst_uit' || e.soort === 'niet_gevonden')) return redenVanGoogle(e);
+  return 'Google gaf hierover nu geen antwoord. We proberen het bij de volgende ronde opnieuw.';
+}
+
 const isoDag = (d: Date) => d.toISOString().slice(0, 10);
 
 export async function leesSearchConsole(client: GoogleClient, opts: { domeinen: string[]; websites?: string[]; nu?: Date }): Promise<ScRuw> {
@@ -109,12 +118,27 @@ export async function leesSearchConsole(client: GoogleClient, opts: { domeinen: 
   const eigendommen: ScEigendomRuw[] = [];
   for (const site of eigen.slice(0, 10)) {
     const enc = encodeURIComponent(site.siteUrl);
-    const voorpagina = voorpaginaVan(site.siteUrl, opts.websites ?? []);
+    let voorpagina = voorpaginaVan(site.siteUrl, opts.websites ?? []);
+    const gegokt = site.siteUrl.startsWith('sc-domain:') && !(opts.websites ?? []).some((w) => {
+      const h = eigendomHost(w);
+      const d = eigendomHost(site.siteUrl);
+      return h === d || h === `www.${d}`;
+    });
     const fouten: ScEigendomRuw['fouten'] = [];
     let inspectie: ScInspectie | null = null;
+    const inspecteer = async (url: string) =>
+      (await client.post<{ inspectionResult?: { indexStatusResult?: ScInspectie } }>(INSPECT, { inspectionUrl: url, siteUrl: site.siteUrl, languageCode: 'nl' })).inspectionResult?.indexStatusResult ?? null;
     try {
-      const r = await client.post<{ inspectionResult?: { indexStatusResult?: ScInspectie } }>(INSPECT, { inspectionUrl: voorpagina, siteUrl: site.siteUrl, languageCode: 'nl' });
-      inspectie = r.inspectionResult?.indexStatusResult ?? null;
+      inspectie = await inspecteer(voorpagina);
+      // Gegokt en Google kent www niet: probeer het adres zonder www (één extra inspectie).
+      if (gegokt && inspectie && inspectie.verdict !== 'PASS' && !inspectie.lastCrawlTime) {
+        const kaal = `https://${eigendomHost(site.siteUrl)}/`;
+        const tweede = await inspecteer(kaal);
+        if (tweede && (tweede.verdict === 'PASS' || tweede.lastCrawlTime)) {
+          inspectie = tweede;
+          voorpagina = kaal;
+        }
+      }
       if (!inspectie) fouten.push({ onderdeel: 'Voorpagina in Google', reden: 'Google gaf geen uitkomst terug.' });
     } catch (e) {
       fouten.push({ onderdeel: 'Voorpagina in Google', reden: redenVan(e) });
@@ -136,7 +160,7 @@ export async function leesSearchConsole(client: GoogleClient, opts: { domeinen: 
     } catch (e) {
       fouten.push({ onderdeel: 'Zoekresultaten', reden: redenVan(e) });
     }
-    eigendommen.push({ site, voorpagina, inspectie, sitemaps, zoekresultaten, fouten });
+    eigendommen.push({ site, voorpagina, ...(gegokt ? { voorpaginaGegokt: true } : {}), inspectie, sitemaps, zoekresultaten, fouten });
   }
   return { eigendommen, overgeslagen };
 }
@@ -191,6 +215,8 @@ export function beoordeelSearchConsole(ruw: ScRuw): SearchConsoleUitkomst {
     const i = e.inspectie;
     if (!i) {
       punten.push({ key: 'index', titel: 'Voorpagina in Google', stand: 'niet', zin: 'Niet gecontroleerd: Google gaf over de voorpagina geen antwoord.', uitleg: fout('Voorpagina in Google') ?? 'Niet gecontroleerd betekent niet dat het in orde is.' });
+    } else if (e.voorpaginaGegokt && i.verdict !== 'PASS' && !i.lastCrawlTime) {
+      punten.push({ key: 'index', titel: 'Voorpagina in Google', stand: 'niet', zin: `Niet gecontroleerd: we weten niet zeker op welk adres de voorpagina van ${host(e.site.siteUrl)} staat, en Google kent het adres dat we probeerden niet.`, uitleg: 'Niet gecontroleerd betekent niet dat het in orde is. Staat de website op een ander adres, voeg die dan toe als asset in Qbicle.' });
     } else if (i.verdict === 'PASS') {
       const gelezen = datum(i.lastCrawlTime);
       punten.push({ key: 'index', titel: 'Voorpagina in Google', stand: 'ok', zin: `Volgens Google staat de voorpagina van ${site} in de index${gelezen ? ` (laatst gelezen op ${gelezen})` : ''}.`, uitleg: 'De voorpagina kan in zoekresultaten van Google verschijnen. Waar hij komt te staan, zegt dit niet.', bewijs: i.coverageState ? [`Google: "${i.coverageState}"`] : undefined });
@@ -351,5 +377,70 @@ export function searchConsoleTestBevindingen(): { urgentie: 'crit' | 'warn' | 'o
   const u = beoordeelSearchConsole(searchConsoleTestRuw('problemen'));
   return u.eigendommen.flatMap((e) =>
     e.punten.filter((p) => p.stand === 'aandacht').map((p) => ({ urgentie: 'warn' as const, titel: p.zin, actie: p.key === 'rechten' ? 'Zet het Qbicle-account in Search Console op "Beperkt".' : 'Vraag je webbouwer of marketingpartij om dit na te kijken.' })),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Echte koppeling in de klantomgeving (vlag QBICLE_ECHTE_KOPPELINGEN=google-search-console)
+// ---------------------------------------------------------------------------
+
+/**
+ * Sleutel van het Qbicle-serviceaccount voor Search Console: QBICLE_SEARCH_CONSOLE_SLEUTEL is altijd een pad
+ * in de container (bijv. /geheim/searchconsole-sleutel.json). De JSON zelf in de omgeving weigeren we: die komt
+ * dan in `docker inspect`, procesoverzichten en crashdumps. Null als niet ingesteld, geen pad of onleesbaar;
+ * de reden geven we nooit door (er kan een deel van de sleutel in staan).
+ */
+export function searchConsoleSleutel(env: Record<string, string | undefined> = process.env, lees: (pad: string) => string = (pad) => readFileSync(pad, 'utf8')): ServiceAccountSleutel | null {
+  const raw = (env.QBICLE_SEARCH_CONSOLE_SLEUTEL ?? '').trim();
+  if (!raw) return null;
+  try {
+    if (!raw.startsWith('/')) return null;
+    return leesSleutel(lees(raw));
+  } catch {
+    return null;
+  }
+}
+
+/** Het e-mailadres dat de klant in Search Console toevoegt (niet geheim). */
+export function searchConsoleServiceAccount(env: Record<string, string | undefined> = process.env, lees?: (pad: string) => string): string | null {
+  const e = searchConsoleSleutel(env, lees)?.client_email ?? null;
+  return e && /^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/i.test(e) ? e : null;
+}
+
+export interface SearchConsoleControle {
+  /** Zonder `overgeslagen`: dat zijn eigendommen van anderen die het gedeelde serviceaccount ziet. Nooit tonen. */
+  uitkomst: SearchConsoleUitkomst;
+  teVeel: string[];
+  bevindingen: { urgentie: 'warn'; titel: string; actie: string }[];
+}
+
+/** Melding in gewone taal bij een fout van Google. Geen technische details van Google naar de klant. */
+export function searchConsoleFoutMelding(e: unknown): string {
+  if (!(e instanceof GoogleFout)) return 'Google gaf een onverwacht antwoord. Probeer het over een paar minuten opnieuw.';
+  if (e.soort === 'dienst_uit' || e.soort === 'token') return 'Qbicle kon niet inloggen bij Google Search Console. Dit ligt aan ons, niet aan jullie. Probeer het later opnieuw.';
+  if (e.soort === 'geen_recht') return 'Google gaf Qbicle geen toegang. Controleer of het Qbicle-account is toegevoegd als gebruiker in Search Console.';
+  return 'Google Search Console gaf geen antwoord. Probeer het over een paar minuten opnieuw.';
+}
+
+/**
+ * Eén keer echt lezen voor een organisatie. Alleen eigendommen van de bevestigde domeinen van díe
+ * organisatie (eigendomscontrole: het serviceaccount is gedeeld door alle klanten). Gooit GoogleFout.
+ */
+export async function controleerSearchConsole(client: GoogleClient, opts: { domeinen: string[]; websites?: string[]; nu?: Date }): Promise<SearchConsoleControle> {
+  if (!opts.domeinen.length) {
+    return { uitkomst: { versie: 1, eigendommen: [], overgeslagen: [], leeg: 'Je hebt in Qbicle nog geen bevestigd domein. Bevestig eerst je domein; daarna lezen we Search Console van dat domein.' }, teVeel: [], bevindingen: [] };
+  }
+  const u = beoordeelSearchConsole(await leesSearchConsole(client, opts));
+  const uitkomst: SearchConsoleUitkomst = { ...u, overgeslagen: [] };
+  const teVeel = u.eigendommen.some((e) => e.punten.some((p) => p.key === 'rechten')) ? ['Meer dan "Beperkt" in Search Console'] : [];
+  return { uitkomst, teVeel, bevindingen: searchConsoleBevindingen(uitkomst) };
+}
+
+/** Wat nagekeken moet worden, als bevinding (zonder het rechtenpunt: dat staat bij de rechten). */
+export function searchConsoleBevindingen(u: SearchConsoleUitkomst): { urgentie: 'warn'; titel: string; actie: string }[] {
+  return u.eigendommen.flatMap((e) =>
+    e.punten
+      .filter((p) => p.stand === 'aandacht' && p.key !== 'rechten')
+      .map((p) => ({ urgentie: 'warn' as const, titel: p.zin, actie: 'Vraag je webbouwer of marketingpartij om dit na te kijken.' })),
   );
 }
